@@ -1,7 +1,7 @@
 {% extends "base.html.j2" %}
 {% import "_macros.html.j2" as m %}
 {% block main %}
-<section class="hero" aria-labelledby="hero-title">
+<section class="page-head hero" aria-labelledby="hero-title">
   <div>
     <p class="kicker">{{ site.title }} · public repository</p>
     <h1 id="hero-title">{{ site.headline }}</h1>
@@ -9,7 +9,7 @@
   </div>
   <nav aria-label="Start here">
     <ul class="routes">
-      <li><a href="{{ url('repository/') }}"><strong>Browse the repository</strong><span>{{ type_counts.values() | sum }} published entries: documents, datasets, campaigns, software</span><span class="arrow" aria-hidden="true">→</span></a></li>
+      <li><a href="{{ url('repository/') }}"><strong>Browse the repository</strong><span>{{ type_counts.values() | sum }} published entries</span><span class="arrow" aria-hidden="true">→</span></a></li>
       <li><a href="{{ url('campaigns/') }}"><strong>Campaigns</strong><span>Scope, methods and status of each search</span><span class="arrow" aria-hidden="true">→</span></a></li>
       <li><a href="{{ url('candidates/') }}"><strong>Candidate dossiers</strong><span>{% if candidates %}{{ candidates | length }} published{% else %}None published yet{% endif %}</span><span class="arrow" aria-hidden="true">→</span></a></li>
       <li><a href="{{ url('methods/') }}"><strong>How Cygnus works</strong><span>Evidence levels, audits, provenance, publication</span><span class="arrow" aria-hidden="true">→</span></a></li>
@@ -22,8 +22,8 @@
   {% set drafts = campaigns | selectattr('data.status', 'equalto', 'draft') | list %}
   <dl class="statline">
     <div><dt>Published collections</dt><dd>{{ views | length }}</dd></div>
-    <div><dt>Campaigns</dt><dd>{{ campaigns | length }}<small>{% if drafts %}{{ drafts | length }} draft, not executed{% else %}&nbsp;{% endif %}</small></dd></div>
-    <div><dt>Candidate dossiers</dt><dd>{{ candidates | length }}<small>published</small></dd></div>
+    <div><dt>Campaigns</dt><dd>{{ campaigns | length }}{% if drafts %}<small>{{ drafts | length }} awaiting execution</small>{% endif %}</dd></div>
+    <div><dt>Published dossiers</dt><dd>{{ candidates | length }}</dd></div>
     {% if overview %}
     <div><dt>Ledger candidates</dt><dd>{{ overview.candidates }}<small>recorded privately</small></dd></div>
     <div><dt>Ledger products</dt><dd>{{ overview.products }}<small>archive products logged</small></dd></div>
@@ -32,11 +32,11 @@
     <div><dt>Ledger</dt><dd>—<small>unavailable at build</small></dd></div>
     {% endif %}
   </dl>
-  <p class="small muted">Figures are counted when the site is built, not streamed live. Ledger figures are totals only; the ledger itself is not published.</p>
+  <p class="small muted status-note">Cygnus counts these figures at build time. The site shows totals from the private provenance ledger.</p>
   {% if not candidates %}
   <div class="callout callout--note">
-    <p class="callout-title">No discovery claims</p>
-    <p>No candidate dossier has been published{% if overview %}, and the provenance ledger holds {{ overview.candidates }} candidate record{{ '' if overview.candidates == 1 else 's' }}{% endif %}. What is here today is infrastructure: specifications, a draft campaign plan, archive-access tests, and their provenance.</p>
+    <p class="callout-title">Candidate publication status</p>
+    <p>Cygnus has published zero candidate dossiers{% if overview %}. The provenance ledger holds {{ overview.candidates }} candidate record{{ '' if overview.candidates == 1 else 's' }}{% endif %}. Browse the collections below for available specifications and search records.</p>
   </div>
   {% endif %}
 </section>
@@ -44,7 +44,7 @@
 {% if manifests %}
 <section class="section" aria-labelledby="coverage-title">
   <h2 class="section-title" id="coverage-title">Archive retrieval record <span class="count">{{ manifests | length }} manifests</span></h2>
-  <p class="prose small">Each row is one staged pack from a public archive. Counts are manifest rows: products retrieved and held in private project storage, rows excluded before retrieval, and failed attempts. Failures are kept as part of the record.</p>
+  <p class="prose small">Each row summarizes one pack from a public archive. The counts cover products held in private project storage, exclusions before retrieval, and retrieval failures.</p>
   {{ m.state_legend() }}
   <div class="bars">
   {% for view, it in manifests %}
@@ -82,7 +82,7 @@
     {% endfor %}
   </ul>
   {% else %}
-  <div class="empty"><h3>Nothing published yet</h3><p>The repository is empty until an operator publishes a collection. See the methods page for how publication works.</p></div>
+  <div class="empty"><h3>No collections published</h3><p>See the <a href="{{ url('methods/') }}#publication-boundary">publication policy</a> for how collections become public.</p></div>
   {% endif %}
 </section>
 {% endblock %}

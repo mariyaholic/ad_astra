@@ -5,7 +5,7 @@
 <header class="page-head">
   <p class="kicker">Search log</p>
   <h1>Search and retrieval log</h1>
-  <p class="lede">Runs, retrievals, exclusions and failures from published collections — including the ones that went nowhere. Nothing is dropped from this record because it was unproductive.</p>
+  <p class="lede">The log records runs and retrievals from published collections, including exclusions, failures, and runs that yielded no leads.</p>
 </header>
 
 {% if not groups and not manifests %}
@@ -31,7 +31,7 @@
 {% if manifests %}
 <section class="section" aria-labelledby="neg">
   <h2 class="section-title" id="neg">Exclusions and failures</h2>
-  <p class="prose small">Every archive manifest row that did not produce a held product, with the reason recorded at the time.</p>
+  <p class="prose small">The table lists exclusions and retrieval failures from the published archive manifests with the reasons recorded at the time.</p>
   <div class="table-wrap" tabindex="0" role="region" aria-label="Exclusions and failures">
     <table>
       <thead><tr><th scope="col">Pack</th><th scope="col">Product / probe</th><th scope="col">State</th><th scope="col">When (UTC)</th><th scope="col">Recorded reason</th></tr></thead>

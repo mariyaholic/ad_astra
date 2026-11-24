@@ -38,7 +38,7 @@
       {% endfor %}
       </ul>
     </nav>
-    <button type="button" class="theme-toggle" data-theme-toggle hidden>Theme</button>
+    <button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false" hidden>Theme: Sky</button>
   </div>
 </header>
 <main id="main" tabindex="-1">
@@ -49,9 +49,9 @@
 <footer class="site-footer">
   <div class="wrap">
     <p><strong>{{ site.title }}</strong><br>{{ site.footer_note }}</p>
-    <p>Identifiers beginning <span class="id">CYG-</span> are local working identifiers, not official designations. Evidence levels describe evidence, not importance.</p>
-    <p>Built <time datetime="{{ build_utc }}" class="mono">{{ build_utc }}</time> by cygnus {{ version }} from curated publication manifests.
-      <a href="{{ url('data/catalog.json') }}">Machine-readable catalog</a> · <a href="{{ url('methods/') }}#publication-boundary">What is public</a></p>
+    <p>Cygnus uses the <span class="id">CYG-</span> prefix for local working identifiers. Official designations come from the relevant catalog or naming authority. Evidence levels describe how well observations and audit checks support each candidate.</p>
+    <p>Cygnus {{ version }} built this site from publication manifests on <time datetime="{{ build_utc }}" class="mono">{{ build_utc }}</time>.
+      <a href="{{ url('data/catalog.json') }}">Machine-readable catalog</a> · <a href="{{ url('methods/') }}#publication-boundary">Publication policy</a></p>
   </div>
 </footer>
 </body>

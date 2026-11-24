@@ -4,9 +4,9 @@
   "type": "campaign",
   "status": "published",
   "published": "2026-09-24",
-  "summary": "Two bounded analyses of TESS SPOC 120-s light curves of WASP-12 (TIC 86396382). The known planet WASP-12 b was recovered in Sector 20 as a pipeline check; a residual screen of Sectors 20 and 43 found no excursion outside the known transit window. No candidate.",
-  "description_md": "Both runs use public MAST TESS SPOC light curves whose SHA-256 checksums match the Tier-1 manifest. The **recovery test** (`wasp12_sector20`) is a pipeline check on a known planet, not a detection. The **residual screen** (`tess-wasp12-residual-01`) is a bounded null: its −5 robust-MAD threshold is uncalibrated, and pixel-level, centroid-correlation, injection–recovery and literature checks were **not tested**.\n\nThe normalized light-curve tables are derived from public NASA TESS data and are offered for reproduction; cite MAST and the TESS mission when using them.",
-  "research_status": "Completed · bounded null · no candidate",
+  "summary": "Two bounded analyses used TESS SPOC light curves of WASP-12 (TIC 86396382) at 120 s cadence. The pipeline recovered the known planet WASP-12 b in Sector 20. A residual screen in Sectors 20 and 43 found no excursion outside the known transit window.",
+  "description_md": "Both runs used public MAST TESS SPOC light curves with SHA-256 checksums that match the Tier-1 manifest. The recovery test (`wasp12_sector20`) checked the pipeline against the known planet. The bounded residual screen (`tess-wasp12-residual-01`) used an uncalibrated −5 robust-MAD threshold. Pixel-level, centroid-correlation, injection–recovery and literature checks remain **not tested**.\n\nCygnus derived the normalized light-curve tables from public NASA TESS data and publishes them for reproduction. Cite MAST and the TESS mission when using them.",
+  "research_status": "The completed screen returned a bounded null and retained no candidate.",
   "license": "Apache-2.0",
   "citation": "Project Cygnus / Astraea, WASP-12 TESS recovery test and residual screen (2026).",
   "related": [

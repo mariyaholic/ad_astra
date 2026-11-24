@@ -42,7 +42,7 @@ The newer [2026-10-11 advancement packet](../reports/lead-advancement-2026-10-11
 completes native event-null/injection checks on retained epochs and adds official
 S107 SPOC pixels plus a public HIRES red-order/QA pilot. All three remain
 conservative T2 and Unverified leads: source/orbit gates are unresolved.
-S107 official pixel localization fails the new diagnostic; February2021 HIRES
+S107 official pixel localization fails the new diagnostic; February 2021 HIRES
 red orders pass browse QA but May red orders fail; the recovered CHIRON thesis
 explicitly has no orbit. Original frozen campaigns remain historical comparisons.
 
@@ -98,8 +98,8 @@ between chats by these notes.
 - Specialist advancement 2026-10-11: exact source rows refreshed; eight retained/reference
   event rows plus S107 conditional epoch pass configured local null/injection tests.
   These are not original-search FAP calibration. Current-check records and bounded
-  archival findings are in the new advancement packet. Next: resolve224/3500 source
-  assignment and obtain precision-validated2666 component series; do not promote
+  archival findings are in the new advancement packet. Next: resolve 224/3500 source
+  assignment and obtain precision-validated 2666 component series; do not promote
   a browse spectrum, failed-QA epoch or a periodogram label into an orbit.
 
 - Cloud higher-tier batch on 2026-10-10 finished through the Codex browser:
@@ -167,18 +167,18 @@ run completed on 2026-10-03 with result 0 and no export errors.
 
 ## Repository and website
 
-The offline gate, curated site build, explorer and whole-bundle leak scan are
-the checks required before deployment; fresh outcomes are recorded in
-[WORKSTACK.md](../WORKSTACK.md). Website content is selected only through
-`publish/collections/*.json`; [PUBLISHING.md](PUBLISHING.md) describes the
-existing `site` branch / Cloudflare Pages deployment route.
+The 2026-11-24 estate refresh updates published copy, the design canon and
+the publishing guide. The explorer and repository share the Sky palette, and
+repository pages offer Paper for reading. The
+[design canon](../design-system/project/README.md) records the visual direction,
+shared tokens and voice guidance.
 
-The 2026-10-03 cleanup separates current instructions from historical status,
-corrects the notebook and access descriptions, and keeps local editor/browser
-artifacts ignored. It includes the reviewed tier-sync implementation and its
-regressions. Scientific records, rejected leads and source products are preserved.
-Publishing the exported tier audit does not import the companion ledger or
-replace the canonical campaign records with the Colab copy.
+Release research items through `publish/collections/*.json`. Run the offline
+gate, build the explorer and curated site, and scan the whole bundle before
+deployment through the `site` branch and Cloudflare Pages. The exported tier
+audit uses the manifest-verified checks. The companion ledger and canonical
+campaign records remain separate. See [PUBLISHING.md](PUBLISHING.md) for
+commands and [WORKSTACK.md](../WORKSTACK.md) for current verification.
 
 On 2026-10-25 the GitHub repository moved to `mariyaholic/ad_astra` (public;
 `origin` updated). The notebook setup now clones the current URL. Whether the

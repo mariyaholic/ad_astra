@@ -1,9 +1,11 @@
-# Logos
+# Northern Cross archive assets
 
-The Northern Cross mark: the five brightest stars of Cygnus as squares (Deneb top, Sadr centre, Albireo foot, the two wing stars) on the cross's two strokes. Copied from the site's inline header SVG and favicon; there is no separate wordmark — set "Cygnus" in `font-ui` 600 beside the mark.
+The Northern Cross mark uses five square stars on the two strokes of the cross. Deneb is at the top, Sadr is at the center, Albireo is at the foot and the other two stars mark the wings.
 
-- `cygnus-mark.svg` — ink `#15171c` (the `ink` token, light theme). Use on `bg` / `surface`.
-- `cygnus-mark-light.svg` — ink `#e6e8ec` (the `ink` token, dark theme). Use on the dark grounds.
-- `cygnus-favicon.svg` — `#f3f2ee` mark on a `#15171c` rounded tile; browser tab icon only.
+| File | Color and use |
+| --- | --- |
+| `cygnus-mark.svg` | `#15171c` for light grounds |
+| `cygnus-mark-light.svg` | `#e6e8ec` for dark grounds |
+| `cygnus-favicon.svg` | `#f3f2ee` on a `#15171c` rounded tile for browser tabs |
 
-In the site itself the mark is inline SVG in `currentColor`, so it follows `ink` in both themes. Minimum size 20px. Never add glow, gradients or extra stars.
+The live repository header and sky explorer bar render a circular coordinate reticle as inline SVG. Its stroke and center dot use the surrounding accent color. Use the archived artwork as supplied for Northern Cross reproductions. [Site header template](../../../../src/cygnus/publish/templates/base.html.j2), [Explorer bar](../../../mockups/explorer/index.html).

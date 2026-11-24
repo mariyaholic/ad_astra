@@ -1,9 +1,8 @@
-/* Cygnus Sky — interactive prototype.
+/* Cygnus Sky — interactive sky map.
  *
- * Projection: stereographic, ICRS, east to the left (the sky as seen from inside the sphere).
- * Every layer is drawn from data/sky.json and data/fields/*.json, built by build_explorer.py from
- * recorded project files and the catalogue fetches listed in data/PROVENANCE.json.
- * Nothing here invents a position; renditions state what they are generated from.
+ * The map uses a stereographic projection in ICRS with east to the left.
+ * build_explorer.py uses project records and the catalogue fetches in data/PROVENANCE.json
+ * to generate data/sky.json and data/fields/*.json. Rendition captions cite their inputs.
  */
 'use strict';
 (() => {
@@ -33,10 +32,10 @@
   };
   const on = k => layers[k][0];
   const targetGroups = [
-    ['leads', 'Active leads · Unverified'], ['T2', 'T2 · pixel vetting eligible'],
+    ['leads', 'Active Unverified leads'], ['T2', 'T2 · pixel-vetting eligibility'],
     ['T1', 'T1 · follow-up gates'], ['T0', 'T0 · screening'],
     ['known', 'Known objects & reference fields'], ['tested', 'Earlier tests & null results'],
-    ['other', 'Other targets · not tiered'],
+    ['other', 'Other targets'],
   ];
   const shownGroups = new Set(['leads', 'known']);
   const targetShown = t => selected === t || shownGroups.has(t.map_group);
@@ -51,6 +50,8 @@
     }
     document.querySelectorAll('.rail button.t[data-id]').forEach(b => {
       b.hidden = !shown.some(t => t.id === b.dataset.id);
+      if (b.dataset.id === selected?.id) b.setAttribute('aria-current', 'true');
+      else b.removeAttribute('aria-current');
     });
     document.querySelectorAll('.rail h2[data-group]').forEach(h => {
       h.hidden = !shown.some(t => t.map_group === h.dataset.group);
@@ -317,6 +318,7 @@
       if (!t.field || !targetVisibleAt(t, Math.max(3, t.field.radius * 7))) continue;
       const fs = fields[t.id];
       if (!fs) { loadField(t); continue; }
+      if (!fs.raw) continue;
       const a = 1 - smooth(t.field.radius * 3, t.field.radius * 7, f);
       const imgOn = on('image') && t.image && f < t.image.fov * 5;
       const gRef = Math.min(t.field.gmax + 1.5, 9 + Math.log2(Math.max(1, 30 / f)) * 1.6);
@@ -440,36 +442,62 @@
   }
 
   // ------------------------------------------------------------ data
-  async function loadField(t) {
-    if (fields[t.id] === 'loading') return;
+  async function loadField(t, { retry = false } = {}) {
+    if (fields[t.id] && !(retry && fields[t.id] === 'error')) return;
     fields[t.id] = 'loading';
     try {
-      const j = await (await fetch(t.field.file)).json();
+      const response = await fetch(t.field.file);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const j = await response.json();
       const n = j.ra.length, v = new Array(n), col = new Array(n);
       for (let i = 0; i < n; i++) {
         v[i] = vec(j.ra[i] * D, j.dec[i] * D);
         col[i] = rgb(starRGB(j.bp_rp[i] == null ? 5600 : teffFromBpRp(Math.max(-0.3, Math.min(4.5, j.bp_rp[i]))), 0.35));
       }
       fields[t.id] = { n, v, col, g: j.g, bp_rp: j.bp_rp, raw: j };
-      dirty = true;
-      if (selected === t) renderPanelExtras(t);
-    } catch (e) { fields[t.id] = null; console.warn('field load failed', t.id, e); }
+    } catch (e) {
+      fields[t.id] = 'error';
+      console.warn('Gaia field load failed', t.id, e);
+    }
+    dirty = true;
+    if (lightbox?.targetId === t.id) lightbox.preview.replaceChildren(fieldPreview(t, 768));
+    if (selected?.id !== t.id) return;
+    if (!t.system && isCluster(t)) renderPanelExtras(t);
+    const preview = $('#field-preview');
+    if (preview) {
+      preview.replaceChildren(fieldPreview(t, 360));
+      $('#field-compare').hidden = fields[t.id] === 'error';
+    }
   }
 
   // ------------------------------------------------------------ animation
   function slerp(a, b, t) {
     const d = Math.acos(Math.max(-1, Math.min(1, dot(a, b))));
     if (d < 1e-9) return a.slice();
-    const s = Math.sin(d), wa = Math.sin((1 - t) * d) / s, wb = Math.sin(t * d) / s;
+    const s = Math.sin(d);
+    if (Math.PI - d < 1e-6 || s < 1e-9) {
+      if (t === 1) return b.slice();
+      const ortho = Math.abs(a[0]) > 0.9 ? [-a[2], 0, a[0]] : [0, a[2], -a[1]];
+      const length = Math.hypot(...ortho);
+      const wa = Math.cos(t * d), wo = Math.sin(t * d);
+      return a.map((v, i) => wa * v + wo * (ortho[i] / length));
+    }
+    const wa = Math.sin((1 - t) * d) / s, wb = Math.sin(t * d) / s;
     return [0, 1, 2].map(i => a[i] * wa + b[i] * wb);
   }
   function flyTo(ra, dec, fov, ms = 1800) {
+    cancelFlight();
     const to = { v: vec(ra, dec), fov: Math.max(MIN_FOV, Math.min(MAX_FOV, fov)) };
     if (reduceMotion) { [view.ra, view.dec] = radec(to.v); view.fov = to.fov; dirty = true; return Promise.resolve(); }
     const from = { v: vec(view.ra, view.dec), fov: view.fov };
     const sep = Math.acos(Math.max(-1, Math.min(1, dot(from.v, to.v))));
     const peak = Math.max(from.fov, to.fov, Math.min(MAX_FOV * 0.7, sep * 1.6));
     return new Promise(res => { anim = { from, to, peak, t0: performance.now(), ms: ms + Math.min(1400, sep / D * 8), res }; });
+  }
+  function cancelFlight() {
+    const flight = anim;
+    anim = null;
+    flight?.res();
   }
   function stepAnim(now) {
     const a = anim, u = Math.min(1, (now - a.t0) / a.ms), e = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
@@ -478,7 +506,7 @@
     const base = lf + (lt - lf) * e, bump = Math.max(0, lp - Math.max(lf, lt)) * Math.sin(Math.PI * e);
     view.fov = Math.exp(base + bump);
     dirty = true;
-    if (u >= 1) { anim = null; a.res(); }
+    if (u >= 1) cancelFlight();
   }
 
   // ------------------------------------------------------------ interaction
@@ -486,7 +514,7 @@
   cv.addEventListener('pointerdown', e => {
     if (!SKY || !C) return;
     cv.setPointerCapture(e.pointerId); pointers.set(e.pointerId, [e.offsetX, e.offsetY]);
-    stopTour(); anim = null;
+    stopTour();
     if (pointers.size === 1) drag = { p0: unproject(e.offsetX, e.offsetY), x: e.offsetX, y: e.offsetY, moved: false };
     else if (pointers.size === 2) { const [a, b] = [...pointers.values()]; drag = { pinch: Math.hypot(a[0] - b[0], a[1] - b[1]), fov: view.fov }; }
   });
@@ -495,13 +523,14 @@
     const hadPointer = pointers.has(e.pointerId);
     if (hadPointer) pointers.set(e.pointerId, [e.offsetX, e.offsetY]);
     if (drag && drag.pinch && pointers.size === 2) {
+      stopTour();
       const [a, b] = [...pointers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
       const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, p0 = unproject(mx, my);
       view.fov = Math.max(MIN_FOV, Math.min(MAX_FOV, drag.fov * drag.pinch / d)); keepUnder(p0, mx, my); dirty = true; return;
     }
     if (drag && hadPointer && !drag.pinch) {
       if (Math.hypot(e.offsetX - drag.x, e.offsetY - drag.y) > 3) { drag.moved = true; cv.classList.add('dragging'); }
-      if (drag.moved) { keepUnder(drag.p0, e.offsetX, e.offsetY); dirty = true; }
+      if (drag.moved) { stopTour(); keepUnder(drag.p0, e.offsetX, e.offsetY); dirty = true; }
       return;
     }
     hoverAt(e.offsetX, e.offsetY);
@@ -511,7 +540,7 @@
     if (drag && !drag.pinch && !drag.moved && e.type === 'pointerup') {
       const t = hitTarget(e.offsetX, e.offsetY);
       if (t) select(t);
-      else { const ti = hitImage(e.offsetX, e.offsetY); if (ti) openCompare(ti, 'side'); }
+      else { const ti = hitImage(e.offsetX, e.offsetY); if (ti) openCompare(ti, 'side', cv); }
     }
     if (pointers.size === 0) drag = null;
   };
@@ -519,7 +548,7 @@
   cv.addEventListener('pointerleave', () => { $('#ro-pos').textContent = '—'; $('#tip').hidden = true; });
   cv.addEventListener('wheel', e => {
     if (!SKY || !C) return;
-    e.preventDefault(); stopTour(); anim = null;
+    e.preventDefault(); stopTour();
     const p0 = unproject(e.offsetX, e.offsetY);
     view.fov = Math.max(MIN_FOV, Math.min(MAX_FOV, view.fov * Math.exp(e.deltaY * (e.deltaMode ? 0.05 : 0.0015))));
     keepUnder(p0, e.offsetX, e.offsetY); dirty = true;
@@ -534,6 +563,16 @@
       Enter: () => { const t = nearestTarget(); if (t) select(t); } }[e.key];
     if (k) { e.preventDefault(); stopTour(); k(); view.ra = (view.ra + 2 * Math.PI) % (2 * Math.PI); dirty = true; }
   });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    stopTour();
+    if (lightbox) closeCompare();
+    else if (!$('#panel').hidden) closePanel();
+    else if (!$('#intro').hidden) hideIntro();
+    else return;
+    e.preventDefault();
+  });
+  $('.skip').addEventListener('click', e => { e.preventDefault(); cv.focus(); });
   function hitTarget(x, y) {
     let best = null, bd = 16;
     for (const t of SKY.targets) if (targetShown(t) && t.screen && project(t.v)) { const d = Math.hypot(t.screen[0] - x, t.screen[1] - y); if (d < bd) { bd = d; best = t; } }
@@ -563,8 +602,8 @@
       const sp = document.createElement('span'); sp.textContent = t.statusShort;
       tip.replaceChildren(b, sp); tip.hidden = false; tip.style.left = `${x + 16}px`; tip.style.top = `${y + 14}px`;
     } else if (!t && hitImage(x, y)) {
-      const b = document.createElement('b'); b.textContent = 'Compare with generated rendition';
-      const sp = document.createElement('span'); sp.textContent = 'click the survey image';
+      const b = document.createElement('b'); b.textContent = 'Survey image';
+      const sp = document.createElement('span'); sp.textContent = 'Select the image to open it.';
       tip.replaceChildren(b, sp); tip.hidden = false; tip.style.left = `${x + 16}px`; tip.style.top = `${y + 14}px`; return;
     }
     else tip.hidden = true;
@@ -589,11 +628,6 @@
       lg.append(l);
     }
     lf.append(lg);
-    const lgd = lf.querySelector('legend');
-    lgd.tabIndex = 0; lgd.setAttribute('role', 'button'); lgd.setAttribute('aria-expanded', 'false');
-    const toggleLayers = () => { const o = lf.classList.toggle('open'); lgd.setAttribute('aria-expanded', String(o)); };
-    lgd.addEventListener('click', toggleLayers);
-    lgd.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleLayers(); } });
     const groups = targetGroups;
     const list = $('#rail-list'), dl = $('#target-names');
     for (const [st, title] of groups) {
@@ -605,12 +639,12 @@
         const n = document.createElement('span'); n.className = 'n'; n.textContent = t.patches.length ? `${t.patches.length} ▢` : '';
         n.title = `${t.patches.length} query footprints`;
         b.append(d, document.createTextNode(t.name), n);
-        b.addEventListener('click', () => { stopTour(); select(t); });
+        b.addEventListener('click', () => select(t, { trigger: b }));
         list.append(b);
       }
     }
     const empty = document.createElement('p'); empty.id = 'rail-empty'; empty.className = 'note';
-    empty.textContent = 'No target groups selected. Use Targets shown or search for a target.'; list.append(empty);
+    empty.textContent = 'Use Targets shown to add a group, or search for a target.'; list.append(empty);
     for (const [group, label] of targetGroups) {
       const buttonLabel = document.createElement('label'), input = document.createElement('input');
       input.type = 'checkbox'; input.dataset.targetGroup = group;
@@ -622,9 +656,10 @@
       });
       $('#target-groups').append(buttonLabel);
     }
-    $('#target-default').addEventListener('click', () => {
+    $('#target-default').addEventListener('click', e => {
       stopTour(); shownGroups.clear(); shownGroups.add('leads'); shownGroups.add('known');
-      if (selected) closePanel(); updateTargetFilters();
+      if (selected) closePanel(e.currentTarget);
+      else updateTargetFilters();
     });
     $('#target-all').addEventListener('click', () => {
       stopTour(); targetGroups.forEach(([g]) => shownGroups.add(g)); updateTargetFilters();
@@ -632,20 +667,20 @@
     updateTargetFilters();
     if (matchMedia('(max-width: 760px)').matches) $('#target-filters').open = false;
     if (SKY.campaigns.length) {
-      const hh = document.createElement('h2'); hh.textContent = 'Campaigns, no position yet'; list.append(hh);
+      const hh = document.createElement('h2'); hh.textContent = 'Campaigns without a map position'; list.append(hh);
       for (const r of SKY.campaigns) {
         const b = document.createElement('button'); b.type = 'button'; b.className = 't';
         const d = document.createElement('span'); d.className = 'dot draft';
         const n = document.createElement('span'); n.className = 'n'; n.textContent = r.status;
         b.append(d, document.createTextNode(r.title.replace(/ \(draft\)$/, '')), n);
-        b.addEventListener('click', () => { stopTour(); openCampaign(r); });
+        b.addEventListener('click', () => openCampaign(r, b));
         list.append(b);
       }
     }
     for (const t of SKY.targets) { const o = document.createElement('option'); o.value = t.name; dl.append(o); }
     const goToTarget = e => {
       const q = e.target.value.trim().toLowerCase(), t = SKY.targets.find(x => x.name.toLowerCase() === q) || SKY.targets.find(x => x.name.toLowerCase().includes(q));
-      if (q && t) { stopTour(); select(t); e.target.value = ''; }
+      if (q && t) { const trigger = e.target; trigger.value = ''; select(t, { trigger }); }
     };
     $('#find').addEventListener('change', goToTarget);
     $('#find').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); goToTarget(e); } });
@@ -655,10 +690,10 @@
       try { localStorage.setItem('cyg-night', onN ? '1' : '0'); } catch (_) {}
     });
     try { if (localStorage.getItem('cyg-night') === '1') { document.body.classList.add('night'); $('#mode').setAttribute('aria-pressed', 'true'); } } catch (_) {}
-    $('#intro-close').addEventListener('click', () => { $('#intro').hidden = true; cv.focus(); });
+    $('#intro-close').addEventListener('click', hideIntro);
     $('#tour').addEventListener('click', startTour);
-    $('#p-close').addEventListener('click', closePanel);
-    document.querySelectorAll('[data-open="sources"]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); openSources(); }));
+    $('#p-close').addEventListener('click', () => closePanel());
+    document.querySelectorAll('[data-open="sources"]').forEach(b => b.addEventListener('click', () => openSources(b)));
     const nT = SKY.targets.length, nP = SKY.targets.reduce((s, t) => s + t.patches.length, 0);
     const nA = SKY.targets.filter(t => t.status === 'analysed').length;
     const active = SKY.targets.filter(t => t.map_group === 'leads').length;
@@ -667,17 +702,28 @@
 
   // ------------------------------------------------------------ tour
   async function startTour() {
-    $('#intro').hidden = true;
+    stopTour();
+    hideIntro();
     const order = SKY.targets.filter(targetShown).sort((a, b) => (a.status === 'analysed' ? -1 : 0) - (b.status === 'analysed' ? -1 : 0) || a.ra - b.ra);
-    const my = tour = { i: 0 };
+    const my = tour = { wake: null };
     for (const t of order) {
+      await select(t, { fromTour: true });
       if (tour !== my) return;
-      await select(t, true);
-      await new Promise(r => setTimeout(r, reduceMotion ? 2500 : 5200));
+      await new Promise(resolve => {
+        const timer = setTimeout(resolve, reduceMotion ? 2500 : 5200);
+        my.wake = () => { clearTimeout(timer); resolve(); };
+      });
+      my.wake = null;
+      if (tour !== my) return;
     }
     tour = null;
   }
-  function stopTour() { tour = null; }
+  function stopTour() {
+    const current = tour;
+    tour = null;
+    current?.wake?.();
+    cancelFlight();
+  }
 
   // ------------------------------------------------------------ panel
   const h = (tag, attrs = {}, ...kids) => {
@@ -686,40 +732,64 @@
     for (const k of kids.flat()) if (k != null) el.append(k.nodeType ? k : document.createTextNode(String(k)));
     return el;
   };
-  function closePanel() {
-    $('#panel').hidden = true; document.body.classList.remove('panel-open'); selected = null; dirty = true; clearRend(); updateTargetFilters();
-    document.querySelectorAll('.rail button.t').forEach(b => b.removeAttribute('aria-current'));
-    history.replaceState(null, '', location.pathname);
+  function hideIntro() {
+    $('#intro').hidden = true;
     cv.focus();
+  }
+  function restoreFocus(trigger) {
+    (trigger?.isConnected && trigger.getClientRects().length ? trigger : cv).focus({ preventScroll: true });
+  }
+  function setSelected(t) {
+    selected = t;
+    updateTargetFilters();
+    const url = new URL(location.href);
+    url.hash = t?.id || '';
+    if (url.href !== location.href) history.replaceState(null, '', url);
+  }
+  let panelTrigger = null;
+  function showPanel(trigger, focus = true) {
+    panelTrigger = trigger;
+    const panel = $('#panel');
+    panel.hidden = false;
+    panel.scrollTop = 0;
+    document.body.classList.add('panel-open');
+    if (focus) $('#p-close').focus({ preventScroll: true });
+  }
+  function closePanel(trigger = panelTrigger) {
+    stopTour();
+    $('#panel').hidden = true;
+    document.body.classList.remove('panel-open');
+    panelTrigger = null;
+    clearRend();
+    setSelected(null);
+    restoreFocus(trigger);
   }
   function fitFov(t) { return t.field ? Math.max(0.12, t.field.radius * 2.6) : 0.4; }
 
-  async function select(t, fromTour = false) {
-    selected = t; dirty = true; updateTargetFilters();
+  function select(t, { fromTour = false, trigger = cv } = {}) {
+    if (!fromTour) stopTour();
+    setSelected(t);
     $('#intro').hidden = true;
-    document.querySelectorAll('.rail button.t').forEach(b => b.toggleAttribute('aria-current', b.dataset.id === t.id));
-    document.querySelectorAll('.rail button.t[aria-current]').forEach(b => b.setAttribute('aria-current', 'true'));
-    history.replaceState(null, '', '#' + t.id);
+    if (t.field) loadField(t, { retry: true });
     renderPanel(t);
-    if (t.field && !fields[t.id]) loadField(t);
+    showPanel(trigger, !fromTour);
     if (t.image && !images[t.id]) { const im = images[t.id] = new Image(); im.onload = () => { dirty = true; }; im.src = t.image.file; }
-    await flyTo(t.ra * D, t.dec * D, fitFov(t) * D, fromTour ? 2600 : 1800);
+    return flyTo(t.ra * D, t.dec * D, fitFov(t) * D, fromTour ? 2600 : 1800);
   }
 
   const KIND = { field: 'Benchmark field', tess: 'Star on the TESS target list', bench: 'Benchmark object', other: 'Engineering sample (JWST / HST)', analysis: 'Target of a recorded analysis' };
   const folds = t => (t.records || []).flatMap(r => (r.plots || []).filter(p => p.type === 'fold').map(p => ({ ...p, rec: r })));
   function renderPanel(t) {
     const P = $('#p-body'); P.replaceChildren();
-    $('#panel').hidden = false; document.body.classList.add('panel-open');
     P.append(
       h('h2', { id: 'p-title' }, t.name),
       h('p', { class: 'kind' }, KIND[t.cat] + (t.system ? ` · ${t.system.planets.length} known planet${t.system.planets.length > 1 ? 's' : ''} in the NASA Exoplanet Archive` : '')),
       h('p', { class: 'coord' }, `α ${hms(t.ra, 2)}   δ ${dms(t.dec, 1)}`,
-        h('small', {}, t.resolved ? `ICRS, J2000.0 · ${t.resolver} · resolved ${t.resolved.replace('T', ' ').replace('Z', ' UTC')}` : `${t.frame} · position from ${t.resolver}`)),
+        h('small', {}, `${t.frame} · ${t.resolver}${t.resolved ? ' · resolved ' + t.resolved.replace('T', ' ').replace('Z', ' UTC') : ''}`)),
       h('p', { class: `status ${t.status}` }, t.statusText),
-      t.dossier ? h('p', { class: 'note' }, 'Active lead · Unverified. ', h('a', { href: t.dossier.url }, 'Read current dossier')) : null,
-      t.tier_audit ? h('p', { class: 'note' }, `Earned ${t.tier_audit.tier} · run at ${t.tier_audit.run_at || 'not checkpointed'} · ${t.tier_audit.run}. Eligibility does not imply completed vetting.`,
-        h('br'), t.tier_audit.blockers.join('; ')) : null,
+      t.dossier ? h('p', { class: 'note' }, h('a', { href: t.dossier.url }, 'Read the Unverified lead dossier')) : null,
+      t.tier_audit ? h('p', { class: 'note' }, `The ${t.tier_audit.run} audit records ${t.tier_audit.tier} eligibility. ${t.tier_audit.run_at ? 'The saved run used ' + t.tier_audit.run_at + '.' : 'The saved record lacks a checkpoint.'}`,
+        t.tier_audit.blockers.length ? [h('br'), t.tier_audit.blockers.join('. ')] : null) : null,
       h('div', { class: 'zooms' },
         zoomBtn('Whole sky', () => flyTo(t.ra * D, t.dec * D, 140 * D)),
         zoomBtn('Constellation', () => flyTo(t.ra * D, t.dec * D, 25 * D)),
@@ -730,21 +800,24 @@
     if (t.records) P.append(recordsSection(t));
     if (t.image) P.append(imageSection(t));
     P.append(patchSection(t));
-    // planet parameters now live in the per-planet cards of the rendition section
     P.append(sourceSection(t));
     renderPanelExtras(t);
-    $('#panel').scrollTop = 0;
   }
-  function zoomBtn(label, fn) { const b = h('button', { type: 'button', class: 'btn ghost' }, label); b.addEventListener('click', () => { stopTour(); fn(); }); return b; }
+  function zoomBtn(label, fn) {
+    const b = h('button', { type: 'button', class: 'btn' }, label);
+    b.addEventListener('click', () => { stopTour(); fn(b); });
+    return b;
+  }
 
+  const isCluster = t => t.cat === 'field' || /^(NGC|M)\s?\d/.test(t.name);
   function renderPanelExtras(t) {
     const rend = $('#rend'); if (!rend || selected !== t) return;
     clearRend(); rend.replaceChildren();
     if (t.system) rend.append(...systemRendition(t));
-    else if (t.cat === 'field' || /^(NGC|M)\s?\d/.test(t.name)) rend.append(clusterRendition(t));
+    else if (isCluster(t)) rend.append(clusterRendition(t));
     else if (t.central) rend.append(starRendition(t));
-    else if (t.status === 'analysed') rend.append(h('h3', {}, 'Rendition'), h('p', { class: 'note' }, 'No rendition: this target was analysed from its archive light curves, and no catalogued system parameters are available to draw it from. The survey image below shows the field.'));
-    else rend.append(h('h3', {}, 'Rendition'), h('p', { class: 'note' }, 'No rendition: this position is an engineering sample for archive access, not a studied object. The survey image below shows the field.'));
+    else if (t.status === 'analysed') rend.append(h('p', { class: 'note' }, 'This analysis used archival light curves. The Explorer has no catalogue parameters for a system rendition.'));
+    else if (t.cat === 'other') rend.append(h('p', { class: 'note' }, 'The project recorded this position for an archive access check.'));
   }
 
   // --- renditions -------------------------------------------------------
@@ -793,7 +866,7 @@
     c1.setAttribute('aria-label', `Top-down rendition of the ${t.system.host} system: ${pls.map(p => p.name).join(', ')}`);
     const Pmin = Math.min(...pls.map(p => p.P || 1e9));
     const daysPerSec = Pmin / 5;
-    // starting phases: WASP-12 b from the archive ephemeris used in the project's analysis; others not measured
+    // Use a matching saved ephemeris where available and space the other planets for legibility.
     const jdNow = Date.now() / 86400000 + 2440587.5;
     const eph = p => folds(t).find(f => p.P && Math.abs(f.period_days - p.P) / p.P < 1e-3);
     const phase0 = p => { const f = eph(p); return f ? ((((jdNow - f.t0_bjd) / f.period_days) % 1) + 1) % 1 : null; };
@@ -824,18 +897,20 @@
     };
     if (reduceMotion) drawSys(performance.now()); else rendDraws.push(drawSys);
     const notes = [];
-    notes.push(`Orbits to scale in AU${gamma !== 1 ? ' on a square-root radial scale (the system spans ' + Math.round(amax / amin) + '× in distance)' : ''}; the star disc is to the same scale. Planet discs are enlarged for visibility (largest shown ${rMaxE.toFixed(1)} R⊕ as 7 px).`);
+    notes.push(`Orbital radii and the star disc share a scale in AU${gamma !== 1 ? ' with a square-root stretch (the system spans ' + Math.round(amax / amin) + '× in distance)' : ''}. The renderer enlarges the planet discs for visibility and draws the largest (${rMaxE.toFixed(1)} R⊕) with a 7 px radius.`);
     const wasp = pls.find(p => phase0(p) != null);
-    notes.push(wasp ? `${wasp.name}'s position is its predicted phase now, from the ephemeris declared in the project's analysis “${eph(wasp).rec.title}” (P = ${eph(wasp).period_days} d). Other orbital phases and inclinations are not drawn from data.`
-      : 'Orbital phases are not measured here and are spread for legibility; eccentricities and inclinations are not drawn.');
-    if (pls.some(p => p.aDerived)) notes.push('Semi-major axes marked “derived” in the table come from the period and stellar mass (Kepler’s third law).');
-    notes.push('Colours: star from its effective temperature (blackbody approximation); planets keyed to equilibrium temperature, illustrative.');
-    const out = [h('h3', {}, 'Rendition · generated from catalogue values'), h('figure', {}, c1, h('figcaption', {}, notes.join(' ')))];
+    if (wasp) notes.push(`The initial phase of ${wasp.name} uses the ephemeris in “${eph(wasp).rec.title}” (P = ${eph(wasp).period_days} d) and a calendar time converted to Julian date without a barycentric correction.`);
+    notes.push('The renderer sets illustrative starting phases where an ephemeris is unavailable and draws face-on circular orbits.');
+    if (!st.st_rad) notes.push('The rendition assumes a stellar radius of 1 R☉.');
+    if (pls.some(p => p.aDerived)) notes.push(`Where the archive lacks a semi-major axis, the rendition uses Kepler’s third law with the period and ${st.st_mass ? 'the published stellar mass' : 'an assumed stellar mass of 1 M☉'}.`);
+    notes.push(`The star colour approximates a blackbody at ${st.st_teff ? 'the published effective temperature' : 'an assumed temperature of 5700 K'}. Equilibrium temperatures set the illustrative planet colours.`);
+    const out = [h('h3', {}, 'System rendition from catalogue values'), h('figure', {}, c1, h('figcaption', {}, notes.join(' ')))];
     const tr = pls.filter(p => p.transits && p.rade);
     if (tr.length) out.push(transitRendition(t, tr, Rs, Ts));
     out.push(hostStarCard(t));
-    out.push(h('h3', {}, `Planets · what is known`), ...t.system.planets.map(pl => planetCard(pl, st)),
-      h('p', { class: 'note' }, 'Tags: measured = archive value from observations; calculated = archive value computed from other parameters; derived = arithmetic on archive values here; expected = textbook physics for that regime, not an observation of this planet. Portraits are illustrations built from these values: colours, bands and textures are schematic, and no surface or cloud map is known for any of these planets.'));
+    out.push(h('h3', {}, 'Planet parameters'),
+      h('p', { class: 'note' }, 'The NASA Exoplanet Archive composite table (pscomppars) can combine values for one planet from several papers. Measured values come from observations. Calculated values come from archive estimates or calculations. Derived values use arithmetic on archive values here. Expected traits follow general physics for the planet’s regime. The portraits use schematic colours, bands and textures. The archive values provide no surface or cloud maps.'),
+      ...t.system.planets.map(planetCard));
     return out;
   }
 
@@ -855,11 +930,14 @@
       g.fillStyle = '#000'; g.beginPath(); g.arc(x, y, Math.max(1.2, k * R), 0, 7); g.fill();
       g.fillStyle = 'rgba(232,228,220,.6)'; g.font = '10.5px ' + css('--sans');
       g.fillText(`${pick.name}: Rp/R★ = ${k.toFixed(3)}  →  (Rp/R★)² = ${(k * k * 100).toFixed(2)} %`, 8, 14);
-      if (meas.length) g.fillText(`in the project's own data: depth ${meas.map(f => (f.depth.value * 100).toFixed(2) + ' %').join(' · ')}`, 8, H2 - 8);
+      if (meas.length) g.fillText(`Project transit depths ${meas.map(f => Math.round(f.depth.value * 1e6) + ' ppm').join(' · ')}`, 8, H2 - 8);
     };
     if (reduceMotion) drawT(performance.now()); else rendDraws.push(drawT);
-    const cap = [`Star and planet discs to scale from the archive radii (R★ = ${(+Rs).toFixed(2)} R☉, Rp = ${pick.rade.toFixed(2)} R⊕), ${bImp != null ? `crossing at the archive impact parameter b = ${bImp.toFixed(2)}` : 'crossing centrally (no impact parameter in the archive)'}. Generic quadratic limb darkening.`];
-    if (meas.length) cap.push(`Project depths (${meas.map(f => `${f.label}: ${f.depth.n_in} in-transit cadences`).join('; ')}) are ${meas[0].depth.method}. A depth is not (Rp/R★)² exactly, because of limb darkening and impact parameter.`);
+    const cap = [`The discs share a scale using the ${t.system.star.st_rad ? 'archive' : 'assumed'} stellar radius (R★ = ${(+Rs).toFixed(2)} R☉) and archive planet radius (Rp = ${pick.rade.toFixed(2)} R⊕). ${bImp != null ? `The planet crosses at the archive impact parameter b = ${bImp.toFixed(2)}.` : 'The rendition assumes a central crossing when a usable impact parameter is unavailable.'} It uses generic quadratic limb darkening.`];
+    if (meas.length) {
+      cap.push(...meas.map(f => `The ${f.label} depth is ${depthLabel(f.depth.value)} from ${f.depth.n_in} in-transit cadences (${f.depth.method}).`));
+      cap.push('Limb darkening and impact parameter can make the measured depth differ from (Rp/R★)².');
+    }
     return h('figure', {}, c, h('figcaption', {}, cap.join(' ')));
   }
 
@@ -916,10 +994,11 @@
     return [h('dt', {}, label), h('dd', {}, h('span', { class: 'fv' }, value), basis ? tag(basis) : null, note ? h('span', { class: 'cnote' }, note) : null)];
   }
   const fmt = (v, d = 2) => v == null ? null : (+v).toFixed(d);
-  function planetCard(pl, star) {
+  const depthLabel = value => `${Math.round(value * 1e6).toLocaleString()} ppm (${(value * 100).toFixed(3)}%)`;
+  function planetCard(pl) {
     const tb = measuredTb(pl), sp = pl.spectra || { catalogue: [], transmission: [], emission: [] };
     const facts = [];
-    if (pl.rade != null) facts.push(...fact('Radius', `${fmt(pl.rade)} R⊕`, pl.transits ? 'measured' : 'calculated', pl.transits ? null : 'estimated by the archive; the planet does not transit'));
+    if (pl.rade != null) facts.push(...fact('Radius', `${fmt(pl.rade)} R⊕`, pl.transits ? 'measured' : 'calculated', pl.transits ? null : 'The archive estimates radii for non-transiting planets.'));
     if (pl.mass_e != null) facts.push(...fact(pl.mass_prov && /sin/i.test(pl.mass_prov) ? 'Minimum mass' : 'Mass', `${fmt(pl.mass_e, pl.mass_e < 10 ? 2 : 0)} M⊕`, /estimat|calc/i.test(pl.mass_prov || '') ? 'calculated' : 'measured', pl.mass_prov && pl.mass_prov !== 'Mass' ? `archive: ${pl.mass_prov}` : null));
     if (pl.P != null) facts.push(...fact('Orbit', `${pl.P < 100 ? fmt(pl.P, 3) : fmt(pl.P, 1)} d${pl.a != null ? ` · ${fmt(pl.a, 4)} AU` : ''}${pl.e ? ` · e ${fmt(pl.e)}` : ''}`, 'measured'));
     if (pl.b != null) facts.push(...fact('Impact parameter', fmt(pl.b), 'measured'));
@@ -934,14 +1013,14 @@
       atm.push(h('p', { class: 'atm' }, `${sp.catalogue.length} published spectra in the archive (${nT} transmission, ${nE} eclipse/emission), from ${inst}${sp.catalogue.length > 6 ? ' and others' : ''}.`));
       if (sp.transmission.length) atm.push(spectrumPlot(sp.transmission, 'transmission', pl.name));
       if (sp.emission.length) atm.push(spectrumPlot(sp.emission, 'emission', pl.name));
-      if (sp.skipped) atm.push(h('p', { class: 'cnote' }, `${sp.skipped} archive transmission values not plotted: the tabulated Rp/R★ is not a plausible radius ratio.`));
+      if (sp.skipped) atm.push(h('p', { class: 'cnote' }, `The plot omits ${sp.skipped} archive transmission entries with implausible Rp/R★ values.`));
       const tb2 = h('tbody');
       for (const x of sp.catalogue) tb2.append(h('tr', {}, h('td', {}, x.type), h('td', {}, x.instrument), h('td', { class: 'num' }, x.wl[0] != null ? `${fmt(x.wl[0])}–${fmt(x.wl[1])} µm` : '—'),
         h('td', {}, x.bibcode ? h('a', { href: `https://ui.adsabs.harvard.edu/abs/${encodeURIComponent(x.bibcode)}/abstract`, rel: 'noopener', target: '_blank' }, x.authors) : x.authors)));
       atm.push(h('details', {}, h('summary', {}, 'All published spectra'), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Type'), h('th', {}, 'Instrument'), h('th', {}, 'Range'), h('th', {}, 'Reference'))), tb2)));
-      atm.push(h('p', { class: 'cnote' }, 'Which molecules these spectra reveal is an interpretation made in each paper; the archive tables hold the measurements, not the species, so none are listed here. Follow a reference for its findings.'));
+      atm.push(h('p', { class: 'cnote' }, 'The archive tables provide measurements. Follow the paper references for interpretations about the molecules present.'));
     } else {
-      atm.push(h('p', { class: 'cnote' }, 'No atmospheric spectra of this planet in the NASA Exoplanet Archive tables on the fetch date.'));
+      atm.push(h('p', { class: 'cnote' }, 'The archive query returned zero atmospheric spectra for this planet on the fetch date.'));
     }
     const glow = tb ? `Dayside glow drawn from the measured brightness temperature (median ${Math.round(tb.median)} K).` : '';
     return h('article', { class: 'planet' },
@@ -955,7 +1034,7 @@
     const NS = 'http://www.w3.org/2000/svg', W2 = 440, H2 = 210, ml = 48, mr = 10, mt = 10, mb = 34;
     const el = (tg, at = {}) => { const e = document.createElementNS(NS, tg); for (const [k, v] of Object.entries(at)) e.setAttribute(k, v); return e; };
     const ok = pts.filter(p => p.depth != null && !p.lim);
-    if (!ok.length) return h('p', { class: 'cnote' }, `No plottable ${kind} points (only limits).`);
+    if (!ok.length) return h('p', { class: 'cnote' }, `The ${kind} entries contain only limits.`);
     const wls = ok.map(p => p.wl), lo = Math.log10(Math.min(...wls) * 0.85), hi = Math.log10(Math.max(...wls) * 1.15);
     const ys = ok.flatMap(p => [p.depth + (p.e1 || 0), p.depth - Math.abs(p.e2 || 0)]).sort((a, b) => a - b);
     const q = f => ys[Math.max(0, Math.min(ys.length - 1, Math.round(f * (ys.length - 1))))];
@@ -981,7 +1060,7 @@
     const legend = h('p', { class: 'legend' }, ...refs.map(r => { const pt = ok.find(p => (p.ref || 'unattributed') === r); const sw = h('i', {}); sw.style.background = col(r);
       return h('span', {}, sw, pt && pt.url ? h('a', { href: pt.url, rel: 'noopener', target: '_blank' }, r) : r); }));
     const nr = ok.filter(p => p.from_ratror).length;
-    return h('figure', { class: 'spec' }, svg, legend, h('figcaption', {}, `${ok.length} ${kind} points from the NASA Exoplanet Archive, coloured by paper; bars are the published uncertainties. ${nr ? `Open squares (${nr}) are (Rp/R★)² computed here from the tabulated radius ratio, shown without error bars. ` : ''}Different papers use different reductions, so offsets between them are expected.`));
+    return h('figure', { class: 'spec' }, svg, legend, h('figcaption', {}, `The plot shows ${ok.length} ${kind} points from the NASA Exoplanet Archive. Colour identifies the paper, and bars show published uncertainties. ${nr ? `Open squares (${nr}) show (Rp/R★)² from the tabulated radius ratios without error bars. ` : ''}Differences in data reduction can shift the levels reported by each paper.`));
   }
   function hostStarCard(t) {
     const s0 = t.system.star, T = s0.st_teff || 5700;
@@ -994,10 +1073,10 @@
     if (s0.st_lum != null) f.push(...fact('Luminosity', `${(Math.pow(10, s0.st_lum)).toPrecision(2)} L☉`, 'measured', 'archive log L'));
     if (s0.st_met != null) f.push(...fact('Metallicity', `${s0.st_met >= 0 ? '+' : '−'}${fmt(Math.abs(s0.st_met))} ${s0.metratio || ''}`, 'measured', `${Math.pow(10, s0.st_met).toFixed(2)}× the Sun's heavy-element fraction`));
     if (s0.st_logg != null) f.push(...fact('Surface gravity', `log g ${fmt(s0.st_logg)}`, 'measured'));
-    if (s0.st_age != null) f.push(...fact('Age', s0.st_age < 1 ? `${Math.round(s0.st_age * 1000)} Myr` : `${fmt(s0.st_age, 1)} Gyr`, 'measured', s0.st_age < 0.1 ? 'a young star: expect strong activity (spots, flares) — not drawn' : null));
+    if (s0.st_age != null) f.push(...fact('Age', s0.st_age < 1 ? `${Math.round(s0.st_age * 1000)} Myr` : `${fmt(s0.st_age, 1)} Gyr`, 'measured', s0.st_age < 0.1 ? 'Stars this young often show spots and flares. The disc shows temperature and limb darkening.' : null));
     if (s0.st_rotp != null) f.push(...fact('Rotation', `${fmt(s0.st_rotp, 1)} d`, 'measured'));
     return h('article', { class: 'planet star' }, h('div', { class: 'pl-head' }, h('figure', { class: 'pl-portrait' }, c),
-      h('div', {}, h('h4', {}, `Host star · ${t.system.host}`), h('p', { class: 'rkind' }, 'Disc colour from its temperature (blackbody approximation), generic limb darkening; size not to scale.'))),
+      h('div', {}, h('h4', {}, `Host star · ${t.system.host}`), h('p', { class: 'rkind' }, `The disc approximates a blackbody at ${s0.st_teff ? 'the published temperature' : 'an assumed 5700 K'}. It uses generic limb darkening and an illustrative size.`))),
       h('dl', { class: 'facts' }, ...f));
   }
 
@@ -1008,18 +1087,37 @@
     g.fillStyle = '#02030a'; g.fillRect(0, 0, 400, 190);
     limbDisc(g, 110, 95, 58, T, 1);
     g.fillStyle = 'rgba(232,228,220,.8)'; g.font = '12px ' + css('--sans');
-    const lines = [`Gaia G = ${s.g.toFixed(2)}`, s.bp_rp != null ? `BP − RP = ${s.bp_rp.toFixed(2)}` : 'BP − RP not available',
-      s.teff ? `T_eff (GSP-Phot) = ${s.teff} K` : `T_eff ≈ ${Math.round(T / 10) * 10} K from BP − RP`,
+    const lines = [`Gaia G = ${s.g.toFixed(2)}`, s.bp_rp != null ? `BP − RP = ${s.bp_rp.toFixed(2)}` : 'Gaia BP − RP unavailable',
+      s.teff ? `T_eff (GSP-Phot) = ${s.teff} K` : s.bp_rp != null ? `T_eff ≈ ${Math.round(T / 10) * 10} K from BP − RP` : 'Assumed temperature of 5700 K',
       s.plx ? `parallax ${s.plx.toFixed(2)} mas (≈ ${Math.round(1000 / s.plx)} pc)` : ''];
     lines.forEach((l, i) => g.fillText(l, 210, 62 + i * 20));
-    return h('div', {}, h('h3', {}, 'Rendition · generated from Gaia DR3 photometry'), h('figure', {}, c,
-      h('figcaption', {}, `Disc colour from the ${s.teff ? 'Gaia GSP-Phot temperature' : 'BP − RP colour (Mucciarelli & Bellazzini 2020 dwarf relation)'} as a blackbody approximation; the size is not to scale. Distance is 1/parallax with no zero-point correction. ${t.system_note || 'No planet parameters are held for this star.'}`)));
+    const basis = s.teff ? 'the Gaia GSP-Phot temperature'
+      : s.bp_rp != null ? 'the temperature estimated from BP − RP (Mucciarelli & Bellazzini 2020 dwarf relation)' : 'an assumed 5700 K';
+    return h('div', {}, h('h3', {}, 'Star rendition from Gaia DR3 photometry'), h('figure', {}, c,
+      h('figcaption', {}, `The disc uses a blackbody approximation at ${basis} and an illustrative size. The distance estimate uses 1/parallax with zero-point correction omitted. ${t.system_note || 'The Explorer has no planet parameters for this star.'}`)));
   }
 
+  function fieldStatus(t) {
+    if (!t.field) return 'The saved inputs contain no Gaia field for this position.';
+    if (fields[t.id] === 'error') return 'Gaia sources could not be loaded.';
+    return fields[t.id]?.raw ? null : 'Loading Gaia sources…';
+  }
+  function fieldNotice(t, className) {
+    const status = fieldStatus(t);
+    if (!status) return null;
+    if (fields[t.id] !== 'error') return h('span', { class: className, role: 'status' }, status);
+    const retry = h('button', { type: 'button' }, 'Retry Gaia sources');
+    retry.addEventListener('click', () => {
+      retry.disabled = true;
+      loadField(t, { retry: true });
+    });
+    return h('div', { class: `${className} field-error` }, h('span', { role: 'status' }, status), retry);
+  }
   function clusterRendition(t) {
-    const wrap = h('div', {}, h('h3', {}, 'Rendition · Gaia DR3 colour–magnitude diagram'));
+    const wrap = h('div', {}, h('h3', {}, 'Gaia DR3 colour–magnitude diagram'));
+    const notice = fieldNotice(t, 'note');
+    if (notice) { wrap.append(notice); return wrap; }
     const fs = fields[t.id];
-    if (!fs || fs === 'loading') { wrap.append(h('p', { class: 'note' }, 'Loading Gaia sources…')); return wrap; }
     const W2 = 400, H2 = 320, ml = 40, mb = 30, mt = 10, mr = 10;
     const [c, g] = mkCanvas(W2, H2);
     const xs = fs.bp_rp, ys = fs.g, gmax = t.field.gmax;
@@ -1039,7 +1137,7 @@
     }
     g.globalAlpha = 1;
     c.setAttribute('aria-label', `Colour–magnitude diagram of ${n} Gaia DR3 sources within ${t.field.radius}° of ${t.name}`);
-    wrap.append(h('figure', {}, c, h('figcaption', {}, `${n} Gaia DR3 sources with G < ${gmax} within ${t.field.radius}° of the ${t.name} position (brightest 6000 at most), each dot in its own colour. Field stars are not removed, so the cluster sequence sits on a background population. Zoom into the field on the map to see the same sources on the sky.`)));
+    wrap.append(h('figure', {}, c, h('figcaption', {}, `The diagram shows ${n} Gaia DR3 sources with colour measurements from a query for up to the 6,000 brightest sources with G < ${gmax} within ${t.field.radius}° of ${t.name}. The sample includes field stars. Zoom in on the sky map to see the source positions.`)));
     return wrap;
   }
 
@@ -1059,8 +1157,8 @@
     for (const pl of r.plots || []) {
       const f = h('figure', { class: 'rplot' }); f.innerHTML = pl.svg; // built from the record's own CSV by cygnus.skyrecord
       const bits = [pl.label + '.', `${pl.n.toLocaleString()} good cadences from ${pl.file}.`];
-      if (pl.type === 'fold') bits.push(`Grey: cadences; white: 6-min medians.${pl.veto_phase ? ` Shaded: ±${pl.veto_phase} phase veto window.` : ''}`);
-      if (pl.depth) bits.push(`Depth ${(pl.depth.value * 100).toFixed(2)} % (${pl.depth.method}).`);
+      if (pl.type === 'fold') bits.push(`Grey marks individual cadences and white marks 6-minute medians.${pl.veto_phase ? ` Shading marks a ±${pl.veto_phase} phase veto window.` : ''}`);
+      if (pl.depth) bits.push(`The measured depth is ${depthLabel(pl.depth.value)} (${pl.depth.method}).`);
       f.append(h('figcaption', {}, bits.join(' ')));
       card.append(f);
     }
@@ -1083,24 +1181,23 @@
   function recordsSection(t) {
     const rs = t.records || [];
     return h('section', {}, h('h3', {}, `Analyses · ${rs.length} record${rs.length === 1 ? '' : 's'}`), ...rs.map(recordCard),
-      h('p', { class: 'note' }, 'Collected automatically from the sky_record.json beside each report. States are copied from the reports, including checks that were not tested.'));
+      h('p', { class: 'note' }, 'The Explorer copies each check state from the sky_record.json beside its report.'));
   }
-  function openCampaign(r) {
-    selected = null; dirty = true; clearRend(); updateTargetFilters();
+  function openCampaign(r, trigger) {
+    stopTour();
+    setSelected(null);
+    clearRend();
     const P = $('#p-body'); P.replaceChildren();
-    $('#panel').hidden = false; document.body.classList.add('panel-open');
-    P.append(h('p', { class: 'kicker' }, 'Campaign · no sky position yet'), h('h2', { id: 'p-title' }, r.title), recordCard(r),
-      h('p', { class: 'note' }, 'This campaign lists no targets yet, so it is not on the map. It appears on the sky as soon as its record names a target.'));
+    P.append(h('h2', { id: 'p-title' }, r.title), recordCard(r),
+      h('p', { class: 'note' }, 'A campaign needs a recorded target position to appear on the map.'));
+    showPanel(trigger);
   }
-  // --- generated field rendition (Gaia DR3 sources drawn as a synthetic exposure) ----------
-  // Same centre, field of view and orientation (TAN, north up, east left) as the survey cutout, so the
-  // two can be compared pixel for pixel. Only catalogue stars appear: no nebulosity, galaxies or faint stars.
+  // The Gaia rendition uses the survey cutout's recorded centre, field of view and orientation.
   function renderField(t, size = 768) {
     const fs = fields[t.id];
     const c = document.createElement('canvas'); c.width = c.height = size;
     const g = c.getContext('2d');
     g.fillStyle = '#04060b'; g.fillRect(0, 0, size, size);
-    if (!fs || fs === 'loading') return c;
     const a0 = t.ra * D, d0 = t.dec * D, sd0 = Math.sin(d0), cd0 = Math.cos(d0);
     const pxPerRad = size / (t.image.fov * D);
     const gmax = t.field.gmax, j = fs.raw;
@@ -1118,7 +1215,7 @@
       let gr = g.createRadialGradient(x, y, 0, x, y, Rc * 1.6);
       gr.addColorStop(0, rgb([255, 255, 255], core)); gr.addColorStop(0.3, rgb(col, core * 0.95)); gr.addColorStop(1, rgb(col, 0));
       g.fillStyle = gr; g.beginPath(); g.arc(x, y, Rc * 1.6, 0, 7); g.fill();
-      if (dm > 5) { // scattered-light halo of bright stars, as any camera records them
+      if (dm > 5) { // Illustrative halo for brighter stars.
         const Rh = Rc * (3 + 0.45 * dm), a = Math.min(0.28, 0.035 * (dm - 5));
         gr = g.createRadialGradient(x, y, Rc * 0.5, x, y, Rh);
         gr.addColorStop(0, rgb(col, a)); gr.addColorStop(0.35, rgb(col, a * 0.35)); gr.addColorStop(1, rgb(col, 0));
@@ -1126,7 +1223,7 @@
       }
     }
     g.globalCompositeOperation = 'source-over';
-    // the Gaia query was a cone: outside it the rendition is empty by construction
+    // Mark the Gaia query cone when its boundary lies within the frame.
     const rq = t.field.radius / t.image.fov * size;
     if (rq < size * 0.72) {
       g.save(); g.beginPath(); g.rect(0, 0, size, size); g.moveTo(size / 2 + rq, size / 2); g.arc(size / 2, size / 2, rq, 0, 2 * Math.PI, true); g.clip('evenodd');
@@ -1137,44 +1234,65 @@
     return c;
   }
 
+  function fieldPreview(t, size) {
+    const notice = fieldNotice(t, 'empty');
+    if (notice) return notice;
+    const canvas = renderField(t, size);
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', `Generated rendition of the ${t.name} field from Gaia DR3 sources`);
+    return canvas;
+  }
   function imageSection(t) {
-    const real = h('button', { type: 'button', class: 'pair-item', 'aria-label': `Compare the survey image and the generated rendition of ${t.name}` },
-      h('img', { src: t.image.file, alt: `${t.image.short} image of the ${t.name} field`, loading: 'lazy' }), h('span', {}, 'Survey image'));
-    const genWrap = h('button', { type: 'button', class: 'pair-item', 'aria-label': `Open the generated rendition of ${t.name}` }, h('span', {}, t.field ? 'Generated from Gaia DR3' : 'No catalogue field'));
-    const paint = () => {
-      if (!t.field) return;
-      const fs = fields[t.id];
-      if (!fs || fs === 'loading') { setTimeout(paint, 250); return; }
-      const cnv = renderField(t, 360); cnv.setAttribute('role', 'img'); cnv.setAttribute('aria-label', `Generated rendition of the ${t.name} field from Gaia DR3 sources`);
-      genWrap.prepend(cnv);
-    };
-    paint();
-    real.addEventListener('click', () => openCompare(t, 'side'));
-    genWrap.addEventListener('click', () => openCompare(t, 'side'));
-    return h('section', {}, h('h3', {}, 'The field · survey image and generated rendition'), h('div', { class: 'pair' }, real, genWrap),
-      h('div', { class: 'zooms' }, zoomBtn('Compare', () => openCompare(t, 'side')), zoomBtn('Blink', () => openCompare(t, 'blink')), zoomBtn('Show on sky', () => flyTo(t.ra * D, t.dec * D, t.image.fov * 1.3 * D))),
-      h('p', { class: 'note' }, `Left: ${t.image.source}, ${angle(t.image.fov)} across, north up, east left. Right: the same field generated from the Gaia DR3 sources the project fetched (G < ${t.field ? t.field.gmax : '—'}), each drawn with its catalogue colour and brightness. Differences between the two are expected — the rendition has no nebulosity, galaxies or stars fainter than the limit, and uses 2016 positions — and are not findings. ${t.image.terms}. Image retrieved ${t.image.retrieved}.`));
+    const real = h('button', { type: 'button', class: 'pair-item', 'aria-label': `Open the survey image of ${t.name}` },
+      h('img', { src: t.image.file, alt: `${t.image.short} image of the ${t.name} field`, loading: 'lazy' }), h('span', { class: 'pair-label' }, 'Survey image'));
+    const compare = t.field ? h('button', { type: 'button', class: 'pair-open', id: 'field-compare',
+      'aria-label': `Open the Gaia comparison for ${t.name}` }, h('span', { class: 'pair-label' }, 'Gaia DR3 rendition')) : null;
+    const generated = compare ? h('div', { class: 'pair-item' },
+      h('div', { class: 'field-preview', id: 'field-preview' }, fieldPreview(t, 360)), compare) : null;
+    real.addEventListener('click', () => openCompare(t, 'side', real));
+    if (compare) {
+      compare.hidden = fields[t.id] === 'error';
+      compare.addEventListener('click', () => openCompare(t, 'side', compare));
+    }
+    return h('section', {}, h('h3', {}, 'Survey image and Gaia rendition'), h('div', { class: 'pair' }, real, generated),
+      h('div', { class: 'zooms' },
+        t.field ? zoomBtn('Compare', b => openCompare(t, 'side', b)) : null,
+        t.field ? zoomBtn('Blink', b => openCompare(t, 'blink', b)) : null,
+        zoomBtn('Show on sky', () => flyTo(t.ra * D, t.dec * D, t.image.fov * 1.3 * D))),
+      h('p', { class: 'note' }, `The ${t.image.source} cutout spans ${angle(t.image.fov)} with north up and east left. ${t.field ? `The Gaia rendition draws sources brighter than G = ${t.field.gmax} at their J2016.0 positions using catalogue brightness and estimated colours. ` : ''}The project retrieved the image on ${t.image.retrieved}. ${t.image.terms}.`));
   }
 
   // --- comparison viewer ---------------------------------------------------
-  let blinkTimer = null;
-  function openCompare(t, mode = 'side') {
+  let lightbox = null;
+  function clearBlink(box) {
+    clearInterval(box.timer);
+    box.timer = null;
+  }
+  function openCompare(t, mode, trigger) {
+    stopTour();
     closeCompare();
+    if (t.field) loadField(t, { retry: true });
     const lb = h('div', { class: 'lightbox', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'lb-title', id: 'lightbox' });
     const real = h('img', { src: t.image.file, alt: `${t.image.short} image of the ${t.name} field` });
-    const gen = t.field ? renderField(t, 768) : h('div', { class: 'empty' }, 'No catalogue field fetched for this position.');
-    gen.setAttribute && gen.setAttribute('aria-label', `Generated rendition of the ${t.name} field from Gaia DR3`);
-    const A = h('figure', { class: 'lb-a' }, real, h('figcaption', {}, `${t.image.short} · epoch ${/Pan-STARRS/.test(t.image.short) ? '2010–2014' : '1997–2001'}`));
-    const B = h('figure', { class: 'lb-b' }, gen, h('figcaption', {}, `Generated · Gaia DR3 · ${t.field ? t.field.n.toLocaleString() + ' sources, G < ' + t.field.gmax : ''} · J2016.0`));
-    const stage = h('div', { class: `lb-stage mode-${mode}` }, A, B);
+    const preview = h('div', {}, fieldPreview(t, 768));
+    const A = h('figure', { class: 'lb-a' }, real, h('figcaption', {}, `${t.image.short} · survey years ${/Pan-STARRS/.test(t.image.short) ? '2010–2014' : '1997–2001'}`));
+    const B = h('figure', { class: 'lb-b' }, preview,
+      t.field ? h('figcaption', {}, `Gaia DR3 rendition · ${t.field.n.toLocaleString()} sources with G < ${t.field.gmax} · J2016.0`) : null);
+    const stage = h('div', { class: 'lb-stage' }, A, t.field ? B : null);
+    const background = Array.from(document.body.children).filter(el => !el.inert);
+    const box = lightbox = { lb, trigger, preview, background, targetId: t.id, timer: null };
     const slider = h('input', { type: 'range', min: '0', max: '100', value: '50', class: 'lb-slider', 'aria-label': 'Swipe position' });
     slider.addEventListener('input', () => stage.style.setProperty('--cut', slider.value + '%'));
     stage.style.setProperty('--cut', '50%');
+    const swap = h('button', { type: 'button', class: 'lb-swap' }, 'Switch image');
+    swap.addEventListener('click', () => stage.classList.toggle('show-b'));
     const setMode = m => {
-      stage.className = `lb-stage mode-${m}`; clearInterval(blinkTimer); blinkTimer = null; stage.classList.remove('show-b');
+      clearBlink(box);
+      stage.className = `lb-stage mode-${m}`;
       lb.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
       slider.hidden = m !== 'swipe';
-      if (m === 'blink' && !reduceMotion) blinkTimer = setInterval(() => stage.classList.toggle('show-b'), 800);
+      swap.hidden = m !== 'blink' || !reduceMotion;
+      if (m === 'blink' && !reduceMotion) box.timer = setInterval(() => stage.classList.toggle('show-b'), 800);
     };
     const modes = h('div', { class: 'seg', role: 'group', 'aria-label': 'Comparison mode' },
       ...[['side', 'Side by side'], ['swipe', 'Swipe'], ['blink', 'Blink']].map(([m, l]) => {
@@ -1184,87 +1302,88 @@
     const close = h('button', { type: 'button', class: 'lb-close', 'aria-label': 'Close comparison' }, '×');
     close.addEventListener('click', closeCompare);
     lb.append(h('div', { class: 'lb-card' },
-      h('header', {}, h('div', {}, h('p', { class: 'kicker' }, `${angle(t.image.fov)} field · north up, east left`), h('h2', { id: 'lb-title' }, t.name)), modes, close),
-      stage, slider,
-      h('p', { class: 'note' }, 'Blink comparison is the classic way to spot what changed or what one view lacks. Here every difference has an ordinary cause first: survey artefacts (halos, spikes, tile seams), missing non-stellar light and faint stars in the rendition, and proper motion between the image epoch and 2016. Nothing in this viewer is a detection.')));
+      h('header', {}, h('div', {}, h('p', { class: 'kicker' }, `${angle(t.image.fov)} field · north up, east left`), h('h2', { id: 'lb-title' }, t.name)), t.field ? modes : null, close),
+      stage, slider, swap,
+      t.field ? h('p', { class: 'note' }, 'Blink alternates the survey cutout with the Gaia rendition at the same scale and orientation. The rendition draws only Gaia catalogue sources above the query’s brightness limit. Nebulosity, galaxies, faint stars, survey artefacts such as diffraction spikes and tile seams, and proper motion between epochs can all produce differences. This comparison is for inspection and provides no detection test.') : null));
     lb.addEventListener('click', e => { if (e.target === lb) closeCompare(); });
-    lb.addEventListener('keydown', e => { if (e.key === 'Escape') closeCompare(); });
+    background.forEach(el => { el.inert = true; });
     document.body.append(lb);
-    setMode(mode);
+    setMode(t.field ? mode : 'single');
     close.focus();
   }
-  function closeCompare() { clearInterval(blinkTimer); blinkTimer = null; const lb = $('#lightbox'); if (lb) lb.remove(); }
+  function closeCompare() {
+    if (!lightbox) return;
+    const box = lightbox;
+    lightbox = null;
+    clearBlink(box);
+    box.lb.remove();
+    box.background.forEach(el => { el.inert = false; });
+    restoreFocus(box.trigger);
+  }
 
   function patchSection(t) {
-    const box = h('section', {}, h('h3', {}, `Where the project queried · ${t.patches.length} footprints`));
-    if (!t.patches.length && !t.unshaped.length) { box.append(h('p', { class: 'note' }, 'No archive requests recorded for this position.')); return box; }
+    const box = h('section', {}, h('h3', {}, 'Archive query footprints'));
+    if (!t.patches.length && !t.unshaped.length) { box.append(h('p', { class: 'note' }, 'The manifest lists no archive requests for this position.')); return box; }
     const tb = h('tbody');
     for (const p of t.patches) {
       const ok = p.states.drive_only || 0, bad = (p.states.failed || 0) + (p.states.excluded || 0);
       const sw = h('span', { class: 'svc' }); sw.style.borderColor = SVC_COL[p.svc];
+      const query = h('button', { type: 'button', class: 'footprint-link', title: p.products.join('\n') }, p.what);
+      query.addEventListener('click', () => {
+        stopTour();
+        flyTo(p.ra * D, p.dec * D, Math.max(0.6 / 60, (p.r ? p.r * 2 : p.w) * 1.8) * D);
+      });
       const row = h('tr', {},
         h('td', {}, sw, SKY.services[p.svc] || p.svc),
-        h('td', {}, p.what),
+        h('td', {}, query),
         h('td', { class: 'num' }, p.r ? `r ${angle(p.r)}` : `${angle(p.w)}²`),
         h('td', { class: 'num' }, `${ok}`, bad ? h('span', { class: 'st-failed' }, ` +${bad}✗`) : null));
-      row.title = p.products.join('\n');
-      row.style.cursor = 'zoom-in'; row.classList.add('fly');
-      row.addEventListener('click', () => flyTo(p.ra * D, p.dec * D, Math.max(0.6 / 60, (p.r ? p.r * 2 : p.w) * 1.8) * D));
       tb.append(row);
     }
     box.append(h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Archive'), h('th', {}, 'Query'), h('th', {}, 'Size'), h('th', {}, 'Held'))), tb),
-      h('p', { class: 'note' }, 'Shapes are parsed from each request as recorded in the Tier-1 manifest. Click a row to fly to that footprint; ✗ = failed or excluded request (dashed on the map). Products are held in private storage and listed with checksums in the manifest.'));
-    if (t.unshaped.length) box.append(h('p', { class: 'note' }, `${t.unshaped.length} further request${t.unshaped.length > 1 ? 's' : ''} recorded without a footprint size (${t.unshaped.map(u => u.id).join(', ')}); not drawn.`));
+      h('p', { class: 'note' }, 'Footprints use the shapes recorded in the Tier-1 manifest. Select a query to centre the map on its footprint. The ✗ marks failed or excluded requests. Dashed outlines mark footprints with no held products. The manifest lists the checksums for products in private storage.'));
+    if (t.unshaped.length) box.append(h('p', { class: 'note' }, `The map omits ${t.unshaped.length} archived request${t.unshaped.length > 1 ? 's' : ''} with no recorded footprint size (${t.unshaped.map(u => u.id).join(', ')}).`));
     return box;
-  }
-  function planetTable(t) {
-    const tb = h('tbody');
-    for (const p of t.system.planets) {
-      tb.append(h('tr', {},
-        h('td', {}, p.name, p.transits ? ' ⊖' : ''),
-        h('td', { class: 'num' }, p.P != null ? (p.P < 100 ? p.P.toFixed(4) : p.P.toFixed(1)) : '—'),
-        h('td', { class: 'num' }, p.a != null ? p.a.toFixed(4) : 'derived'),
-        h('td', { class: 'num' }, p.rade != null ? p.rade.toFixed(2) : '—'),
-        h('td', { class: 'num' }, p.teq != null ? Math.round(p.teq) : '—'),
-        h('td', {}, p.ref_url ? h('a', { href: p.ref_url, rel: 'noopener', target: '_blank' }, p.ref || 'ref') : (p.ref || '—'))));
-    }
-    const s = t.system.star;
-    return h('section', {}, h('h3', {}, 'Planet parameters (NASA Exoplanet Archive)'),
-      h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Planet'), h('th', {}, 'P (d)'), h('th', {}, 'a (AU)'), h('th', {}, 'Rp (R⊕)'), h('th', {}, 'Teq (K)'), h('th', {}, 'Period ref.'))), tb),
-      h('p', { class: 'note' }, `Host ${t.system.host}: T_eff ${s.st_teff ?? '—'} K, R★ ${s.st_rad ?? '—'} R☉, M★ ${s.st_mass ?? '—'} M☉${s.sy_dist ? `, ${s.sy_dist.toFixed(1)} pc` : ''}. Composite table (pscomppars): values per planet may come from different papers. ⊖ = transiting; radii of non-transiting planets are archive estimates, not measurements. These are published values, not Cygnus results.`));
   }
   function sourceSection(t) {
     const d = h('details', {}, h('summary', {}, 'Sources for this panel'));
-    const items = [`Position: docs/tier1_pack/NAME_RESOLUTIONS.json (${t.resolver}, ${t.frame}).`,
-      'Footprints: docs/tier1_pack/MASTER_MANIFEST.csv.'];
-    if (t.field) items.push(`Gaia DR3 sources (J2016.0 positions): ${t.field.n} rows, retrieved ${t.field.retrieved}. Query: ${t.field.query}`);
-    if (t.image) items.push(`Image: ${t.image.source}, retrieved ${t.image.retrieved}.`);
-    if (t.system) items.push('Planets: NASA Exoplanet Archive pscomppars (see data/PROVENANCE.json for the query).');
-    if (t.dossier) items.push('Active lead: a candidate item in a published collection. The current dossier carries the interpretation and evidence limits.');
-    if (t.tier_audit) items.push(`Tier: docs/colab_runs/${t.tier_audit.run}/TIER_MARKS.json; source export ${t.tier_audit.source_utc}. Saved run_at and earned tier are separate.`);
+    const items = [`The position comes from ${t.resolved ? 'docs/tier1_pack/NAME_RESOLUTIONS.json' : 'the associated sky records'} (${t.resolver}, ${t.frame}).`];
+    if (t.patches.length || t.unshaped.length) items.push('The archive queries come from docs/tier1_pack/MASTER_MANIFEST.csv.');
+    if (t.field) items.push(`The Gaia DR3 field contains ${t.field.n} sources at epoch J2016.0, retrieved ${t.field.retrieved}.\n${t.field.query}`);
+    if (t.image) items.push(`The project retrieved the ${t.image.source} image on ${t.image.retrieved}.`);
+    if (t.system) items.push('The planet parameters come from the NASA Exoplanet Archive pscomppars table. data/PROVENANCE.json records the query.');
+    if (t.dossier) items.push('A published collection includes the lead. Its dossier records the interpretation and evidence limits.');
+    if (t.tier_audit) items.push(`docs/colab_runs/${t.tier_audit.run}/TIER_MARKS.json records eligibility and the tier used for the run. The source export dates to ${t.tier_audit.source_utc}.`);
     d.append(h('pre', {}, items.join('\n\n')));
     return h('section', {}, h('h3', {}, 'Provenance'), d);
   }
-  function openSources() {
-    selected = null; dirty = true; clearRend(); updateTargetFilters();
+  function openSources(trigger) {
+    stopTour();
+    setSelected(null);
+    clearRend();
     const P = $('#p-body'); P.replaceChildren();
-    $('#panel').hidden = false; document.body.classList.add('panel-open');
     P.append(h('h2', { id: 'p-title' }, 'Sources'),
-      h('p', {}, 'Project records: target positions, query footprints and analyses come from files in the worktree. Background layers come from public catalogues fetched for this map:'));
+      h('p', {}, 'Project records supply target positions, query footprints and analyses. The map uses the following public catalogue extracts for its background layers and renditions.'));
     const ul = h('ul');
     for (const [k, v] of Object.entries(SKY.provenance)) ul.append(h('li', {}, h('strong', {}, k), ` — ${v.source}. ${v.rows != null ? v.rows + ' rows. ' : ''}Retrieved ${v.retrieved_utc}. ${v.terms || ''}`));
-    P.append(ul, h('p', { class: 'note' }, `${SKY.unassigned.length} recorded requests are not tied to a sky position (table schemas, all-sky table extracts, service probes) and are not drawn: ${SKY.unassigned.map(u => u.id).join(', ')}.`),
-      h('p', { class: 'note' }, 'The projection is stereographic in ICRS with east to the left. Gaia source positions are at epoch J2016.0; target positions are J2000.0 — for high proper-motion stars the two differ visibly at the closest zoom.'));
+    P.append(ul, h('p', { class: 'note' }, `The map omits ${SKY.unassigned.length} requests without a recorded position, including table schemas, all-sky extracts and service probes (${SKY.unassigned.map(u => u.id).join(', ')}).`),
+      h('p', { class: 'note' }, 'The map uses a stereographic projection in ICRS with east to the left. Gaia source positions use epoch J2016.0. Target panels list their recorded epochs. For stars with high proper motion, the closest zoom shows the offset between Gaia and Sesame positions.'));
+    showPanel(trigger);
   }
 
   // ------------------------------------------------------------ boot
+  function hashTargetId() {
+    try { return decodeURIComponent(location.hash.slice(1)); } catch (_) { return ''; }
+  }
   async function boot() {
     for (const k of ['mast', 'gaia', 'skyview', 'irsa', 'legacysurvey']) SVC_COL[k] = css(`--svc-${k}`);
     for (const k of ['analysed', 'planned', 'retrieved', 'failed']) STATUS_COL[k] = css(`--st-${k}`);
     makeGlow(); makeMW();
     GAL_LINE = Array.from({ length: 361 }, (_, i) => galToVec(i * D, 0));
     ECL_LINE = Array.from({ length: 361 }, (_, i) => eclToVec(i * D));
-    SKY = await (await fetch('data/sky.json')).json();
+    const response = await fetch('data/sky.json');
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    SKY = await response.json();
     SKY.stars = SKY.stars.map(([ra, dec, V, bv, label]) => ({ v: vec(ra * D, dec * D), V, label, col: rgb(starRGB(bv == null ? 5800 : teffFromBV(Math.max(-0.4, Math.min(2, bv))), 0.5)) }));
     SKY.consts = SKY.consts.map(([abbr, name, ra, dec]) => ({ abbr, name, v: vec(ra * D, dec * D) }));
     const ln = SKY.mw.map(c => Math.log(c[2])), lo = Math.min(...ln), hi = Math.max(...ln);
@@ -1277,21 +1396,34 @@
       const nOk = t.counts.drive_only || recProducts.size, nBad = (t.counts.failed || 0) + (t.counts.excluded || 0);
       const recs = t.records || [], done = recs.filter(r => r.status === 'completed');
       const outcomes = [...new Set(done.map(r => (OUTCOME[r.outcome] || r.outcome).toLowerCase()))].join(', ');
-      t.statusShort = t.status === 'analysed' ? `analysed · ${outcomes}` : t.status === 'planned' ? 'analysis planned' : t.status === 'retrieved' ? `${nOk} products retrieved` : 'probe only';
+      t.statusShort = t.status === 'analysed' ? `Analysed · ${outcomes}` : t.status === 'planned' ? 'Analysis planned' : t.status === 'retrieved' ? `${nOk} products retrieved` : t.status === 'resolved' ? 'Position recorded' : 'Service probe';
       t.statusText = t.status === 'analysed'
-        ? `Analysed in ${done.length} record${done.length === 1 ? '' : 's'}: ${done.map(r => r.kind).join('; ')}. Outcome: ${outcomes}${recs.some(r => r.outcome === 'candidate' || r.outcome === 'lead') ? '' : ' — no candidate'}. ${nOk} archive products retrieved and checksummed.`
+        ? `Completed analyses (${done.length}) include ${done.map(r => r.kind).join(', ')}. The recorded outcomes are ${outcomes}. ${nOk} archive products were retrieved and checksummed.`
         : t.status === 'planned'
-          ? `An analysis is recorded but has not completed (${recs.map(r => r.status).join(', ')}). ${nOk} archive products retrieved.`
+          ? `The recorded analysis status is ${recs.map(r => r.status).join(', ')}. The project retrieved ${nOk} archive products.`
         : t.status === 'retrieved'
-          ? `${nOk} archive product${nOk === 1 ? '' : 's'} retrieved and checksummed${nBad ? `; ${nBad} request${nBad === 1 ? '' : 's'} failed or excluded` : ''}. Not analysed yet — this is a baseline record, not a result.`
-          : `Only an exploratory request was recorded (${nBad} failed or excluded); no product is held.`;
+            ? `The project retrieved and checksummed ${nOk} archive product${nOk === 1 ? '' : 's'}.${nBad ? ` ${nBad} request${nBad === 1 ? ' was' : 's were'} recorded as failed or excluded.` : ''} This baseline sample is awaiting analysis.`
+            : t.status === 'resolved'
+              ? 'The project recorded this position.'
+              : `This service probe recorded ${nBad} failed or excluded requests and zero held products.`;
     }
     buildUI(); resize(); setup();
     if (matchMedia('(max-width: 760px)').matches) $('#rail-toggle').setAttribute('aria-expanded', 'false');
-    const id = decodeURIComponent(location.hash.slice(1)), t0 = SKY.targets.find(t => t.id === id);
-    if (t0) { $('#intro').hidden = true; select(t0); }
+    const id = hashTargetId(), t0 = SKY.targets.find(t => t.id === id);
+    if (t0) select(t0);
     requestAnimationFrame(frame);
+    window.addEventListener('hashchange', () => {
+      const id = hashTargetId(), t = SKY.targets.find(t => t.id === id);
+      if (t && selected?.id !== t.id) {
+        if (lightbox) closeCompare();
+        stopTour();
+        select(t);
+      } else if (!id && (selected || lightbox)) {
+        if (lightbox) closeCompare();
+        if (selected) closePanel();
+      }
+    });
   }
   window.addEventListener('resize', resize);
-  boot().catch(e => { console.error(e); $('#intro').append(h('p', { class: 'note' }, 'The sky data could not be loaded: ' + e.message)); });
+  boot().catch(e => { console.error(e); $('#intro').append(h('p', { class: 'note' }, `The Explorer could not load the sky data (${e.message}).`)); });
 })();

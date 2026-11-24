@@ -12,8 +12,8 @@
 </header>
 
 <div class="callout callout--note" role="note">
-  <p class="callout-title">Working identifier, not a designation</p>
-  <p><span class="id">{{ d.id }}</span> is a local label used inside this project. It is not an official catalog name and does not imply the object is new or confirmed.</p>
+  <p class="callout-title">Working identifier</p>
+  <p>Cygnus uses <span class="id">{{ d.id }}</span> to track this signal. The identifier is not an official catalog designation. Establishing the source and whether it is new requires separate evidence.</p>
 </div>
 
 <div class="grid-2">
@@ -58,7 +58,7 @@
           </tbody>
         </table>
       </div>
-      <p class="small muted">“Not tested” means the test was unavailable or not run. It never counts toward a higher evidence level.</p>
+      <p class="small muted">Cygnus records “not tested” when a check was unavailable or the team skipped it. Promotion requires a pass on every recorded audit check.</p>
     </section>
 
     <section class="section" aria-labelledby="catalog">
@@ -76,7 +76,7 @@
           </tbody>
         </table>
       </div>
-      <p class="small muted">A missing match means “not found in the services searched as of that date”, not “uncatalogued”.</p>
+      <p class="small muted">A missing match applies to the services, queries, and dates listed here. The source may appear in other catalogs or releases.</p>
       {% else %}<p class="unset">No prior-art checks recorded in the ledger.</p>{% endif %}
     </section>
 
@@ -104,7 +104,7 @@
     <div class="panel">
       <p class="panel-title">Provenance</p>
       {% if d.provenance %}<dl class="meta">{% for k, v in d.provenance.items() %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>{% else %}<p class="unset">None recorded.</p>{% endif %}
-      {% if d.coordinates %}<p class="small">Ledger coordinates: <span class="id">{{ d.coordinates }}</span></p>{% endif %}
+      {% if d.coordinates %}<p class="small">The ledger records coordinates <span class="id">{{ d.coordinates }}</span>.</p>{% endif %}
     </div>
     {% if item.files %}<div class="panel"><p class="panel-title">Files</p>{{ m.files(item.files) }}</div>{% endif %}
     <div class="panel"><p class="panel-title">Published in</p><p><a href="{{ coll.url }}">{{ coll.title }}</a></p>{% if backlinks %}{{ m.related(backlinks, item.page_url) }}{% endif %}</div>

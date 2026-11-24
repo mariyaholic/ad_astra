@@ -9,8 +9,8 @@
   <p class="badges">{{ m.collection_status('withdrawn') }}</p>
 </header>
 <div class="callout callout--caution prose">
-  <p class="callout-title">This collection was withdrawn on <time datetime="{{ c.withdrawn.date }}">{{ c.withdrawn.date }}</time>.</p>
+  <p class="callout-title">Collection withdrawn on <time datetime="{{ c.withdrawn.date }}">{{ c.withdrawn.date }}</time></p>
   <p>{{ c.withdrawn.reason }}</p>
-  <p>Its pages and files are no longer served. This notice keeps the address stable so earlier citations resolve to an explanation rather than an error.</p>
+  <p>This notice replaces the collection’s pages and files. Earlier citations can still use the collection’s original address.</p>
 </div>
 {% endblock %}

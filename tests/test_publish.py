@@ -298,6 +298,22 @@ def test_build_publication_boundary(built):
     assert any("collection:ghost" in w for w in res.warnings)
 
 
+def test_empty_repository_omits_filter_controls(worktree):
+    for manifest in (worktree / "publish" / "collections").glob("*.json"):
+        manifest.unlink()
+    out, _ = do_build(worktree)
+    html = (out / "repository" / "index.html").read_text(encoding="utf-8")
+    assert "No repository entries published" in html
+    assert "data-filter" not in html
+    assert "data-result-count" not in html
+
+
+def test_home_status_shows_build_timestamp(built):
+    _, out, _ = built
+    html = (out / "about" / "index.html").read_text(encoding="utf-8")
+    assert 'Status at build time <span class="count">read 2026-01-04T00:00:00Z</span>' in html
+
+
 def test_methods_page_offers_compact_and_full_definition_modes(built):
     _, out, _ = built
     html = (out / "methods" / "index.html").read_text(encoding="utf-8")
@@ -308,12 +324,58 @@ def test_methods_page_offers_compact_and_full_definition_modes(built):
     assert "The full fixture definition." in html
 
 
+def test_methods_script_clears_stale_anchors_and_respects_reduced_motion(built):
+    _, out, _ = built
+    js = (out / "static" / "site.js").read_text(encoding="utf-8")
+    assert 'behavior: reduceMotion ? "auto" : "smooth"' in js
+    assert '"instant"' not in js
+    assert re.search(
+        r'if \(!panel \|\| panel\.dataset\.methodsPanel !== mode\)\s*\{\s*'
+        r'history\.replaceState\(null, "", window\.location\.pathname \+ window\.location\.search\)',
+        js,
+    )
+
+
+def test_copy_script_uses_shared_live_status(built):
+    _, out, _ = built
+    js = (out / "static" / "site.js").read_text(encoding="utf-8")
+    assert not re.search(r'btn\.setAttribute\(\s*[\'\"]aria-live', js)
+    assert 'copyStatus.setAttribute("role", "status")' in js
+    assert 'copyStatus.setAttribute("aria-live", "polite")' in js
+    assert "document.body.appendChild(copyStatus)" in js
+
+
 def test_document_table_css_fits_wide_and_narrow_views(built):
     _, out, _ = built
     css = (out / "static" / "site.css").read_text(encoding="utf-8")
     assert ".doc-body table { font-size: var(--fs-sm); table-layout: fixed;" in css
     assert ".doc-body td { min-width: 0;" in css
     assert ".doc-body thead th { white-space: normal;" in css
+
+
+def test_sky_theme_defines_one_palette_per_theme_and_rescopes_aliases(built):
+    _, out, _ = built
+    css = (out / "static" / "sky-theme.css").read_text(encoding="utf-8")
+    rules = re.findall(r'(?m)^(:root[^\n{]*)\s*\{([^{}]*)\}', css)
+    assert [selector.strip() for selector, _ in rules] == [":root", ':root[data-theme="light"]']
+    aliases = {
+        "bg": "var(--sky-0)", "surface": "var(--solid)", "surface-sunk": "var(--solid-2)",
+        "rule": "var(--line)", "rule-strong": "var(--line-2)", "grid": "var(--line)",
+        "s-passed": "var(--pass)", "s-failed": "var(--fail)", "s-inconclusive": "var(--warn)",
+        "s-not_tested": "var(--none)", "font-ui": "var(--sans)", "font-mono": "var(--mono)",
+        "font-serif": "var(--serif)", "focus": "0 0 0 2px var(--surface), 0 0 0 4px var(--accent)",
+    }
+    for (_, declarations), scheme, accent, accent_on in zip(
+        rules, ("dark", "light"), ("#e8bc72", "#7b4b14"), ("#161108", "#fbf9f4"), strict=True
+    ):
+        pairs = re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", declarations)
+        tokens = dict(pairs)
+        assert len(tokens) == len(pairs)
+        assert f"color-scheme: {scheme};" in declarations
+        assert tokens["--accent"] == tokens["--accent-ink"] == accent
+        assert tokens["--accent-on"] == accent_on
+        assert {name: tokens[f"--{name}"] for name in aliases} == aliases
+        assert "--shadow" in tokens
 
 
 def test_build_never_leaks_private_values(built):
@@ -366,6 +428,14 @@ def test_duplicate_page_ids_rejected(worktree):
 
 
 # ---------------------------------------------------------------- build: candidate rules
+@pytest.mark.parametrize("candidate_id", [
+    "CYG-2026-09-TOI224.01", "CYG-2026-09-TOI2666.01", "CYG-2026-09-TOI3500.02",
+])
+def test_published_candidate_record_validates_strictly(candidate_id):
+    path = Path(__file__).resolve().parents[1] / "publish" / "candidates" / f"{candidate_id}.json"
+    CandidateRecord.load(path).validate_strict()
+
+
 def test_candidate_page_preserves_claim_rules(built):
     _, out, _ = built
     html = (out / "candidates" / "CYG-FX-0001" / "index.html").read_text(encoding="utf-8")
@@ -521,6 +591,44 @@ def test_pages_use_only_self_hosted_assets(built):
             assert src.startswith("/static/"), f"{page.name}: external asset {src}"
         assert "style=" not in html, f"{page.name}: inline style breaks CSP"
         assert "<script>" not in html, f"{page.name}: inline script breaks CSP"
+
+
+def test_reading_pages_start_with_unpressed_sky_theme(built):
+    _, out, _ = built
+    for page in out.rglob("*.html"):
+        html = page.read_text(encoding="utf-8")
+        assert 'data-theme=' not in html, page
+        toggle = re.search(r'<button\b([^>]*\bdata-theme-toggle\b[^>]*)>([^<]+)</button>', html)
+        assert toggle, page
+        attributes, label = toggle.groups()
+        assert 'type="button"' in attributes
+        assert 'aria-pressed="false"' in attributes
+        assert "hidden" in attributes
+        assert label == "Theme: Sky"
+
+
+def test_template_headings_have_no_trailing_periods(built):
+    _, out, _ = built
+    for page in out.rglob("*.html"):
+        html = page.read_text(encoding="utf-8")
+        headings = re.findall(r'<h[1-6]\b[^>]*>(.*?)</h[1-6]>', html, flags=re.DOTALL)
+        headings += re.findall(r'<p class="callout-title">(.*?)</p>', html, flags=re.DOTALL)
+        for heading in headings:
+            label = re.sub(r"<[^>]+>", "", heading).strip()
+            assert not label.endswith("."), f"{page}: {label}"
+
+
+@pytest.mark.parametrize("page, text", [
+    ("about/index.html", "Cygnus counts these figures at build time."),
+    ("candidates/index.html", "Cygnus requires every recorded audit test to pass before promoting"),
+    ("candidates/CYG-FX-0001/index.html", "A missing match applies to the services, queries, and dates"),
+    ("collections/soft/index.html", "Planned modules are design specifications awaiting implementation."),
+    ("log/index.html", "including exclusions, failures, and runs that yielded no leads."),
+    ("repository/index.html", "follow the source links to access the data."),
+])
+def test_publication_and_evidence_copy_is_explicit(built, page, text):
+    _, out, _ = built
+    assert text in (out / page).read_text(encoding="utf-8")
 
 
 # ---------------------------------------------------------------- local server

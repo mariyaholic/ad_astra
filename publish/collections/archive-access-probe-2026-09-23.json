@@ -4,9 +4,9 @@
   "type": "measurements",
   "status": "published",
   "published": "2026-09-24",
-  "summary": "The first end-to-end check of the MAST client and provenance ledger: one small TESS full-frame-image cutout retrieved, checksummed, ledgered and checked for completeness. A data-health check, not an astrophysical measurement.",
-  "description_md": "Ledger run #1 retrieved a 5×5-pixel TESScut cutout for sector 12 in the pi Mensae field and recorded two data-health measurements: the number of cadences and the fraction of finite flux values. They show the pipeline obtains usable data; they say nothing about any astrophysical signal.\n\nThe measurements cite their input product by an ID that does not exactly match the product row in the ledger. The site shows the link as **unresolved** instead of guessing it.",
-  "research_status": "Data-access check · not a scientific result",
+  "summary": "In the first end-to-end test of the MAST client and provenance ledger, Cygnus retrieved one TESS full-frame-image cutout, verified its checksum, logged the product and checked data completeness.",
+  "description_md": "Ledger run #1 retrieved a 5×5-pixel TESScut cutout for Sector 12 in the pi Mensae field. The run recorded the cadence count and the fraction of cadences with finite flux. These measurements describe the health of the retrieved data.\n\nThe measurement records cite a different product ID from the ledger's product row, so the site marks the link **unresolved**.",
+  "research_status": "The run checked data access and completeness.",
   "license": "Apache-2.0",
   "related": ["collection:tier1-baseline-pack-2026-09", "document:analysis-stack"],
   "items": [

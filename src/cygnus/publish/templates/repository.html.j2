@@ -5,9 +5,10 @@
 <header class="page-head">
   <p class="kicker">Repository · {{ entries | length }} entries</p>
   <h1>Repository</h1>
-  <p class="lede">Everything the operator has published: collections and the documents, datasets, campaigns, software records and dossiers inside them. Third-party archive products are described and linked to their source archive, not re-hosted.</p>
+  <p class="lede">Browse published collections, documents, datasets, campaigns, software records, and candidate dossiers. For third-party archive products, follow the source links to access the data.</p>
 </header>
 
+{% if entries %}
 <form class="filters" data-filter hidden role="search" aria-label="Filter the repository">
   <div class="field">
     <label for="q">Search titles and descriptions</label>
@@ -25,7 +26,6 @@
 </form>
 <p class="result-count" data-result-count aria-live="polite">{{ entries | length }} entries</p>
 
-{% if entries %}
 <ul class="entries">
   {% for e in entries %}
   <li data-filter-row data-type="{{ e.type }}" data-search="{{ (e.title ~ ' ' ~ (e.summary or '') ~ ' ' ~ e.collection_title ~ ' ' ~ TYPE_LABELS.get(e.type, e.type) ~ ' ' ~ (e.research_status or '')) | lower }}">
@@ -53,8 +53,8 @@
 <div class="empty" data-filter-empty hidden><h2>No entries match</h2><p>Clear the search or choose another type.</p></div>
 {% else %}
 <div class="empty">
-  <h2>Nothing has been published yet</h2>
-  <p>Research material stays private until an operator adds it to a published collection. This is expected for a young project; it is not an error.</p>
+  <h2>No repository entries published</h2>
+  <p>Entries appear here when an operator publishes their collection.</p>
 </div>
 {% endif %}
 {% endblock %}

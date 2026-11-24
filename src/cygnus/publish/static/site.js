@@ -1,5 +1,5 @@
 /* Progressive enhancement only: every page is complete without this file.
-   - theme toggle (system -> light -> dark), remembered per browser
+   - Sky and Paper reading themes, remembered per browser
    - repository filter: text + type chips, synced to ?q=&type= for shareable views
    - copy buttons for checksums and citations */
 (function () {
@@ -10,32 +10,30 @@
   // ---------------------------------------------------------------- theme
   var root = document.documentElement;
   var toggle = document.querySelector("[data-theme-toggle]");
-  function currentTheme() { return root.getAttribute("data-theme") || "system"; }
-  function labelTheme() {
-    if (!toggle) return;
-    var t = currentTheme();
-    toggle.textContent = t === "system" ? "Theme: sky" : "Theme: " + t;
-    toggle.setAttribute("aria-label", "Colour theme: " + t + ". Activate to change.");
-  }
   if (toggle) {
+    function labelTheme(isLight) {
+      toggle.textContent = isLight ? "Theme: Paper" : "Theme: Sky";
+      toggle.setAttribute("aria-pressed", String(isLight));
+    }
+    labelTheme(root.getAttribute("data-theme") === "light");
     toggle.hidden = false;
-    labelTheme();
     toggle.addEventListener("click", function () {
-      var next = { system: "light", light: "dark", dark: "system" }[currentTheme()];
-      if (next === "system") root.removeAttribute("data-theme");
-      else root.setAttribute("data-theme", next);
+      var isLight = root.getAttribute("data-theme") !== "light";
+      if (isLight) root.setAttribute("data-theme", "light");
+      else root.removeAttribute("data-theme");
+      labelTheme(isLight);
       try {
-        if (next === "system") localStorage.removeItem("cygnus-theme");
-        else localStorage.setItem("cygnus-theme", next);
-      } catch (e) { /* not persisted; still applied for this page */ }
-      labelTheme();
+        localStorage.setItem("cygnus-theme", isLight ? "light" : "dark");
+      } catch (e) { /* The current page keeps the chosen theme. */ }
     });
   }
 
   // --------------------------------------------------------------- filter
-  var form = document.querySelector("[data-filter]");
-  if (form) {
+  (function () {
+    var form = document.querySelector("[data-filter]");
+    if (!form) return;
     var rows = Array.prototype.slice.call(document.querySelectorAll("[data-filter-row]"));
+    if (rows.length === 0) return;
     var input = form.querySelector("input[type=search]");
     var chips = Array.prototype.slice.call(form.querySelectorAll("[data-type]"));
     var count = document.querySelector("[data-result-count]");
@@ -77,7 +75,7 @@
     });
     form.addEventListener("submit", function (e) { e.preventDefault(); apply(true); });
     apply(false);
-  }
+  })();
 
   // ------------------------------------------------------ methods definition view
   var methodModes = document.querySelector("[data-methods-modes]");
@@ -96,24 +94,88 @@
         toc.hidden = toc.dataset.methodsToc !== mode;
       });
     }
+
+    function methodsHashTarget() {
+      try {
+        return document.getElementById(decodeURIComponent(window.location.hash.slice(1)));
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function syncMethodsHash() {
+      var target = methodsHashTarget();
+      var panel = target && target.closest("[data-methods-panel]");
+      if (!panel) return false;
+      setMethodsMode(panel.dataset.methodsPanel);
+      var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      target.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+      return true;
+    }
+
+    var methodsModeKey = "cygnus-methods-mode";
     modeButtons.forEach(function (button) {
-      button.addEventListener("click", function () { setMethodsMode(button.dataset.methodsMode); });
+      button.addEventListener("click", function () {
+        var mode = button.dataset.methodsMode;
+        setMethodsMode(mode);
+        if (window.location.hash) {
+          var target = methodsHashTarget();
+          var panel = target && target.closest("[data-methods-panel]");
+          if (!panel || panel.dataset.methodsPanel !== mode) {
+            history.replaceState(null, "", window.location.pathname + window.location.search);
+          }
+        }
+        try {
+          sessionStorage.setItem(methodsModeKey, mode);
+        } catch (e) { /* The current page keeps the chosen mode. */ }
+      });
     });
-    setMethodsMode("compact");
+    if (!syncMethodsHash()) {
+      var savedMode;
+      try {
+        savedMode = sessionStorage.getItem(methodsModeKey);
+      } catch (e) { /* Use the default mode. */ }
+      setMethodsMode(savedMode === "full" ? "full" : "compact");
+    }
+    window.addEventListener("hashchange", syncMethodsHash);
   }
 
   // ----------------------------------------------------------------- copy
-  document.querySelectorAll("[data-copy]").forEach(function (btn) {
-    if (!navigator.clipboard) return;
+  var copyButtons = document.querySelectorAll("[data-copy]");
+  if (copyButtons.length === 0 || !navigator.clipboard) return;
+  var copyStatus = document.createElement("span");
+  copyStatus.className = "visually-hidden";
+  copyStatus.setAttribute("role", "status");
+  copyStatus.setAttribute("aria-live", "polite");
+  copyStatus.dataset.copyStatus = "";
+  document.body.appendChild(copyStatus);
+
+  var statusTimer;
+  var latestCopy = 0;
+  copyButtons.forEach(function (btn) {
+    var resetTimer;
+    var latestClick = 0;
+    btn.dataset.copyLabel = btn.textContent;
     btn.hidden = false;
-    btn.addEventListener("click", function () {
-      var text = btn.getAttribute("data-copy");
-      navigator.clipboard.writeText(text).then(function () {
-        var old = btn.textContent;
-        btn.textContent = "copied";
-        btn.setAttribute("aria-live", "polite");
-        setTimeout(function () { btn.textContent = old; }, 1400);
-      }).catch(function () { /* clipboard blocked; value remains selectable */ });
+    btn.addEventListener("click", async function () {
+      var click = ++latestCopy;
+      latestClick = click;
+      clearTimeout(statusTimer);
+      copyStatus.textContent = "";
+      var copied;
+      try {
+        await navigator.clipboard.writeText(btn.dataset.copy);
+        copied = true;
+      } catch (e) {
+        copied = false;
+      }
+      if (click !== latestClick) return;
+      clearTimeout(resetTimer);
+      btn.textContent = copied ? "copied" : "copy failed";
+      resetTimer = setTimeout(function () { btn.textContent = btn.dataset.copyLabel; }, 1400);
+      if (click !== latestCopy) return;
+      copyStatus.textContent = copied ? "Copied to clipboard." : "Copy failed.";
+      statusTimer = setTimeout(function () { copyStatus.textContent = ""; }, 1400);
     });
   });
 })();
