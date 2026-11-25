@@ -19,3 +19,11 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Rationale:** Exporting patches directly from completed worktrees recovered all three workers' edits cleanly, and tracking `_SESSIONS.factory is session` keeps thread-local connection pooling active while honoring monkeypatched factories.
 - **Predicted vs observed:** Predicted `--worktree` workers would exit within 600 s and existing `test_archive_base.py` would pass unchanged; observed all three workers hitting 600 s after writing all files and `test_default_fetch_streams_through_netio_to_disk` failing until factory identity tracking was added.
 - **Provenance:** `feat/pipeline-cloud-automation`, 2026-11-24, `/squad code codex` pipeline optimization run (`task-432`, `task-433`, `task-434`, `task-488`).
+
+### `gdrive auth status` writes login status to stderr instead of stdout
+- **Area:** cli
+- **Problem cluster:** `cygnus.storage.resolve_route()` returned `None` during live cloud-VM Drive verification even though `gdrive auth status` exited `0` with `Authentication Status: Logged in`.
+- **Root cause:** The `gdrive` CLI binary (`cl/1028659525`) writes `auth status` lines to `stderr` with an empty `stdout`, while `resolve_route()` inspected only `auth.stdout`.
+- **Rationale:** Checking `"Logged in"` across both `auth.stdout` and `auth.stderr` makes auto-detection resilient to `gdrive` stream placement and passed live end-to-end verification (`where`, `ls`, `tier env`, and SHA-256-verified `pull`).
+- **Predicted vs observed:** Predicted `gdrive auth status` wrote `"Authentication Status: Logged in"` to `stdout` as modeled in offline unit tests; observed empty `stdout` and status text on `stderr` against the real plugin binary.
+- **Provenance:** `feat/pipeline-cloud-automation`, 2026-11-24, live `gdrive` verification on cloud VM (`src/cygnus/storage.py:217`).

@@ -214,7 +214,7 @@ def resolve_route(env: dict | None = None, run: Runner = subprocess.run,
         auth = _gdrive(["auth", "status"], run)
     except StorageError:
         return None
-    if auth.returncode == 0 and "Logged in" in (auth.stdout or ""):
+    if auth.returncode == 0 and "Logged in" in f"{auth.stdout or ''}\n{auth.stderr or ''}":
         base = _find_cygnus(run)
         if base is not None:
             return Route("gdrive", base, "gdrive auto-detect")

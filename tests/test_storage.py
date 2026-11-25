@@ -391,6 +391,14 @@ def test_gdrive_auto_detection_follows_rclone_and_filters_the_exact_folder(tmp_p
     assert S.resolve_route(env={}, run=drive.run, colab_mydrive=tmp_path) is None
     assert drive.calls[-1] == ["gdrive", "auth", "status"]
 
+    def stderr_auth_run(cmd, **kw):
+        if cmd[:3] == ["gdrive", "auth", "status"]:
+            return _cp(out="", err="Authentication Status: Logged in\n")
+        return drive.run(cmd, **kw)
+
+    assert S.resolve_route(env={}, run=stderr_auth_run, colab_mydrive=tmp_path) == S.Route(
+        "gdrive", "cygnus-id", "gdrive auto-detect")
+
 
 def test_gdrive_explicit_id_and_name_and_ambiguous_or_missing_folders(tmp_path):
     drive = FakeDrive()
