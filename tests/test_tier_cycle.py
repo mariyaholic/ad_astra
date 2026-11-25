@@ -470,6 +470,28 @@ def test_cache_transfers_are_best_effort_and_ordered(env, monkeypatch, accepts_i
     assert "scout_config" not in tier.Cycle(root, "cache").state
 
 
+@pytest.mark.parametrize("folder_exists", [False, True], ids=["missing-folder", "empty-folder"])
+def test_first_cache_pull_skips_when_remote_snapshot_is_absent(env, monkeypatch, folder_exists):
+    from cygnus import storage
+
+    root, tier, _, _, _ = env
+    drive = root / "Cygnus"
+    drive.mkdir()
+    path = "data/products-in"
+    if folder_exists:
+        (drive / path).mkdir(parents=True)
+    monkeypatch.setenv("CYGNUS_CACHE", str(root / "scratch/product_cache"))
+    monkeypatch.setattr(storage, "resolve_route", lambda: storage.Route("path", str(drive), "test"))
+
+    assert tier.cycle(root, "recipe.yaml", name="first-pull", env="local", pull_cache=path) == 0
+    cycle = tier.Cycle(root, "first-pull")
+    events = [json.loads(line) for line in cycle.journal.read_text(encoding="utf-8").splitlines()]
+    event, = [event for event in events if event["step"] == "pull_cache"]
+    assert event["state"] == "skipped"
+    assert event["path"] == path
+    assert event["reason"] == "no remote cache snapshot yet"
+
+
 @pytest.mark.parametrize(("env", "mode", "route_kind", "area", "kind"), [
     ("cloud-agent", "auto", "rclone", "handbacks", "handback"),
     ("cloud-agent", "auto", "gdrive", "cloud_runs", "cloud_run"),
@@ -624,6 +646,192 @@ def test_colab_cycle_round_trips_a_mounted_handback(env, monkeypatch, capsys):
     assert tier.main(["--root", str(review), "pull", delivery["location"], "--ingest"]) == 0
     assert json.loads(capsys.readouterr().out)["ingest"]["id"] == saved.name
     assert handback.check_imported(review) == []
+
+
+@pytest.fixture
+def autopilot_kit(tmp_path, monkeypatch):
+    from cygnus import storage
+
+    root = tmp_path / "repo"
+    notebook = root / "notebooks/cygnus_autopilot_colab.ipynb"
+    doc = root / "docs/COLAB_AUTOPILOT.md"
+    notebook.parent.mkdir(parents=True)
+    doc.parent.mkdir()
+    notebook.write_text(json.dumps({"metadata": {"cygnus": {"revision": "v1"}}}), encoding="utf-8")
+    doc.write_text("# Autopilot\n", encoding="utf-8")
+    drive = tmp_path / "Cygnus"
+    drive.mkdir()
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path / "scratch"))
+    monkeypatch.setitem(storage.AREA_WRITER, "batches", "path")
+    return root, notebook, doc, drive, storage.Route("path", str(drive), "test")
+
+
+def test_colab_stage_uploads_and_verifies_autopilot_kit(autopilot_kit):
+    from cygnus import colab, storage, tier
+    from cygnus.fileio import sha256_file
+
+    root, notebook, doc, drive, route = autopilot_kit
+    result = tier.colab_stage(root, route=route, notebook="autopilot")
+    assert result["id"] == "autopilot-v1" and result["state"] == "staged"
+    entry = result["entry"]
+    assert entry["id"] == "batches/autopilot-v1"
+    assert entry["visible_via"][route.label]["note"] == "3 file(s) read back, SHA-256 identical"
+    assert storage.read_index(root / "storage/locations.jsonl") == [entry]
+    remote = drive / entry["id"]
+    assert (remote / notebook.name).read_bytes() == notebook.read_bytes()
+    assert (remote / doc.name).read_bytes() == doc.read_bytes()
+    assert json.loads((remote / "KIT.json").read_text(encoding="utf-8")) == {
+        "notebook": "autopilot",
+        "notebook_sha256": sha256_file(notebook),
+        "doc_sha256": sha256_file(doc),
+        "revision": "v1",
+        "instructions": "Open in Colab (CPU), Run all; locally run python -m cygnus.tier pull colab_runs/<id> --ingest",
+    }
+    assert colab.read_manifest(remote / "MANIFEST.sha256") == {
+        name: sha256_file(remote / name) for name in (notebook.name, doc.name, "KIT.json")
+    }
+    assert tier.colab_stage(root, route=route, notebook="autopilot") == {
+        "id": "autopilot-v1", "state": "already staged", "entry": entry,
+    }
+
+
+@pytest.mark.parametrize("revision", ["autopilot-v1-3cf289de1d78", "", 123])
+def test_colab_stage_uses_valid_revision_with_one_prefix(autopilot_kit, revision):
+    from cygnus import tier
+    from cygnus.fileio import sha256_file
+
+    root, notebook, _, _, route = autopilot_kit
+    notebook.write_text(json.dumps({"metadata": {"cygnus": {"revision": revision}}}), encoding="utf-8")
+    expected = revision if revision == "autopilot-v1-3cf289de1d78" else f"autopilot-{sha256_file(notebook)[:12]}"
+
+    result = tier.colab_stage(root, route=route, notebook="autopilot")
+    assert result["id"] == expected
+    assert result["entry"]["id"] == f"batches/{expected}"
+
+
+def test_colab_stage_uses_one_prefix_for_the_repository_notebook(autopilot_kit):
+    from cygnus import tier
+
+    root, notebook, doc, drive, route = autopilot_kit
+    shutil.copyfile(tier.WORKTREE / "notebooks" / notebook.name, notebook)
+    shutil.copyfile(tier.WORKTREE / "docs" / doc.name, doc)
+    revision = json.loads(notebook.read_bytes())["metadata"]["cygnus"]["revision"]
+
+    result = tier.colab_stage(root, route=route, notebook="autopilot")
+    assert revision.startswith("autopilot-v1-")
+    assert result["id"] == revision
+    assert (drive / "batches" / revision / notebook.name).read_bytes() == notebook.read_bytes()
+
+
+@pytest.mark.parametrize(("manifest", "state", "note"), [
+    (None, "visible", "Verification blocked by Drive permissions"),
+    ("a" * 64, "not_visible", None),
+    ("a" * 64, "visible", "Verification BLOCKED by Drive permissions"),
+    ("", "visible", None),
+    (123, "visible", None),
+], ids=["missing-manifest-and-blocked", "not-visible", "blocked", "empty-manifest", "invalid-manifest"])
+def test_colab_stage_uploads_kits_without_verified_index_entries(autopilot_kit, manifest, state, note):
+    from cygnus import storage, tier
+    from cygnus.fileio import sha256_file
+
+    root, notebook, _, drive, route = autopilot_kit
+    location = "batches/autopilot-v1"
+    index = root / "storage/locations.jsonl"
+    entry = storage.make_entry(location, kind="batch", writer=route.label, producer="fixture",
+                               manifest_sha256=manifest)
+    storage.write_index([entry], index)
+    storage.record_visibility(location, route.label, state == "visible", index=index, note=note)
+
+    result = tier.colab_stage(root, route=route, notebook="autopilot")
+    assert result["state"] == "staged"
+    remote = drive / location
+    assert (remote / notebook.name).read_bytes() == notebook.read_bytes()
+    assert result["entry"]["manifest_sha256"] == sha256_file(remote / "MANIFEST.sha256")
+    assert result["entry"]["visible_via"][route.label]["note"] == "3 file(s) read back, SHA-256 identical"
+    assert storage.read_index(index) == [result["entry"]]
+
+
+def test_colab_stage_force_reuploads_a_visible_kit(autopilot_kit, tmp_path):
+    from cygnus import colab, tier
+
+    root, notebook, _, drive, route = autopilot_kit
+    initial = tier.colab_stage(root, route=route, notebook="autopilot")
+    assert initial["entry"]["visible_via"][route.label]["state"] == "visible"
+    remote = drive / initial["entry"]["id"]
+    (remote / notebook.name).unlink()
+    scratch_kit = tmp_path / "scratch/colab_kits/autopilot-v1"
+    stale = scratch_kit / "obsolete.txt"
+    stale.write_text("obsolete\n", encoding="utf-8")
+
+    result = tier.colab_stage(root, route=route, notebook="autopilot", force=True)
+    assert result["id"] == initial["id"] and result["state"] == "staged"
+    assert result["entry"]["visible_via"][route.label]["note"] == "3 file(s) read back, SHA-256 identical"
+    assert (remote / notebook.name).read_bytes() == notebook.read_bytes()
+    assert not stale.exists() and not (remote / stale.name).exists()
+    assert stale.name not in colab.read_manifest(remote / "MANIFEST.sha256")
+
+
+def test_colab_stage_defaults_to_higher_tiers_and_uses_hash_without_revision(autopilot_kit):
+    from cygnus import tier
+    from cygnus.fileio import sha256_file
+
+    root, notebook, doc, drive, route = autopilot_kit
+    notebook = notebook.rename(notebook.with_name("cygnus_higher_tiers_colab.ipynb"))
+    notebook.write_text('{"metadata": {}}', encoding="utf-8")
+    doc.rename(doc.with_name("HIGHER_TIERS_COLAB.md"))
+    revision = sha256_file(notebook)[:12]
+
+    result = tier.colab_stage(root, route=route)
+    assert result["id"] == f"higher-tiers-{revision}"
+    kit = json.loads((drive / "batches" / result["id"] / "KIT.json").read_text(encoding="utf-8"))
+    assert kit["notebook"] == "higher-tiers" and kit["revision"] == revision
+    assert kit["instructions"].endswith("python -m cygnus.tier colab ingest --latest")
+
+
+def test_colab_stage_rejects_unknown_notebook(tmp_path):
+    from cygnus import tier
+
+    with pytest.raises(ValueError, match="Unknown Colab notebook 'unknown'"):
+        tier.colab_stage(tmp_path, notebook="unknown")
+
+
+@pytest.mark.parametrize("file_index", [1, 2], ids=["notebook", "doc"])
+def test_colab_stage_cli_reports_missing_kit_file(autopilot_kit, capsys, file_index):
+    from cygnus import tier
+
+    root, *_ = autopilot_kit
+    missing = autopilot_kit[file_index]
+    missing.unlink()
+    assert tier.main(["--root", str(root), "colab", "stage", "--notebook", "autopilot"]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["ok"] is False and missing.name in result["error"]
+
+
+def test_colab_stage_cli_reports_storage_error(autopilot_kit, monkeypatch, capsys):
+    from cygnus import storage, tier
+
+    root, *_ = autopilot_kit
+    message = "Drive route unavailable"
+
+    def require_route(**kwargs):
+        raise storage.StorageError(message)
+
+    monkeypatch.setattr(storage, "require_route", require_route)
+    assert tier.main(["--root", str(root), "colab", "stage", "--notebook", "autopilot"]) == 1
+    assert json.loads(capsys.readouterr().out) == {"ok": False, "error": message}
+
+
+def test_colab_stage_cli_passes_notebook_and_force(tmp_path, monkeypatch, capsys):
+    from cygnus import tier
+
+    def stage(root, *, notebook, force):
+        assert root == tmp_path
+        assert notebook == "autopilot" and force is True
+        return {"id": "autopilot-v1", "state": "staged"}
+
+    monkeypatch.setattr(tier, "colab_stage", stage)
+    assert tier.main(["--root", str(tmp_path), "colab", "stage", "--notebook", "autopilot", "--force"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"id": "autopilot-v1", "state": "staged"}
 
 
 def test_autopilot_recipe_is_bounded():

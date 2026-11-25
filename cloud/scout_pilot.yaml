@@ -1,0 +1,18 @@
+schema: cygnus.scout/1
+sources: [exoarchive, gaia, mast, koa]
+bootstrap_top: 25
+field_limit: 1
+target_limit: 1
+rows_per_catalogue: 5
+products_per_source: 1
+cone_arcsec: 60
+max_jobs: 25
+mast_collections: [TESS]
+fields: []
+solar_objects: []
+budget:
+  scratch_mb: 256
+  product_mb: 32
+  job_seconds: 120
+  run_seconds: 600
+  min_free_mb: 1024

@@ -27,6 +27,20 @@ EXIT_RETRY = 75   # EX_TEMPFAIL: rerun the same command later
 LOCAL_TOLERATED = {"pip_check"}
 DRIVE_ROUTE_HELP = ("Set CYGNUS_DRIVE to a Cygnus/ route, configure an rclone remote or the gdrive CLI, "
                     "or mount Drive in Colab.")
+COLAB_NOTEBOOKS = {
+    "higher-tiers": (
+        "notebooks/cygnus_higher_tiers_colab.ipynb",
+        "docs/HIGHER_TIERS_COLAB.md",
+        "higher-tiers",
+        "Open in Colab (CPU), Run all; locally run python -m cygnus.tier colab ingest --latest",
+    ),
+    "autopilot": (
+        "notebooks/cygnus_autopilot_colab.ipynb",
+        "docs/COLAB_AUTOPILOT.md",
+        "autopilot",
+        "Open in Colab (CPU), Run all; locally run python -m cygnus.tier pull colab_runs/<id> --ingest",
+    ),
+}
 
 
 def detect_env(env: dict | None = None, *, colab_drive: Path = Path("/content/drive")) -> str:
@@ -221,7 +235,13 @@ def _cache_transfer(state, step, logical_path):
         else:
             transfer = cache.sync_to_drive
             options["index"] = state.root / "storage/locations.jsonl"
-        result = transfer(storage.logical(logical_path), **_optional_keywords(transfer, **options))
+        try:
+            result = transfer(storage.logical(logical_path), **_optional_keywords(transfer, **options))
+        except (FileNotFoundError, storage._MissingPath):
+            if step != "pull_cache":
+                raise
+            state.log(step, "skipped", path=logical_path, reason="no remote cache snapshot yet")
+            return
         if isinstance(result, dict) and result.get("ok") is False:
             state.log(step, "failed", path=logical_path, reason="cache transfer did not verify")
             return
@@ -537,27 +557,54 @@ def colab_ingest(root, run, *, route=None, local=None, sleep=time.sleep):
             "retained_elsewhere": len(receipt["retained_elsewhere"])}
 
 
-def colab_stage(root, *, route=None):
-    """Put the reviewed notebook kit under Cygnus/batches/ with a read-back-verified manifest."""
+def colab_stage(root, *, route=None, notebook="higher-tiers", force=False):
+    """Stage a Colab notebook kit and verify it by reading it back from storage."""
     from . import storage
+
+    if notebook not in COLAB_NOTEBOOKS:
+        raise ValueError(f"Unknown Colab notebook {notebook!r}. Choose from {', '.join(COLAB_NOTEBOOKS)}.")
     root = Path(root)
-    notebook = root / "notebooks/cygnus_higher_tiers_colab.ipynb"
-    revision = json.loads(notebook.read_text(encoding="utf-8")).get("metadata", {}).get("cygnus", {}).get("revision")
-    digest = sha256_file(notebook)
-    kit_id = f"higher-tiers-{revision or digest[:12]}"
-    existing = {e["id"]: e for e in storage.read_index(root / "storage/locations.jsonl")}
-    if existing.get(f"batches/{kit_id}", {}).get("visible_via"):
-        return {"id": kit_id, "state": "already staged", "entry": existing[f"batches/{kit_id}"]}
-    kit = scratch_dir(f"colab_kits/{kit_id}")
-    for src in (notebook, root / "docs/HIGHER_TIERS_COLAB.md"):
-        shutil.copyfile(src, kit / src.name)
-    atomic_write_json(kit / "KIT.json", {"notebook_sha256": digest, "revision": revision,
-                                         "instructions": "Open in Colab (CPU), Run all; locally run "
-                                                         "python -m cygnus.tier colab ingest --latest"})
+    notebook_rel, doc_rel, prefix, instructions = COLAB_NOTEBOOKS[notebook]
+    notebook_path, doc_path = root / notebook_rel, root / doc_rel
+    for source in (notebook_path, doc_path):
+        if not source.is_file():
+            raise FileNotFoundError(f"Colab staging requires the file {source}.")
+    notebook_bytes = notebook_path.read_bytes()
+    digest = _digest(notebook_bytes)
+    try:
+        revision = json.loads(notebook_bytes).get("metadata", {}).get("cygnus", {}).get("revision")
+    except AttributeError as exc:
+        raise ValueError(f"Invalid Colab notebook metadata in {notebook_path}.") from exc
+    if not isinstance(revision, str) or not revision:
+        revision = digest[:12]
+    kit_id = revision if revision.startswith(f"{prefix}-") else f"{prefix}-{revision}"
+    if not handback.SAFE_ID.fullmatch(kit_id):
+        raise ValueError(f"Invalid Colab notebook revision {revision!r} in {notebook_path}.")
+    location = f"batches/{kit_id}"
+    index = root / "storage/locations.jsonl"
+    if not force:
+        existing = {entry["id"]: entry for entry in storage.read_index(index)}
+        entry = existing.get(location, {})
+        manifest = entry.get("manifest_sha256")
+        if isinstance(manifest, str) and manifest and any(
+            obs.get("state") == "visible" and "blocked" not in (obs.get("note") or "").lower()
+            for obs in (entry.get("visible_via") or {}).values()
+        ):
+            return {"id": kit_id, "state": "already staged", "entry": entry}
+    kit = scratch_dir("colab_kits") / kit_id
+    if kit.exists():
+        shutil.rmtree(kit)
+    kit.mkdir()
+    (kit / notebook_path.name).write_bytes(notebook_bytes)
+    staged_doc = kit / doc_path.name
+    shutil.copyfile(doc_path, staged_doc)
+    atomic_write_json(kit / "KIT.json", {"notebook": notebook, "notebook_sha256": digest,
+                                         "doc_sha256": sha256_file(staged_doc), "revision": revision,
+                                         "instructions": instructions})
     log = []
-    entry = handback.with_retries(lambda: storage.upload(kit, f"batches/{kit_id}", kind="batch",
+    entry = handback.with_retries(lambda: storage.upload(kit, location, kind="batch",
                                                          producer="cygnus.tier colab stage", route=route,
-                                                         index=root / "storage/locations.jsonl"), log=log)
+                                                         index=index), log=log)
     return {"id": kit_id, "state": "staged", "entry": entry, "attempts": log}
 
 
@@ -696,7 +743,9 @@ def main(argv=None):
     s.add_argument("name")
     colab = sub.add_parser("colab", help="stage the notebook kit or ingest Colab T2 exports")
     csub = colab.add_subparsers(dest="colab_command", required=True)
-    csub.add_parser("stage")
+    stage = csub.add_parser("stage")
+    stage.add_argument("--notebook", choices=tuple(COLAB_NOTEBOOKS), default="higher-tiers")
+    stage.add_argument("--force", action="store_true", help="upload and verify a kit again")
     ci = csub.add_parser("ingest")
     which = ci.add_mutually_exclusive_group(required=True)
     which.add_argument("--run")
@@ -767,7 +816,14 @@ def main(argv=None):
         print(json.dumps(state.state, indent=2) if state.state else f"no cycle named {args.name}")
         return 0 if state.state else 1
     if args.colab_command == "stage":
-        print(json.dumps(colab_stage(root), indent=2, default=str))
+        from . import storage
+
+        try:
+            result = colab_stage(root, notebook=args.notebook, force=args.force)
+        except (storage.StorageError, OSError, ValueError, subprocess.SubprocessError) as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}, indent=2))
+            return 1
+        print(json.dumps(result, indent=2, default=str))
         return 0
     from . import colab_sync, storage
     route = None if args.local else storage.require_route(run=colab_sync._background_run)

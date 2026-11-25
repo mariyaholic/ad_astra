@@ -4,7 +4,7 @@ Read [AGENTS.md](../AGENTS.md) and [the project status](STATUS.md) before runnin
 cycle. Run `python -m cygnus.tier contracts` to inspect the contracts enforced by
 `cygnus.handback`.
 
-## Run a tier cycle
+## Tier cycle commands
 
 Run these commands from the repository root. On a cloud VM or a Colab CPU
 runtime, use the runtime Python to prepare the checkout. Use Python 3.12 on
@@ -14,7 +14,7 @@ existing `.venv` first and skips installation when its preflight passes.
 ```bash
 python tools/setup_cloud.py --ensure
 .venv/bin/python -m cygnus.tier env
-.venv/bin/python -m cygnus.tier auto cloud/autopilot.yaml --scout cloud/scout.yaml --name public-pilot
+.venv/bin/python -m cygnus.tier auto cloud/autopilot.yaml --scout cloud/scout_pilot.yaml --name public-pilot
 ```
 
 On the Colab CPU runtime, mount Drive with `drive.mount('/content/drive')`
@@ -28,10 +28,17 @@ python -m cygnus.tier auto --env local
 
 `auto` defaults to `cloud/workflow.yaml` and uses its existing TOI queue.
 `cloud/autopilot.yaml` sets a five-target limit, a T3 ceiling, a 2 GiB scratch
-budget and a 90-minute run budget. Pass `--scout cloud/scout.yaml` to discover
-and acquire a fresh bounded selection before planning. The cycle stops before
-planning if acquisition yields zero eligible transit products. A supplied
-`--acquisition` uses an existing verified receipt.
+budget and a 90-minute run budget. At T3, the runner can build PRF and radial
+velocity packets and check for a transit in independent sky observations.
+
+Pass `--scout cloud/scout_pilot.yaml` to test live scouting and acquisition
+before the tier cycle plans its run. The scout uses the NASA Exoplanet Archive,
+Gaia, MAST and the Keck Observatory Archive. It queries the TESS collection at
+MAST and selects up to one target in one field. The recipe sets a 25-job limit
+and a 10-minute budget for each of scouting and acquisition. Pass
+`--scout cloud/scout.yaml` for a broader archive selection or `--acquisition`
+to reuse a verified receipt. The cycle stops before planning if acquisition
+yields zero eligible transit products.
 
 `auto` detects Colab before cloud-agent markers and chooses local when neither
 applies. `tier env` prints the detected runtime, Python version, CPU count,
@@ -71,10 +78,22 @@ eligibility.
 
 ### Crowded-field localization and T3 diagnostics
 
-Set `t3_prf_resolution: true` for a crowded field with inconclusive localization.
-The option allows PRF source testing at T3 when the blend census, calibrated null
-and event-epoch null pass and the spec includes a budget and discriminating
-question. For a scoped cloud run, set `t3.tests: [prf_source_fit]`. Failed
+Use `cloud/t3_followup.yaml` to request archive metadata from KOA, fit archival
+radial velocities, fit PRF source models and check independent sky observations
+for targets eligible for T3. Use `cloud/t3_prf.yaml` to test whether calibrated
+PRF models can distinguish the target from nearby sources in a crowded field.
+Both recipes select up to five targets from the TOI queue and allow up to 90
+minutes per run.
+
+```bash
+python -m cygnus.tier auto cloud/t3_followup.yaml
+python -m cygnus.tier auto cloud/t3_prf.yaml
+```
+
+The crowded-field recipe sets `t3_prf_resolution: true` and requests only
+`prf_source_fit` at T3. A target with inconclusive localization can proceed to
+that test after passing the blend census, calibrated null and event-epoch null
+checks. The spec must include a budget and a discriminating question. Failed
 localization blocks entry. T4 requires passed localization.
 
 Set `t3.auto_build: true` to let the runner prepare requested PRF and archival RV
@@ -209,16 +228,28 @@ python -m cygnus.tier pull cloud_runs/<id> --ingest
 | `integrity` | altered checkpoints or manifests | The cycle stops for review. |
 | `budget` | exceeded scratch or time budget | The cycle records the resource stop. |
 
-## Colab specifics
+## Colab notebooks and staging
 
-`python -m cygnus.tier colab stage` uploads the reviewed notebook kit to
-`Cygnus/batches/higher-tiers-<revision>/`, read-back verified with retries for quota errors.
-The notebook itself discovers its source, resumes from verified checkpoints and exports to
-`Cygnus/colab_runs/t2-…/`. `colab ingest --latest` picks the newest export by its
-`LOCATION.json` time, fetches every manifest-listed file except the companion ledger, verifies
-and ingests. `--all` ingests every visible export, and unchanged ones are skipped. The canonical
-Windows task `\Cygnus-Colab-Sync` still runs only `colab_sync`. Adding ingest to it is a user
-decision (`docs/STATUS.md`).
+The one-click autopilot notebook runs the tier cycle from a Colab CPU runtime.
+Use **Run all** and grant Drive access when prompted. To stage the autopilot
+kit, use a checkout that includes `notebooks/cygnus_autopilot_colab.ipynb` and
+its companion guide, `docs/COLAB_AUTOPILOT.md`.
 
-Start a Colab CPU runtime and grant Drive access interactively before running
-the notebook.
+Use `python -m cygnus.tier colab stage --notebook autopilot|higher-tiers [--force]`
+and choose one notebook name. `autopilot` stages the tier cycle notebook.
+`higher-tiers` stages the notebook that follows up on first-stage exports.
+The command defaults to `higher-tiers` and uses `--force` to upload and verify
+an existing kit again. It verifies the upload by reading it back and retries
+on quota errors.
+
+The higher-tier kit goes to `Cygnus/batches/higher-tiers-<revision>/`. Start
+a Colab CPU runtime and grant Drive access before running the notebook. The
+notebook finds its source export, resumes from verified checkpoints and writes
+its results to `Cygnus/colab_runs/t2-…/`.
+
+Run `python -m cygnus.tier colab ingest --latest` to import the export with the
+newest `LOCATION.json` timestamp. The command verifies and imports the files in
+the manifest, excluding the companion ledger. Use `--all` to import every
+visible export. The command skips unchanged exports. The Windows task
+`\Cygnus-Colab-Sync` runs `colab_sync` alone. Adding ingest to that task requires
+a user decision. [Project status](STATUS.md)

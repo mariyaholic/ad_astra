@@ -1,0 +1,25 @@
+schema: cygnus.cloud/1
+queue: campaigns/tess-periodic-02/target_queue.csv
+limit: 5
+max_tier: T3
+t3_prf_resolution: true
+source_max_age_hours: 24
+max_source_queries: 10
+retries: 1
+budget:
+  scratch_mb: 2048
+  min_free_mb: 1024
+  stage_seconds: 1800
+  run_seconds: 5400
+discriminating_question: >-
+  Can calibrated PRF models distinguish a transit on the target from a transit
+  on a nearby source in the crowded field?
+null_params:
+  n_null: 300
+  n_inject: 100
+  min_n: 100
+t3:
+  tests: [prf_source_fit]
+  archives: [koa]
+  auto_build: true
+  inputs: {}
