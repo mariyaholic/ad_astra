@@ -21,6 +21,40 @@
 <span class="state state--{{ s }}">{{ label or s | replace('_', ' ') }}</span>
 {%- endmacro %}
 
+{% macro audit_bar(counts, total, name) -%}
+{%- set order = ['passed', 'failed', 'inconclusive', 'not_tested'] -%}
+{%- if total %}
+<div class="audit-summary">
+  <svg class="audit-bar" viewBox="0 0 100 12" preserveAspectRatio="none" role="img" aria-label="{{ name }} artifact audit with {% for k in order if counts.get(k) %}{{ counts[k] }} {{ k | replace('_', ' ') }}{{ ', ' if not loop.last }}{% endfor %}">
+    {% set ns = namespace(n=0) %}
+    {% for k in order if counts.get(k) %}
+    {% set x = (100 * ns.n / total) | round(4) %}
+    {% set ns.n = ns.n + counts[k] %}
+    {% set end = (100 * ns.n / total) | round(4) %}
+    <rect class="seg-{{ k | replace('_', '-') }}" x="{{ x }}" y="0" width="{{ '%.4f' | format(end - x) }}" height="12" vector-effect="non-scaling-stroke"/>
+    {% endfor %}
+  </svg>
+  <ul class="audit-counts">
+    {% for k in order if counts.get(k) %}
+    <li>{{ state(k, counts[k] ~ ' ' ~ (k | replace('_', ' '))) }}</li>
+    {% endfor %}
+  </ul>
+</div>
+{%- endif %}
+{%- endmacro %}
+
+{% macro locator_panel(locator) -%}
+{%- if locator %}
+<div class="panel atlas-panel">
+  <p class="panel-title">Sky position</p>
+  {{ locator.svg | safe }}
+  <p class="atlas-coords mono">α {{ locator.ra_hms }} · δ {{ locator.dec_dms }}</p>
+  <p class="small muted">{{ locator.frame }}</p>
+  <p class="small"><a href="{{ locator.explorer_url }}">Open on sky map →</a></p>
+</div>
+{%- endif %}
+{%- endmacro %}
+
 {% macro availability(a) -%}
 {%- set cls = {'download': 'badge--accent', 'online': '', 'link': 'badge--quiet', 'restricted': 'badge--restricted', 'withdrawn': 'badge--withdrawn'}[a] -%}
 <span class="badge {{ cls }}">{{ AVAILABILITY_LABELS[a] }}</span>

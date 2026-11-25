@@ -63,6 +63,69 @@ GREEK = {"Alp": "α", "Bet": "β", "Gam": "γ", "Del": "δ", "Eps": "ε", "Zet":
          "Iot": "ι", "Kap": "κ", "Lam": "λ", "Mu": "μ", "Nu": "ν", "Xi": "ξ", "Omi": "ο", "Pi": "π", "Rho": "ρ",
          "Sig": "σ", "Tau": "τ", "Ups": "υ", "Phi": "φ", "Chi": "χ", "Psi": "ψ", "Ome": "ω"}
 
+# Conventional constellation figures drawn through BSC5 HR entries. Resolve
+# positions from the saved catalogue extract, including shared figure vertices
+# such as α And in the Great Square and β Tau in Auriga's pentagon.
+CONSTELLATION_POLYLINES = {
+    "And": ((15, 165, 337, 603), (337, 269, 226)),
+    "Aql": ((7525, 7557, 7602), (7557, 7377, 7235), (7710, 7447, 7377, 7236)),
+    "Aqr": ((8232, 8414, 8518, 8559, 8597, 8698, 8709, 8834),
+            (8559, 8539, 8518), (8232, 8499, 8418)),
+    "Ari": ((546, 553, 617, 887, 951),),
+    "Aur": ((1708, 2088, 2095, 1791, 1577, 1708), (1708, 1605, 1612, 1641)),
+    "Boo": ((5340, 5506, 5681, 5602, 5435, 5429, 5340), (5340, 5235)),
+    "CMa": ((2294, 2491, 2653, 2693, 2827), (2491, 2574, 2657), (2693, 2618, 2282, 2294)),
+    "CMi": ((2845, 2943),),
+    "Cap": ((7754, 7776, 7936, 7980, 8204, 8322, 8278, 8167, 8075, 7776),),
+    "Car": ((2326, 3117, 3307, 3685, 4037, 4199, 3890, 3699, 3307),),
+    "Cas": ((21, 168, 264, 403, 542),),
+    "Cen": ((5459, 5267, 5132, 4819, 4621, 4467), (4819, 5231, 5440, 5576),
+            (5231, 5190, 5288, 5248, 5132), (4819, 5028)),
+    "Cep": ((8162, 8238, 8974, 8694, 8465, 8162), (8238, 8694)),
+    "Cet": ((74, 188, 334, 402, 539, 681, 804, 911, 813, 718, 804),
+            (188, 585, 539), (402, 509, 585)),
+    "CrB": ((5778, 5747, 5793, 5849, 5889, 5947, 5971),),
+    "Crv": ((4623, 4630, 4662, 4757, 4786, 4630),),
+    "Cru": ((4730, 4763), (4656, 4853)),
+    "Cyg": ((7924, 7796, 7615, 7417), (7528, 7796, 7949), (7528, 7420, 7328), (7949, 8115)),
+    "Dra": ((4434, 4787, 5291, 5744, 5986, 6132, 6396, 7310, 7582, 7685, 7462, 7352, 6927, 6688),
+            (6688, 6705, 6536, 6554, 6688)),
+    "Eri": ((1666, 1617, 1560, 1520, 1463, 1298, 1231, 1136, 1084, 984, 874, 818, 850, 919,
+             1003, 1088, 1173, 1213, 1240, 1453, 1464, 1347, 897, 794, 721, 674, 566, 472),),
+    "Gem": ((2891, 2777, 2473, 2286, 2216), (2990, 2905, 2763, 2650, 2484, 2421),
+            (2891, 2990), (2777, 2650), (2905, 2985), (2473, 2540)),
+    "Gru": ((8353, 8411, 8486, 8556, 8425), (8425, 8636, 8675, 8747, 8787, 8820), (8556, 8636)),
+    "Her": ((6212, 6220, 6418, 6324, 6212), (6212, 6148, 6406), (6148, 6095),
+            (6220, 6168, 6092), (6418, 6485, 6588, 6695), (6324, 6410, 6526, 6623, 6779)),
+    "Hya": ((3410, 3418, 3454, 3547, 3492, 3482, 3410),
+            (3547, 3665, 3787, 3748, 3903, 3994, 4094, 4232, 4314, 4450, 4552, 5020, 5287)),
+    "Leo": ((3982, 3975, 4057, 4031, 3905, 3873), (4057, 4357, 4534, 4359, 4357), (4359, 3982)),
+    "Lep": ((1865, 1829, 1983, 2035, 1998, 1865, 1702), (1829, 1654), (1998, 2085)),
+    "Lib": ((5531, 5685, 5787, 5531, 5603), (5787, 5812)),
+    "Lyr": ((7001, 7051, 7056, 7001), (7056, 7139, 7178, 7106, 7056)),
+    "Oph": ((6056, 6075, 6175, 6378, 6445, 6698, 6603, 6556, 6299, 6149, 6056), (6378, 6453)),
+    "Ori": ((2061, 1852, 1903, 1948, 1790, 2061), (1852, 1713, 2004, 1948),
+            (1790, 1879, 2061), (1903, 1931, 1899), (1790, 1543), (1570, 1544, 1543, 1552, 1567, 1601)),
+    "Per": ((834, 915, 1017, 1122, 1220, 1203, 1228), (1017, 921, 936, 941), (1122, 1135)),
+    "Peg": ((15, 8775, 8781, 39, 15), (8775, 8650, 8667, 8454), (8781, 8634, 8450, 8308), (8450, 8430)),
+    "PsA": ((8728, 8720, 8695, 8576, 8431, 8447, 8628, 8728), (8431, 8326, 8305)),
+    "Psc": ((8852, 8916, 8911, 8984, 8969, 8852), (8969, 9072, 224, 294, 361, 434, 437, 489, 549, 596),
+            (596, 510, 437)),
+    "Pup": ((2451, 2553, 2878, 3165, 2773, 2451), (3165, 3045, 3185)),
+    "Sco": ((5953, 6084, 6134, 6165, 6241, 6247, 6271, 6380, 6553, 6615, 6580, 6527, 6508),
+            (5984, 5953, 5944)),
+    "Sgr": ((6746, 6859, 6879, 6746), (6859, 6913, 7039, 6859), (6879, 7194, 7039),
+            (7039, 7121, 7234, 7194), (7121, 7217, 7264)),
+    "Tau": ((1910, 1457, 1412, 1346, 1373, 1409, 1791), (1346, 1239, 1030)),
+    "Tri": ((544, 622, 664, 544),),
+    "UMa": ((5191, 5054, 4905, 4660, 4301, 4295, 4554, 4660), (4301, 3323, 3775, 4295),
+            (3775, 3569, 3594), (4295, 4335, 4033, 4069), (4554, 4518, 4375, 4377)),
+    "UMi": ((424, 6789, 6322, 6116, 5903, 5563, 5735, 6116),),
+    "Vel": ((3207, 3485, 3734, 3940, 4216, 3786, 3634, 3207),),
+    "Vir": ((4540, 4689, 4825, 4910, 4932), (4825, 4963, 5056), (4910, 5107, 5264, 5338, 5487),
+            (5056, 5315, 5359, 5338)),
+}
+
 
 def slug(name: str) -> str:
     return re.sub(r"-+", "-", "".join(c.lower() if c.isalnum() else "-" for c in name)).strip("-")
@@ -77,8 +140,9 @@ def fnum(v):
 
 
 # ------------------------------------------------------------------ background sky
-def load_bsc() -> tuple[list, list]:
+def load_bsc() -> tuple[list, list, list]:
     stars, by_const = [], {}
+    hr_to_idx: dict[int, int] = {}
     for r in csv.DictReader((DATA / "bsc5.csv").open(encoding="utf-8")):
         ra, dec, v = fnum(r["RAJ2000"]), fnum(r["DEJ2000"]), fnum(r["Vmag"])
         if ra is None or dec is None or v is None:
@@ -95,6 +159,7 @@ def load_bsc() -> tuple[list, list]:
                 label = m.group(1) + " " + const
         if const in CONST:
             by_const.setdefault(const, []).append((ra, dec, v))
+        hr_to_idx[int(r["HR"])] = len(stars)
         stars.append([round(ra, 4), round(dec, 4), round(v, 2), None if bv is None else round(bv, 2),
                       label if v < 4.0 else ""])
     consts = []
@@ -105,7 +170,14 @@ def load_bsc() -> tuple[list, list]:
         vec /= np.linalg.norm(vec)
         consts.append([c, CONST[c], round(math.degrees(math.atan2(vec[1], vec[0])) % 360, 2),
                        round(math.degrees(math.asin(vec[2])), 2)])
-    return stars, consts
+    const_lines = []
+    for polylines in CONSTELLATION_POLYLINES.values():
+        for path in polylines:
+            for hr_a, hr_b in zip(path, path[1:]):
+                a, b = hr_to_idx.get(hr_a), hr_to_idx.get(hr_b)
+                if a is not None and b is not None and sep_deg(stars[a], stars[b]) < 30:
+                    const_lines.append([a, b])
+    return stars, consts, const_lines
 
 
 def load_density() -> list:
@@ -378,38 +450,53 @@ def axes_svg(w, h, xlim, ylim, xlabel, ylabel, xticks, yticks, body, ml=58, mb=3
 def plot_svg(pd: dict) -> str:
     """Render one sky-record plot (numbers from cygnus.skyrecord.plot_data) as SVG, any target."""
     label = html.escape(pd["label"], quote=True)
-    if pd["type"] == "timeseries":
+    plot_type = pd["type"]
+    if plot_type == "timeseries":
         bx, by = zip(*pd["bins"])
         t0, t1 = pd["t_range"]
         lo, hi = min(by), max(by)
         pad = (hi - lo) * 0.08 or 0.001
+
         def body(X, Y, ml, mt):
             return '<path class="pts" d="' + "".join(f"M{X(a) - ml:.1f} {Y(b) - mt:.1f}h0.01" for a, b in zip(bx, by)) + '"/>'
+
+        w, h = 720, 230
+        xlim = (t0 - 0.3, t1 + 0.3)
         step = 5 if t1 - t0 > 12 else 2
-        ticks = list(range(int(math.ceil(t0 / step) * step), int(t1) + 1, step))
+        xt = list(range(int(math.ceil(t0 / step) * step), int(t1) + 1, step))
         off = pd.get("time_offset_bjd")
         xl = f"{pd['time_col']} (BJD − {off:.0f}), days" if off else f"{pd['time_col']}, days"
-        yt = [round(v, 3) for v in np.linspace(lo, hi, 4)]
-        g = axes_svg(720, 230, (t0 - 0.3, t1 + 0.3), (lo - pad, hi + pad), xl, "Relative flux", ticks, yt, body)
-        return f'<svg class="plot" viewBox="0 0 720 230" role="img" aria-label="{label}">' + "".join(g) + "</svg>"
-    win = pd["window_hours"]
-    raw, bins = pd["raw"], pd["bins"]
-    fl = [b for _, b in raw]
-    lo, hi = float(np.percentile(fl, 0.5)), float(np.percentile(fl, 99.5))
-    pad = (hi - lo) * 0.1 or 0.001
-    def body(X, Y, ml, mt):
-        out = ""
-        if pd.get("veto_phase"):
-            v = pd["veto_phase"] * pd["period_days"] * 24
-            out += f'<rect class="veto" x="{X(-v) - ml:.1f}" y="0" width="{X(v) - X(-v):.1f}" height="400"/>'
-        out += '<path class="raw" d="' + "".join(f"M{X(a) - ml:.1f} {Y(b) - mt:.1f}h0.01" for a, b in raw) + '"/>'
-        out += '<path class="pts pts-bin" d="' + "".join(f"M{X(a) - ml:.1f} {Y(b) - mt:.1f}h0.01" for a, b in bins) + '"/>'
-        return out
-    xt = [v for v in range(-int(win), int(win) + 1) if v % 2 == 0]
+        xunit = "BTJD"
+    else:
+        win = pd["window_hours"]
+        raw, bins = pd["raw"], pd["bins"]
+        fl = [b for _, b in raw]
+        lo, hi = float(np.percentile(fl, 0.5)), float(np.percentile(fl, 99.5))
+        pad = (hi - lo) * 0.1 or 0.001
+
+        def body(X, Y, ml, mt):
+            out = ""
+            if pd.get("veto_phase"):
+                v = pd["veto_phase"] * pd["period_days"] * 24
+                out += f'<rect class="veto" x="{X(-v) - ml:.1f}" y="0" width="{X(v) - X(-v):.1f}" height="400"/>'
+            out += '<path class="raw" d="' + "".join(f"M{X(a) - ml:.1f} {Y(b) - mt:.1f}h0.01" for a, b in raw) + '"/>'
+            out += '<path class="pts pts-bin" d="' + "".join(f"M{X(a) - ml:.1f} {Y(b) - mt:.1f}h0.01" for a, b in bins) + '"/>'
+            return out
+
+        w, h = 440, 250
+        xlim = (-win, win)
+        xt = [v for v in range(-int(win), int(win) + 1) if v % 2 == 0]
+        xl, xunit = "Hours from mid-transit (declared ephemeris)", "h"
+
+    ylim = (lo - pad, hi + pad)
     yt = [round(v, 3) for v in np.linspace(lo, hi, 4)]
-    g = axes_svg(440, 250, (-win, win), (lo - pad, hi + pad), "Hours from mid-transit (declared ephemeris)",
-                 "Relative flux", xt, yt, body)
-    return f'<svg class="plot" viewBox="0 0 440 250" role="img" aria-label="{label}">' + "".join(g) + "</svg>"
+    ml, mt, mr, mb = 58, 10, 10, 38
+    g = axes_svg(w, h, xlim, ylim, xl, "Relative flux", xt, yt, body, ml=ml, mt=mt, mr=mr, mb=mb)
+    return (f'<svg class="plot" viewBox="0 0 {w} {h}" role="img" aria-label="{label}" '
+            f'data-plot-type="{plot_type}" data-x0="{xlim[0]}" data-x1="{xlim[1]}" '
+            f'data-y0="{ylim[0]}" data-y1="{ylim[1]}" data-ml="{ml}" data-mt="{mt}" '
+            f'data-pw="{w - ml - mr}" data-ph="{h - mt - mb}" data-xunit="{xunit}">'
+            + "".join(g) + "</svg>")
 
 
 def record_for_site(r: dict) -> dict:
@@ -554,17 +641,17 @@ def build() -> None:
             T['tier_audit'] = tiers[T['id']]
         out_targets.append(T)
 
-    stars, consts = load_bsc()
+    stars, consts, const_lines = load_bsc()
     sky = {
         "generated_from": ["docs/tier1_pack/NAME_RESOLUTIONS.json", "docs/tier1_pack/MASTER_MANIFEST.csv",
                            "docs/tier1_pack/RUN_CONFIG.json", "design-system/mockups/data/PROVENANCE.json",
-                           "publish/collections/*.json", "docs/colab_runs/*/TIER_MARKS.json"],
+                           "design-system/mockups/data/bsc5.csv", "publish/collections/*.json", "docs/colab_runs/*/TIER_MARKS.json"],
         "provenance": {k: {kk: vv for kk, vv in v.items() if kk in ("source", "retrieved_utc", "rows", "terms", "note", "query", "endpoint")}
                        for k, v in prov.items() if not k.startswith(("field_", "fields/", "FAILED"))},
         "manifest_rows": len(rows), "unassigned": unassigned,
         "campaigns": [record_for_site(r) for r in col["records"] if not r["targets"]] ,
         "record_count": len(col["records"]),
-        "services": SVC, "stars": stars, "consts": consts, "mw": load_density(), "targets": out_targets,
+        "services": SVC, "stars": stars, "consts": consts, "const_lines": const_lines, "mw": load_density(), "targets": out_targets,
     }
     (OUT / "data" / "sky.json").write_text(json.dumps(sky, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     shutil.copyfile(WT / 'src/cygnus/publish/static/sky-theme.css', OUT / 'sky-theme.css')

@@ -41,6 +41,16 @@
   {% endif %}
 </section>
 
+{% if all_sky_plate %}
+<section class="section" aria-labelledby="atlas-title">
+  <h2 class="section-title" id="atlas-title">All-sky coverage <span class="count">{{ all_sky_plate.total }} recorded positions</span></h2>
+  <figure class="atlas-figure">
+    {{ all_sky_plate.svg | safe }}
+    <figcaption class="atlas-caption">Hammer–Aitoff projection in ICRS with east to the left. Brass reticles mark the {{ all_sky_plate.lead_count }} active Unverified leads. Ringed circles mark {{ all_sky_plate.known_count }} benchmark fields and known hosts. <span class="atlas-actions"><a href="{{ url() }}">Open interactive sky map →</a></span></figcaption>
+  </figure>
+</section>
+{% endif %}
+
 {% if manifests %}
 <section class="section" aria-labelledby="coverage-title">
   <h2 class="section-title" id="coverage-title">Archive retrieval record <span class="count">{{ manifests | length }} manifests</span></h2>

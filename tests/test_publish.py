@@ -10,11 +10,14 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import subprocess
 import threading
 import urllib.error
 import urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
+from xml.etree import ElementTree
 
 import pytest
 
@@ -29,7 +32,7 @@ except ImportError as exc:  # pragma: no cover
 
 from cygnus.candidate_record import CandidateRecord  # noqa: E402
 from cygnus.ledger import Ledger  # noqa: E402
-from cygnus.publish import markdown  # noqa: E402
+from cygnus.publish import atlas, markdown  # noqa: E402
 from cygnus.publish.build import BuildConfig, build_site  # noqa: E402
 from cygnus.publish.safety import redact, resolve_source, scan_for_leaks, scan_text  # noqa: E402
 from cygnus.publish.schema import PublicationError, parse_collection  # noqa: E402
@@ -306,6 +309,18 @@ def test_empty_repository_omits_filter_controls(worktree):
     assert "No repository entries published" in html
     assert "data-filter" not in html
     assert "data-result-count" not in html
+    assert "search-wrap" not in html
+    assert "kbd-hint" not in html
+
+
+def test_repository_search_shows_keyboard_hint(built):
+    _, out, _ = built
+    html = (out / "repository" / "index.html").read_text(encoding="utf-8")
+    assert re.search(
+        r'<div class="search-wrap">\s*<input id="q" type="search"[^>]*>\s*'
+        r'<kbd class="kbd-hint" aria-hidden="true">/</kbd>\s*</div>',
+        html,
+    )
 
 
 def test_home_status_shows_build_timestamp(built):
@@ -336,6 +351,62 @@ def test_methods_script_clears_stale_anchors_and_respects_reduced_motion(built):
     )
 
 
+def test_site_script_supports_repository_shortcut_and_toc_tracking(built):
+    _, out, _ = built
+    js = (out / "static" / "site.js").read_text(encoding="utf-8")
+    assert 'document.addEventListener("keydown"' in js
+    assert 'e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey' in js
+    assert 'focused.matches("input, textarea, select") || focused.isContentEditable' in js
+    assert re.search(r"e\.preventDefault\(\);\s*input\.focus\(\);\s*input\.select\(\);", js)
+    assert 'typeof IntersectionObserver === "function"' in js
+    assert 'toc.querySelectorAll(\'ol:not([hidden]) a[href^="#"]\')' in js
+    assert 'activeLink.setAttribute("aria-current", "location")' in js
+    assert 'activeLink.removeAttribute("aria-current")' in js
+    assert "observer.disconnect();" in js
+    assert "observer.observe(section.heading);" in js
+    assert re.search(
+        r'toc\.hidden = toc\.dataset\.methodsToc !== mode;\s*\}\);\s*if \(refreshToc\) refreshToc\(\);',
+        js,
+    )
+    assert 'toc.addEventListener("click"' in js
+    assert 'window.addEventListener("hashchange", syncHash)' in js
+
+
+def test_site_script_tracks_toc_at_page_bottom_and_without_observer(built):
+    _, out, _ = built
+    js = (out / "static" / "site.js").read_text(encoding="utf-8")
+    assert "window.innerHeight + window.scrollY >= root.scrollHeight - 2 && window.scrollY > 0" in js
+    assert "if (isAtPageBottom()) return sections[sections.length - 1];" in js
+    assert 'window.addEventListener("scroll", trackScroll, { passive: true })' in js
+    assert 'window.removeEventListener("scroll", trackScroll)' in js
+    assert "scrollFrame = window.requestAnimationFrame(" in js
+    assert "window.cancelAnimationFrame(scrollFrame)" in js
+    assert "if (!observer || atBottom !== wasAtBottom) syncScroll();" in js
+
+
+def test_site_script_keeps_anchor_active_during_smooth_scroll(built):
+    _, out, _ = built
+    js = (out / "static" / "site.js").read_text(encoding="utf-8")
+    assert re.search(r"function syncScroll\(\) \{\s*if \(anchorScrollTimer !== undefined\) return;", js)
+    assert re.search(
+        r"function selectAnchor\(section\) \{\s*clearTimeout\(anchorScrollTimer\);\s*"
+        r"anchorScrollTimer = setTimeout\(endAnchorScroll, 600\);",
+        js,
+    )
+    assert 'if ("onscrollend" in document) document.addEventListener("scrollend", endAnchorScroll)' in js
+    assert 'document.removeEventListener("scrollend", endAnchorScroll)' in js
+    assert re.search(r"if \(section\) \{\s*selectAnchor\(section\);\s*\} else", js)
+    assert "if (section) selectAnchor(section);" in js
+
+
+def test_site_script_passes_node_syntax_check(built):
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required for the JavaScript syntax check")
+    _, out, _ = built
+    subprocess.run([node, "--check", str(out / "static" / "site.js")], check=True)
+
+
 def test_copy_script_uses_shared_live_status(built):
     _, out, _ = built
     js = (out / "static" / "site.js").read_text(encoding="utf-8")
@@ -351,6 +422,40 @@ def test_document_table_css_fits_wide_and_narrow_views(built):
     assert ".doc-body table { font-size: var(--fs-sm); table-layout: fixed;" in css
     assert ".doc-body td { min-width: 0;" in css
     assert ".doc-body thead th { white-space: normal;" in css
+
+
+def test_atlas_all_sky_plate_draws_concentric_markers_for_active_leads():
+    plate = atlas.render_all_sky_plate({
+        "lead-one": {"name": "Lead one", "ra": 0, "dec": 0, "kind": "lead"},
+        "lead-two": {"name": "Lead two", "ra": 120, "dec": 40, "kind": "lead"},
+        "known": {"name": "Known", "ra": 80, "dec": 10, "kind": "known"},
+        "survey": {"name": "Survey", "ra": 300, "dec": -20, "kind": "survey"},
+    })
+    assert plate["lead_count"] == 2
+    svg = ElementTree.fromstring(plate["svg"])
+    rings = svg.findall("circle[@class='atlas-reticle']")
+    dots = svg.findall("circle[@class='atlas-pt-lead']")
+    assert [ring.get("r") for ring in rings] == ["5.5", "5.5"]
+    assert [dot.get("r") for dot in dots] == ["2.2", "2.2"]
+    ring_centers = {(ring.get("cx"), ring.get("cy")) for ring in rings}
+    assert len(ring_centers) == 2
+    assert ring_centers == {(dot.get("cx"), dot.get("cy")) for dot in dots}
+
+
+def test_atlas_locator_plate_escapes_its_label_and_omits_inline_styles():
+    name = 'Fixture "<target>" & companion'
+    frame = "ICRS <epoch> 'quoted' & frame"
+    markup = atlas.render_locator_plate(name, 15, -30, frame=frame, is_lead=True)
+    svg = ElementTree.fromstring(markup)
+    assert svg.get("aria-label") == f"Sky position of {name} ({frame})"
+    assert "style=" not in markup
+
+
+def test_atlas_audit_and_navigation_css_contract(built):
+    _, out, _ = built
+    css = (out / "static" / "site.css").read_text(encoding="utf-8")
+    for selector in (".atlas-plate", ".audit-bar", ".toc a.is-active", '.kbd-hint[aria-hidden="true"]'):
+        assert re.search(rf"(?m)^\s*{re.escape(selector)}\s*\{{", css), selector
 
 
 def test_sky_theme_defines_one_palette_per_theme_and_rescopes_aliases(built):
@@ -448,6 +553,16 @@ def test_candidate_page_preserves_claim_rules(built):
     assert "VSX" in html and "as of" in html.lower()
     dossier = (out / "files" / "cands" / "c1" / "CYG-FX-0001-dossier.md").read_text(encoding="utf-8")
     assert "CYGNUS CANDIDATE DOSSIER" in dossier and "not an official designation" in dossier
+
+
+def test_candidate_audit_bar_uses_non_scaling_strokes(built):
+    _, out, _ = built
+    html = (out / "candidates" / "CYG-FX-0001" / "index.html").read_text(encoding="utf-8")
+    audit_bar = re.search(r'<svg class="audit-bar"[^>]*>.*?</svg>', html, re.DOTALL)
+    assert audit_bar is not None
+    segments = ElementTree.fromstring(audit_bar.group()).findall("rect")
+    assert {segment.get("class") for segment in segments} == {"seg-passed", "seg-inconclusive", "seg-not-tested"}
+    assert all(segment.get("vector-effect") == "non-scaling-stroke" for segment in segments)
 
 
 def test_candidate_promotion_with_untested_audit_is_refused(worktree):

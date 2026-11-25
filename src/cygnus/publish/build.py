@@ -28,7 +28,7 @@ from .. import __version__
 from ..config import WORKTREE, ledger_path
 from ..ledger import Ledger
 from ..reporting.leads_board import _ORDER as EVIDENCE_ORDER
-from . import markdown, sources
+from . import atlas, markdown, sources
 from .safety import redact, resolve_source, scan_for_leaks
 from .schema import MAX_FILE_BYTES, Collection, Item, PublicationError, load_collections
 
@@ -376,6 +376,15 @@ class SiteBuilder:
                 self.result.warnings.append(f"{owner}: related ref {ref!r} is not published; omitted")
         return out
 
+    def _atlas_locator(self, position: dict, *, is_lead: bool) -> dict:
+        name, ra, dec, frame = (position[key] for key in ("name", "ra", "dec", "frame"))
+        return {
+            "svg": atlas.render_locator_plate(name, ra, dec, frame=frame, is_lead=is_lead),
+            "ra_hms": atlas.format_hms(ra), "dec_dms": atlas.format_dms(dec),
+            "ra_deg": ra, "dec_deg": dec, "frame": frame, "target_name": name,
+            "explorer_url": self.url() + "#" + position["slug"],
+        }
+
     def _render_all(self, views: list[dict[str, Any]], withdrawn: list[Collection]) -> None:
         idx = self._ref_index(views)
         for view in views:
@@ -404,6 +413,11 @@ class SiteBuilder:
         campaigns = [v for _, _, v in self._pending_campaigns]
         candidates = sorted((v for _, _, v in self._pending_candidates),
                             key=lambda v: (-EVIDENCE_ORDER.get(v["data"]["evidence_level"], -1), v["data"]["id"]))
+        active_lead_slugs = {
+            atlas.slug(atlas.extract_target_name(v["data"]["provenance"].get("target"))) for v in candidates
+        }
+        sky_index, camp_targets = atlas.collect_sky_index(self.cfg.worktree, active_lead_slugs)
+        all_sky_plate = atlas.render_all_sky_plate(sky_index)
         manifests = [(view, it) for view in views for it in view["items"]
                      if it["kind"] == "archive_manifest" and it.get("data")]
         type_counts: dict[str, int] = {}
@@ -413,7 +427,8 @@ class SiteBuilder:
 
         for rel in ("index.html", "about/index.html"):   # the deploy bundle puts the sky explorer at the root
             self.write_page(rel, "home.html.j2", views=views, campaigns=campaigns,
-                            candidates=candidates, manifests=manifests, type_counts=type_counts, **common)
+                            candidates=candidates, manifests=manifests, type_counts=type_counts,
+                            all_sky_plate=all_sky_plate, **common)
         entries = sorted(self.entries, key=lambda e: (e["date"] or "", e["title"] or ""), reverse=True)
         self.write_page("repository/index.html", "repository.html.j2", entries=entries,
                         type_counts=type_counts, **common)
@@ -429,18 +444,33 @@ class SiteBuilder:
             (self._view_for(views, c.id), v) for c, _, v in self._pending_campaigns], **common)
         for c, it, v in self._pending_campaigns:
             camp = v["data"]
+            locator = None
+            if len(camp["targets"]) <= 1:
+                target_slug = camp_targets.get(camp["id"], atlas.slug(camp["id"]))
+                if target_slug and (position := sky_index.get(target_slug)):
+                    locator = self._atlas_locator(position, is_lead=position["kind"] == "lead")
             self.write_page(f"campaigns/{camp['id']}/index.html", "campaign.html.j2", item=v,
                             coll=self._view_for(views, c.id), register_url=self.register_url,
-                            backlinks=backlinks.get(f"campaign:{camp['id']}", []), **common)
+                            backlinks=backlinks.get(f"campaign:{camp['id']}", []), locator=locator, **common)
         self.write_page("candidates/index.html", "candidates.html.j2", candidates=[
             (self._view_for(views, c.id), v) for c, _, v in sorted(
                 self._pending_candidates,
                 key=lambda t: (-EVIDENCE_ORDER.get(t[2]["data"]["evidence_level"], -1), t[2]["data"]["id"]))],
             **common)
         for c, it, v in self._pending_candidates:
+            provenance = v["data"]["provenance"]
+            target_name = atlas.extract_target_name(provenance.get("target"))
+            target_slug = atlas.slug(target_name)
+            position = sky_index.get(target_slug)
+            recorded = atlas.parse_position_text(provenance.get("position"))
+            if recorded and target_slug:
+                ra, dec, frame = recorded
+                position = {"name": target_name, "slug": target_slug, "ra": ra, "dec": dec,
+                            "frame": frame or "Frame not recorded"}
+            locator = self._atlas_locator(position, is_lead=True) if position else None
             self.write_page(f"candidates/{v['data']['id']}/index.html", "candidate.html.j2", item=v,
                             coll=self._view_for(views, c.id),
-                            backlinks=backlinks.get(f"candidate:{v['data']['id']}", []), **common)
+                            backlinks=backlinks.get(f"candidate:{v['data']['id']}", []), locator=locator, **common)
         self.write_page("log/index.html", "log.html.j2", groups=self._log_runs, manifests=manifests, **common)
         methods_path = self.cfg.publish_root / "pages" / "methods.md"
         methods = None
