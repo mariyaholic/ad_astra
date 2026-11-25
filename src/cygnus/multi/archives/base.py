@@ -36,6 +36,10 @@ class AdapterError(RuntimeError):
     """Base class for adapter failures."""
 
 
+class AdapterTruncated(AdapterError):
+    """A download exceeded its byte cap and the partial product was removed."""
+
+
 class AdapterUnavailable(AdapterError):
     """The archive cannot be reached or a required dependency is missing.
 
@@ -183,7 +187,8 @@ class ArchiveAdapter(ABC):
         the caller can distinguish 'no product' from 'not tested'.
         """
 
-    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 180.0) -> Path:
+    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 180.0,
+              max_bytes: int | None = None) -> Path:
         """Download ``ref`` to ``dest`` and return the path. Resumable by default."""
         if self._fetch_fn is not None:
             return Path(self._fetch_fn(ref, dest))
@@ -191,7 +196,11 @@ class ArchiveAdapter(ABC):
             raise AdapterError(f"{self.name}:{ref.product_id}: no URL to fetch")
         from cygnus.ingest.netio import fetch_to_file  # shared resumable downloader (stdlib+requests)
 
-        fetch_to_file(ref.url, dest, timeout_s=timeout_s)
+        options = {"max_bytes": max_bytes} if max_bytes is not None else {}
+        download = fetch_to_file(ref.url, dest, timeout_s=timeout_s, **options)
+        if download and download.get("truncated"):
+            Path(dest).unlink(missing_ok=True)
+            raise AdapterTruncated(f"{self.name}:{ref.product_id}: truncated at max_bytes={max_bytes}")
         return Path(dest)
 
     def read(self, path: Path, ref: ProductRef) -> Any:

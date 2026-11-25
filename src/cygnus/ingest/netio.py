@@ -7,7 +7,7 @@ Grounds:
   atomically renamed into place, so runs are idempotent;
 * an optional per-product byte cap can truncate instead of fail (the manifest
   row then records ``truncated=True`` so nothing is silently misrepresented);
-* transient 429/5xx errors back off exponentially. Credentials are never
+* transient 429/5xx errors use Retry-After or quadratic backoff. Credentials are never
   handled here — all Tier-1 endpoints used by the pack retriever live
   anonymously.
 
@@ -18,7 +18,9 @@ The exact endpoint calls and their provenance are recorded by the callers
 from __future__ import annotations
 
 import hashlib
+import math
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -32,13 +34,35 @@ USER_AGENT = (
 
 DEFAULT_TIMEOUT_S = 90.0
 _RETRY_STATUS = {429, 500, 502, 503, 504}
+_SESSIONS = threading.local()
 
 
 def session() -> requests.Session:
-    """A requests session with the Cygnus user agent."""
+    """Create a pooled requests session with the Cygnus user agent."""
     s = requests.Session()
     s.headers.update({"User-Agent": USER_AGENT})
+    for scheme in ("https://", "http://"):
+        s.mount(scheme, requests.adapters.HTTPAdapter(pool_connections=16, pool_maxsize=16))
     return s
+
+
+def default_session() -> requests.Session:
+    """Reuse one pooled session per thread for the active session factory."""
+    if getattr(_SESSIONS, "factory", None) is not session:
+        _SESSIONS.session = session()
+        _SESSIONS.factory = session
+    return _SESSIONS.session
+
+
+def retry_delay(attempt: int, retry_after: str | None = None) -> float:
+    """Use a numeric Retry-After within the allowed wait or back off quadratically."""
+    try:
+        delay = float(retry_after)
+    except (TypeError, ValueError):
+        delay = math.nan
+    if math.isfinite(delay):
+        return min(90.0, max(1.0, delay))
+    return min(90.0, 3.0 * attempt * attempt)
 
 
 def sha256_file(path: str | Path) -> str:
@@ -89,21 +113,23 @@ def fetch_to_file(
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.parent / (dest.name + ".part")
-    sess = sess or session()
+    sess = sess or default_session()
     from ..throttle import wait
 
     wait(url)                      # parallel batch jobs share a per-host request rate
 
-    headers = dict(headers or {})
+    headers = requests.structures.CaseInsensitiveDict(headers or {})
     resumed = part.exists() and part.stat().st_size > 0 and method.upper() == "GET"
     done_bytes = part.stat().st_size if resumed else 0
-    if max_bytes is not None and done_bytes >= max_bytes:
-        # A previous run capped this file; do not resume past the cap.
+    if resumed and max_bytes is not None and done_bytes >= max_bytes:
+        if done_bytes > max_bytes:
+            with part.open("r+b") as fh:
+                fh.truncate(max_bytes)
         os.replace(part, dest)
         return {
             "url": url,
             "path": str(dest),
-            "bytes": done_bytes,
+            "bytes": max_bytes,
             "resumed": False,
             "truncated": True,
             "http_status": 0,
@@ -116,7 +142,9 @@ def fetch_to_file(
     status = 0
     note = ""
     trunc = False
-    for attempt in range(1, max_retries + 1):
+    attempt = 1
+    restarted = False
+    while attempt <= max_retries:
         try:
             with sess.request(
                 method.upper(),
@@ -129,60 +157,60 @@ def fetch_to_file(
                 timeout=timeout_s,
             ) as resp:
                 status = resp.status_code
-                if status in _RETRY_STATUS:
-                    time.sleep(min(90.0, 3.0 * attempt * attempt))
+                if status == 416 and "Range" in headers and not restarted:
+                    part.unlink(missing_ok=True)
+                    del headers["Range"]
+                    resumed, total, restarted = False, 0, True
                     continue
-                resp.raise_for_status()
-                if status == 206:
-                    mode = "ab"  # Range honoured; append to the partial
+                if status in _RETRY_STATUS:
+                    delay = retry_delay(attempt, resp.headers.get("Retry-After"))
                 else:
-                    mode = "wb"  # full restart (Range ignored/cleared)
-                    total = 0
-                with open(part, mode) as fh:
-                    for chunk in resp.iter_content(chunk_size=512 * 1024):
-                        if not chunk:
-                            continue
-                        if max_bytes is not None and total + len(chunk) > max_bytes:
-                            keep = max_bytes - total
-                            if keep > 0:
-                                fh.write(chunk[:keep])
-                                total = max_bytes
-                            else:
+                    resp.raise_for_status()
+                    if status == 206:
+                        mode = "ab"  # Range honoured; append to the partial
+                    else:
+                        mode = "wb"  # full restart (Range ignored/cleared)
+                        total = 0
+                    with open(part, mode) as fh:
+                        for chunk in resp.iter_content(chunk_size=512 * 1024):
+                            if not chunk:
+                                continue
+                            if max_bytes is not None and total + len(chunk) > max_bytes:
+                                keep = max_bytes - total
+                                if keep > 0:
+                                    fh.write(chunk[:keep])
+                                    total = max_bytes
+                                note = "per-product byte cap reached; file truncated at cap"
+                                trunc = True
                                 break
-                            note = "per-product byte cap reached; file truncated at cap"
-                            trunc = True
-                            break
-                        fh.write(chunk)
-                        total += len(chunk)
-                if trunc:
+                            fh.write(chunk)
+                            total += len(chunk)
+                    if total == 0 and not trunc:
+                        note = "zero-byte response body (kept for the record if useful)"
                     os.replace(part, dest)
                     return {
                         "url": url,
                         "path": str(dest),
                         "bytes": total,
                         "resumed": resumed,
-                        "truncated": True,
+                        "truncated": trunc,
                         "http_status": status,
                         "note": note,
                     }
-                if total == 0:
-                    note = "zero-byte response body (kept for the record if useful)"
-                os.replace(part, dest)
-                return {
-                    "url": url,
-                    "path": str(dest),
-                    "bytes": total,
-                    "resumed": resumed,
-                    "truncated": False,
-                    "http_status": status,
-                    "note": note,
-                }
+            if attempt < max_retries:
+                time.sleep(delay)
         except ByteCapReached:  # pragma: no cover - defensive
             raise
         except (requests.RequestException, OSError) as exc:
-            if attempt >= max_retries:
+            if attempt >= max_retries or (isinstance(exc, requests.HTTPError) and exc.response is not None
+                                          and exc.response.status_code == 416):
                 raise
-            time.sleep(min(90.0, 3.0 * attempt * attempt))
+            if method.upper() == "GET" and part.exists() and part.stat().st_size:
+                total = part.stat().st_size
+                headers["Range"] = f"bytes={total}-"
+                resumed = True
+            time.sleep(retry_delay(attempt))
+        attempt += 1
     raise requests.RequestException(
         f"fetch failed after {max_retries} attempts: url={url!r} last_status={status} note={note!r}"
     )

@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import math
+import os
 from pathlib import Path
 from typing import Any, Callable
 
@@ -21,6 +22,14 @@ from .lightcurve import (contiguous_runs, in_veto, local_resid, phase_of, read_s
                          screen_events)
 
 MAST_DOWNLOAD = "https://mast.stsci.edu/api/v0.1/Download/file?uri=mast%3ATESS%2Fproduct%2F{pid}"
+
+
+def _cache():
+    try:
+        from cygnus import cache
+        return cache
+    except ImportError:
+        return None
 
 
 def portable(path: Path) -> str:
@@ -131,21 +140,46 @@ def step_fetch_products(ctx, params: dict) -> dict:
     # "scratch:<subdir>" keeps machine-specific paths out of committed specs
     dirs = [ctx.scratch] + [scratch_dir(d[8:]) if str(d).startswith("scratch:") else Path(d)
                             for d in params.get("search_dirs", [])]
+    cache = _cache() if os.environ.get("CYGNUS_CACHE_DISABLE") != "1" else None
+    max_bytes = params.get("max_product_bytes")
+    max_bytes = int(max_bytes) if max_bytes else None
     out = {}
     for p in wanted:
         pid = p["product_id"]
-        path = next((d / pid for d in dirs if (d / pid).is_file()), None)
+        if max_bytes is not None and p.get("size_bytes") and int(p["size_bytes"]) > max_bytes:
+            ctx.note(f"{pid} skipped because its archive size of {p['size_bytes']} bytes exceeds the {max_bytes}-byte cap.")
+            continue
+        url = MAST_DOWNLOAD.format(pid=pid)
+        path = None if p.get("inline") else next((d / pid for d in dirs if (d / pid).is_file()), None)
+        expected_sha256, expected_bytes = p.get("expected_sha256"), p.get("expected_bytes")
         fetched = False
         if path is None:
             path = ctx.scratch / pid
-            fetch_to_file(MAST_DOWNLOAD.format(pid=pid), path, timeout_s=120)
-            fetched = True
+            hit = None
+            if cache is not None and not p.get("inline"):
+                try:
+                    hit = cache.materialize(path, "MAST", pid, url=url, expected_sha256=expected_sha256,
+                                            expected_bytes=expected_bytes, max_bytes=max_bytes)
+                except Exception:  # noqa: BLE001, S110 - Archive retrieval remains available after a cache error.
+                    pass
+            if hit is None:
+                fetch_kwargs = {"timeout_s": 120, **({"max_bytes": max_bytes} if max_bytes is not None else {})}
+                download = fetch_to_file(url, path, **fetch_kwargs)
+                if download and download.get("truncated"):
+                    path.unlink(missing_ok=True)
+                    raise RuntimeError(f"{pid} exceeded the {max_bytes}-byte download cap. The partial product was removed.")
+                fetched = True
         digest, size = _sha256(path), path.stat().st_size
-        if p.get("expected_sha256") and (digest != p["expected_sha256"] or
-                                         (p.get("expected_bytes") and size != int(p["expected_bytes"]))):
+        if ((expected_sha256 and digest != expected_sha256) or
+                (expected_bytes not in (None, "") and size != int(expected_bytes))):
             raise RuntimeError(f"{pid}: checksum/size mismatch (sha256 {digest}, {size} bytes); refusing to analyse")
+        if fetched and cache is not None and not (p.get("inline") or p.get("truncated")):
+            try:
+                cache.store(path, "MAST", pid, url=url, expected_sha256=expected_sha256)
+            except Exception:  # noqa: BLE001, S110 - The download already passed its integrity checks.
+                pass
         if not ctx.ledger_has_product("MAST", pid):
-            ctx.ledger.add_product("MAST", pid, url=MAST_DOWNLOAD.format(pid=pid), local_path=path, checksum=digest,
+            ctx.ledger.add_product("MAST", pid, url=url, local_path=path, checksum=digest,
                                    license_="public MAST", extra={"campaign": ctx.campaign_id, "tic": p.get("tic"),
                                                                   "sector": p.get("sector")})
         out[pid] = {"path": portable(path), "sha256": digest, "bytes": size, "fetched_now": fetched,

@@ -80,23 +80,29 @@ def preflight(root: Path, min_free_gib: float = 1) -> dict:
         try:
             importlib.import_module(name)
             record(f"import:{name}", True, "imported")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             record(f"import:{name}", False, f"import failed ({type(exc).__name__}); rerun install")
 
     try:
-        from cygnus.config import WORKTREE, scratch_dir
+        from cygnus.config import WORKTREE
 
         record("checkout_import", WORKTREE.resolve() == root.resolve(),
                "cygnus must import from this checkout's editable install")
+    except Exception as exc:  # noqa: BLE001
+        record("checkout_import", False, f"checkout check failed ({type(exc).__name__})")
+
+    try:
+        from cygnus.config import scratch_dir
+
         scratch = scratch_dir()
         free = shutil.disk_usage(scratch).free / 1024**3
         record("scratch_space", free >= min_free_gib,
                f"{free:.2f} GiB free; require at least {min_free_gib:g} GiB")
-    except Exception as exc:
-        record("checkout_import", False, f"config/scratch check failed ({type(exc).__name__})")
+    except Exception as exc:  # noqa: BLE001
+        record("scratch_space", False, f"scratch check failed ({type(exc).__name__})")
 
     try:
-        result = subprocess.run([sys.executable, "-m", "pip", "check"], cwd=root,
+        result = subprocess.run([sys.executable, "-m", "pip", "check"], cwd=root, check=False,
                                 capture_output=True, text=True, timeout=60)
         record("pip_check", result.returncode == 0,
                "dependencies consistent" if result.returncode == 0
@@ -107,29 +113,60 @@ def preflight(root: Path, min_free_gib: float = 1) -> dict:
     # Names and versions only. pip freeze / direct_url may contain private URLs.
     packages = sorted([{"name": d.metadata.get("Name", "unknown"), "version": d.version}
                        for d in importlib.metadata.distributions()], key=lambda d: d["name"].lower())
+    try:
+        from cygnus.tier import default_workers, detect_env
+
+        detected_env, recommended_workers = detect_env(), default_workers()
+    except Exception:  # noqa: BLE001
+        detected_env = recommended_workers = None
+    try:
+        from cygnus.storage import resolve_route
+
+        route = resolve_route()
+        storage_route = route.label if route else None
+    except Exception:  # noqa: BLE001
+        storage_route = None
     return {"schema_version": 1, "utc": datetime.now(timezone.utc).isoformat(),
             "scope": "offline environment preflight; no archive or science validation",
             "python": sys.version.split()[0], "platform": sys.platform, "git": git,
             "checks": checks, "packages": packages,
+            "cpu_count": os.cpu_count(), "recommended_workers": recommended_workers,
+            "detected_env": detected_env, "storage_route": storage_route,
             "ready": all(c["passed"] for c in checks)}
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true",
-                        help="check this interpreter/checkout offline; never install")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true",
+                      help="check this interpreter and checkout without installing")
+    mode.add_argument("--ensure", action="store_true",
+                      help="preflight the existing venv and install only if it is missing or unready")
     parser.add_argument("--min-free-gib", type=float, default=1,
                         help="minimum free scratch space for --check (default: 1 GiB)")
     args = parser.parse_args(argv)
     if not math.isfinite(args.min_free_gib) or args.min_free_gib < 0:
         parser.error("--min-free-gib must be finite and nonnegative")
+    target = ROOT / "state/cloud/environment.json"
     if not args.check:
+        python = venv_python(ROOT)
+        check = [str(python), str(Path(__file__).resolve()), "--check", "--min-free-gib", str(args.min_free_gib)]
+        if args.ensure and python.is_file():
+            code = subprocess.run(check, cwd=ROOT, check=False).returncode
+            if code == 0:
+                return 0
+            try:
+                receipt = json.loads(target.read_text(encoding="utf-8"))
+                passed = {item["name"] for item in receipt["checks"] if item["passed"] is True}
+            except (OSError, ValueError, KeyError, TypeError):
+                passed = set()
+            installable = {"python", "checkout_import", "pip_check", *(f"import:{name}" for name in MODULES)}
+            if installable <= passed:
+                return code
         install(ROOT)
-        return subprocess.run([str(venv_python(ROOT)), str(Path(__file__).resolve()),
-                               "--check", "--min-free-gib", str(args.min_free_gib)], cwd=ROOT).returncode
+        return subprocess.run(check, cwd=ROOT, check=False).returncode
     print("Checking offline environment; archive access and science are not tested here", flush=True)
     receipt = preflight(ROOT, args.min_free_gib)
-    target = ROOT / "state/cloud/environment.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     for check in receipt["checks"]:

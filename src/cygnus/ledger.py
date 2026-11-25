@@ -140,6 +140,12 @@ class Ledger:
         self.db = sqlite3.connect(self._path if self._path != ":memory:" else ":memory:", timeout=60)
         self.db.row_factory = sqlite3.Row
         self.code_version = code_version or _pkg_version()
+        if self._path != ":memory:":
+            for pragma in ("journal_mode=WAL", "synchronous=NORMAL", "busy_timeout=60000"):
+                try:
+                    self.db.execute(f"PRAGMA {pragma}").fetchone()
+                except sqlite3.DatabaseError:
+                    pass
         self.db.executescript(_SCHEMA)
         self.db.commit()
 

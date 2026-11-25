@@ -14,13 +14,15 @@ import os
 import re
 import shutil
 import sys
+import threading
 import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from contextlib import contextmanager
-from copy import deepcopy
+from copy import copy, deepcopy
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .cloud import FROZEN, code_identity, digest, inside, supervise
+from .cloud import FROZEN, _scratch_size, code_identity, digest, inside, supervise
 from .config import scratch_dir
 from .fileio import atomic_write_json, atomic_write_text, sha256_file
 from .ledger import now_utc
@@ -28,6 +30,15 @@ from .ledger import now_utc
 CATALOGUES = {"gaia", "vizier", "simbad", "ned", "irsa", "exoarchive"}
 PRODUCT_SOURCES = {"mast", "skyview", "legacysurvey", "eso"}
 DEFAULT_SOURCES = sorted(CATALOGUES | PRODUCT_SOURCES | {"koa", "skybot", "horizons", "sbdb", "mpc"})
+_ATTEMPTS_LOCK = threading.Lock()
+
+
+def _cache():
+    try:
+        from cygnus import cache
+        return cache
+    except ImportError:
+        return None
 
 
 def inventory():
@@ -194,7 +205,7 @@ def merge_targets(targets):
 
 
 @contextmanager
-def trace(adapter, records):
+def trace(adapter, records, *, max_body_bytes=None):
     """Capture public request selections without headers, session state or credentials."""
     originals = {}
     for name in ("tap_csv", "http_get", "http_post", "http_get_body"):
@@ -206,7 +217,11 @@ def trace(adapter, records):
             records.append({"operation": _name, "endpoint": args[0] if args else None,
                             "query": args[1] if len(args) > 1 else kwargs.get("data") or kwargs.get("params"),
                             "retrieved_utc": now_utc()})
-            return _call(*args, **kwargs)
+            answer = _call(*args, **kwargs)
+            if max_body_bytes is not None and _name.startswith("http_") and len(answer.content) > max_body_bytes:
+                from .ingest.netio import ByteCapReached
+                raise ByteCapReached("archive response exceeds reserved product bytes")
+            return answer
         setattr(adapter, name, traced)
     try:
         yield
@@ -218,11 +233,23 @@ def trace(adapter, records):
                 delattr(adapter, name)
 
 
+def _job_adapter(archive):
+    from requests import Session
+
+    from .ingest.netio import default_session
+    from .multi.archives.base import get
+
+    adapter = copy(get(archive))
+    if getattr(adapter, "_session", None) is None or isinstance(adapter._session, Session):
+        adapter._session = default_session()
+    return adapter
+
+
 def discover(job):
-    from .multi.archives.base import Target, get
+    from .multi.archives.base import Target
     source, target = job["source"], job["target"]
     records, products, targets = [], [], []
-    adapter = get(source)
+    adapter = _job_adapter(source)
     try:
         with trace(adapter, records):
             position = (Target(target["name"], None, None) if source in {"horizons", "sbdb", "mpc"}
@@ -271,44 +298,188 @@ def _plan(root, value):
     return plan
 
 
+def _budget_stopped(note="job/run budget exhausted"):
+    return {"state": "budget_stopped", "products": [], "targets": [], "note": note}
+
+
+def _product_files(path):
+    return path, path.with_name(path.name + ".part")
+
+
+class _ScratchReservations:
+    """Track retained files and outstanding caps while the job lock is held."""
+
+    def __init__(self, plan):
+        self.limit = int(plan["config"]["budget"]["scratch_mb"] * 1024**2)
+        self.retained = _scratch_size(managed_scratch(plan))
+        self.reserved = 0
+
+    @property
+    def available(self):
+        return self.limit - self.retained - self.reserved
+
+    def reserve(self, path, cap):
+        before = sum(p.stat().st_size for p in _product_files(path) if p.is_file())
+        self.reserved += cap
+        return path, cap, before
+
+    def reconcile(self, path, cap, before):
+        files = _product_files(path)
+        added = sum(p.stat().st_size for p in files if p.is_file()) - before
+        self.reserved -= cap
+        if added <= cap:
+            self.retained += added
+            return True
+        for p in files:
+            p.unlink(missing_ok=True)
+        self.retained -= before
+        return False
+
+
 class Jobs:
-    """One writer; parent alone certifies jobs after supervised resource checks."""
+    """Verify checkpoints and supervise new jobs within the invocation budgets."""
+
     def __init__(self, root, plan, executor=None):
         self.root, self.plan, self.executor = Path(root), plan, executor or supervised_executor
         self.started, self.count = time.monotonic(), 0
         self.receipts = {}
+        self._lock = threading.Lock()
+        self._batches = threading.RLock()
+        self._plan_sha256 = digest(plan)
+        self._state = state_path(self.root, plan)
+        self._output = capsule(self.root, plan) / "jobs"
 
-    def run(self, descriptor):
-        key = digest(descriptor)[:24]
-        desc = deepcopy({"key": key, "plan_sha256": digest(self.plan), **descriptor})
-        output = capsule(self.root, self.plan) / "jobs" / f"{key}.json"
-        cp = state_path(self.root, self.plan) / "checkpoints" / f"{key}.json"
-        if cp.exists():
-            saved = json.loads(cp.read_text())
-            if saved["job"] != desc or not output.exists() or saved["sha256"] != sha256_file(output):
-                raise ValueError("scout checkpoint changed or hash mismatch")
-            result = json.loads(output.read_text())
-            if result.get("sha256"):
-                _verify_file(result)
-            self.receipts[key] = deepcopy(saved)
-            return result
-        self.count += 1
-        remaining = self.plan["config"]["budget"]["run_seconds"] - (time.monotonic() - self.started)
-        if self.count > self.plan["config"]["max_jobs"] or remaining <= 0:
-            return {"state": "budget_stopped", "products": [], "targets": [], "note": "job/run budget exhausted"}
-        job_path = state_path(self.root, self.plan) / "jobs" / f"{key}.json"
-        atomic_write_json(job_path, desc)
-        result = self.executor(self.root, self.plan, desc, job_path, output, remaining)
+    def _descriptor(self, descriptor):
+        return deepcopy({**descriptor, "key": digest(descriptor)[:24], "plan_sha256": self._plan_sha256})
+
+    def _cached(self, desc):
+        key = desc["key"]
+        output = self._output / f"{key}.json"
+        cp = self._state / "checkpoints" / f"{key}.json"
+        if not cp.exists():
+            return None
+        saved = json.loads(cp.read_text())
+        if saved["job"] != desc or not output.exists() or saved["sha256"] != sha256_file(output):
+            raise ValueError("scout checkpoint changed or hash mismatch")
+        result = json.loads(output.read_text())
+        if result.get("sha256"):
+            _verify_file(result)
+        self.receipts[key] = deepcopy(saved)
+        return result
+
+    def _remaining(self):
+        return self.plan["config"]["budget"]["run_seconds"] - (time.monotonic() - self.started)
+
+    def _execute(self, desc, remaining, reservations=None, reservation=None):
+        key = desc["key"]
+        output = self._output / f"{key}.json"
+        job_path = self._state / "jobs" / f"{key}.json"
+        job = {**desc, "reserved_cap": reservation[1]} if reservation else desc
+        try:
+            atomic_write_json(job_path, job)
+            result = self.executor(self.root, self.plan, job, job_path, output, remaining)
+        finally:
+            if reservation is not None:
+                with self._lock:
+                    within_reservation = reservations.reconcile(*reservation)
         if not isinstance(result, dict) or "state" not in result:
             raise ValueError("invalid scout job result")
-        if result["state"] not in ("budget_stopped", "failed", "unavailable"):
+        if reservation is not None and not within_reservation:
+            result = _budget_stopped("retained scratch reservation exceeded")
+        with self._lock:
             atomic_write_json(output, result)
-            saved = {"job": desc, "sha256": sha256_file(output), "verified_utc": now_utc()}
-            atomic_write_json(cp, saved)
-            self.receipts[key] = deepcopy(saved)
-        else:
-            atomic_write_json(output, result)
+            if result["state"] not in ("budget_stopped", "failed", "unavailable"):
+                saved = {"job": desc, "sha256": sha256_file(output), "verified_utc": now_utc()}
+                atomic_write_json(self._state / "checkpoints" / f"{key}.json", saved)
+                self.receipts[key] = deepcopy(saved)
         return result
+
+    def run(self, descriptor):
+        with self._batches:
+            desc = self._descriptor(descriptor)
+            with self._lock:
+                cached = self._cached(desc)
+                if cached is not None:
+                    return cached
+                self.count += 1
+                remaining = self._remaining()
+                if self.count > self.plan["config"]["max_jobs"] or remaining <= 0:
+                    return _budget_stopped()
+            return self._execute(desc, remaining)
+
+    def run_many(self, descriptors: list[dict], *, max_workers: int = 1) -> list[dict]:
+        if max_workers <= 1:
+            results, batch_results = [], {}
+            with self._batches:
+                for descriptor in descriptors:
+                    key = digest(descriptor)[:24]
+                    if key not in batch_results:
+                        batch_results[key] = self.run(descriptor)
+                    results.append(deepcopy(batch_results[key]))
+            return results
+        workers = min(8, max_workers)
+        with self._batches, ThreadPoolExecutor(max_workers=workers) as pool:
+            descs = [self._descriptor(d) for d in descriptors]
+            prior = list(self.receipts)
+            batch_results = {}
+            unique = {d["key"]: d for d in descs}
+            with self._lock:
+                for key, desc in unique.items():
+                    cached = self._cached(desc)
+                    if cached is not None:
+                        batch_results[key] = cached
+            reservations = None
+            active, by_key = set(), {}
+
+            def execute(desc, remaining, reservations, reservation):
+                result = self._execute(desc, remaining, reservations, reservation)
+                with self._lock:
+                    batch_results[desc["key"]] = result
+
+            try:
+                for desc in descs:
+                    key = desc["key"]
+                    if key in by_key:
+                        by_key[key].result()
+                        continue
+                    with self._lock:
+                        if key in batch_results:
+                            continue
+                    acquiring = desc.get("kind") == "acquire"
+                    if acquiring and reservations is None:
+                        reservations = _ScratchReservations(self.plan)
+                    while True:
+                        completed = {future for future in active if future.done()}
+                        for future in completed:
+                            future.result()
+                        active.difference_update(completed)
+                        with self._lock:
+                            remaining = self._remaining()
+                            if self.count >= self.plan["config"]["max_jobs"] or remaining <= 0:
+                                batch_results[key] = _budget_stopped()
+                                break
+                            cap = min(desc["cap"], reservations.available) if acquiring else None
+                            if len(active) < workers and (not acquiring or not active or cap == desc["cap"]):
+                                if acquiring and cap <= 0:
+                                    batch_results[key] = _budget_stopped("retained scratch quota exhausted")
+                                    break
+                                reservation = (reservations.reserve(_data_path(self.plan, desc["product"]), cap)
+                                               if acquiring else None)
+                                self.count += 1
+                                future = pool.submit(execute, desc, remaining, reservations, reservation)
+                                by_key[key] = future
+                                active.add(future)
+                                break
+                        wait(active, return_when=FIRST_COMPLETED)
+                for future in as_completed(active):
+                    future.result()
+            finally:
+                for future in active:
+                    future.cancel()
+            with self._lock:
+                keys = dict.fromkeys([*prior, *unique])
+                self.receipts = {k: self.receipts[k] for k in keys if k in self.receipts}
+                return [deepcopy(batch_results[desc["key"]]) for desc in descs]
 
 
 def direct_executor(root, plan, job, job_path, output, remaining):
@@ -327,7 +498,7 @@ def supervised_executor(root, plan, job, job_path, output, remaining):
                        "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1"},
                        timeout_s=min(remaining, budget["job_seconds"]),
                        max_bytes=int(budget["scratch_mb"] * 1024**2), min_free_bytes=int(budget["min_free_mb"] * 1024**2))
-    with (state_path(root, plan) / "ATTEMPTS.jsonl").open("a", encoding="utf-8") as stream:
+    with _ATTEMPTS_LOCK, (state_path(root, plan) / "ATTEMPTS.jsonl").open("a", encoding="utf-8") as stream:
         stream.write(json.dumps({"job": job["key"], "utc": now_utc(), **result}) + "\n")
     if result["state"] != "ok" or not output.exists():
         return {"state": result["state"] if result["state"] != "ok" else "failed", "products": [], "targets": [],
@@ -346,7 +517,7 @@ def _claimable(root, target):
     return True
 
 
-def scout(root, value, *, executor=None):
+def scout(root, value, *, executor=None, max_workers: int = 1):
     from .batch import LedgerLock
     root = Path(root).resolve()
     plan = _plan(root, value)
@@ -371,16 +542,13 @@ def scout(root, value, *, executor=None):
         fields = c["fields"] or seeds[:c["field_limit"]]
         results = [{"source": "exoarchive", "result": first}]
         products = []
-        for source in c["sources"]:
-            if source not in CATALOGUES - {"exoarchive"}:
-                continue
-            for field in fields:
-                job = {"kind": "discover", "source": source, "target": field, "limit": c["rows_per_catalogue"],
-                       "options": {"radius_arcsec": c["cone_arcsec"]}}
-                found = jobs.run(job)
-                results.append({"source": source, "result": found})
-                targets += deepcopy(found.get("targets", []))
-                products += found.get("products", [])
+        catalogue_jobs = [{"kind": "discover", "source": source, "target": field, "limit": c["rows_per_catalogue"],
+                           "options": {"radius_arcsec": c["cone_arcsec"]}}
+                          for source in c["sources"] if source in CATALOGUES - {"exoarchive"} for field in fields]
+        for job, found in zip(catalogue_jobs, jobs.run_many(catalogue_jobs, max_workers=max_workers), strict=True):
+            results.append({"source": job["source"], "result": found})
+            targets += deepcopy(found.get("targets", []))
+            products += found.get("products", [])
         targets = merge_targets(targets)
         # Round-robin source diversity is explicit ordering, not a discovery score.
         pools = {s: [t for t in targets if t["source"] == s] for s in ["exoarchive", *sorted(CATALOGUES - {"exoarchive"})]}
@@ -391,6 +559,7 @@ def scout(root, value, *, executor=None):
                     selected.append(pool.pop(0))
         if not selected:
             selected = fields[:c["target_limit"]]
+        product_jobs = []
         for target in selected:
             for source in c["sources"]:
                 if source not in PRODUCT_SOURCES | {"koa"}:
@@ -409,31 +578,28 @@ def scout(root, value, *, executor=None):
                 elif source == "koa":
                     options = [{"box_arcsec": c["cone_arcsec"]}]
                 for option in options:
-                    found = jobs.run({"kind": "discover", "source": source, "target": target,
-                                      "limit": c["products_per_source"], "options": option})
-                    results.append({"source": source, "result": found})
-                    products += found.get("products", [])
+                    product_jobs.append({"kind": "discover", "source": source, "target": target,
+                                         "limit": c["products_per_source"], "options": option})
             if "irsa" in c["sources"]:
-                found = jobs.run({"kind": "discover", "source": "irsa", "target": target, "limit": 1,
-                                  "options": {"mode": "ztf", "radius_arcsec": min(5, c["cone_arcsec"])}})
-                results.append({"source": "irsa", "result": found})
-                products += found.get("products", [])
+                product_jobs.append({"kind": "discover", "source": "irsa", "target": target, "limit": 1,
+                                     "options": {"mode": "ztf", "radius_arcsec": min(5, c["cone_arcsec"])}})
+        context_jobs = []
         for source in c["sources"]:
             if source in {"horizons", "sbdb", "mpc"}:
                 for name in c["solar_objects"]:
-                    found = jobs.run({"kind": "discover", "source": source,
-                                      "target": {"name": name, "source": "solar_designation",
-                                                 "position_source": "name-only context; no sky position supplied"},
-                                      "limit": 1, "options": {}})
-                    results.append({"source": source, "result": found})
-                    products += found.get("products", [])
+                    context_jobs.append({"kind": "discover", "source": source,
+                                         "target": {"name": name, "source": "solar_designation",
+                                                    "position_source": "name-only context; no sky position supplied"},
+                                         "limit": 1, "options": {}})
             elif source == "skybot" and c.get("epoch_utc"):
                 for field in fields:
-                    found = jobs.run({"kind": "discover", "source": source, "target": field,
-                                      "limit": c["rows_per_catalogue"], "options": {"epoch_iso": c["epoch_utc"],
-                                      "location": c.get("observer", "500"), "radius_arcsec": c["cone_arcsec"]}})
-                    results.append({"source": source, "result": found})
-                    products += found.get("products", [])
+                    context_jobs.append({"kind": "discover", "source": source, "target": field,
+                                         "limit": c["rows_per_catalogue"], "options": {"epoch_iso": c["epoch_utc"],
+                                         "location": c.get("observer", "500"), "radius_arcsec": c["cone_arcsec"]}})
+        discovery_jobs = product_jobs + context_jobs
+        for job, found in zip(discovery_jobs, jobs.run_many(discovery_jobs, max_workers=max_workers), strict=True):
+            results.append({"source": job["source"], "result": found})
+            products += found.get("products", [])
         for name, row in sources.items():
             matching = [r["result"]["state"] for r in results if r["source"] == name]
             if matching:
@@ -563,12 +729,14 @@ def pinned_inputs(root, plan, cid):
              "expected_bytes": r["bytes"]} for r in rows]
 
 
-def seed_products(root, plan, cid, destination):
+def seed_products(root, plan, cid, destination, *, budget_root=None, worker_max_bytes=None):
     rows = acquisition_pins(root, plan, cid)
     Path(destination).mkdir(parents=True, exist_ok=True)
     budget = plan["config"]["budget"]
-    occupied = sum(p.stat().st_size for p in Path(destination).rglob("*") if p.is_file())
+    occupied = _scratch_size(Path(budget_root or destination))
     missing = sum(r["bytes"] for r in rows if not (Path(destination) / f"campaign_{cid}" / r["product"]["ref"]["product_id"]).exists())
+    if worker_max_bytes is not None and _scratch_size(Path(destination)) + missing > worker_max_bytes:
+        raise ValueError("acquired cache copy would exceed the worker scratch share")
     if occupied + missing > budget["scratch_mb"] * 1024**2 or shutil.disk_usage(destination).free - missing < budget["min_free_mb"] * 1024**2:
         raise ValueError("acquired cache copy would breach worker scratch/free-space budget")
     for row in rows:
@@ -590,17 +758,33 @@ def seed_products(root, plan, cid, destination):
     return pinned_inputs(root, plan, cid)
 
 
+def _inline_bytes(extra):
+    if "rows" not in extra:
+        return str(extra.get("text", "")).replace("\n", os.linesep).encode("utf-8")
+    rows = extra.get("rows") or []
+    stream = io.StringIO(newline="")
+    writer = csv.DictWriter(stream, fieldnames=list(rows[0]) if rows else [])
+    writer.writeheader()
+    writer.writerows(rows)
+    return stream.getvalue().encode("utf-8")
+
+
 def fetch_product(product, path, cap):
-    from .multi.archives.base import Target, get
-    from .ingest.netio import fetch_to_file
+    from .ingest.netio import ByteCapReached, fetch_to_file
+    from .multi.archives.base import Target
+
     target, ref = product["target"], _ref(product["ref"])
-    adapter = get(ref.archive)
+    adapter = _job_adapter(ref.archive)
     records = []
-    base = {"product": product, "eligible": False, "route": "input_review", "queries": records}
+    base = {"product": product, "eligible": False, "route": "input_review", "queries": records, "cache_hit": False}
     if ref.size_bytes and ref.size_bytes > cap:
         return {**base, "state": "excluded_size", "note": "metadata size exceeds remaining/per-product budget"}
+    inline = ref.extra.get("inline")
+    direct = ref.url and ref.archive not in ("skyview", "eso") and not inline
+    cache = _cache() if direct and os.environ.get("CYGNUS_CACHE_DISABLE") != "1" else None
+    body_cap = cap if not ref.url and ref.archive != "skyview" and not inline else None
     try:
-        with trace(adapter, records):
+        with trace(adapter, records, max_body_bytes=body_cap):
             if ref.archive == "skyview":
                 from astroquery.skyview import SkyView
                 import astropy.units as u
@@ -617,12 +801,22 @@ def fetch_product(product, path, cap):
                 records.append({"operation": "download", "endpoint": url, "retrieved_utc": now_utc()})
                 download = fetch_to_file(_public_url(url), path, max_bytes=cap, max_retries=1, timeout_s=60)
                 if download.get("truncated"):
-                    return {**base, "state": "budget_stopped", "note": "truncated SkyView cutout; never eligible"}
-            elif ref.url and ref.archive != "eso":
-                records.append({"operation": "download", "endpoint": ref.url, "retrieved_utc": now_utc()})
-                download = fetch_to_file(_public_url(ref.url), path, max_bytes=cap, max_retries=1, timeout_s=60)
-                if download.get("truncated"):
-                    return {**base, "state": "budget_stopped", "note": "truncated download retained in scratch; never eligible"}
+                    raise ByteCapReached("SkyView cutout exceeded the byte cap")
+            elif direct:
+                url = _public_url(ref.url)
+                if cache is not None:
+                    try:
+                        base["cache_hit"] = cache.materialize(
+                            path, ref.archive, ref.product_id, url=url, expected_sha256=ref.expected_sha256,
+                            expected_bytes=ref.size_bytes, max_bytes=cap) is not None
+                    except Exception:  # noqa: BLE001, S110 - Archive retrieval remains available after a cache error.
+                        pass
+                operation = "cache_materialize" if base["cache_hit"] else "download"
+                records.append({"operation": operation, "endpoint": url, "retrieved_utc": now_utc()})
+                if not base["cache_hit"]:
+                    download = fetch_to_file(url, path, max_bytes=cap, max_retries=1, timeout_s=60)
+                    if download.get("truncated"):
+                        raise ByteCapReached("download exceeded the byte cap")
             elif ref.archive == "eso" and ref.url:
                 from .ingest.tap import parse_votable_bytes
                 answer = adapter.http_get(_public_url(ref.url), timeout=60)
@@ -643,14 +837,17 @@ def fetch_product(product, path, cap):
                 download = fetch_to_file(_public_url(url), path, max_bytes=cap, max_retries=1, timeout_s=60)
                 records.append({"operation": "download", "endpoint": url, "retrieved_utc": now_utc()})
                 if download.get("truncated"):
-                    return {**base, "state": "budget_stopped", "note": "truncated ESO science product; never eligible"}
-            elif ref.extra.get("inline"):
-                from .multi.archives.solar_system import _ContextAdapter
-                _ContextAdapter.fetch(adapter, ref, path, timeout_s=60)
+                    raise ByteCapReached("ESO science product exceeded the byte cap")
+            elif inline:
+                content = _inline_bytes(ref.extra)
+                if len(content) > cap:
+                    raise ByteCapReached("inline product exceeds reserved product bytes")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
             else:
                 adapter.fetch(ref, path, timeout_s=60)
         if not path.is_file() or not 0 < path.stat().st_size <= cap:
-            return {**base, "state": "budget_stopped", "note": "empty/oversized product; never eligible"}
+            raise ByteCapReached("product was missing, empty or above the byte cap")
         checksum = sha256_file(path)
         if ref.size_bytes and path.stat().st_size != ref.size_bytes:
             return {**base, "state": "integrity_failed", "note": "downloaded bytes differ from archive metadata size"}
@@ -674,10 +871,19 @@ def fetch_product(product, path, cap):
             checks += [{"name": "Exact TIC header", "state": "passed" if same else "failed", "note": "TICID vs exact TOI row"},
                        {"name": "Declared TDB time system", "state": "passed" if timed else "inconclusive", "note": "FITS TIMESYS"}]
             route = "transit" if eligible else "time_series_review"
+        if cache is not None and not base["cache_hit"] and state == "downloaded":
+            try:
+                cache.store(path, ref.archive, ref.product_id, url=ref.url, expected_sha256=ref.expected_sha256)
+            except Exception:  # noqa: BLE001, S110 - The download already passed its integrity checks.
+                pass
         return {**base, "state": state, "route": route, "eligible": eligible, "checks": checks,
                 "path": "scratch:" + path.resolve().relative_to(scratch_dir().resolve()).as_posix(),
                 "sha256": checksum, "bytes": path.stat().st_size, "retrieved_utc": now_utc(),
                 "note": "integrity/access only; no scientific tier, source-assignment or discovery claim"}
+    except ByteCapReached as exc:
+        for file in _product_files(path):
+            file.unlink(missing_ok=True)
+        return {**base, "state": "budget_stopped", "note": str(exc)}
     except Exception as exc:
         return {**base, "state": "unavailable", "error": f"{type(exc).__name__}: {exc}"}
 
@@ -688,10 +894,13 @@ def execute_job(root, plan, job):
     if job["kind"] == "discover":
         return discover(job)
     if job["kind"] == "acquire":
-        occupied = sum(p.stat().st_size for p in managed_scratch(plan).rglob("*") if p.is_file())
         path = _data_path(plan, job["product"])
-        existing = path.stat().st_size if path.exists() else 0
-        cap = int(min(job["cap"], plan["config"]["budget"]["scratch_mb"] * 1024**2 - occupied + existing))
+        if "reserved_cap" in job:
+            cap = min(job["cap"], job["reserved_cap"])
+        else:
+            occupied = _scratch_size(managed_scratch(plan))
+            existing = path.stat().st_size if path.exists() else 0
+            cap = int(min(job["cap"], plan["config"]["budget"]["scratch_mb"] * 1024**2 - occupied + existing))
         if cap <= 0:
             return {"state": "budget_stopped", "product": job["product"], "eligible": False,
                     "note": "retained scratch quota exhausted"}
@@ -699,7 +908,7 @@ def execute_job(root, plan, job):
     raise ValueError("unknown scout job")
 
 
-def acquire(root, scout_path, *, executor=None):
+def acquire(root, scout_path, *, executor=None, max_workers: int = 1):
     from .batch import LedgerLock
     root = Path(root).resolve()
     path = Path(scout_path)
@@ -721,20 +930,17 @@ def acquire(root, scout_path, *, executor=None):
             if (saved != json.loads((state_path(root, plan) / "checkpoints" / f"{key}.json").read_text()) or
                     saved["sha256"] != sha256_file(output)):
                 raise ValueError("scouting checkpoint changed")
-        results, seen = [], set()
-        associations = {}
-        for product in scout_result["products"]:
-            associations.setdefault(_product_key(product["ref"]), []).append(product["target"])
+        products, associations = {}, {}
         for product in scout_result["products"]:
             key = _product_key(product["ref"])
-            if key in seen:
-                continue
-            seen.add(key)
-            budget = plan["config"]["budget"]
-            result = jobs.run({"kind": "acquire", "product": product, "cap": int(budget["product_mb"] * 1024**2)})
-            result.setdefault("product", product)
-            result.setdefault("eligible", False)
-            results.append({**result, "associations": associations[key]})
+            products.setdefault(key, product)
+            associations.setdefault(key, []).append(product["target"])
+        cap = int(plan["config"]["budget"]["product_mb"] * 1024**2)
+        descriptors = [{"kind": "acquire", "product": product, "cap": cap} for product in products.values()]
+        found = jobs.run_many(descriptors, max_workers=max_workers)
+        results = [{"product": product, "eligible": False, "cache_hit": False, **result,
+                    "associations": associations[key]}
+                   for (key, product), result in zip(products.items(), found, strict=True)]
         receipt = {"schema": "cygnus.acquisition/1", "id": plan["id"], "plan_sha256": digest(plan),
                    "scout_sha256": sha256_file(path), "products": results, "checkpoints": jobs.receipts}
         atomic_write_json(capsule(root, plan) / "ACQUISITION.json", receipt)

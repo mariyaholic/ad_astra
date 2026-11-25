@@ -1,37 +1,66 @@
-# Tier runs: contracts, one command per environment, verified handbacks
+# Tier runs and handbacks
 
-Updated 2026-10-25. Read `AGENTS.md` and `docs/STATUS.md` first. This page is the operator's
-guide; the contracts are enforced in `src/cygnus/handback.py` (`CONTRACTS`) and by
-`tests/test_handback.py`, `tests/test_tier_cycle.py` and `tests/test_cloud_workflow.py`.
-Print the live contracts with `python -m cygnus.tier contracts`.
+Read [AGENTS.md](../AGENTS.md) and [the project status](STATUS.md) before running a
+cycle. Run `python -m cygnus.tier contracts` to inspect the contracts enforced by
+`cygnus.handback`.
 
-## Run a tier: one command per environment
+## Run a tier cycle
 
-| Environment | Command | What still needs a person |
-| --- | --- | --- |
-| Local workstation | `python -m cygnus.tier cycle cloud/workflow.yaml --env local` | Scientific review of the result. |
-| Cloud agent (Claude Code cloud, Codex cloud) | `python3.12 tools/setup_cloud.py && .venv/bin/python -m cygnus.tier cycle cloud/workflow.yaml --env cloud-agent` | Pulling the agent's branch/diff locally; review. |
-| Google Colab | Open `notebooks/cygnus_higher_tiers_colab.ipynb` on a CPU runtime, **Run all**; then locally `python -m cygnus.tier colab ingest --latest` | Pressing Run all and approving the `drive.mount()` consent; review. |
+Run these commands from the repository root. On a cloud VM or a Colab CPU
+runtime, use the runtime Python to prepare the checkout. Use Python 3.12 on
+the cloud VM for the Linux dependency pins. The setup command checks an
+existing `.venv` first and skips installation when its preflight passes.
 
-`cycle` runs `preflight → plan → run → report → pack → deliver (ingest) → cleanup`. Each step is
-journaled in ignored `state/tier_cycles/<name>/` (`CYCLE.json`, `JOURNAL.jsonl`, `PREFLIGHT.json`).
-**Rerun the same command to resume:** it reuses the recorded `PLAN.json`, and stages whose
-checkpoints verify are skipped. The cycle name defaults to the recipe name plus a digest of its
-bytes; a changed recipe under the same name is refused (use `--name`). One writer per cycle and
-per plan (lock files).
+```bash
+python tools/setup_cloud.py --ensure
+.venv/bin/python -m cygnus.tier env
+.venv/bin/python -m cygnus.tier auto cloud/autopilot.yaml --scout cloud/scout.yaml --name public-pilot
+```
 
-Exit codes: `0` handback verified and delivered (targets may still be honestly incomplete or
-blocked; they are listed); `1` blocked, needs a person (failed preflight, rejected handback, no
-target selected); `75` a transient failure remains, so rerun later. `python -m cygnus.tier status <name>`
-shows the journal.
+On the Colab CPU runtime, mount Drive with `drive.mount('/content/drive')`
+and approve access before the run if the handback should go to Drive. On a
+cloud VM with no runtime marker, pass `--env cloud-agent`. On a workstation
+with Cygnus already installed, run the following command.
 
-A short prompt is enough for any agent: *"Read docs/TIERS.md and run the tier cycle for
-cloud/workflow.yaml in this environment; report the handback, counts and incomplete targets."*
+```bash
+python -m cygnus.tier auto --env local
+```
+
+`auto` defaults to `cloud/workflow.yaml` and uses its existing TOI queue.
+`cloud/autopilot.yaml` sets a five-target limit, a T3 ceiling, a 2 GiB scratch
+budget and a 90-minute run budget. Pass `--scout cloud/scout.yaml` to discover
+and acquire a fresh bounded selection before planning. The cycle stops before
+planning if acquisition yields zero eligible transit products. A supplied
+`--acquisition` uses an existing verified receipt.
+
+`auto` detects Colab before cloud-agent markers and chooses local when neither
+applies. `tier env` prints the detected runtime, Python version, CPU count,
+recommended workers, virtual environment presence, Drive route, scratch and
+available cache statistics. Use `--workers auto` for half the CPU count up to
+four workers, or set `CYGNUS_WORKERS` or a numeric `--workers` to select one
+through eight. The limit applies to supported scout, acquisition and run
+stages. `cycle <recipe> --env <environment>` accepts the same options and
+defaults to one worker.
+
+The cycle records preflight, optional scouting and acquisition, planning,
+execution, reporting, packing, delivery and cleanup in
+`state/tier_cycles/<name>/`. Run `python -m cygnus.tier status <name>` to see
+the saved steps. Rerun the same command in the same checkout and scratch to
+reuse the saved receipts and plan. The recipe path and digest, the resolved
+environment and any scout configuration path and digest identify the cycle.
+Use a new `--name` if any of these change. The default name uses the recipe's
+stem and digest.
+
+Exit code `0` means handback delivery succeeded. Read the listed incomplete
+targets before drawing scientific conclusions. Exit code `1` identifies a
+block such as failed preflight, zero eligible inputs or rejected delivery.
+Exit code `75` identifies a persistent transient run failure.
 
 ## Tier contracts
 
-Earned tier is **derived** from the sky record by `campaign.tiers.decide`. `run_at` is the highest
-executed stage. A tier is a permission to use tools, never an evidence level.
+`campaign.tiers.decide` derives the earned tier from the sky record.
+`run_at` records the highest executed stage. The tier gates govern tool
+eligibility.
 
 | Stage | Inputs | Required outputs (stage directory) | Gate in | Gate out | May earn | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -40,22 +69,21 @@ executed stage. A tier is a permission to use tools, never an evidence level.
 | `T3` | verified T2 checkpoint that earned T3; checksummed input packets with quality receipts | above + `diagnostics.json`, `INPUTS.json` | earned T3; budget + discriminating question | none automated | T2, T3, closed | unchanged |
 | `colab_T2` | manifest-verified first-stage export; re-derived T2 eligibility | `sky_record.json`, `REPORT.md`, `SEARCH_LOG.md`, `SOURCE_SPEC.yaml`, `FOLLOWUP_SPEC.yaml`, `SOURCE_RECORD.json`, `SOURCE_LINK.json`, `period_aliases.json`, `vetting/vetting.json`, `event_null.json`, `runner/fetch_products.json` | first-stage audit re-derives T2; frozen targets excluded | same as T2 | T2, T3, closed | unchanged |
 
-T4, independent-sky confirmation, evidence promotion, publication and submission are never
-automated. Missing inputs stay `not_tested`; a T3 stage without usable packets does not complete.
+T4, independent-sky confirmation, evidence promotion, publication and submission
+require separate review. Missing inputs stay `not_tested` and block T3 completion.
 
 ## Handback format and verification
 
-A handback is a directory named by its id:
+A handback uses its ID as the directory name.
 
-- **Cloud capsule** (`cygnus.cloud_capsule/1`): `docs/handbacks/<plan-id>/`, written by
-  `cygnus.cloud` and packed by the cycle (`HANDBACK.json`). Capsules live outside `reports/` and
-  `campaigns/` because every stage keeps a sky record with the target's id; nesting them under
-  `reports/` would publish duplicate ids (the defect this layout fixes).
-- **Colab T2 export** (`cygnus.higher_tier_export/1`): `Cygnus/colab_runs/t2-…/` as the notebook
-  writes it; `HANDBACK.json` is computed locally on ingest.
+- `cygnus.cloud` writes `cygnus.cloud_capsule/1` under `docs/handbacks/<plan-id>/`
+  and the cycle packs it with `HANDBACK.json`. This directory keeps per-target
+  sky records outside the campaign and report indexes.
+- The higher-tier Colab notebook writes `cygnus.higher_tier_export/1` to
+  `Cygnus/colab_runs/t2-…/`. Ingest computes `HANDBACK.json` locally.
 
-`python -m cygnus.tier verify <dir>` rejects the handback (and `ingest` changes nothing in the
-repository) when any of these hold:
+`python -m cygnus.tier verify <dir>` checks the handback before import.
+The verifier rejects these cases.
 
 - a file is missing from, extra to, or different from `MANIFEST.sha256`; an unsafe path or symlink;
 - a FITS product, SQLite ledger or credential file (a Colab companion `ledger.sqlite` may be listed
@@ -77,38 +105,51 @@ It also regenerates `reports/handback-<id>/{REPORT.md, SEARCH_LOG.md, sky_record
 managed `docs/STATUS.md` block, and records Drive visibility in `storage/locations.jsonl`.
 A resumed run may supersede an earlier handback of the same id only when it loses no completed
 stage. `python -m cygnus.tier check` (run by the test suite) re-verifies every imported copy.
-Nothing is copied into `campaigns/` or `publish/`. Reconciling canonical records is review work.
+Reconciliation of canonical campaign and publication records requires review.
 
 ## Data routes, scratch and cleanup
 
-- Drive is resolved with `python -m cygnus.storage where` (`CYGNUS_DRIVE`, a Colab mount, or the
-  first rclone Drive remote with `Cygnus/`). Remote names are never hard-coded. Cloud-agent capsules
-  go to `Cygnus/handbacks/<id>/` only through an rclone route (one writer kind per area,
-  `storage.AREA_WRITER`); otherwise they travel in the agent's checkout/diff.
-- Token visibility differs by harness: a `drive.file` token may not see folders the Colab mount
-  created. A route that cannot see an export is reported as `not_visible`. Download the folder and
-  run `python -m cygnus.tier colab ingest --run <id> --local <folder>`.
-- Bulk inputs stay in scratch (`CYGNUS_SCRATCH`; Linux default `~/.cache/cygnus/scratch`). Cloud
-  agents delete the plan's managed scratch after a verified delivery; local runs keep it
-  (`--cleanup` to remove). Public inputs are re-fetchable by product ID and hash.
-- Cloud-agent dependencies are pinned by `cloud/constraints-linux-py312.txt`, applied by
-  `tools/setup_cloud.py` on Linux CPython 3.12 only. Regenerate it with the command in its header
-  and rerun the suite; every handback records the actual package versions either way.
+Run `python -m cygnus.storage where` to inspect the route. Cloud-agent and
+Colab cycles with `--deliver auto` upload to `Cygnus/handbacks/<id>/` via
+rclone, `Cygnus/cloud_runs/<id>/` via the gdrive CLI, or
+`Cygnus/colab_runs/<id>/` via the mounted folder. The uploader verifies the
+Drive read-back before local ingest. If no compatible route is available,
+automatic delivery uses the checkout diff. Use `--deliver drive` on any
+runtime to require a compatible route. [Drive setup and route visibility](STORAGE.md)
+
+Bulk inputs stay under `CYGNUS_SCRATCH` or the platform's default scratch
+directory. After delivery, cloud-agent cycles remove the plan's managed
+scratch unless you pass `--no-cleanup`. For retryable partial runs (exit 75),
+cloud-agent cycles keep scratch unless you explicitly pass `--cleanup`.
+Local and Colab cycles keep scratch unless you pass `--cleanup`.
+Use `--pull-cache <logical-path>` to hydrate the local
+product cache before the run and `--push-cache <logical-path>` to sync verified
+entries after delivery. The journal records cache failures and the cycle
+continues. [Cache commands and snapshot paths](STORAGE.md#product-cache)
+
+On a workstation, cloud VM or Colab runtime with a readable route, download
+the saved capsule by its logical path. Omit `--ingest` for a download only.
+Use `--dest` to choose a directory, or let `tier pull` use scratch.
+
+```bash
+python -m cygnus.storage ls cloud_runs
+python -m cygnus.tier pull cloud_runs/<id> --ingest
+```
 
 ## Failures and retries
 
-`handback.classify_failure` maps recorded messages to actions; tests pin each lesson below.
+`handback.classify_failure` classifies recorded failure messages.
 
 | Class | Seen | Action |
 | --- | --- | --- |
-| `storage_quota` | 2026-10-08/10 rclone shared client HTTP 403 `RATE_LIMIT_EXCEEDED` | retried with 30 s / 120 s backoff; not a verification result |
-| `transient` | archive timeouts, 502–504 | bounded retry; cycle exits 75 if it persists |
-| `coverage_guard` | 2026-10-10 Colab: 11 targets with no measured/covered defining event | never retried, never relaxed; reported incomplete for review |
+| `storage_quota` | 2026-10-08/10 rclone shared client HTTP 403 `RATE_LIMIT_EXCEEDED` | The uploader retries with 30 s and 120 s backoff. |
+| `transient` | archive timeouts, 502–504 | The cycle uses bounded retries and exits 75 if the failure persists. |
+| `coverage_guard` | 11 targets from the 2026-10-10 Colab run lacked a measured and covered defining event | The cycle reports each target as incomplete. |
 | `not_visible` | 2026-09-26 drive.file token, exit 3 | use another route or `--local` |
 | `storage_auth` | rclone shared client retirement (2026) | re-run OAuth and tell the user |
-| `environment` | 2026-10-17 shared interpreter `pip check` (Gradio pins) | isolated venv; local cycles tolerate only `pip_check`, cloud agents tolerate none |
-| `integrity` | altered checkpoints/manifests | stop; a person inspects |
-| `budget` | scratch/time budgets | stop; not a scientific null |
+| `environment` | 2026-10-17 shared interpreter `pip check` (Gradio pins) | Use the isolated venv. Local cycles tolerate only `pip_check`. |
+| `integrity` | altered checkpoints or manifests | The cycle stops for review. |
+| `budget` | exceeded scratch or time budget | The cycle records the resource stop. |
 
 ## Colab specifics
 
@@ -121,6 +162,5 @@ and ingests. `--all` ingests every visible export, and unchanged ones are skippe
 Windows task `\Cygnus-Colab-Sync` still runs only `colab_sync`. Adding ingest to it is a user
 decision (`docs/STATUS.md`).
 
-Starting a Colab runtime cannot be automated from the repository: the Drive mount needs the
-owner's interactive consent. A browser-driving agent can press Run all with the user's approval,
-as on 2026-10-10.
+Start a Colab CPU runtime and grant Drive access interactively before running
+the notebook.

@@ -4,7 +4,11 @@ from __future__ import annotations
 import csv
 import importlib.util
 import json
+import shutil
 import sys
+import time
+from pathlib import Path
+from threading import Barrier, Event, Lock
 
 import pytest
 
@@ -68,11 +72,12 @@ def record(cid="toi-2-01", tier="T2"):
             "products": [], "checks": checks}
 
 
-def seed_stage(module, root, plan, cid="toi-2-01", stage="screen", tier="T2"):
+def seed_stage(module, root, plan, cid="toi-2-01", stage="screen", tier="T2", *, checkpoint=True):
     from cygnus.fileio import atomic_write_json, atomic_write_text
     out = module.stage_dir(root, plan, cid, stage)
     out.mkdir(parents=True)
     rec = record(cid, tier)
+    rec["targets"][0]["name"] = plan["targets"][cid]["name"]
     rec.update(report=(out / "REPORT.md").relative_to(root).as_posix(),
                search_log=(out / "SEARCH_LOG.md").relative_to(root).as_posix(),
                spec=(out / "SPEC.yaml").relative_to(root).as_posix())
@@ -89,7 +94,8 @@ def seed_stage(module, root, plan, cid="toi-2-01", stage="screen", tier="T2"):
                                           "executed": ["native_screen"], "synthetic": True})
     (out / "runner").mkdir()
     atomic_write_json(out / "runner/RUN_SUMMARY.json", {"complete": True})
-    module.save_stage(root, plan, cid, stage)
+    if checkpoint:
+        module.save_stage(root, plan, cid, stage)
     return out
 
 
@@ -123,6 +129,68 @@ def test_source_lookup_failure_is_recorded_without_stale_fallback(tmp_path):
     plan = module.make_plan(tmp_path, config(), refresh=refresh)
     assert not plan["targets"]
     assert any(row["state"] == "lookup_failed" for row in plan["selection"])
+
+
+@pytest.mark.parametrize("bulk_fails", [False, True])
+def test_default_plan_bulk_refreshes_eligible_tics_with_live_fallback(tmp_path, monkeypatch, bulk_fails):
+    from cygnus import targets
+
+    module = cloud()
+    pool(tmp_path)
+    (tmp_path / "campaigns").mkdir()
+    (tmp_path / "campaigns/toi-3-01.yaml").touch()
+    calls = []
+    timestamps = ["2026-10-17T00:00:01Z", "2026-10-17T00:00:02Z"]
+
+    def fetch(query):
+        calls.append(query)
+        is_bulk = " IN " in query
+        if bulk_fails and is_bulk:
+            raise RuntimeError("synthetic bulk outage")
+        tics = [2, 4] if is_bulk else [int(query.split(" = ")[-1])]
+        return [{"toi": f"{tic}.01", "tid": str(tic), "ra": "11", "dec": "21", "pl_tranmid": "2459001",
+                 "pl_orbper": "7.5", "rowupdate": "2026-10-01"} for tic in tics]
+
+    monkeypatch.setattr(targets, "_fetch", fetch)
+    monkeypatch.setattr(targets, "now_utc", iter(timestamps).__next__)
+    plan = module.make_plan(tmp_path, config(max_source_queries=2))
+    assert calls[0].endswith("WHERE tid IN (2, 4)")
+    assert len(calls) == (3 if bulk_fails else 1)
+    assert list(plan["targets"]) == ["toi-2-01", "toi-4-01"]
+    selection = json.loads((module.report_dir(tmp_path, plan) / "SELECTION.json").read_text())["rows"]
+    assert selection == plan["selection"]
+    assert [row["state"] for row in selection] == ["excluded", "selected", "excluded", "selected"]
+    expected_queries = calls[1:] if bulk_fails else calls * 2
+    expected_timestamps = timestamps if bulk_fails else timestamps[:1] * 2
+    for target, item, query, stamp in zip(plan["targets"].values(), selection[1::2],
+                                           expected_queries, expected_timestamps, strict=True):
+        if bulk_fails:
+            assert query.endswith(f"WHERE tid = {target['tic']}")
+        assert item["query"] == target["catalogue_query"] == query
+        assert item["request_utc"] == target["catalogue_retrieved_utc"] == stamp
+        assert item["endpoint"] == targets.EXO_TAP
+        assert target["period_days"] == 7.5
+
+
+def test_bulk_refresh_deduplicates_valid_integer_tics_and_chunks_queries(monkeypatch):
+    from cygnus import targets
+
+    queries = []
+    timestamps = ["2026-10-17T00:00:01Z", "2026-10-17T00:00:02Z"]
+    monkeypatch.setattr(targets, "now_utc", iter(timestamps).__next__)
+
+    def fetch(query):
+        queries.append(query)
+        tids = query.rsplit("(", 1)[1].rstrip(")").split(", ")
+        return [{"tid": tid, "toi": f"{tid}.01"} for tid in tids] + [{"tid": "invalid"}]
+
+    rows = [{"tic": tic} for tic in [1, "2", "2.0", "1.5", "garbage", False, -3, "3", 4]]
+    lookup = targets.bulk_refresh_rows(rows, fetch=fetch, chunk_size=2)
+    assert [q.split("WHERE ")[-1] for q in queries] == ["tid IN (1, 2)", "tid IN (3, 4)"]
+    assert lookup("WHERE tid = 2") == [{"tid": "2", "toi": "2.01"}]
+    assert lookup("WHERE tid = 5") == []
+    assert lookup._provenance == {1: (queries[0], timestamps[0]), 2: (queries[0], timestamps[0]),
+                                  3: (queries[1], timestamps[1]), 4: (queries[1], timestamps[1])}
 
 
 def test_plan_rejects_changed_queue_and_lineage(tmp_path):
@@ -360,14 +428,16 @@ def test_finished_targets_resume_without_invoking_a_worker(tmp_path, monkeypatch
     assert not validate(rec, tmp_path)
 
 
-def seed_t2(module, root, plan):
+def seed_t2(module, root, plan, cid="toi-2-01", *, checkpoint=True):
     from cygnus.fileio import atomic_write_json
-    import shutil
-    out = seed_stage(module, root, plan)
-    target = module.stage_dir(root, plan, "toi-2-01", "T2")
+    out = module.stage_dir(root, plan, cid, "screen")
+    if not out.exists():
+        seed_stage(module, root, plan, cid)
+    target = module.stage_dir(root, plan, cid, "T2")
     shutil.copytree(out, target)
     source = json.loads((out / "sky_record.json").read_text())
-    derived = record(tier="T3")
+    derived = record(cid, tier="T3")
+    derived["targets"] = source["targets"]
     derived.update({k: source[k] for k in ("spec", "report", "search_log")})
     atomic_write_json(target / "sky_record.json", derived)
     atomic_write_json(target / "SOURCE_RECORD.json", source)
@@ -379,8 +449,284 @@ def seed_t2(module, root, plan):
     atomic_write_json(target / "event_null.json", {"events": [{"product": "synthetic_lc.fits", "event_bjd": 2459001.,
         "observed": {"state": "measured", "depth_ppm": 1000., "n_event": 12, "coverage": 1.},
         "null": {"n_exceed": 0, "n_covered": 300}}]})
-    module.save_stage(root, plan, "toi-2-01", "T2")
+    if checkpoint:
+        module.save_stage(root, plan, cid, "T2")
     return target
+
+
+def test_parallel_targets_keep_stage_order_scratch_and_verified_checkpoints(tmp_path, monkeypatch):
+    from cygnus.colab import verify_manifest
+    from cygnus.fileio import atomic_write_json
+    from cygnus.ledger import Ledger
+
+    module, plan = plan_fixture(tmp_path)
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path / "scratch"))
+    managed = tmp_path / "scratch/cloud" / plan["id"]
+    state = module.plan_path(tmp_path, plan).parent
+    overlap, guard = Barrier(2), Lock()
+    stages = {cid: [] for cid in plan["targets"]}
+
+    def supervise(argv, cwd, log, scratch, *, env, budget_root, **kwargs):
+        cid, stage = argv[-2:]
+        assert scratch == managed / "targets" / cid
+        assert budget_root == managed and env["CYGNUS_SCRATCH"] == str(scratch)
+        with guard:
+            stages[cid].append(stage)
+        scratch.mkdir(parents=True, exist_ok=True)
+        (scratch / "owned").write_text(cid)
+        if stage == "screen":
+            overlap.wait(timeout=5)
+            ledger = Ledger(state / "ledger.sqlite")
+            try:
+                assert ledger.db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+                assert ledger.db.execute("PRAGMA synchronous").fetchone()[0] == 1
+                assert ledger.db.execute("PRAGMA busy_timeout").fetchone()[0] == 60000
+                with ledger.recorded_run(f"cygnus_multi:{cid}:parallel-test"):
+                    seed_stage(module, cwd, plan, cid, checkpoint=False)
+            finally:
+                ledger.close()
+        elif stage == "T2":
+            assert module.verify_stage(cwd, plan, cid, "screen")
+            seed_t2(module, cwd, plan, cid, checkpoint=False)
+        else:
+            assert module.verify_stage(cwd, plan, cid, "T2")
+            out = module.stage_dir(cwd, plan, cid, stage)
+            shutil.copytree(module.stage_dir(cwd, plan, cid, "T2"), out)
+            atomic_write_json(out / "STAGE.json", {"stage": stage, "complete": True})
+            atomic_write_json(out / "diagnostics.json", {"tests": {name: {"ran": True}
+                              for name in plan["config"]["t3"]["tests"]}})
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text("synthetic stage complete\n")
+        return {"state": "ok", "returncode": 0, "reason": None}
+
+    monkeypatch.setattr(module, "supervise", supervise)
+    assert module.run_plan(tmp_path, plan, max_workers=2) == 0
+    assert all(row == list(module.STAGES) for row in stages.values())
+    rows = module.board(tmp_path, plan)
+    assert all(row["completed_stages"] == list(module.STAGES) and row["next_stage"] is None for row in rows.values())
+    attempts, interrupted = module.read_attempts(state / "ATTEMPTS.jsonl")
+    assert len(attempts) == 6 and not interrupted
+    out = module.report_dir(tmp_path, plan)
+    assert not verify_manifest(out / "MANIFEST.sha256", out)
+    monkeypatch.setattr(module, "supervise", lambda *a, **k: pytest.fail("checkpointed target was restarted"))
+    assert module.run_plan(tmp_path, plan, max_workers=2) == 0
+
+
+@pytest.mark.parametrize("failure", ["bulk.fits", "ledger.sqlite", "symlink", "seed"])
+def test_parallel_target_failure_preserves_other_checkpoint_and_report(tmp_path, monkeypatch, failure):
+    from cygnus import batch, cloud_scout
+    from cygnus.colab import verify_manifest
+
+    module, plan = plan_fixture(tmp_path, max_tier="T0")
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path / "scratch"))
+    failed, good = plan["targets"]
+    out = module.report_dir(tmp_path, plan)
+    (out / "REPORT.md").unlink()
+    (out / "MANIFEST.sha256").unlink()
+    closed = []
+
+    def close_orphans(ledger, cid, note):
+        closed.append((cid, note))
+
+    def seed(root, plan, cid, scratch, **kwargs):
+        if cid == failed:
+            raise OSError("synthetic seed failure")
+
+    def supervise(argv, cwd, log, scratch, **kwargs):
+        cid, stage = argv[-2:]
+        assert failure != "seed" or cid == good
+        folder = seed_stage(module, cwd, plan, cid, checkpoint=False)
+        if cid == failed:
+            if failure == "symlink":
+                (folder / failure).symlink_to(folder / "REPORT.md")
+            else:
+                (folder / failure).write_bytes(b"forbidden artifact")
+            with pytest.raises(ValueError, match="artifact"):
+                module._stage_decision(cwd, plan, cid, stage)
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text("synthetic worker exit\n")
+        return {"state": "ok", "returncode": 0, "reason": None}
+
+    if failure == "seed":
+        plan["config"]["acquisition"] = {"synthetic": True}
+    monkeypatch.setattr(batch, "close_orphan_runs", close_orphans)
+    monkeypatch.setattr(cloud_scout, "seed_products", seed)
+    monkeypatch.setattr(module, "supervise", supervise)
+
+    assert module.run_plan(tmp_path, plan, max_workers=2) == 1
+
+    assert (failed, "cloud attempt incomplete/failed") in closed
+    assert module.verify_stage(tmp_path, plan, failed, "screen") is None
+    assert module.verify_stage(tmp_path, plan, good, "screen")
+    state = module.plan_path(tmp_path, plan).parent
+    attempts, interrupted = module.read_attempts(state / "ATTEMPTS.jsonl")
+    assert not interrupted
+    assert {row["target"]: row["state"] for row in attempts} == {failed: "failed", good: "ok"}
+    failure_row = next(row for row in attempts if row["target"] == failed)
+    assert ("synthetic seed failure" if failure == "seed" else "artifact") in failure_row["error"]
+    assert "failed" in (out / "REPORT.md").read_text()
+    assert not verify_manifest(out / "MANIFEST.sha256", out)
+
+
+def test_run_finalizes_report_under_writer_lock_after_unexpected_worker_error(tmp_path, monkeypatch):
+    from cygnus.batch import LedgerLock
+    from cygnus.colab import verify_manifest
+
+    module, plan = plan_fixture(tmp_path, limit=1, max_tier="T0")
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path / "scratch"))
+    state = module.plan_path(tmp_path, plan).parent
+    lock = LedgerLock(state / "ledger.sqlite")
+    report = module.write_report
+    finalized = []
+
+    def supervise(*args, **kwargs):
+        raise OSError("synthetic supervisor failure")
+
+    def finalize(root, plan):
+        assert lock.path.is_file()
+        finalized.append(report(root, plan))
+
+    monkeypatch.setattr(module, "supervise", supervise)
+    monkeypatch.setattr(module, "write_report", finalize)
+
+    with pytest.raises(OSError, match="synthetic supervisor failure"):
+        module.run_plan(tmp_path, plan, max_workers=2)
+
+    [report_path] = finalized
+    assert report_path.is_file()
+    assert not verify_manifest(report_path.with_name("MANIFEST.sha256"), report_path.parent)
+    assert not lock.path.exists()
+
+
+def test_parallel_watchdog_times_out_while_checkpoint_holds_guard(tmp_path, monkeypatch):
+    budget = {**config()["budget"], "stage_seconds": 0.5}
+    module, plan = plan_fixture(tmp_path, max_tier="T0", budget=budget)
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path / "scratch"))
+    slow, fast = plan["targets"]
+    slow_ready, saving, watchdog_done = Event(), Event(), Event()
+    save_stage, supervise = module.save_stage, module.supervise
+
+    def busy_checkpoint(root, plan, cid, stage):
+        assert cid == fast
+        saving.set()
+        assert watchdog_done.wait(timeout=2)
+        return save_stage(root, plan, cid, stage)
+
+    def worker(argv, cwd, log, scratch, **kwargs):
+        cid = argv[-2]
+        if cid == fast:
+            assert slow_ready.wait(timeout=5)
+            seed_stage(module, cwd, plan, cid, checkpoint=False)
+            log.parent.mkdir(parents=True, exist_ok=True)
+            log.write_text("synthetic completed stage\n")
+            return {"state": "ok", "returncode": 0, "reason": None}
+        slow_ready.set()
+        assert saving.wait(timeout=5)
+        try:
+            return supervise([sys.executable, "-c", "import time; time.sleep(10)"], cwd, log, scratch, **kwargs)
+        finally:
+            watchdog_done.set()
+
+    monkeypatch.setattr(module, "save_stage", busy_checkpoint)
+    monkeypatch.setattr(module, "supervise", worker)
+
+    assert module.run_plan(tmp_path, plan, max_workers=2) == 1
+
+    rows = module.board(tmp_path, plan)
+    timed_out = rows[slow]["last_attempt"]
+    assert timed_out["state"] == "budget_stopped" and "wall-clock" in timed_out["reason"]
+    assert timed_out["seconds"] <= 1.0
+    assert rows[fast]["completed_stages"] == ["screen"]
+
+
+def test_parallel_worker_scratch_overshoot_spares_worker_within_share(tmp_path, monkeypatch):
+    budget = {**config()["budget"], "scratch_mb": 128 / 1024**2}
+    module, plan = plan_fixture(tmp_path, max_tier="T0", budget=budget)
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path / "scratch"))
+    oversized, good = plan["targets"]
+    supervise = module.supervise
+    written = Barrier(2)
+
+    def worker(argv, cwd, log, scratch, **kwargs):
+        cid = argv[-2]
+        scratch.mkdir(parents=True, exist_ok=True)
+        (scratch / "bulk").write_bytes(b"x" * (160 if cid == oversized else 20))
+        written.wait(timeout=5)
+        script = "import time; time.sleep(10)" if cid == oversized else "pass"
+        result = supervise([sys.executable, "-c", script], cwd, log, scratch, **kwargs)
+        if cid == good and result["state"] == "ok":
+            seed_stage(module, cwd, plan, cid, checkpoint=False)
+        return result
+
+    monkeypatch.setattr(module, "supervise", worker)
+
+    assert module.run_plan(tmp_path, plan, max_workers=2) == 1
+
+    rows = module.board(tmp_path, plan)
+    stopped = rows[oversized]["last_attempt"]
+    assert stopped["state"] == "budget_stopped" and "worker scratch byte" in stopped["reason"]
+    assert stopped["scratch_bytes_peak"] > 128
+    assert rows[good]["completed_stages"] == ["screen"]
+
+
+def test_worker_within_share_completes_when_peer_frees_scratch_during_sample(tmp_path, monkeypatch):
+    module = cloud()
+    budget_root = tmp_path / "managed"
+    scratch = budget_root / "worker"
+    peer_file = budget_root / "peer" / "bulk"
+    scratch.mkdir(parents=True)
+    peer_file.parent.mkdir()
+    (scratch / "bulk").write_bytes(b"x" * 20)
+    peer_file.write_bytes(b"x" * 160)
+    budget_lock = Lock()
+    scan_roots = []
+    rglob = Path.rglob
+
+    def release_peer(root, pattern):
+        if root.is_relative_to(budget_root):
+            assert budget_lock.locked()
+            scan_roots.append(root)
+        for path in rglob(root, pattern):
+            yield path
+            if path == peer_file:
+                peer_file.unlink()
+
+    monkeypatch.setattr(Path, "rglob", release_peer)
+    result = module.supervise([sys.executable, "-c", "pass"], tmp_path, tmp_path / "child.log", scratch,
+                              timeout_s=5, max_bytes=128, min_free_bytes=0,
+                              budget_root=budget_root, budget_lock=budget_lock, worker_max_bytes=64)
+
+    assert result["state"] == "ok" and result["reason"] is None
+    assert result["returncode"] == 0 and result["scratch_bytes_peak"] == 180
+    assert not peer_file.exists() and set(scan_roots) == {budget_root}
+
+
+@pytest.mark.parametrize("wall_clock", [False, True])
+def test_parallel_targets_share_run_and_scratch_budgets(tmp_path, monkeypatch, wall_clock):
+    budget = {"scratch_mb": 128 / 1024**2, "min_free_mb": 1,
+              "stage_seconds": 20, "run_seconds": 1.0 if wall_clock else 20}
+    module, plan = plan_fixture(tmp_path, max_tier="T0", budget=budget)
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path / "scratch"))
+    verify_resources = module.supervise
+    overlap = Barrier(2)
+
+    def supervise(argv, cwd, log, scratch, **kwargs):
+        scratch.mkdir(parents=True, exist_ok=True)
+        if not wall_clock:
+            (scratch / "bulk").write_bytes(b"x" * 70)
+        overlap.wait(timeout=5)
+        script = "import time; time.sleep(10)" if wall_clock else "pass"
+        return verify_resources([sys.executable, "-c", script], cwd, log, scratch, **kwargs)
+
+    monkeypatch.setattr(module, "supervise", supervise)
+    started = time.monotonic()
+    assert module.run_plan(tmp_path, plan, max_workers=2) == 1
+    assert time.monotonic() - started < 5
+    rows = module.board(tmp_path, plan)
+    assert all(row["completed_stages"] == [] for row in rows.values())
+    reason = "wall-clock" if wall_clock else "scratch byte"
+    assert all(row["last_attempt"]["state"] == "budget_stopped" and reason in row["last_attempt"]["reason"]
+               for row in rows.values())
 
 
 def test_t3_missing_inputs_retains_t2_checkpoint_and_cannot_be_marked_done(tmp_path):

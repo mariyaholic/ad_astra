@@ -2,12 +2,21 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def offline_drive(monkeypatch):
+    from cygnus import storage
+
+    monkeypatch.setattr(storage, "resolve_route", lambda: None)
 
 
 def tool():
@@ -90,6 +99,22 @@ def test_preflight_rejects_insufficient_disk_space(tmp_path, monkeypatch):
     assert any(c["name"] == "scratch_space" and not c["passed"] for c in receipt["checks"])
 
 
+def test_preflight_records_scratch_failure_separately(monkeypatch):
+    from cygnus import config
+
+    module = tool()
+
+    def unavailable():
+        raise OSError("scratch unavailable")
+
+    monkeypatch.setattr(config, "scratch_dir", unavailable)
+    receipt = module.preflight(ROOT, min_free_gib=0)
+    checks = {item["name"]: item["passed"] for item in receipt["checks"]}
+    assert checks["checkout_import"] is True
+    assert checks["scratch_space"] is False
+    assert receipt["ready"] is False
+
+
 def test_cloud_agent_install_applies_the_pinned_linux_resolution_only_there(tmp_path):
     module = tool()
     lock = tmp_path / "cloud/constraints-linux-py312.txt"
@@ -102,3 +127,75 @@ def test_cloud_agent_install_applies_the_pinned_linux_resolution_only_there(tmp_
     pins = [line for line in shipped.read_text().splitlines() if line.strip() and not line.lstrip().startswith("#")]
     assert pins and all("==" in line for line in pins)
     assert {"numpy", "astropy", "scipy", "pytest"} <= {line.split("==")[0] for line in pins}
+
+
+@pytest.mark.parametrize("ready", [True, False])
+def test_ensure_preflights_existing_venv_before_install(tmp_path, monkeypatch, ready):
+    module = tool()
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    python = module.venv_python(tmp_path)
+    python.parent.mkdir(parents=True)
+    python.touch()
+    calls = []
+
+    def run(argv, *, cwd, check):
+        assert cwd == tmp_path and argv[0] == str(python) and check is False
+        assert argv[2:] == ["--check", "--min-free-gib", "0.5"]
+        calls.append("preflight")
+        return SimpleNamespace(returncode=0 if ready or "install" in calls else 1)
+
+    monkeypatch.setattr(module.subprocess, "run", run)
+    monkeypatch.setattr(module, "install", lambda root: calls.append("install"))
+    assert module.main(["--ensure", "--min-free-gib", "0.5"]) == 0
+    assert calls == (["preflight"] if ready else ["preflight", "install", "preflight"])
+
+
+def test_ensure_skips_install_when_only_git_history_fails(tmp_path, monkeypatch):
+    from cygnus import config
+
+    module = tool()
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    monkeypatch.setattr(config, "WORKTREE", tmp_path)
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path / "scratch"))
+    monkeypatch.setattr(module, "git_receipt", lambda root: {"shallow": True})
+    python = module.venv_python(tmp_path)
+    python.parent.mkdir(parents=True)
+    python.touch()
+
+    def run(argv, *, cwd, check, **kwargs):
+        assert cwd == tmp_path and check is False
+        if argv[1:] == ["-m", "pip", "check"]:
+            return SimpleNamespace(returncode=0)
+        assert argv[0] == str(python) and argv[2] == "--check"
+        return SimpleNamespace(returncode=module.main(argv[2:]))
+
+    monkeypatch.setattr(module.subprocess, "run", run)
+    monkeypatch.setattr(module, "install", lambda root: pytest.fail("Git history requires no reinstall"))
+    assert module.main(["--ensure"]) == 1
+    receipt = json.loads((tmp_path / "state/cloud/environment.json").read_text())
+    assert [item["name"] for item in receipt["checks"] if not item["passed"]] == ["git_history"]
+
+
+@pytest.mark.parametrize("offline", [True, False])
+def test_preflight_receipt_includes_non_gating_runtime_information(tmp_path, monkeypatch, offline):
+    from cygnus import storage, tier
+
+    module = tool()
+    monkeypatch.setattr(module, "git_receipt", lambda root: {"shallow": False})
+    monkeypatch.setattr(module.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0))
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path))
+    monkeypatch.setenv("CYGNUS_WORKERS", "5")
+    monkeypatch.setattr(tier.os, "cpu_count", lambda: 12)
+    monkeypatch.setattr(tier, "detect_env", lambda: "colab")
+
+    def resolve_route():
+        if offline:
+            raise storage.StorageError("Drive offline")
+        return SimpleNamespace(label="test route")
+
+    monkeypatch.setattr(storage, "resolve_route", resolve_route)
+    receipt = module.preflight(ROOT, min_free_gib=0)
+    assert receipt["ready"] and receipt["schema_version"] == 1
+    assert receipt["cpu_count"] == 12 and receipt["recommended_workers"] == 5
+    assert receipt["detected_env"] == "colab"
+    assert receipt["storage_route"] == (None if offline else "test route")
