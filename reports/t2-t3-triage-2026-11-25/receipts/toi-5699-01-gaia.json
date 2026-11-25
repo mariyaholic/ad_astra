@@ -1,0 +1,15 @@
+{
+  "endpoint": "https://gea.esac.esa.int/tap-server/tap/sync",
+  "query": {
+    "query": "SELECT TOP 500 source_id,ra,dec,pmra,pmdec,phot_g_mean_mag FROM gaiadr3.gaia_source WHERE 1=CONTAINS(POINT('ICRS',ra,dec),CIRCLE('ICRS',251.226157,31.21077,0.03))",
+    "format": "csv",
+    "lang": "ADQL",
+    "request": "doQuery"
+  },
+  "retrieved_utc": "2026-11-25T16:06:23+00:00",
+  "http_status": 200,
+  "bytes": 1563023,
+  "sha256": "6e16967f5ed07ee38d48b8bf5ea763a7e38b56c4aeedc3d86cf0582db0306dba",
+  "state": "inconclusive",
+  "error": "CSV lacks source_id"
+}

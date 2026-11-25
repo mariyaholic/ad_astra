@@ -1,5 +1,11 @@
 # CYGNUS DATA SOURCES — Data-Gathering Reference
 
+On 2026-11-25, the fleet receipts recorded anonymous responses from ExoFOP-TESS,
+NASA Exoplanet Archive TOI and pscomppars, MAST CAOM and TESScut, Exo.MAST DV,
+and KOA HIRES. The ESA Gaia DR3 cone at TOI-5699.01 returned HTTP 200 with
+content that lacked the requested CSV columns. Its neighbour list remains
+unverified for this run. [Requests, UTCs and response hashes](reports/t2-t3-triage-2026-11-25/SEARCH_LOG.md)
+
 Cloud scout service control 2026-10-17 [V, bounded workstation]: the production
 `cygnus.cloud scout/acquire` CLI queried one 10-arcsec Gaia cone centered on a
 declared footprint from the dated TOI-2929.01 queue row (no current target

@@ -4,6 +4,15 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### Codex workspace-write sandbox scratch isolation and 600 s campaign timeout
+
+- **Area:** delegation
+- **Problem cluster:** The first `gpt-6.2-astra` research pass (`task-1319`) hit the `600 s` shell timeout right after saving 102 archive receipts, and the resumed sandboxed pass (`task-1331`) could not write held-out MAST FITS files to `/home/antigravity/.cache/cygnus/scratch/t2_t3_triage_2026_11_25/` because the workspace-write sandbox mounts paths outside the repository read-only.
+- **Root cause:** Running 67-target live multi-archive discovery and report synthesis in one single-pass shell command exceeded `600 s`, and Codex `-s workspace-write` confines writes strictly to the workspace root while Cygnus stores bulky FITS products under `~/.cache/cygnus/scratch/`.
+- **Rationale:** Persisting reusable receipts under `reports/t2-t3-triage-2026-11-25/receipts/` let the resumed Astra pass finish in ~7 minutes without redundant archive queries, and rerunning `run_t2_t3_triage.py --refresh` in the unsandboxed host shell acquired all three MAST FITS files (`TOI-3576.01` S83 LC, `TOI-6614.01` S98 LC, `TOI-5699.01` S79 TPF) and completed the real independent-sector measurements in 9 seconds.
+- **Predicted vs observed:** Predicted a single sandboxed research invocation could fetch 102 receipts, download FITS to scratch, and build 20 T3 dossiers within 600 s; observed a 600 s timeout after receipt collection and read-only scratch failures inside `-s workspace-write`, followed by clean 9-second FITS retrieval and S83/S98 measurements (`-1,881 ± 7,472 ppm` and `+438 ± 4,368 ppm`, both inconclusive) once executed in the host shell.
+- **Provenance:** `feat/t2-t3-triage`, 2026-11-25, `/squad research codex` Step 2 fleet review (`reports/t2-t3-triage-2026-11-25/run_t2_t3_triage.py`, `reports/t2-t3-triage-2026-11-25/SEARCH_LOG.md`).
+
 ### Single-branch clone fetch in `push_site_branch.py`
 
 - **Area:** deploy

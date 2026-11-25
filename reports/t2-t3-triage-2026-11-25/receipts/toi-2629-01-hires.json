@@ -1,0 +1,15 @@
+{
+  "endpoint": "https://koa.ipac.caltech.edu/TAP/sync",
+  "query": {
+    "query": "SELECT TOP 100 koaid,object,ra,dec,mjd,utdatetime,exptime,iodout,obstype,datlevel FROM koa_hires WHERE ra BETWEEN 41.49867000 AND 41.53867000 AND dec BETWEEN -68.97762400 AND -68.93762400",
+    "format": "csv",
+    "lang": "ADQL",
+    "request": "doQuery"
+  },
+  "retrieved_utc": "2026-11-25T16:05:31+00:00",
+  "http_status": 200,
+  "bytes": 67,
+  "sha256": "2ea5094dcc77fe7239c9db1a2c3808732340c565ad43b53111e93fa5ff5c5378",
+  "rows": [],
+  "state": "answered"
+}
