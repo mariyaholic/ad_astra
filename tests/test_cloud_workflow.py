@@ -428,7 +428,7 @@ def test_finished_targets_resume_without_invoking_a_worker(tmp_path, monkeypatch
     assert not validate(rec, tmp_path)
 
 
-def seed_t2(module, root, plan, cid="toi-2-01", *, checkpoint=True):
+def seed_t2(module, root, plan, cid="toi-2-01", *, checkpoint=True, localization="passed"):
     from cygnus.fileio import atomic_write_json
     out = module.stage_dir(root, plan, cid, "screen")
     if not out.exists():
@@ -437,6 +437,9 @@ def seed_t2(module, root, plan, cid="toi-2-01", *, checkpoint=True):
     shutil.copytree(out, target)
     source = json.loads((out / "sky_record.json").read_text())
     derived = record(cid, tier="T3")
+    for check in derived["checks"]:
+        if check["name"] == "Vetting difference-image localization (E1)":
+            check["state"] = localization
     derived["targets"] = source["targets"]
     derived.update({k: source[k] for k in ("spec", "report", "search_log")})
     atomic_write_json(target / "sky_record.json", derived)
@@ -851,3 +854,163 @@ def test_screen_uses_fresh_source_period_and_native_runner_interface(tmp_path, m
     assert result["status"] == "completed" and len(calls) == 1
     module.save_stage(tmp_path, plan, "toi-2-01", "screen")
     assert module.board(tmp_path, plan)["toi-2-01"]["next_stage"] is None
+
+
+def test_t3_config_keeps_existing_defaults_and_accepts_explicit_options():
+    module = cloud()
+    old = module.normalize_config(config())
+    assert old["t3"] == {"tests": ["archive_metadata", "rv_fit", "prf_source_fit"], "archives": ["koa"], "inputs": {}}
+    assert "t3_prf_resolution" not in old
+    new = module.normalize_config(config(t3={"tests": ["independent_sky"], "auto_build": True},
+                                         t3_prf_resolution=True))
+    assert new["t3"]["auto_build"] and new["t3_prf_resolution"]
+    for extra in ({"t3": {"auto_build": "True"}}, {"t3_prf_resolution": 1}):
+        with pytest.raises(ValueError, match="booleans"):
+            module.normalize_config(config(**extra))
+
+    rec = record(tier="T3")
+    for check in rec["checks"]:
+        if check["name"] == "Vetting difference-image localization (E1)":
+            check["state"] = "inconclusive"
+    assert module.gate(rec, old)["tier"] == "T2"
+    assert module.gate(rec, new)["tier"] == "T3"
+
+
+@pytest.mark.parametrize("tests", [["prf_source_fit"], ["rv_fit"], ["prf_source_fit", "independent_sky"]])
+def test_t3_stage_limits_inconclusive_localization_to_prf(tmp_path, monkeypatch, tests):
+    module, plan = plan_fixture(tmp_path, limit=1, t3={"tests": tests}, t3_prf_resolution=True)
+    cid = "toi-2-01"
+    seed_t2(module, tmp_path, plan, localization="inconclusive")
+    assert module.board(tmp_path, plan)[cid]["next_stage"] == "T3"
+
+    def run_prf(root, record, inputs, requested, **kwargs):
+        assert requested == ["prf_source_fit"]
+        return {"complete": True, "tests": {"prf_source_fit": {
+            "ran": True, "state": "inconclusive", "note": "Synthetic PRF diagnostic completed."}}}
+
+    monkeypatch.setattr(module, "run_diagnostics", run_prf)
+    if tests == ["prf_source_fit"]:
+        result = module.run_stage(tmp_path, plan, cid, "T3")
+        assert result["status"] == "completed" and result["decision"]["localization"] == "inconclusive"
+        assert module.save_stage(tmp_path, plan, cid, "T3") == result
+        assert module.verify_stage(tmp_path, plan, cid, "T3") == result
+    else:
+        with pytest.raises(ValueError, match="^scoped T3 permits PRF resolution only until localization passes$"):
+            module.run_stage(tmp_path, plan, cid, "T3")
+
+
+@pytest.mark.parametrize("operation", ["save_stage", "verify_stage", "_stage_decision", "handback"])
+def test_t3_checkpoint_rejects_rv_with_inconclusive_upstream_localization(tmp_path, operation):
+    from cygnus import handback
+    from cygnus.fileio import atomic_write_json, sha256_file
+    from test_handback import no_git, remanifest
+
+    module, plan = plan_fixture(tmp_path, limit=1, t3={"tests": ["rv_fit"]}, t3_prf_resolution=True)
+    cid = "toi-2-01"
+    t2_dir = seed_t2(module, tmp_path, plan, localization="inconclusive", checkpoint=operation != "handback")
+    if operation == "handback":
+        screen_dir = module.stage_dir(tmp_path, plan, cid, "screen")
+        atomic_write_json(screen_dir / "SOURCE_ROW.json", plan["targets"][cid])
+        module.save_stage(tmp_path, plan, cid, "screen")
+        (t2_dir / "SOURCE_SPEC.yaml").write_text((screen_dir / "SPEC.yaml").read_text())
+        atomic_write_json(t2_dir / "runner/fetch_products.json", {"products": []})
+        atomic_write_json(t2_dir / "FOLLOWUP_PRODUCTS.json", {"products": []})
+        module.save_stage(tmp_path, plan, cid, "T2")
+    upstream = module.verify_stage(tmp_path, plan, cid, "T2")
+    assert upstream["earned"] == "T3" and upstream["decision"]["localization"] == "inconclusive"
+    out = seed_stage(module, tmp_path, plan, cid, "T3", tier="T3", checkpoint=False)
+    if operation == "_stage_decision":
+        rec = json.loads((out / "sky_record.json").read_text())
+        for check in rec["checks"]:
+            if check["name"] == "Vetting difference-image localization (E1)":
+                check["state"] = "inconclusive"
+        atomic_write_json(out / "sky_record.json", rec)
+    atomic_write_json(out / "STAGE.json", {"stage": "T3", "complete": True, "executed": ["rv_fit"]})
+    atomic_write_json(out / "diagnostics.json", {"tests": {"rv_fit": {"ran": True, "state": "inconclusive"}}})
+    atomic_write_json(out / "INPUTS.json", {"rv_fit": {}})
+    (out / "SOURCE_RECORD.json").write_text((t2_dir / "sky_record.json").read_text())
+    checkpoint = module.checkpoint_path(tmp_path, plan, cid, "T3")
+    if operation == "handback":
+        module.write_report(tmp_path, plan)
+        handback.pack(module.report_dir(tmp_path, plan), environment="local", code_check=no_git)
+    if operation in ("verify_stage", "handback"):
+        rec = json.loads((out / "sky_record.json").read_text())
+        decision = {"earned": "T3", "run_at": "T3", "decision": module.gate(rec, plan["config"]),
+                    "evidence": rec["evidence"], "status": "completed"}
+        atomic_write_json(checkpoint, {"lineage_sha256": module.digest(plan), "artifacts": module._stage_files(out),
+                                       "decision": decision, "decision_sha256": module.digest(decision),
+                                       "upstream_sha256": sha256_file(module.checkpoint_path(tmp_path, plan, cid, "T2"))})
+    if operation == "handback":
+        capsule = module.report_dir(tmp_path, plan)
+        receipts = json.loads((capsule / "CHECKPOINTS.json").read_text())
+        receipts[f"{cid}.T3"] = json.loads(checkpoint.read_text())
+        atomic_write_json(capsule / "CHECKPOINTS.json", receipts)
+        remanifest(module, plan, tmp_path)
+        found = handback.verify(capsule, code_check=no_git)
+        assert not found["ok"]
+        assert any("scoped T3 permits PRF resolution only until localization passes" in p for p in found["problems"])
+        return
+    with pytest.raises(ValueError, match="scoped T3 permits PRF resolution only until localization passes"):
+        getattr(module, operation)(tmp_path, plan, cid, "T3")
+    assert checkpoint.exists() == (operation == "verify_stage")
+
+
+def test_t3_stage_builds_rv_and_records_independent_epoch_without_promotion(tmp_path, monkeypatch):
+    import numpy as np
+
+    from cygnus import t3_packets
+    from cygnus.analysis.rv import rv_template
+    from cygnus.fileio import atomic_write_json
+
+    module, plan = plan_fixture(tmp_path, limit=1, t3={"tests": ["rv_fit", "independent_sky"], "auto_build": True},
+                                t3_prf_resolution=True)
+    stage = seed_t2(module, tmp_path, plan, checkpoint=False)
+    atomic_write_json(stage / "period_aliases.json", {"candidates": [
+        {"product": "synthetic_lc.fits", "event_bjd": 2459001., "allowed_periods_days": [4.]}]})
+    source = json.loads((stage / "sky_record.json").read_text())
+    source["products"] = [{"id": "tess2000000000000-s0001-0000000000000002-0000-s_lc.fits", "archive": "MAST"}]
+    check_name = "Dated follow-up T3 independent_sky"
+    source["checks"].append({"name": check_name, "state": "inconclusive",
+                             "note": "Earlier synthetic check.", "source": "fixture"})
+    atomic_write_json(stage / "sky_record.json", source)
+    module.save_stage(tmp_path, plan, "toi-2-01", "T2")
+
+    epochs = np.linspace(2459000., 2459015., 30)
+    rows = list(zip(epochs, 12. + 1.5 * rv_template(epochs, 4., 2459001.), np.full(len(epochs), .01)))
+    dataset = {**t3_packets.RV_CONVENTIONS, "rows": rows, "provenance": {
+        "archive": "Synthetic archive", "product_id": "rv fixture", "url": "https://example.invalid/rv",
+        "retrieved_utc": "2026-10-17T00:00:00Z", "method": "Synthetic offline verification series."}}
+    monkeypatch.setattr(t3_packets, "discover_archival_rvs", lambda target, **kwargs: [dataset])
+
+    actual_check = t3_packets.check_independent_sky
+
+    def check(target, **kwargs):
+        assert kwargs["defining_events"][0]["fit"]["mid_bjd"] == 2459001.
+        assert kwargs["period_aliases"]["candidates"][0]["allowed_periods_days"] == [4.]
+        assert "synthetic_lc.fits" in kwargs["discovery_products"]
+        offset = np.arange(-.25, .251, .005)
+        flux = 1. + 1e-5 * np.sin(np.arange(len(offset))) - .001 * (np.abs(offset) <= 1 / 24)
+        return actual_check(target, **kwargs, adapters={"fixture": lambda *a, **k: [
+            {"product_id": "independent.fits", "instrument": "TESS", "sector": 2,
+             "time_bjd_tdb": 2459005. + offset, "flux": flux}]})
+
+    monkeypatch.setattr(t3_packets, "check_independent_sky", check)
+    result = module.run_stage(tmp_path, plan, "toi-2-01", "T3")
+    assert result["evidence"] == source["evidence"] and result["status"] == "completed"
+    assert result["decision"]["localization"] == "passed"
+    module.save_stage(tmp_path, plan, "toi-2-01", "T3")
+    assert module.verify_stage(tmp_path, plan, "toi-2-01", "T3") == result
+    out = module.stage_dir(tmp_path, plan, "toi-2-01", "T3")
+    verdict = json.loads((out / "T3_VERDICT.json").read_text())
+    assert verdict["verdict"] == "ready_for_human_review" and verdict["independent_sky_passed"]
+    assert verdict["evidence_unchanged"] and not verdict["automated_promotion"]
+    dossier = (out / "T3_DOSSIER.md").read_text()
+    assert "CYGNUS CANDIDATE DOSSIER" in dossier and "independent.fits" in dossier
+    assert "1000.0 ± 100.0 ppm" in dossier and "Unverified lead" in dossier
+    rec = json.loads((out / "sky_record.json").read_text())
+    checks = {check["name"]: check["state"] for check in rec["checks"]}
+    assert checks["Independent-epoch confirmation (T3)"] == "passed"
+    updated, = [check for check in rec["checks"] if check["name"] == check_name]
+    assert updated["state"] == "passed" and updated["source"] == "diagnostics.json"
+    inputs = json.loads((out / "INPUTS.json").read_text())
+    assert (tmp_path / inputs["rv_fit"]["path"]).is_file()

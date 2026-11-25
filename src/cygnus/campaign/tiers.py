@@ -16,7 +16,8 @@ Gates (2026-09-30, reviewed by the Opus adviser; AGENTS.md lead-promotion gate):
           (passed/inconclusive; a position-only match never clears an event); null not failed/untested.
   T2->T3  localization PASSED on every *defining* event (events not marked rejected) and no other localization
           check failed; blend census passed; calibrated null passed; event-epoch null exceedance (k/N) passed; spec supplies budget + discriminating_question.
-  T3->T4  T3 + an independent-sky check passed (a second reduction of the same pixels is NOT independent)
+          A spec may scope inconclusive localization to PRF resolution at T3.
+  T3->T4  T3 + passed localization and injection recovery + an independent-sky check passed
           + evidence >= Vetted candidate.
   closed  event identified as a known signal, VSX collision failed, every defining event rejected,
           REJECTION.md exists, or abandoned.
@@ -184,6 +185,8 @@ def decide(record: dict, *, spec: dict | None = None, rejection_note: bool = Fal
                             COST["T0"])
 
     blockers: list[str] = []
+    reason = f"outcome={outcome}, evidence={evidence}"
+    scoped_t3 = False
     tier = "T1"
     # ---- T1 -> T2
     if not _has(roles, "aliases"):
@@ -199,7 +202,8 @@ def decide(record: dict, *, spec: dict | None = None, rejection_note: bool = Fal
     if not blockers:
         tier = "T2"
         # ---- T2 -> T3
-        if loc != "passed":
+        prf_resolution = loc == "inconclusive" and spec is not None and spec.get("t3_prf_resolution") is True
+        if loc != "passed" and not prf_resolution:
             blockers.append(f"localization {loc} on defining events {defining or 'none'} (T2 vet must pass first)")
         if not any(s == "passed" for _, s, _ in roles.get("blend", [])):
             blockers.append("blend census not passed")
@@ -211,8 +215,13 @@ def decide(record: dict, *, spec: dict | None = None, rejection_note: bool = Fal
             blockers.append("spec lacks budget and discriminating_question (T3)")
         if not blockers:
             tier = "T3"
+            if prf_resolution:
+                scoped_t3 = True
+                reason += ", scoped T3 PRF resolution for inconclusive crowded-field localization"
             # ---- T3 -> T4
             t4 = []
+            if loc != "passed":
+                t4.append("localization must pass before T4")
             if not any(s == "passed" for _, s, _ in roles.get("injection", [])):
                 t4.append("event-depth injection-recovery not passed")
             if not any(s == "passed" for _, s, _ in roles.get("independent_sky", [])):
@@ -224,8 +233,11 @@ def decide(record: dict, *, spec: dict | None = None, rejection_note: bool = Fal
             else:
                 blockers = t4
     nxt = TIERS[TIERS.index(tier) + 1] if tier != "T4" else None
-    return TierDecision(tier, [t for k in TIERS[:TIERS.index(tier) + 1] for t in TOOLS[k]], nxt, blockers,
-                        f"outcome={outcome}, evidence={evidence}", COST[tier], NEEDS_APPROVAL.get(tier),
+    allowed = [t for k in TIERS[:TIERS.index(tier) + 1] for t in TOOLS[k]]
+    if scoped_t3:
+        allowed = [t for k in TIERS[:3] for t in TOOLS[k]] + ["analysis.prf.profile_source_preference"]
+    return TierDecision(tier, allowed, nxt, blockers,
+                        reason, COST[tier], NEEDS_APPROVAL.get(tier),
                         loc, defining)
 
 
@@ -255,6 +267,10 @@ def gate_step(step: str, record: dict, override: dict | None = None, *, spec: di
     if need is None:
         return True, ""
     d = decide(record, spec=spec, rejection_note=rejection_note)
+    if need == "T4" and spec is not None and spec.get("t3_prf_resolution") is True and d.localization != "passed":
+        return False, "tier gate: localization must pass before T4"
+    if d.tier == "T3" and d.localization == "inconclusive" and step in ("spectra_download", "rv_fit"):
+        return False, "tier gate: scoped T3 permits PRF resolution only until localization passes"
     if d.tier != "closed" and rank(d.tier) >= rank(need):
         return True, ""
     if override and override.get("reason") and rank(override.get("tier", "")) >= rank(need) and \

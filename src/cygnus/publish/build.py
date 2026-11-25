@@ -5,7 +5,7 @@ The build is the publication boundary made executable:
 * only ``status: published`` collections produce pages or files;
 * withdrawn collections keep their URL as a tombstone with no content;
 * item sources are confined by ``safety.resolve_source``;
-* downloads are written only for public items with ``download: true``;
+* downloads require ``download: true``; inline concept art has its own manifest field;
 * the ledger is opened ``mode=ro`` and only allowlisted fields are rendered;
 * a leak scan over the finished output aborts the build on any private path,
   remote name, credential-shaped string or e-mail.
@@ -25,6 +25,7 @@ from typing import Any
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 
 from .. import __version__
+from ..candidate_record import CandidateRecordError
 from ..config import WORKTREE, ledger_path
 from ..ledger import Ledger
 from ..reporting.leads_board import _ORDER as EVIDENCE_ORDER
@@ -215,6 +216,8 @@ class SiteBuilder:
             "size": None, "data": None, "entry_type": None, "availability": None,
         }
         if it.access == "restricted":
+            if it.kind == "candidate" and "depiction" in it.params:
+                raise PublicationError(f"{c.id}/{it.id}: T4 depiction requires a public candidate item")
             v["title"] = it.title or it.id
             v["availability"] = "restricted"
             v["entry_type"] = {"document": "document", "campaign": "campaign", "candidate": "candidate"}.get(it.kind, c.type if c.type != "documents" else "document")
@@ -327,12 +330,28 @@ class SiteBuilder:
 
     def _item_candidate(self, c: Collection, it: Item, v: dict[str, Any]) -> None:
         path = resolve_source(self.cfg.worktree, it.kind, it.source)
-        cand = sources.load_candidate(path, self.ledger)
+        has_depiction = "depiction" in it.params
+        try:
+            cand = sources.load_candidate(path, self.ledger)
+        except CandidateRecordError as exc:
+            if not has_depiction:
+                raise
+            raise PublicationError(f"{c.id}/{it.id} depiction: {exc}") from exc
+        plate = sources.load_depiction(self.cfg.worktree, it.params["depiction"], cand) if has_depiction else None
         if "/" in cand["id"]:
             raise PublicationError(f"{cand['id']}: '/' is not allowed in a published working ID")
         self.claim_page(f"candidates/{cand['id']}", c.id)
         v.update(title=it.title or cand["id"], data=cand, page_url=self.url(f"candidates/{cand['id']}/"),
-                 entry_type="candidate", availability="online")
+                 entry_type="candidate", availability="online", depiction=plate)
+        if plate:
+            image = plate.pop("image_source")
+            plate["image_url"] = None
+            if image:
+                media = {".png": "image/png", ".jpg": "image/jpeg",
+                         ".jpeg": "image/jpeg", ".webp": "image/webp"}[image.suffix.lower()]
+                asset = self.write_file(c, it.id, image.name, image.read_bytes(),
+                                        label="Model-constrained artist’s impression", media=media, origin="derived")
+                plate["image_url"] = asset["url"]
         if it.download:
             v["files"].append(self.write_file(c, it.id, f"{cand['id']}-dossier.md",
                                               cand["dossier_md"].encode("utf-8"),

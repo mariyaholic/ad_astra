@@ -633,3 +633,109 @@ def test_autopilot_recipe_is_bounded():
     normalized = cloud.normalize_config(yaml.safe_load(recipe.read_text()))
     assert normalized["limit"] == 5 and normalized["max_tier"] == "T3"
     assert normalized["discriminating_question"]
+
+
+def test_t3_independent_epoch_check_maps_to_independent_sky():
+    from cygnus.campaign import tiers
+
+    assert tiers.classify("Independent-epoch confirmation (T3)") == ("independent_sky", None)
+
+
+@pytest.mark.parametrize("flag", [None, False, "true", 1, True])
+def test_crowded_field_scope_requires_explicit_opt_in_and_blocks_t4(flag):
+    from cygnus.campaign import tiers
+    from test_cloud_workflow import record
+
+    source = record(tier="T3")
+    source["evidence"] = "Vetted candidate"
+    localization = next(c for c in source["checks"] if c["name"].startswith("Vetting difference-image"))
+    localization["state"] = "inconclusive"
+    source["checks"] += [{"name": name, "state": "passed"} for name in
+                         ("Independent-epoch confirmation (T3)", "Event-depth injection-recovery")]
+    spec = {"budget": {"scratch_mb": 10}, "discriminating_question": "Which source dimmed?"}
+    if flag is not None:
+        spec["t3_prf_resolution"] = flag
+    decision = tiers.decide(source, spec=spec)
+    assert tiers.decide(source).tier == "T2"
+    if flag is True:
+        assert decision.tier == "T3"
+        assert "scoped T3 PRF resolution for inconclusive crowded-field localization" in decision.reason
+        assert "localization must pass before T4" in decision.blockers
+        assert tiers.gate_step("prf_source_fit", source, spec=spec)[0]
+        assert not tiers.gate_step("rv_fit", source, spec=spec)[0]
+        assert not tiers.gate_step("spectra_extract", source, spec=spec)[0]
+        localization["state"] = "passed"
+        assert tiers.decide(source, spec=spec).tier == "T4"
+    else:
+        assert decision.tier == "T2"
+
+
+@pytest.mark.parametrize("blocker", ["localization", "blend", "null", "event_null", "question", "budget"])
+def test_crowded_field_scope_keeps_other_t3_gates(blocker):
+    from cygnus.campaign import tiers
+    from test_cloud_workflow import record
+
+    source = record(tier="T3")
+    spec = {"budget": {"scratch_mb": 10}, "discriminating_question": "Which source dimmed?",
+            "t3_prf_resolution": True}
+    for check in source["checks"]:
+        role, _ = tiers.classify(check["name"])
+        if role == "loc_event":
+            check["state"] = "failed" if blocker == "localization" else "inconclusive"
+        if (role, blocker) in (("blend", "blend"), ("null", "null"), ("null_event", "event_null")):
+            check["state"] = "inconclusive"
+    if blocker == "question":
+        del spec["discriminating_question"]
+    if blocker == "budget":
+        del spec["budget"]
+    assert tiers.decide(source, spec=spec).tier == "T2"
+    override = {"tier": "T4", "reason": "Review", "approved_by": "Human"}
+    assert not tiers.gate_step("spectra_extract", source, override, spec=spec)[0]
+
+
+def test_scoped_prf_capsule_uses_plan_gate_for_verification_and_ingest(tmp_path):
+    from cygnus import handback
+    from cygnus.fileio import atomic_write_json
+    from test_cloud_workflow import plan_fixture
+    from test_handback import no_git
+
+    cloud, plan = plan_fixture(tmp_path, limit=1, t3_prf_resolution=True, t3={"tests": ["prf_source_fit"]})
+    cid = plan_cid(plan)
+    stage = seed_stage(cloud, tmp_path, plan, cid, tier="T3", checkpoint=False)
+    source = json.loads((stage / "sky_record.json").read_text())
+    loc = next(check for check in source["checks"] if check["name"] == "Vetting difference-image localization (E1)")
+    loc["state"] = "inconclusive"
+    atomic_write_json(stage / "sky_record.json", source)
+    atomic_write_json(stage / "SOURCE_ROW.json", plan["targets"][cid])
+    decision = cloud.save_stage(tmp_path, plan, cid, "screen")
+    assert decision["earned"] == "T3"
+    cloud.write_report(tmp_path, plan)
+    capsule = cloud.report_dir(tmp_path, plan)
+    handback.pack(capsule, environment="local", code_check=no_git)
+
+    found = handback.verify(capsule, code_check=no_git)
+    assert found["ok"], found["problems"]
+    row = found["targets"][cid]
+    assert row["earned"] == "T3"
+    assert row["blockers"] == decision["decision"]["blockers"]
+    assert "localization must pass before T4" in row["blockers"]
+
+    handback.ingest(capsule, tmp_path, code_check=no_git)
+    report = (tmp_path / "reports" / handback.report_slug(plan["id"]) / "REPORT.md").read_text()
+    assert "localization must pass before T4" in report
+    assert "spec lacks budget and discriminating_question" not in report
+
+
+def test_automated_handback_refuses_review_and_t4_outputs_even_when_manifested(tmp_path):
+    from cygnus import handback
+    from test_handback import no_git, remanifest, seed_capsule
+
+    cloud, plan, directory = seed_capsule(tmp_path)
+    filenames = ("REVIEW_SIGN_OFF.json", "T4_RECEIPT.json", "T4_EXTRA.json", "REJECTION.md")
+    for filename in filenames:
+        (directory / filename).write_text("{}")
+    remanifest(cloud, plan, tmp_path)
+    result = handback.verify(directory, code_check=no_git)
+    assert not result["ok"]
+    for filename in filenames:
+        assert f"human review or T4 output in automated handback: {filename}" in result["problems"]

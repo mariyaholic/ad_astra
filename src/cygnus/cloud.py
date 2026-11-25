@@ -72,7 +72,8 @@ def inside(root, rel):
 def normalize_config(config):
     config = deepcopy(config)
     allowed = {"schema", "queue", "limit", "max_tier", "budget", "discriminating_question", "seed",
-               "null_params", "t3", "source_max_age_hours", "max_source_queries", "retries", "acquisition"}
+               "null_params", "t3", "t3_prf_resolution", "source_max_age_hours", "max_source_queries",
+               "retries", "acquisition"}
     if set(config) - allowed or config.get("schema") != "cygnus.cloud/1":
         raise ValueError("cloud config schema/keys are invalid")
     if config.get("max_tier", "T3") not in ("T0", "T1", "T2", "T3"):
@@ -109,10 +110,12 @@ def normalize_config(config):
         raise ValueError("cloud null gate requires min_n >= 100")
     t3 = {"tests": ["archive_metadata", "rv_fit", "prf_source_fit"], "archives": ["koa"],
           "inputs": {}, **config.get("t3", {})}
-    if set(t3) != {"tests", "archives", "inputs"} or not isinstance(t3["inputs"], dict):
+    if set(t3) - {"tests", "archives", "inputs", "auto_build"} or not isinstance(t3["inputs"], dict):
         raise ValueError("invalid T3 configuration")
+    if type(t3.get("auto_build", False)) is not bool or type(config.get("t3_prf_resolution", False)) is not bool:
+        raise ValueError("T3 auto_build and t3_prf_resolution must be booleans")
     if not t3["tests"] or len(set(t3["tests"])) != len(t3["tests"]) or any(
-            t not in ("archive_metadata", "rv_fit", "prf_source_fit") for t in t3["tests"]):
+            t not in ("archive_metadata", "rv_fit", "prf_source_fit", "independent_sky") for t in t3["tests"]):
         raise ValueError("unsupported or duplicate T3 test")
     if not t3["archives"] or any(a not in ("koa", "eso") for a in t3["archives"]):
         raise ValueError("T3 metadata archives must be koa/eso")
@@ -302,9 +305,15 @@ def retain_vetting_checks(record, report):
     return {**record, "checks": list(checks.values())}
 
 
+def _gate_spec(config):
+    spec = {"budget": config["budget"], "discriminating_question": config.get("discriminating_question")}
+    if "t3_prf_resolution" in config:
+        spec["t3_prf_resolution"] = config["t3_prf_resolution"]
+    return spec
+
+
 def gate(record, config):
-    decision = decide(record, spec={"budget": config["budget"],
-                                   "discriminating_question": config.get("discriminating_question")})
+    decision = decide(record, spec=_gate_spec(config))
     escalation = any(c["name"].startswith("Known-signal recovery") and c["state"] == "failed"
                      for c in record.get("checks", []))
     artifacts = [c["name"] for c in record.get("checks", [])
@@ -332,7 +341,12 @@ def _stage_files(out, *, hash_files=True):
     return files
 
 
-def _stage_decision(root, plan, cid, stage):
+def _require_scoped_t3_tests(localization, tests):
+    if localization == "inconclusive" and any(name != "prf_source_fit" for name in tests):
+        raise ValueError("scoped T3 permits PRF resolution only until localization passes")
+
+
+def _stage_decision(root, plan, cid, stage, *, upstream_localization=None):
     import yaml
 
     from .multi.scaffold import target_from_row
@@ -374,6 +388,8 @@ def _stage_decision(root, plan, cid, stage):
                 raise ValueError("T2 checkpoint lacks a measured/covered defining event null")
     else:
         tests = json.loads((out / "diagnostics.json").read_text())["tests"]
+        loc = upstream_localization if upstream_localization is not None else decision["localization"]
+        _require_scoped_t3_tests(loc, (*tests, *proof.get("executed", ())))
         if set(tests) != set(plan["config"]["t3"]["tests"]) or not all(r.get("ran") for r in tests.values()):
             raise ValueError("T3 checkpoint has missing/unexecuted diagnostics")
     return {"earned": decision["tier"], "run_at": stage, "decision": decision,
@@ -382,7 +398,6 @@ def _stage_decision(root, plan, cid, stage):
 
 def save_stage(root, plan, cid, stage):
     out = stage_dir(root, plan, cid, stage)
-    decision = _stage_decision(root, plan, cid, stage)
     upstream = None if stage == "screen" else STAGES[STAGES.index(stage) - 1]
     previous = verify_stage(root, plan, cid, upstream) if upstream else None
     if upstream and previous is None:
@@ -390,6 +405,8 @@ def save_stage(root, plan, cid, stage):
     if previous and (previous["decision"]["escalation"] or previous["earned"] == "closed" or
                      rank(previous["earned"]) < rank(stage)):
         raise ValueError("checkpoint upstream tier gate is not satisfied")
+    decision = _stage_decision(root, plan, cid, stage,
+                               upstream_localization=previous["decision"]["localization"] if previous else None)
     payload = {"lineage_sha256": digest(plan), "artifacts": _stage_files(out), "decision": decision,
                "decision_sha256": digest(decision),
                "upstream_sha256": sha256_file(checkpoint_path(root, plan, cid, upstream)) if upstream else None}
@@ -405,9 +422,7 @@ def verify_stage(root, plan, cid, stage):
         receipt = json.loads(path.read_text())
         if receipt["lineage_sha256"] != digest(plan) or receipt["artifacts"] != _stage_files(stage_dir(root, plan, cid, stage)):
             raise ValueError("checkpoint artifact set or hash changed")
-        decision = _stage_decision(root, plan, cid, stage)
-        if receipt["decision"] != decision or receipt["decision_sha256"] != digest(decision):
-            raise ValueError("checkpoint decision changed")
+        prior = None
         if stage != "screen":
             previous = STAGES[STAGES.index(stage) - 1]
             prior = verify_stage(root, plan, cid, previous)
@@ -416,6 +431,10 @@ def verify_stage(root, plan, cid, stage):
                 raise ValueError("checkpoint upstream changed")
             if prior["decision"]["escalation"] or prior["earned"] == "closed" or rank(prior["earned"]) < rank(stage):
                 raise ValueError("checkpoint upstream tier gate is not satisfied")
+        decision = _stage_decision(root, plan, cid, stage,
+                                   upstream_localization=prior["decision"]["localization"] if prior else None)
+        if receipt["decision"] != decision or receipt["decision_sha256"] != digest(decision):
+            raise ValueError("checkpoint decision changed")
         return decision
     except (OSError, KeyError, TypeError, ValueError) as exc:
         raise ValueError(f"invalid {cid}/{stage} checkpoint: {exc}") from exc
@@ -727,6 +746,7 @@ def run_stage(root, plan, cid, stage):
     from .campaign.runner import Context
     from .campaign import steps, vet as vet_module
     from .campaign.tiers import require_tier, unmapped_checks
+    from .cloud_diagnostics import render_t3_dossier, synthesize_t3_verdict
 
     root = Path(root).resolve()
     if cid in FROZEN:
@@ -744,6 +764,7 @@ def run_stage(root, plan, cid, stage):
     out.mkdir(parents=True, exist_ok=True)
     ledger_path = plan_path(root, plan).parent / "ledger.sqlite"
     led = Ledger(ledger_path)
+    upstream_localization = None
     try:
         if stage == "screen":
             target = multi_scaffold.target_from_row(row, "NASA Exoplanet Archive TOI table")
@@ -770,8 +791,11 @@ def run_stage(root, plan, cid, stage):
             src = stage_dir(root, plan, cid, previous)
             base = json.loads((src / "sky_record.json").read_text())
             spec = _paths(yaml.safe_load((src / "SPEC.yaml").read_text()), out, root)
-            require_tier(base, stage, spec={"budget": plan["config"]["budget"],
-                                          "discriminating_question": plan["config"].get("discriminating_question")})
+            gate_spec = _gate_spec(plan["config"])
+            require_tier(base, stage, spec=gate_spec)
+            if stage == "T3":
+                upstream_localization = decide(base, spec=gate_spec).localization
+                _require_scoped_t3_tests(upstream_localization, plan["config"]["t3"]["tests"])
             # Keep receipts/context available for native vet. Original stage stays byte-identical.
             shutil.copytree(src, out, dirs_exist_ok=True)
             atomic_write_text(out / "SOURCE_SPEC.yaml", (src / "SPEC.yaml").read_text())
@@ -844,22 +868,31 @@ def run_stage(root, plan, cid, stage):
                     "fitted_defining_events"](base, report, aliases)}
                 t3 = plan["config"]["t3"]
                 spec.update(schema="cygnus.cloud_stage/1", runner="cygnus.cloud", stage="T3", steps=[],
-                            budget=plan["config"]["budget"],
-                            discriminating_question=plan["config"]["discriminating_question"],
-                            t3=t3, targets=[target])
+                            t3=t3, targets=[target], **gate_spec)
                 _write_spec(spec)
+                inputs = t3["inputs"].get(cid, {})
                 with led.recorded_run(f"cygnus.campaign:{cid}:cloud-T3:diagnostics", seed=spec["random_seed"]):
-                    result = run_diagnostics(root, base, t3["inputs"].get(cid, {}), t3["tests"],
-                                             target=target, archives=t3["archives"])
+                    result = run_diagnostics(root, base, inputs, t3["tests"], target=target, archives=t3["archives"],
+                                             stage_dir=src, out_dir=out, auto_build=t3.get("auto_build", False))
                 atomic_write_json(out / "diagnostics.json", result)
                 complete = result["complete"]
                 executed = [name for name, row in result["tests"].items() if row["ran"]]
-                base["checks"] += [{"name": f"Dated follow-up T3 {name}", "state": row["state"],
-                                    "note": row["note"], "source": "diagnostics.json"} for name, row in result["tests"].items()]
-                atomic_write_json(out / "INPUTS.json", t3["inputs"].get(cid, {}))
-                notes = ["T3 eligible does not mean T3 completed.",
-                         "Each requested diagnostic records ran and state separately; missing inputs remain not_tested.",
-                         "No spectral extraction, source assignment, orbit confirmation or evidence promotion."]
+                checks = {c["name"]: c for c in base["checks"]}
+                for name, test in result["tests"].items():
+                    key = f"Dated follow-up T3 {name}"
+                    checks[key] = {"name": key, "state": test["state"], "note": test["note"],
+                                   "source": "diagnostics.json"}
+                sky = result["tests"].get("independent_sky", {})
+                if sky.get("ran") and sky.get("state") in ("passed", "failed", "inconclusive", "not_tested"):
+                    key = "Independent-epoch confirmation (T3)"
+                    checks[key] = {"name": key, "state": sky["state"], "note": sky["note"], "source": "diagnostics.json"}
+                base["checks"] = list(checks.values())
+                verdict = synthesize_t3_verdict(base, result, target)
+                atomic_write_json(out / "INPUTS.json", {**inputs, **result.get("packets", {})})
+                atomic_write_json(out / "T3_VERDICT.json", verdict)
+                atomic_write_text(out / "T3_DOSSIER.md", render_t3_dossier(base, result, verdict, target))
+                notes = ["Diagnostic results and input provenance are in diagnostics.json.",
+                         "T3_VERDICT.json and T3_DOSSIER.md record the recommendation for human review."]
             rec = _record_paths(base, spec)
             if unmapped_checks([rec]):
                 raise ValueError("follow-up emitted an unmapped scientific check")
@@ -871,7 +904,7 @@ def run_stage(root, plan, cid, stage):
         if complete:
             # The supervisor alone commits a checkpoint after final resource checks. A worker
             # that exits between samples cannot certify its own over-budget completion.
-            return _stage_decision(root, plan, cid, stage)
+            return _stage_decision(root, plan, cid, stage, upstream_localization=upstream_localization)
         return {"status": "blocked", "reason": "requested diagnostics lack usable inputs or archive access"}
     finally:
         led.close()

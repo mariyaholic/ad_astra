@@ -19,6 +19,7 @@ capsule written by ``cygnus.cloud`` (``docs/handbacks/<plan-id>/``) or a Colab h
 Nothing is promoted into ``campaigns/`` or ``publish/``: that remains scientific review.
 
 CLI: ``python -m cygnus.tier`` (contracts, verify, ingest, cycle).
+Human review and T4 outputs stay outside automated handbacks.
 """
 from __future__ import annotations
 
@@ -48,6 +49,9 @@ INGEST_FILE = "INGEST.json"
 IMPORTED_MANIFEST = "IMPORTED.sha256"
 # Automated tiers never promote evidence; promotion is scientific review (AGENTS.md evidence levels).
 AUTOMATED_EVIDENCE = (None, "Unverified lead")
+HUMAN_REVIEW_FILES = {"REVIEW_SIGN_OFF.json", "reviewed_sky_record.json", "REVIEWED_CANDIDATE.json", "REJECTION.md",
+                      "T4_RECEIPT.json", "T4_SPECTRA.json", "T4_POSTERIORS.json", "T4_FOLLOWUP.json",
+                      "T4_FOLLOWUP.md"}
 MAX_FILE_BYTES = 64 * 1024**2          # anything larger is not a review artifact
 MAX_TOTAL_BYTES = 512 * 1024**2
 IMPORT_MAX_BYTES = 1024**2            # larger verified files stay in Drive/scratch, listed by hash
@@ -254,6 +258,9 @@ def _payload_problems(directory, manifest, allowed_unlisted, *, allow_absent=())
             problems.append(f"file not covered by the manifest: {rel}")
         if FORBIDDEN.search(rel) and PurePosixPath(rel).name not in COMPANION:
             problems.append(f"bulk product, ledger or credential file in handback: {rel}")
+        filename = PurePosixPath(rel).name
+        if filename in HUMAN_REVIEW_FILES or filename.startswith("T4_"):
+            problems.append(f"human review or T4 output in automated handback: {rel}")
         sizes[rel] = path.stat().st_size
         if sizes[rel] > MAX_FILE_BYTES:
             problems.append(f"file exceeds {MAX_FILE_BYTES // 1024**2} MiB review limit: {rel}")
@@ -276,7 +283,7 @@ def _payload_problems(directory, manifest, allowed_unlisted, *, allow_absent=())
     return problems, sizes
 
 
-def _record_problems(record, root, cid, stage, contract, source_record=None):
+def _record_problems(record, root, cid, stage, contract, source_record=None, *, gate_spec=None):
     problems = [f"{cid}/{stage}: {p}" for p in validate_record(record, Path(root))]
     if record.get("id") != cid:
         problems.append(f"{cid}/{stage}: sky record id is {record.get('id')!r}")
@@ -289,7 +296,7 @@ def _record_problems(record, root, cid, stage, contract, source_record=None):
     if source_record is not None and record.get("evidence") != source_record.get("evidence"):
         problems.append(f"{cid}/{stage}: evidence changed from {source_record.get('evidence')!r} to "
                         f"{record.get('evidence')!r}")
-    tier = decide(record, spec={}).tier
+    tier = decide(record, spec=gate_spec or {}).tier
     if tier not in contract["may_earn"]:
         problems.append(f"{cid}/{stage}: earned tier {tier} is outside the {stage} contract")
     if tier == "T4":
@@ -297,14 +304,14 @@ def _record_problems(record, root, cid, stage, contract, source_record=None):
     return problems
 
 
-def _target_row(record, cid, earned, run_at, stages, status="completed"):
+def _target_row(record, cid, earned, run_at, stages, status="completed", *, gate_spec=None):
     position = next(iter(record.get("targets") or []), {})
     return {"earned": earned, "run_at": run_at, "status": status, "stages": stages,
             "evidence": record.get("evidence"), "outcome": record.get("outcome"),
             "name": position.get("name", cid),
             "position": {k: position[k] for k in ("ra_deg", "dec_deg", "frame", "epoch", "position_source")
                          if k in position},
-            "blockers": decide(record, spec={}).blockers,
+            "blockers": decide(record, spec=gate_spec or {}).blockers,
             "concern": _concern(record)}
 
 
@@ -325,7 +332,8 @@ def _verify_capsule(directory, code_check):
         plan = _json(directory / "LINEAGE.json")
         manifest = read_manifest(directory / "MANIFEST.sha256")
         receipts = _json(directory / "CHECKPOINTS.json")
-    except (OSError, ValueError) as exc:
+        gate_spec = cloud._gate_spec(plan["config"])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         return {"problems": [f"capsule metadata unreadable: {exc}"], "warnings": [], "targets": {}}
     body = {k: v for k, v in plan.items() if k != "id"}
     if plan.get("schema") != "cygnus.cloud_plan/1" or plan.get("id") != "cloud-" + cloud.digest(body)[:16]:
@@ -365,7 +373,8 @@ def _verify_capsule(directory, code_check):
                 problems.append(f"{where}: checkpoint lineage differs from the plan")
                 break
             try:
-                decision = cloud._stage_decision(root, plan, cid, stage)
+                upstream_loc = previous["decision"]["localization"] if previous else None
+                decision = cloud._stage_decision(root, plan, cid, stage, upstream_localization=upstream_loc)
             except (OSError, KeyError, TypeError, ValueError) as exc:
                 problems.append(f"{where}: {exc}")
                 break
@@ -383,12 +392,12 @@ def _verify_capsule(directory, code_check):
                     break
             record = _json(out / "sky_record.json")
             source = _json(out / "SOURCE_RECORD.json") if stage != "screen" else None
-            problems += _record_problems(record, root, cid, stage, CONTRACTS[stage], source)
+            problems += _record_problems(record, root, cid, stage, CONTRACTS[stage], source, gate_spec=gate_spec)
             completed.append(stage)
             previous_receipt, previous = receipt, decision
         if previous:
             targets[cid] = _target_row(_json(directory / "targets" / cid / previous["run_at"] / "sky_record.json"),
-                                       cid, previous["earned"], previous["run_at"], completed)
+                                       cid, previous["earned"], previous["run_at"], completed, gate_spec=gate_spec)
             targets[cid]["escalation"] = previous["decision"]["escalation"]
         else:
             targets[cid] = {"earned": None, "run_at": None, "status": "incomplete", "stages": [],

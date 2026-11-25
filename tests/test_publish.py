@@ -6,6 +6,7 @@ nothing from these tests reaches the real ``publish/`` tree or the real site.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -32,7 +33,7 @@ except ImportError as exc:  # pragma: no cover
 
 from cygnus.candidate_record import CandidateRecord  # noqa: E402
 from cygnus.ledger import Ledger  # noqa: E402
-from cygnus.publish import atlas, markdown  # noqa: E402
+from cygnus.publish import atlas, depiction, markdown  # noqa: E402
 from cygnus.publish.build import BuildConfig, build_site  # noqa: E402
 from cygnus.publish.safety import redact, resolve_source, scan_for_leaks, scan_text  # noqa: E402
 from cygnus.publish.schema import PublicationError, parse_collection  # noqa: E402
@@ -545,6 +546,7 @@ def test_candidate_page_preserves_claim_rules(built):
     _, out, _ = built
     html = (out / "candidates" / "CYG-FX-0001" / "index.html").read_text(encoding="utf-8")
     assert "not an official" in html
+    assert "depiction-section" not in html and "t4-system-plate" not in html
     assert 'aria-current="step">Unverified lead' in html
     for state in ("state--passed", "state--not_tested", "state--inconclusive"):
         assert state in html
@@ -582,6 +584,109 @@ def test_candidate_ledger_disagreement_is_refused(worktree):
     path.write_text(json.dumps(raw), encoding="utf-8")
     with pytest.raises(PublicationError, match="ledger says"):
         do_build(worktree)
+
+
+def _attach_depiction(worktree, **depiction_params):
+    manifest = worktree / "publish/collections/cands.json"
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["items"][0]["params"] = {"depiction": {"spec": "publish/files/depiction_spec.json", **depiction_params}}
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+
+
+def _depiction_record(worktree, evidence_level="independently_supported_candidate"):
+    path = worktree / "publish/candidates/CYG-FX-0001.json"
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw.update(evidence_level=evidence_level, audit={"centroid_shift": "passed", "repeat_epoch": "passed"})
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    led = Ledger(worktree / "state/ledger.sqlite")
+    try:
+        led.add_candidate(raw["candidate_id"], evidence_level=evidence_level)
+    finally:
+        led.close()
+    if evidence_level == "independently_supported_candidate":
+        spec = depiction.build_depiction_spec(raw, {"teff_k": 5800, "a_rstar": 30, "rp_rearth": 2})
+        (worktree / "publish/files/depiction_spec.json").write_text(json.dumps(spec), encoding="utf-8")
+    return raw
+
+
+@pytest.mark.parametrize("evidence", ["unverified_lead", "vetted_candidate"])
+def test_candidate_depiction_refuses_lower_evidence_before_reading_spec(worktree, evidence):
+    _depiction_record(worktree, evidence)
+    _attach_depiction(worktree)
+    with pytest.raises(PublicationError, match=f"T4 depiction requires.*{evidence}"):
+        do_build(worktree)
+
+
+def test_candidate_depiction_refuses_nonpassed_audit(worktree):
+    _depiction_record(worktree)
+    path = worktree / "publish/candidates/CYG-FX-0001.json"
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw["audit"]["centroid_shift"] = "inconclusive"
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    _attach_depiction(worktree)
+    with pytest.raises(PublicationError, match="centroid_shift"):
+        do_build(worktree)
+
+
+def test_candidate_depiction_refuses_spec_for_another_object(worktree):
+    raw = _depiction_record(worktree)
+    path = worktree / "publish/files/depiction_spec.json"
+    path.write_text(json.dumps(depiction.build_depiction_spec(raw | {"candidate_id": "CYG-OTHER"})), encoding="utf-8")
+    _attach_depiction(worktree)
+    with pytest.raises(PublicationError, match="candidate_id"):
+        do_build(worktree)
+
+
+@pytest.mark.parametrize("image", ["publish/files/../escape.png", "reports/escape.png"])
+def test_candidate_depiction_refuses_escaping_concept_image(worktree, image):
+    _depiction_record(worktree)
+    _attach_depiction(worktree, concept_image=image)
+    with pytest.raises(PublicationError, match="relative path|publish/files"):
+        do_build(worktree)
+
+
+@pytest.mark.parametrize("in_worktree", [False, True])
+def test_candidate_depiction_refuses_symlinks_outside_public_files(worktree, in_worktree):
+    _depiction_record(worktree)
+    outside = (worktree / "reports" if in_worktree else worktree.parent) / "escape.png"
+    outside.parent.mkdir(exist_ok=True)
+    outside.write_bytes(b"fixture")
+    try:
+        (worktree / "publish/files/symlink.png").symlink_to(outside)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable in this environment")
+    _attach_depiction(worktree, concept_image="publish/files/symlink.png")
+    with pytest.raises(PublicationError, match="publish/files"):
+        do_build(worktree)
+
+
+def test_candidate_depiction_builds_plate_and_concept_provenance(worktree):
+    _depiction_record(worktree)
+    image = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg=="
+    )
+    (worktree / "publish/files/concept.png").write_bytes(image)
+    _attach_depiction(worktree, concept_image="publish/files/concept.png", concept_caption="A schematic <view>.")
+    out, result = do_build(worktree)
+    html = (out / "candidates/CYG-FX-0001/index.html").read_text(encoding="utf-8")
+    assert 'class="section depiction-section"' in html and 'class="t4-system-plate"' in html
+    assert "T4 system plate drawn from measured geometry without unmeasured surface detail." in html
+    assert "5800 K" in html
+    assert "Artist's impression · model-constrained" in html
+    assert "A schematic &lt;view&gt;." in html
+    assert "Measured constraints vs. Unmeasured artistic choices" in html
+    assert "Stellar effective temperature" in html and "exact albedo" in html
+    url = "/files/cands/c1/concept.png"
+    assert f'src="{url}"' in html
+    assert (out / url.lstrip("/")).read_bytes() == image
+    assert any(f["url"] == url and f["media"] == "image/png" for f in result.files)
+    assert scan_for_leaks(out) == []
+
+    _attach_depiction(worktree)
+    out, _ = do_build(worktree)
+    html = (out / "candidates/CYG-FX-0001/index.html").read_text(encoding="utf-8")
+    assert 'class="t4-system-plate"' in html
+    assert "Artist's impression" not in html and not (out / url.lstrip("/")).exists()
 
 
 def test_empty_candidates_state(worktree):

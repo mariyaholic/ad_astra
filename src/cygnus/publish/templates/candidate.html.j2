@@ -16,6 +16,29 @@
   <p>Cygnus uses <span class="id">{{ d.id }}</span> to track this signal. The identifier is not an official catalog designation. Establishing the source and whether it is new requires separate evidence.</p>
 </div>
 
+{% if item.depiction %}
+{% set depiction = item.depiction %}
+<section class="section depiction-section" aria-labelledby="depiction">
+  <h2 class="section-title" id="depiction">System depiction</h2>
+  <figure class="depiction-figure">
+    <div class="depiction-plate" tabindex="0" role="region" aria-label="T4 system plate">
+      {{ depiction.svg | safe }}
+    </div>
+    <figcaption>The T4 System Plate derives strictly from measured parameters. The plate labels model assumptions and any quantities inferred from those measurements.</figcaption>
+  </figure>
+  {% if depiction.image_url %}
+  <figure class="depiction-figure depiction-concept">
+    <img src="{{ depiction.image_url }}" alt="Model-constrained artist's impression of the system" loading="lazy">
+    <figcaption>
+      <span class="badge badge--accent">Artist's impression · model-constrained</span>
+      {% if depiction.caption %}<p>{{ depiction.caption }}</p>{% endif %}
+    </figcaption>
+  </figure>
+  {{ m.depiction_provenance(depiction.measured, depiction.unmeasured) }}
+  {% endif %}
+</section>
+{% endif %}
+
 <div class="grid-2">
   <div>
     <section class="section" aria-labelledby="measured">
