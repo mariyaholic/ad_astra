@@ -1,0 +1,55 @@
+{
+  "step": "period_aliases",
+  "run_id": 7,
+  "config_hash": "e32bb320dd5365c1",
+  "finished_utc": "2026-11-25T14:31:47Z",
+  "result": {
+    "candidates": [
+      {
+        "product": "tess2022138205153-s0052-0000000427320001-0224-s_lc.fits",
+        "event_bjd": 2459718.8947613193,
+        "depth_ppm": 375.77279401718175,
+        "reference_depth_ppm": 355.68240019256956,
+        "delta_t_days": 4.294497350696474,
+        "n_aliases": 4,
+        "n_allowed": 0,
+        "allowed_periods_days": []
+      },
+      {
+        "product": "tess2022138205153-s0052-0000000427320001-0224-s_lc.fits",
+        "event_bjd": 2459729.794923556,
+        "depth_ppm": 331.2117240054091,
+        "reference_depth_ppm": 355.68240019256956,
+        "delta_t_days": 6.605664886068553,
+        "n_aliases": 6,
+        "n_allowed": 0,
+        "allowed_periods_days": []
+      },
+      {
+        "product": "tess2022138205153-s0052-0000000427320001-0224-s_lc.fits",
+        "event_bjd": 2459729.8907586606,
+        "depth_ppm": 251.92400721613106,
+        "reference_depth_ppm": 355.68240019256956,
+        "delta_t_days": 6.701499990653247,
+        "n_aliases": 6,
+        "n_allowed": 0,
+        "allowed_periods_days": []
+      }
+    ],
+    "file": "docs/handbacks/cloud-638d7b2366414063/targets/toi-2112-03/screen/period_aliases.json"
+  },
+  "checks": {
+    "Period aliases (repeat events)": {
+      "state": "inconclusive",
+      "note": "3 repeat-candidate event(s); first at BJD 2459718.8948, \u0394T = 4.294 d, 0 of 4 aliases P = \u0394T/n \u2265 1 d allowed by the retrieved data ( d)",
+      "step": "period_aliases"
+    }
+  },
+  "notes": [
+    "Repeat candidate: a persistent event matching the catalogued depth at BJD 2459718.8948 (\u0394T 4.29 d); 0 period aliases remain. Unverified lead until vetted."
+  ],
+  "outcome": [
+    "lead",
+    "Unverified lead"
+  ]
+}

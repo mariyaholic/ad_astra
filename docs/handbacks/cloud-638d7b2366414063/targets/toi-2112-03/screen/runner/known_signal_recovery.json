@@ -1,0 +1,55 @@
+{
+  "step": "known_signal_recovery",
+  "run_id": 3,
+  "config_hash": "ffe266b41565af3d",
+  "finished_utc": "2026-11-25T14:31:44Z",
+  "result": {
+    "per_product": {
+      "tess2022138205153-s0052-0000000427320001-0224-s_lc.fits": {
+        "k_mad": 2.5,
+        "threshold_source": "calibrated (calibrate_screen)",
+        "target": "TOI-2112.03",
+        "channel_mode": "SAP+PDCSAP",
+        "catalogue": {
+          "epoch_source": "exact TOI/TIC refresh 2026-11-25T14:31:42Z; SELECT toi, tid, tfopwg_disp, ra, dec, st_tmag, pl_trandep, pl_trandurh, pl_tranmid, pl_orbper, sectors, toi_created, rowupdate FROM toi WHERE tid IN (427320001)",
+          "depth_ppm": 497.285263,
+          "duration_h": 8.3253803
+        },
+        "time_span_bjd": [
+          2459718.6273976294,
+          2459743.0736942505
+        ],
+        "epochs": [
+          {
+            "epoch_bjd": 2459723.185547,
+            "usable_in_transit_cadences": 250,
+            "screen_entries": 6,
+            "flux_types": [
+              "PDCSAP",
+              "SAP"
+            ],
+            "measured_depth_ppm": 355.68240019256956,
+            "depth_err_ppm": 20.757870165684764,
+            "depth_ratio_to_catalogue": 0.7152482220100892,
+            "entry_offset_hours": 0.0890800841152668,
+            "state": "recovered"
+          }
+        ]
+      }
+    },
+    "states": [
+      "recovered"
+    ]
+  },
+  "checks": {
+    "Known-signal recovery (positive control)": {
+      "state": "passed",
+      "note": "BJD 2459723.1855: recovered, depth 356 \u00b1 21 ppm (catalogue 497 ppm)",
+      "step": "known_signal_recovery"
+    }
+  },
+  "notes": [
+    "Positive control: catalogued transit recovered (1 covered epoch)."
+  ],
+  "outcome": null
+}

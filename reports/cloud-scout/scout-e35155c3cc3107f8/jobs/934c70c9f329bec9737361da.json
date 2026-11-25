@@ -1,0 +1,98 @@
+{
+  "state": "answered",
+  "products": [
+    {
+      "target": {
+        "name": "TOI-2112.03",
+        "tic": 427320001,
+        "ra_deg": 343.8543333333334,
+        "dec_deg": 70.29728888888889,
+        "tmag": 7.1776,
+        "depth_ppm": 497.28526304844553,
+        "duration_h": 8.32538032891961,
+        "t0_bjd": 2459723.185547,
+        "period_days": 28.37161843363022,
+        "disposition": "PC",
+        "toi_rowupdate": "2026-11-07 12:03:47",
+        "score": 5263.657596530809,
+        "rationale": "depth 497 ppm, duration 8.33 h, Tmag 7.18 → score 5264",
+        "rank": 9,
+        "source": "exoarchive",
+        "source_id": "TOI-2112.03",
+        "route": "transit",
+        "frame": "ICRS",
+        "position_epoch": "unverified",
+        "position_source": "ExoFOP-TESS public TOI CSV",
+        "catalogue_endpoint": "https://exofop.ipac.caltech.edu/tess/download_toi.php?sort=toi&output=csv",
+        "catalogue_query": "sort=toi&output=csv",
+        "catalogue_retrieved_utc": "2026-11-25T14:31:20Z"
+      },
+      "ref": {
+        "archive": "mast",
+        "product_id": "tess2022138205153-s0052-0000000427320001-0224-s_lc.fits",
+        "url": "https://mast.stsci.edu/api/v0.1/Download/file?uri=mast:TESS/product/tess2022138205153-s0052-0000000427320001-0224-s_lc.fits",
+        "format": "spoc_lc",
+        "kind": "lightcurve",
+        "description": "MAST TESS LC tess2022138205153-s0052-0000000427320001-0224-s_lc.fits",
+        "expected_sha256": null,
+        "size_bytes": 1791360,
+        "extra": {
+          "obsid": 87655620,
+          "sector": 52,
+          "tic": 427320001
+        }
+      },
+      "selection": {
+        "collection": "TESS",
+        "provenance": "SPOC",
+        "subgroup": "LC",
+        "dataproduct_type": "timeseries"
+      },
+      "queries": [
+        {
+          "operation": "http_post",
+          "endpoint": "https://mast.stsci.edu/api/v0/invoke",
+          "query": {
+            "request": "{\"service\": \"Mast.Caom.Filtered\", \"params\": {\"columns\": \"*\", \"filters\": [{\"paramName\": \"obs_collection\", \"values\": [\"TESS\"]}, {\"paramName\": \"dataproduct_type\", \"values\": [\"timeseries\"]}, {\"paramName\": \"target_name\", \"values\": [\"427320001\"]}, {\"paramName\": \"provenance_name\", \"values\": [\"SPOC\"]}]}, \"format\": \"json\", \"pagesize\": 200}"
+          },
+          "retrieved_utc": "2026-11-25T14:31:23Z"
+        },
+        {
+          "operation": "http_post",
+          "endpoint": "https://mast.stsci.edu/api/v0/invoke",
+          "query": {
+            "request": "{\"service\": \"Mast.Caom.Products\", \"params\": {\"obsid\": \"117287621,216506184,216506186,233399320,233399329,233662996,233662998,242091879,220267369,220267371,262996735,87655620,101308611,101308616,104658919,104658923\"}, \"format\": \"json\", \"pagesize\": 1000}"
+          },
+          "retrieved_utc": "2026-11-25T14:31:23Z"
+        }
+      ]
+    }
+  ],
+  "targets": [],
+  "queries": [
+    {
+      "operation": "http_post",
+      "endpoint": "https://mast.stsci.edu/api/v0/invoke",
+      "query": {
+        "request": "{\"service\": \"Mast.Caom.Filtered\", \"params\": {\"columns\": \"*\", \"filters\": [{\"paramName\": \"obs_collection\", \"values\": [\"TESS\"]}, {\"paramName\": \"dataproduct_type\", \"values\": [\"timeseries\"]}, {\"paramName\": \"target_name\", \"values\": [\"427320001\"]}, {\"paramName\": \"provenance_name\", \"values\": [\"SPOC\"]}]}, \"format\": \"json\", \"pagesize\": 200}"
+      },
+      "retrieved_utc": "2026-11-25T14:31:23Z"
+    },
+    {
+      "operation": "http_post",
+      "endpoint": "https://mast.stsci.edu/api/v0/invoke",
+      "query": {
+        "request": "{\"service\": \"Mast.Caom.Products\", \"params\": {\"obsid\": \"117287621,216506184,216506186,233399320,233399329,233662996,233662998,242091879,220267369,220267371,262996735,87655620,101308611,101308616,104658919,104658923\"}, \"format\": \"json\", \"pagesize\": 1000}"
+      },
+      "retrieved_utc": "2026-11-25T14:31:23Z"
+    }
+  ],
+  "note": "selection-specific response; empty is not archive-wide absence; spatial association is not identity",
+  "resource": {
+    "state": "ok",
+    "returncode": 0,
+    "seconds": 8.276,
+    "scratch_bytes_peak": 0,
+    "reason": null
+  }
+}

@@ -1,0 +1,457 @@
+{
+  "schema": "cygnus.acquisition/1",
+  "id": "scout-e35155c3cc3107f8",
+  "plan_sha256": "f04611a058eff4a7d367cc33613adaa32313f1cf3a31c440981461dc14186257",
+  "scout_sha256": "e90138df5238f4638a32ad24a19e4c714c741809671b7dc314da2b85478238cd",
+  "products": [
+    {
+      "product": {
+        "target": {
+          "name": "TOI-2112.03",
+          "tic": 427320001,
+          "ra_deg": 343.8543333333334,
+          "dec_deg": 70.29728888888889,
+          "tmag": 7.1776,
+          "depth_ppm": 497.28526304844553,
+          "duration_h": 8.32538032891961,
+          "t0_bjd": 2459723.185547,
+          "period_days": 28.37161843363022,
+          "disposition": "PC",
+          "toi_rowupdate": "2026-11-07 12:03:47",
+          "score": 5263.657596530809,
+          "rationale": "depth 497 ppm, duration 8.33 h, Tmag 7.18 → score 5264",
+          "rank": 9,
+          "source": "exoarchive",
+          "source_id": "TOI-2112.03",
+          "route": "transit",
+          "frame": "ICRS",
+          "position_epoch": "unverified",
+          "position_source": "ExoFOP-TESS public TOI CSV",
+          "catalogue_endpoint": "https://exofop.ipac.caltech.edu/tess/download_toi.php?sort=toi&output=csv",
+          "catalogue_query": "sort=toi&output=csv",
+          "catalogue_retrieved_utc": "2026-11-25T14:31:20Z"
+        },
+        "ref": {
+          "archive": "mast",
+          "product_id": "tess2022138205153-s0052-0000000427320001-0224-s_lc.fits",
+          "url": "https://mast.stsci.edu/api/v0.1/Download/file?uri=mast:TESS/product/tess2022138205153-s0052-0000000427320001-0224-s_lc.fits",
+          "format": "spoc_lc",
+          "kind": "lightcurve",
+          "description": "MAST TESS LC tess2022138205153-s0052-0000000427320001-0224-s_lc.fits",
+          "expected_sha256": null,
+          "size_bytes": 1791360,
+          "extra": {
+            "obsid": 87655620,
+            "sector": 52,
+            "tic": 427320001
+          }
+        },
+        "selection": {
+          "collection": "TESS",
+          "provenance": "SPOC",
+          "subgroup": "LC",
+          "dataproduct_type": "timeseries"
+        },
+        "queries": [
+          {
+            "operation": "http_post",
+            "endpoint": "https://mast.stsci.edu/api/v0/invoke",
+            "query": {
+              "request": "{\"service\": \"Mast.Caom.Filtered\", \"params\": {\"columns\": \"*\", \"filters\": [{\"paramName\": \"obs_collection\", \"values\": [\"TESS\"]}, {\"paramName\": \"dataproduct_type\", \"values\": [\"timeseries\"]}, {\"paramName\": \"target_name\", \"values\": [\"427320001\"]}, {\"paramName\": \"provenance_name\", \"values\": [\"SPOC\"]}]}, \"format\": \"json\", \"pagesize\": 200}"
+            },
+            "retrieved_utc": "2026-11-25T14:31:23Z"
+          },
+          {
+            "operation": "http_post",
+            "endpoint": "https://mast.stsci.edu/api/v0/invoke",
+            "query": {
+              "request": "{\"service\": \"Mast.Caom.Products\", \"params\": {\"obsid\": \"117287621,216506184,216506186,233399320,233399329,233662996,233662998,242091879,220267369,220267371,262996735,87655620,101308611,101308616,104658919,104658923\"}, \"format\": \"json\", \"pagesize\": 1000}"
+            },
+            "retrieved_utc": "2026-11-25T14:31:23Z"
+          }
+        ]
+      },
+      "eligible": true,
+      "cache_hit": false,
+      "route": "transit",
+      "queries": [
+        {
+          "operation": "download",
+          "endpoint": "https://mast.stsci.edu/api/v0.1/Download/file?uri=mast:TESS/product/tess2022138205153-s0052-0000000427320001-0224-s_lc.fits",
+          "retrieved_utc": "2026-11-25T14:31:39Z"
+        }
+      ],
+      "state": "downloaded",
+      "checks": [
+        {
+          "name": "mast usable cadences",
+          "state": "passed",
+          "note": "16747 of 17602 cadence(s) usable in channel PDCSAP"
+        },
+        {
+          "name": "mast baseline",
+          "state": "passed",
+          "note": "24.441 d as stored"
+        },
+        {
+          "name": "mast time standard",
+          "state": "passed",
+          "note": "TIMESYS=TDB as supplied"
+        },
+        {
+          "name": "mast time reference",
+          "state": "passed",
+          "note": "BJDREF 2457000.0"
+        },
+        {
+          "name": "MAST quality flags",
+          "state": "passed",
+          "note": "853 of 17602 cadence(s) (5%) with QUALITY != 0, excluded from the screen"
+        },
+        {
+          "name": "Exact TIC header",
+          "state": "passed",
+          "note": "TICID vs exact TOI row"
+        },
+        {
+          "name": "Declared TDB time system",
+          "state": "passed",
+          "note": "FITS TIMESYS"
+        }
+      ],
+      "path": "scratch:cloud_scout/scout-e35155c3cc3107f8/products/da3ca30faf46a1cabade4df25f145418a70c6d0c87661b91498c55d789743061.fits",
+      "sha256": "a7978ed4da3eaa631dad462efbdd70f305de059e9dc38e50ea86014b361b8b57",
+      "bytes": 1791360,
+      "retrieved_utc": "2026-11-25T14:31:40Z",
+      "note": "integrity/access only; no scientific tier, source-assignment or discovery claim",
+      "resource": {
+        "state": "ok",
+        "returncode": 0,
+        "seconds": 1.755,
+        "scratch_bytes_peak": 1791360,
+        "reason": null
+      },
+      "associations": [
+        {
+          "name": "TOI-2112.03",
+          "tic": 427320001,
+          "ra_deg": 343.8543333333334,
+          "dec_deg": 70.29728888888889,
+          "tmag": 7.1776,
+          "depth_ppm": 497.28526304844553,
+          "duration_h": 8.32538032891961,
+          "t0_bjd": 2459723.185547,
+          "period_days": 28.37161843363022,
+          "disposition": "PC",
+          "toi_rowupdate": "2026-11-07 12:03:47",
+          "score": 5263.657596530809,
+          "rationale": "depth 497 ppm, duration 8.33 h, Tmag 7.18 → score 5264",
+          "rank": 9,
+          "source": "exoarchive",
+          "source_id": "TOI-2112.03",
+          "route": "transit",
+          "frame": "ICRS",
+          "position_epoch": "unverified",
+          "position_source": "ExoFOP-TESS public TOI CSV",
+          "catalogue_endpoint": "https://exofop.ipac.caltech.edu/tess/download_toi.php?sort=toi&output=csv",
+          "catalogue_query": "sort=toi&output=csv",
+          "catalogue_retrieved_utc": "2026-11-25T14:31:20Z"
+        }
+      ]
+    },
+    {
+      "product": {
+        "target": {
+          "name": "TOI-2112.03",
+          "tic": 427320001,
+          "ra_deg": 343.8543333333334,
+          "dec_deg": 70.29728888888889,
+          "tmag": 7.1776,
+          "depth_ppm": 497.28526304844553,
+          "duration_h": 8.32538032891961,
+          "t0_bjd": 2459723.185547,
+          "period_days": 28.37161843363022,
+          "disposition": "PC",
+          "toi_rowupdate": "2026-11-07 12:03:47",
+          "score": 5263.657596530809,
+          "rationale": "depth 497 ppm, duration 8.33 h, Tmag 7.18 → score 5264",
+          "rank": 9,
+          "source": "exoarchive",
+          "source_id": "TOI-2112.03",
+          "route": "transit",
+          "frame": "ICRS",
+          "position_epoch": "unverified",
+          "position_source": "ExoFOP-TESS public TOI CSV",
+          "catalogue_endpoint": "https://exofop.ipac.caltech.edu/tess/download_toi.php?sort=toi&output=csv",
+          "catalogue_query": "sort=toi&output=csv",
+          "catalogue_retrieved_utc": "2026-11-25T14:31:20Z"
+        },
+        "ref": {
+          "archive": "koa",
+          "product_id": "koa_hires_TOI-2112.03_r60as.csv",
+          "url": null,
+          "format": "table",
+          "kind": "table",
+          "description": "KOA HIRES metadata box +/-60\" (1 rows); identity, calibration and download untested",
+          "expected_sha256": null,
+          "size_bytes": null,
+          "extra": {
+            "inline": true,
+            "rows": [
+              {
+                "koaid": "HI.20220629.50099.73.fits",
+                "object": "",
+                "targname": "TIC427320001",
+                "ra": "343.85417",
+                "dec": "70.29722",
+                "date_obs": "2022-06-29 00:00:00",
+                "exptime": "2.20279980",
+                "filehand": "/HIRES/2022/20220629/lev0/HI.20220629.50099.73.fits"
+              }
+            ]
+          }
+        },
+        "selection": {
+          "box_arcsec": 60
+        },
+        "queries": [
+          {
+            "operation": "tap_csv",
+            "endpoint": "https://koa.ipac.caltech.edu/TAP/sync",
+            "query": "SELECT TOP 1 koaid, object, targname, ra, dec, date_obs, exptime, filehand FROM koa_hires WHERE ra BETWEEN 343.837667 AND 343.871000 AND dec BETWEEN 70.280622 AND 70.313956",
+            "retrieved_utc": "2026-11-25T14:31:31Z"
+          },
+          {
+            "operation": "http_post",
+            "endpoint": "https://koa.ipac.caltech.edu/TAP/sync",
+            "query": {
+              "REQUEST": "doQuery",
+              "LANG": "ADQL",
+              "FORMAT": "csv",
+              "QUERY": "SELECT TOP 1 koaid, object, targname, ra, dec, date_obs, exptime, filehand FROM koa_hires WHERE ra BETWEEN 343.837667 AND 343.871000 AND dec BETWEEN 70.280622 AND 70.313956"
+            },
+            "retrieved_utc": "2026-11-25T14:31:31Z"
+          }
+        ]
+      },
+      "eligible": false,
+      "cache_hit": false,
+      "route": "catalogue_review",
+      "queries": [],
+      "state": "downloaded",
+      "checks": [
+        {
+          "name": "koa catalogue rows",
+          "state": "passed",
+          "note": "1 row(s); columns koaid, object, targname, ra, dec, date_obs, exptime, filehand"
+        },
+        {
+          "name": "koa catalogue nearest match",
+          "state": "passed",
+          "note": "nearest row 0.32″ from the target (n=1)"
+        }
+      ],
+      "path": "scratch:cloud_scout/scout-e35155c3cc3107f8/products/54c73624c1e1f59f77a2eb2090d0594d610baf42687c877d9fac4a9e11ede023.csv",
+      "sha256": "1c0493375d417fd9b05db3fa9cde5daa7cdc582a3510bf2db3542e4bd1d58deb",
+      "bytes": 199,
+      "retrieved_utc": "2026-11-25T14:31:41Z",
+      "note": "integrity/access only; no scientific tier, source-assignment or discovery claim",
+      "resource": {
+        "state": "ok",
+        "returncode": 0,
+        "seconds": 0.502,
+        "scratch_bytes_peak": 1791559,
+        "reason": null
+      },
+      "associations": [
+        {
+          "name": "TOI-2112.03",
+          "tic": 427320001,
+          "ra_deg": 343.8543333333334,
+          "dec_deg": 70.29728888888889,
+          "tmag": 7.1776,
+          "depth_ppm": 497.28526304844553,
+          "duration_h": 8.32538032891961,
+          "t0_bjd": 2459723.185547,
+          "period_days": 28.37161843363022,
+          "disposition": "PC",
+          "toi_rowupdate": "2026-11-07 12:03:47",
+          "score": 5263.657596530809,
+          "rationale": "depth 497 ppm, duration 8.33 h, Tmag 7.18 → score 5264",
+          "rank": 9,
+          "source": "exoarchive",
+          "source_id": "TOI-2112.03",
+          "route": "transit",
+          "frame": "ICRS",
+          "position_epoch": "unverified",
+          "position_source": "ExoFOP-TESS public TOI CSV",
+          "catalogue_endpoint": "https://exofop.ipac.caltech.edu/tess/download_toi.php?sort=toi&output=csv",
+          "catalogue_query": "sort=toi&output=csv",
+          "catalogue_retrieved_utc": "2026-11-25T14:31:20Z"
+        }
+      ]
+    }
+  ],
+  "checkpoints": {
+    "c961b7cb63c2c1a19ef3fe92": {
+      "job": {
+        "kind": "acquire",
+        "product": {
+          "target": {
+            "name": "TOI-2112.03",
+            "tic": 427320001,
+            "ra_deg": 343.8543333333334,
+            "dec_deg": 70.29728888888889,
+            "tmag": 7.1776,
+            "depth_ppm": 497.28526304844553,
+            "duration_h": 8.32538032891961,
+            "t0_bjd": 2459723.185547,
+            "period_days": 28.37161843363022,
+            "disposition": "PC",
+            "toi_rowupdate": "2026-11-07 12:03:47",
+            "score": 5263.657596530809,
+            "rationale": "depth 497 ppm, duration 8.33 h, Tmag 7.18 → score 5264",
+            "rank": 9,
+            "source": "exoarchive",
+            "source_id": "TOI-2112.03",
+            "route": "transit",
+            "frame": "ICRS",
+            "position_epoch": "unverified",
+            "position_source": "ExoFOP-TESS public TOI CSV",
+            "catalogue_endpoint": "https://exofop.ipac.caltech.edu/tess/download_toi.php?sort=toi&output=csv",
+            "catalogue_query": "sort=toi&output=csv",
+            "catalogue_retrieved_utc": "2026-11-25T14:31:20Z"
+          },
+          "ref": {
+            "archive": "mast",
+            "product_id": "tess2022138205153-s0052-0000000427320001-0224-s_lc.fits",
+            "url": "https://mast.stsci.edu/api/v0.1/Download/file?uri=mast:TESS/product/tess2022138205153-s0052-0000000427320001-0224-s_lc.fits",
+            "format": "spoc_lc",
+            "kind": "lightcurve",
+            "description": "MAST TESS LC tess2022138205153-s0052-0000000427320001-0224-s_lc.fits",
+            "expected_sha256": null,
+            "size_bytes": 1791360,
+            "extra": {
+              "obsid": 87655620,
+              "sector": 52,
+              "tic": 427320001
+            }
+          },
+          "selection": {
+            "collection": "TESS",
+            "provenance": "SPOC",
+            "subgroup": "LC",
+            "dataproduct_type": "timeseries"
+          },
+          "queries": [
+            {
+              "operation": "http_post",
+              "endpoint": "https://mast.stsci.edu/api/v0/invoke",
+              "query": {
+                "request": "{\"service\": \"Mast.Caom.Filtered\", \"params\": {\"columns\": \"*\", \"filters\": [{\"paramName\": \"obs_collection\", \"values\": [\"TESS\"]}, {\"paramName\": \"dataproduct_type\", \"values\": [\"timeseries\"]}, {\"paramName\": \"target_name\", \"values\": [\"427320001\"]}, {\"paramName\": \"provenance_name\", \"values\": [\"SPOC\"]}]}, \"format\": \"json\", \"pagesize\": 200}"
+              },
+              "retrieved_utc": "2026-11-25T14:31:23Z"
+            },
+            {
+              "operation": "http_post",
+              "endpoint": "https://mast.stsci.edu/api/v0/invoke",
+              "query": {
+                "request": "{\"service\": \"Mast.Caom.Products\", \"params\": {\"obsid\": \"117287621,216506184,216506186,233399320,233399329,233662996,233662998,242091879,220267369,220267371,262996735,87655620,101308611,101308616,104658919,104658923\"}, \"format\": \"json\", \"pagesize\": 1000}"
+              },
+              "retrieved_utc": "2026-11-25T14:31:23Z"
+            }
+          ]
+        },
+        "cap": 33554432,
+        "key": "c961b7cb63c2c1a19ef3fe92",
+        "plan_sha256": "f04611a058eff4a7d367cc33613adaa32313f1cf3a31c440981461dc14186257"
+      },
+      "sha256": "f533539976d680d6b183223d3531e135fc5ce741af111f467025ba2fe9fe1b53",
+      "verified_utc": "2026-11-25T14:31:40Z"
+    },
+    "d2068df996f685e0f4317ee7": {
+      "job": {
+        "kind": "acquire",
+        "product": {
+          "target": {
+            "name": "TOI-2112.03",
+            "tic": 427320001,
+            "ra_deg": 343.8543333333334,
+            "dec_deg": 70.29728888888889,
+            "tmag": 7.1776,
+            "depth_ppm": 497.28526304844553,
+            "duration_h": 8.32538032891961,
+            "t0_bjd": 2459723.185547,
+            "period_days": 28.37161843363022,
+            "disposition": "PC",
+            "toi_rowupdate": "2026-11-07 12:03:47",
+            "score": 5263.657596530809,
+            "rationale": "depth 497 ppm, duration 8.33 h, Tmag 7.18 → score 5264",
+            "rank": 9,
+            "source": "exoarchive",
+            "source_id": "TOI-2112.03",
+            "route": "transit",
+            "frame": "ICRS",
+            "position_epoch": "unverified",
+            "position_source": "ExoFOP-TESS public TOI CSV",
+            "catalogue_endpoint": "https://exofop.ipac.caltech.edu/tess/download_toi.php?sort=toi&output=csv",
+            "catalogue_query": "sort=toi&output=csv",
+            "catalogue_retrieved_utc": "2026-11-25T14:31:20Z"
+          },
+          "ref": {
+            "archive": "koa",
+            "product_id": "koa_hires_TOI-2112.03_r60as.csv",
+            "url": null,
+            "format": "table",
+            "kind": "table",
+            "description": "KOA HIRES metadata box +/-60\" (1 rows); identity, calibration and download untested",
+            "expected_sha256": null,
+            "size_bytes": null,
+            "extra": {
+              "inline": true,
+              "rows": [
+                {
+                  "koaid": "HI.20220629.50099.73.fits",
+                  "object": "",
+                  "targname": "TIC427320001",
+                  "ra": "343.85417",
+                  "dec": "70.29722",
+                  "date_obs": "2022-06-29 00:00:00",
+                  "exptime": "2.20279980",
+                  "filehand": "/HIRES/2022/20220629/lev0/HI.20220629.50099.73.fits"
+                }
+              ]
+            }
+          },
+          "selection": {
+            "box_arcsec": 60
+          },
+          "queries": [
+            {
+              "operation": "tap_csv",
+              "endpoint": "https://koa.ipac.caltech.edu/TAP/sync",
+              "query": "SELECT TOP 1 koaid, object, targname, ra, dec, date_obs, exptime, filehand FROM koa_hires WHERE ra BETWEEN 343.837667 AND 343.871000 AND dec BETWEEN 70.280622 AND 70.313956",
+              "retrieved_utc": "2026-11-25T14:31:31Z"
+            },
+            {
+              "operation": "http_post",
+              "endpoint": "https://koa.ipac.caltech.edu/TAP/sync",
+              "query": {
+                "REQUEST": "doQuery",
+                "LANG": "ADQL",
+                "FORMAT": "csv",
+                "QUERY": "SELECT TOP 1 koaid, object, targname, ra, dec, date_obs, exptime, filehand FROM koa_hires WHERE ra BETWEEN 343.837667 AND 343.871000 AND dec BETWEEN 70.280622 AND 70.313956"
+              },
+              "retrieved_utc": "2026-11-25T14:31:31Z"
+            }
+          ]
+        },
+        "cap": 33554432,
+        "key": "d2068df996f685e0f4317ee7",
+        "plan_sha256": "f04611a058eff4a7d367cc33613adaa32313f1cf3a31c440981461dc14186257"
+      },
+      "sha256": "ed4a97575acf31e334486ca5a20fc6faa3a4ea5879e6088c27162b680d2603cf",
+      "verified_utc": "2026-11-25T14:31:41Z"
+    }
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "schema": "cygnus.sky_record/1",
+  "id": "scout-e35155c3cc3107f8",
+  "title": "Public archive acquisition audit",
+  "kind": "workflow audit",
+  "status": "completed",
+  "outcome": "pipeline_check",
+  "evidence": null,
+  "date": "2026-11-25",
+  "summary": "Scouting/acquisition audit only; read source attempts and integrity states; no scientific tier earned.",
+  "report": "reports/cloud-scout/scout-e35155c3cc3107f8/REPORT.md",
+  "search_log": "reports/cloud-scout/scout-e35155c3cc3107f8/SEARCH_LOG.md",
+  "targets": [
+    {
+      "name": "TOI-2112.03",
+      "ra_deg": 343.8543333333334,
+      "dec_deg": 70.29728888888889,
+      "frame": "ICRS",
+      "epoch": "unverified",
+      "position_source": "ExoFOP-TESS public TOI CSV"
+    }
+  ],
+  "products": [
+    {
+      "id": "tess2022138205153-s0052-0000000427320001-0224-s_lc.fits",
+      "archive": "mast",
+      "sha256": "a7978ed4da3eaa631dad462efbdd70f305de059e9dc38e50ea86014b361b8b57"
+    },
+    {
+      "id": "koa_hires_TOI-2112.03_r60as.csv",
+      "archive": "koa",
+      "sha256": "1c0493375d417fd9b05db3fa9cde5daa7cdc582a3510bf2db3542e4bd1d58deb"
+    }
+  ],
+  "checks": [
+    {
+      "name": "Dated follow-up public archive acquisition",
+      "state": "inconclusive",
+      "note": "operational inventory only; unavailable/manual sources and scientific review remain explicit"
+    }
+  ]
+}

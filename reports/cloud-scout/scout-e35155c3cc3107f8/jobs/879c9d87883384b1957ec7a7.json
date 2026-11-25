@@ -1,0 +1,107 @@
+{
+  "state": "answered",
+  "products": [
+    {
+      "target": {
+        "name": "TOI-2112.03",
+        "tic": 427320001,
+        "ra_deg": 343.8543333333334,
+        "dec_deg": 70.29728888888889,
+        "tmag": 7.1776,
+        "depth_ppm": 497.28526304844553,
+        "duration_h": 8.32538032891961,
+        "t0_bjd": 2459723.185547,
+        "period_days": 28.37161843363022,
+        "disposition": "PC",
+        "toi_rowupdate": "2026-11-07 12:03:47",
+        "score": 5263.657596530809,
+        "rationale": "depth 497 ppm, duration 8.33 h, Tmag 7.18 → score 5264",
+        "rank": 9,
+        "source": "exoarchive",
+        "source_id": "TOI-2112.03",
+        "route": "transit",
+        "frame": "ICRS",
+        "position_epoch": "unverified",
+        "position_source": "ExoFOP-TESS public TOI CSV",
+        "catalogue_endpoint": "https://exofop.ipac.caltech.edu/tess/download_toi.php?sort=toi&output=csv",
+        "catalogue_query": "sort=toi&output=csv",
+        "catalogue_retrieved_utc": "2026-11-25T14:31:20Z"
+      },
+      "ref": {
+        "archive": "koa",
+        "product_id": "koa_hires_TOI-2112.03_r60as.csv",
+        "url": null,
+        "format": "table",
+        "kind": "table",
+        "description": "KOA HIRES metadata box +/-60\" (1 rows); identity, calibration and download untested",
+        "expected_sha256": null,
+        "size_bytes": null,
+        "extra": {
+          "inline": true,
+          "rows": [
+            {
+              "koaid": "HI.20220629.50099.73.fits",
+              "object": "",
+              "targname": "TIC427320001",
+              "ra": "343.85417",
+              "dec": "70.29722",
+              "date_obs": "2022-06-29 00:00:00",
+              "exptime": "2.20279980",
+              "filehand": "/HIRES/2022/20220629/lev0/HI.20220629.50099.73.fits"
+            }
+          ]
+        }
+      },
+      "selection": {
+        "box_arcsec": 60
+      },
+      "queries": [
+        {
+          "operation": "tap_csv",
+          "endpoint": "https://koa.ipac.caltech.edu/TAP/sync",
+          "query": "SELECT TOP 1 koaid, object, targname, ra, dec, date_obs, exptime, filehand FROM koa_hires WHERE ra BETWEEN 343.837667 AND 343.871000 AND dec BETWEEN 70.280622 AND 70.313956",
+          "retrieved_utc": "2026-11-25T14:31:31Z"
+        },
+        {
+          "operation": "http_post",
+          "endpoint": "https://koa.ipac.caltech.edu/TAP/sync",
+          "query": {
+            "REQUEST": "doQuery",
+            "LANG": "ADQL",
+            "FORMAT": "csv",
+            "QUERY": "SELECT TOP 1 koaid, object, targname, ra, dec, date_obs, exptime, filehand FROM koa_hires WHERE ra BETWEEN 343.837667 AND 343.871000 AND dec BETWEEN 70.280622 AND 70.313956"
+          },
+          "retrieved_utc": "2026-11-25T14:31:31Z"
+        }
+      ]
+    }
+  ],
+  "targets": [],
+  "queries": [
+    {
+      "operation": "tap_csv",
+      "endpoint": "https://koa.ipac.caltech.edu/TAP/sync",
+      "query": "SELECT TOP 1 koaid, object, targname, ra, dec, date_obs, exptime, filehand FROM koa_hires WHERE ra BETWEEN 343.837667 AND 343.871000 AND dec BETWEEN 70.280622 AND 70.313956",
+      "retrieved_utc": "2026-11-25T14:31:31Z"
+    },
+    {
+      "operation": "http_post",
+      "endpoint": "https://koa.ipac.caltech.edu/TAP/sync",
+      "query": {
+        "REQUEST": "doQuery",
+        "LANG": "ADQL",
+        "FORMAT": "csv",
+        "QUERY": "SELECT TOP 1 koaid, object, targname, ra, dec, date_obs, exptime, filehand FROM koa_hires WHERE ra BETWEEN 343.837667 AND 343.871000 AND dec BETWEEN 70.280622 AND 70.313956"
+      },
+      "retrieved_utc": "2026-11-25T14:31:31Z"
+    }
+  ],
+  "note": "selection-specific response; empty is not archive-wide absence; spatial association is not identity",
+  "resource": {
+    "state": "ok",
+    "returncode": 0,
+    "seconds": 7.265,
+    "scratch_bytes_peak": 0,
+    "reason": null
+  }
+}

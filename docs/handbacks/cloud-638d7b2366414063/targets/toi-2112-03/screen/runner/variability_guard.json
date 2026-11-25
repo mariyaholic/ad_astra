@@ -1,0 +1,33 @@
+{
+  "step": "variability_guard",
+  "run_id": 11,
+  "config_hash": "ef432056780d21b3",
+  "finished_utc": "2026-11-25T14:34:27Z",
+  "result": {
+    "targets": {
+      "TOI-2112.03": {
+        "vsx": {
+          "error": "vizier unavailable: VizieR TAP failed: ConnectTimeout: HTTPSConnectionPool(host='tapvizier.cds.unistra.fr', port=443): Max retries exceeded with url: /TAPVizieR/tap/sync (Caused by ConnectTimeoutError(<HTTPSConnection(ho"
+        },
+        "simbad": {
+          "error": "simbad unavailable: SIMBAD TAP failed: HTTPError: 404 Client Error: Not Found for url: https://simbad.cds.unistra.fr/simbad/sim-tap/sync"
+        }
+      }
+    },
+    "file": "docs/handbacks/cloud-638d7b2366414063/targets/toi-2112-03/screen/variability_guard.json"
+  },
+  "checks": {
+    "Variable-catalogue collision (VSX)": {
+      "state": "not_tested",
+      "note": "TOI-2112.03: vizier unavailable: VizieR TAP failed: ConnectTimeout: HTTPSConnectionPool(host='tapvizier.cds.unistra.fr', port=443): Max retries exceeded with url: /TAPVizieR/tap/sync (Caused by ConnectTimeoutError(<HTTPSConnection(ho",
+      "step": "variability_guard"
+    },
+    "Object-class guard (SIMBAD)": {
+      "state": "not_tested",
+      "note": "TOI-2112.03: simbad unavailable: SIMBAD TAP failed: HTTPError: 404 Client Error: Not Found for url: https://simbad.cds.unistra.fr/simbad/sim-tap/sync",
+      "step": "variability_guard"
+    }
+  },
+  "notes": [],
+  "outcome": null
+}
