@@ -39,6 +39,17 @@ Last updated: 2026-10-25 (Asia/Manila; repository transfer and branch cleanup; 2
 
 ## Current state
 
+The 2026-11-25 fleet review covers 54 unique T2 targets, 11 incomplete attempts
+and two previous closures (`67` records total). The scoped PRF gate admits
+TOI-5699.01 for a source test; its Sector 79 TPF was retrieved to scratch,
+while its calibrated PRF fit awaits ESA Gaia DR3 neighbour coordinates and
+Sector 79 localization remains inconclusive. Held-out MAST SPOC light curves
+were retrieved and measured for TOI-3576.01 (Sector 83: `-1,881 ± 7,472 ppm`,
+inconclusive) and TOI-6614.01 (Sector 98: `+438 ± 4,368 ppm`, inconclusive).
+All 20 T3 diagnostic packets remain at `archival_ceiling` and the three
+published leads retain their Unverified lead status.
+[Ranked fleet review](../reports/t2-t3-triage-2026-11-25/REPORT.md)
+
 Three event interpretations remain **Unverified leads**: TOI-224.01,
 TOI-2666.01 and TOI-3500.02. No established discovery, component orbit or
 proved planet is claimed. TOI-6695.01 and TOI-7610.01 remain retracted pipeline

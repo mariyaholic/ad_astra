@@ -1,0 +1,49 @@
+{
+  "endpoint": "https://exoplanetarchive.ipac.caltech.edu/TAP/sync",
+  "query": {
+    "query": "SELECT tic_id,pl_name,hostname,ra,dec,pl_orbper,pl_orbpererr1,pl_orbpererr2,pl_tranmid,pl_tranmiderr1,pl_tranmiderr2,pl_tranmid_systemref,pl_trandur,pl_tranmid_reflink FROM pscomppars",
+    "format": "csv",
+    "lang": "ADQL",
+    "request": "doQuery"
+  },
+  "retrieved_utc": "2026-11-25T16:04:29+00:00",
+  "http_status": 200,
+  "bytes": 1672826,
+  "sha256": "07daa844c7f20da16b85d02d0445f9d61f892719f6221f9ad404e9fdd6d12b8c",
+  "state": "answered",
+  "catalogue_count": 6473,
+  "rows": [
+    {
+      "tic_id": "TIC 224328450",
+      "pl_name": "TOI-5699 b",
+      "hostname": "TOI-5699",
+      "ra": "251.2261572",
+      "dec": "31.2107699",
+      "pl_orbper": "22.01850000000",
+      "pl_orbpererr1": "0.00004000000",
+      "pl_orbpererr2": "-0.00004000000",
+      "pl_tranmid": "2459704.15580000",
+      "pl_tranmiderr1": "0.00090000",
+      "pl_tranmiderr2": "-0.00090000",
+      "pl_tranmid_systemref": "BJD-TDB",
+      "pl_trandur": "3.9500000",
+      "pl_tranmid_reflink": "<a refstr=KNUDSTRUP_ET_AL_2026 href=https://ui.adsabs.harvard.edu/abs/2026arXiv260930915K/abstract target=ref>Knudstrup et al. 2026</a>"
+    },
+    {
+      "tic_id": "TIC 10827386",
+      "pl_name": "TOI-2876 b",
+      "hostname": "TOI-2876",
+      "ra": "110.2473528",
+      "dec": "-21.1146384",
+      "pl_orbper": "6.29964310000",
+      "pl_orbpererr1": "0.00000700000",
+      "pl_orbpererr2": "-0.00000700000",
+      "pl_tranmid": "2459109.77217000",
+      "pl_tranmiderr1": "0.00044000",
+      "pl_tranmiderr2": "-0.00044000",
+      "pl_tranmid_systemref": "BJD-TDB",
+      "pl_trandur": "2.2490000",
+      "pl_tranmid_reflink": "<a refstr=YEE_ET_AL_2025 href=https://ui.adsabs.harvard.edu/abs/2025ApJS..280...30Y/abstract target=ref>Yee et al. 2025</a>"
+    }
+  ]
+}

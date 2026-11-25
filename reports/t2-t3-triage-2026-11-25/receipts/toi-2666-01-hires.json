@@ -1,0 +1,52 @@
+{
+  "endpoint": "https://koa.ipac.caltech.edu/TAP/sync",
+  "query": {
+    "query": "SELECT TOP 100 koaid,object,ra,dec,mjd,utdatetime,exptime,iodout,obstype,datlevel FROM koa_hires WHERE ra BETWEEN 139.46086500 AND 139.50086500 AND dec BETWEEN -3.40752500 AND -3.36752500",
+    "format": "csv",
+    "lang": "ADQL",
+    "request": "doQuery"
+  },
+  "retrieved_utc": "2026-11-25T16:06:20+00:00",
+  "http_status": 200,
+  "bytes": 399,
+  "sha256": "bac8ae277d942853db936fcdce4ec6587b286169c7686ad75fd62d8c31c5408f",
+  "rows": [
+    {
+      "koaid": "HI.19981226.50823.fits",
+      "object": "k27",
+      "ra": "139.47983",
+      "dec": "-3.38481",
+      "mjd": "51173.58824100",
+      "utdatetime": "1998-12-26 14:07:03.530000",
+      "exptime": "240.00000000",
+      "iodout": "T",
+      "obstype": "",
+      "datlevel": "0"
+    },
+    {
+      "koaid": "HI.20210223.23526.fits",
+      "object": "",
+      "ra": "139.48083",
+      "dec": "-3.38722",
+      "mjd": "59268.27231900",
+      "utdatetime": "2021-02-23 06:32:06",
+      "exptime": "11.62639999",
+      "iodout": "T",
+      "obstype": "Object",
+      "datlevel": "0"
+    },
+    {
+      "koaid": "HI.20210527.19968.fits",
+      "object": "",
+      "ra": "139.48171",
+      "dec": "-3.38769",
+      "mjd": "59361.23113200",
+      "utdatetime": "2021-05-27 05:32:48",
+      "exptime": "67.22840118",
+      "iodout": "F",
+      "obstype": "Object",
+      "datlevel": "0"
+    }
+  ],
+  "state": "answered"
+}
