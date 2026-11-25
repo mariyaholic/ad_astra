@@ -1,5 +1,5 @@
-# CPU pilot. Increase limit only after reviewing the first cloud run.
-# This is an orchestration recipe, not an astronomical campaign measurement.
+# This bounded CPU pilot runs one target; increase the limit after reviewing the first cloud run.
+# This recipe schedules automated cloud stages and leaves scientific interpretation to review.
 schema: cygnus.cloud/1
 queue: campaigns/tess-periodic-02/target_queue.csv
 limit: 1

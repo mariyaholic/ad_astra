@@ -20,8 +20,11 @@ def load_recipe(name):
         ("autopilot.yaml", cloud.normalize_config),
         ("t3_followup.yaml", cloud.normalize_config),
         ("t3_prf.yaml", cloud.normalize_config),
+        ("blind_transit.yaml", cloud.normalize_config),
+        ("gaia_nss.yaml", cloud.normalize_config),
         ("scout.yaml", cloud_scout.normalize_config),
         ("scout_pilot.yaml", cloud_scout.normalize_config),
+        ("scout_gaia.yaml", cloud_scout.normalize_config),
     ],
 )
 def test_cloud_recipe_normalizes(name, normalize):

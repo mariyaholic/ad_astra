@@ -84,7 +84,7 @@ def _packet_entry(target, event_label, event_bjd, provenance):
     if events is not None and (event_label not in events or not math.isclose(
             _number(events[event_label]), event_bjd, rel_tol=0, abs_tol=1e-8)):
         raise ValueError("The packet epoch differs from the measured defining event.")
-    return {"target": target["name"], "tic": target["tic"], "event_label": event_label,
+    return {"target": target["name"], "tic": target.get("tic"), "event_label": event_label,
             "event_bjd": event_bjd, "provenance": _provenance(provenance)}
 
 
@@ -280,7 +280,10 @@ def _exoarchive_rvs(target):
     from .multi.archives.astronomy import EXO_TAP
     from .multi.archives.base import get
 
-    tic = int(target["tic"])
+    tic = target.get("tic")
+    if tic is None:
+        return []
+    tic = int(tic)
     archive = get("exoarchive")
     # The composite table supplies exact host identity. Use epoch rows only if the
     # service exposes an RV table with explicit conventions and a series identifier.
@@ -313,8 +316,11 @@ def _vizier_rvs(target):
     from .multi.archives.astronomy import VIZIER_TAP
     from .multi.archives.base import get
 
+    tic = target.get("tic")
+    if tic is None:
+        return []
+    tic = int(tic)
     archive = get("vizier")
-    tic = int(target["tic"])
     selection = ("SELECT TOP 16 table_name FROM TAP_SCHEMA.columns WHERE LOWER(column_name) = 'rv' "
                  "AND LOWER(description) LIKE '%barycentric%' AND unit IN ('km/s', 'km.s-1', 'km s-1')")
     datasets = []
@@ -418,6 +424,14 @@ def _cached_tpf(root, t2_dir, target, event):
     return _tpf_inputs(root, path, target, event, source)
 
 
+def _matches_sky_position(header, ra_deg, dec_deg):
+    from astropy.coordinates import SkyCoord
+
+    actual = SkyCoord(_number(header["RA_OBJ"]), _number(header["DEC_OBJ"]), unit="deg")
+    expected = SkyCoord(_number(ra_deg), _number(dec_deg), unit="deg")
+    return actual.separation(expected).arcsec <= 3
+
+
 def _tpf_inputs(root, path, target, event, source):
     import numpy as np
     from astropy import units as u
@@ -429,11 +443,14 @@ def _tpf_inputs(root, path, target, event, source):
 
     fit = event["fit"]
     mid, duration = fit["mid_bjd"], fit["duration_h"] / 24
+    tic = target.get("tic")
     with fits.open(path, memmap=True) as hdus:
         header, table = hdus[1].header, hdus[1].data
         primary, aperture = hdus[0].header, hdus[2].header
         flux_col = hdus[1].columns["FLUX"]
-        if (int(primary.get("TICID", -1)) != int(target["tic"])
+        same_target = (int(primary.get("TICID", -1)) == int(tic) if tic is not None
+                       else _matches_sky_position(primary, target["ra_deg"], target["dec_deg"]))
+        if (not same_target
                 or _sectors(primary.get("SECTOR")) != _sectors(source["id"])
                 or header.get("TIMESYS") != "TDB" or header.get("TIMEUNIT") != "d"
                 or header.get("TIMEREF") != "SOLARSYSTEM" or not header.get("BJDREFI")
@@ -672,13 +689,13 @@ def _same_pixels(item, products, sectors):
 
 
 def _mast_lightcurves(target, products, sectors, max_products, errors):
-    from astropy.coordinates import SkyCoord
     from .multi.archives.base import AdapterError, Target, get
 
     archive = get("mast")
     query_target = Target.from_mapping(target)
+    tess_options = {"radius_arcsec": 3} if query_target.tic is None else {}
     with TemporaryDirectory(prefix="cygnus-t3-sky-") as directory:
-        for mission, options in (("TESS", {}), ("Kepler", {"radius_arcsec": 3, "provenance": "", "subgroup": "LLC"}),
+        for mission, options in (("TESS", tess_options), ("Kepler", {"radius_arcsec": 3, "provenance": "", "subgroup": "LLC"}),
                                  ("K2", {"radius_arcsec": 3, "provenance": "", "subgroup": "LLC"})):
             if mission == "TESS" and not sectors:
                 continue
@@ -702,15 +719,13 @@ def _mast_lightcurves(target, products, sectors, max_products, errors):
                     path = archive.fetch(ref, Path(directory) / "lightcurve.fits", timeout_s=25,
                                          max_bytes=MAX_PRF_BYTES)
                     lc = archive.read(path, ref)
-                    if mission == "TESS":
-                        if (int(lc.primary["TICID"]) != query_target.tic
-                                or _sectors(lc.primary["SECTOR"]) != _sectors(item["sector"])):
-                            continue
-                    else:
-                        actual = SkyCoord(lc.primary["RA_OBJ"], lc.primary["DEC_OBJ"], unit="deg")
-                        expected = SkyCoord(query_target.ra_deg, query_target.dec_deg, unit="deg")
-                        if actual.separation(expected).arcsec > 3:
-                            continue
+                    if mission == "TESS" and _sectors(lc.primary["SECTOR"]) != _sectors(item["sector"]):
+                        continue
+                    same_target = (int(lc.primary["TICID"]) == query_target.tic
+                                   if mission == "TESS" and query_target.tic is not None
+                                   else _matches_sky_position(lc.primary, query_target.ra_deg, query_target.dec_deg))
+                    if not same_target:
+                        continue
                     if (lc.time_scale != "TDB" or lc.time_unit != "d" or not lc.bjdref
                             or "PDCSAP" not in lc.fluxes):
                         continue

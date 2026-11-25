@@ -30,6 +30,8 @@ from .ledger import now_utc
 CATALOGUES = {"gaia", "vizier", "simbad", "ned", "irsa", "exoarchive"}
 PRODUCT_SOURCES = {"mast", "skyview", "legacysurvey", "eso"}
 DEFAULT_SOURCES = sorted(CATALOGUES | PRODUCT_SOURCES | {"koa", "skybot", "horizons", "sbdb", "mpc"})
+BOOTSTRAP_SOURCES = ("exoarchive", "gaia", "mast")
+MAST_TRANSIT_FORMATS = ("spoc_lc", "kepler_lc", "k2_lc")
 _ATTEMPTS_LOCK = threading.Lock()
 
 
@@ -73,12 +75,12 @@ def inventory():
 
 def normalize_config(value):
     c = deepcopy(value)
-    allowed = {"schema", "sources", "bootstrap_top", "field_limit", "target_limit", "rows_per_catalogue",
+    allowed = {"schema", "sources", "bootstrap_source", "bootstrap_top", "field_limit", "target_limit", "rows_per_catalogue",
                "products_per_source", "cone_arcsec", "max_jobs", "budget", "fields", "solar_objects",
                "epoch_utc", "observer", "mast_collections"}
     if c.get("schema") != "cygnus.scout/1" or set(c) - allowed:
         raise ValueError("invalid scouting configuration schema/keys")
-    defaults = {"sources": DEFAULT_SOURCES, "bootstrap_top": 100, "field_limit": 1, "target_limit": 3,
+    defaults = {"sources": DEFAULT_SOURCES, "bootstrap_source": "auto", "bootstrap_top": 100, "field_limit": 1, "target_limit": 3,
                 "rows_per_catalogue": 10, "products_per_source": 2, "cone_arcsec": 60., "max_jobs": 100,
                 "fields": [], "solar_objects": [], "mast_collections": ["TESS", "Kepler", "K2", "HST", "JWST"]}
     for k, v in defaults.items():
@@ -107,8 +109,15 @@ def normalize_config(value):
     for f in c["fields"]:
         if not f.get("name") or not f.get("position_source") or not coordinates(f.get("ra_deg"), f.get("dec_deg")):
             raise ValueError("fields need valid degrees and declared source provenance")
-    if not c["fields"] and "exoarchive" not in c["sources"]:
-        raise ValueError("without explicit fields the fresh TOI bootstrap source must be enabled")
+    bootstrap_source = c["bootstrap_source"]
+    if bootstrap_source not in ("auto", *BOOTSTRAP_SOURCES, "gaia_nss"):
+        raise ValueError("unsupported bootstrap_source")
+    if not c["fields"]:
+        if not set(BOOTSTRAP_SOURCES).intersection(c["sources"]):
+            raise ValueError("empty fields require an enabled ExoArchive, Gaia or MAST bootstrap source")
+        archive = "gaia" if bootstrap_source == "gaia_nss" else bootstrap_source
+        if archive != "auto" and archive not in c["sources"]:
+            raise ValueError(f"bootstrap_source {bootstrap_source} requires {archive} in sources")
     if not isinstance(c["solar_objects"], list) or len(c["solar_objects"]) > 10 or any(
             not isinstance(s, str) or not s.strip() or len(s) > 80 for s in c["solar_objects"]):
         raise ValueError("solar_objects must be a bounded list of exact designations")
@@ -123,24 +132,47 @@ def normalize_config(value):
 
 
 def coordinates(ra, dec):
+    if isinstance(ra, bool) or isinstance(dec, bool):
+        return False
     try:
         return math.isfinite(float(ra)) and math.isfinite(float(dec)) and 0 <= float(ra) < 360 and -90 <= float(dec) <= 90
     except (ValueError, TypeError):
         return False
 
 
-def _bootstrap(config, fetch):
-    from .targets import EXO_TAP, TOI_COLUMNS, build_queue
-    query = (f"SELECT TOP {config['bootstrap_top']} {', '.join(TOI_COLUMNS)} FROM toi "
+def _bootstrap_exoarchive(config, fetch):
+    from requests import RequestException
+
+    from . import targets as toi
+
+    query = (f"SELECT TOP {config['bootstrap_top']} {', '.join(toi.TOI_COLUMNS)} FROM toi "
              "WHERE tfopwg_disp IN ('PC','APC') AND pl_tranmid IS NOT NULL AND st_tmag IS NOT NULL "
              "ORDER BY st_tmag ASC, toi ASC")
-    stamp = now_utc()
-    queries = [{"endpoint": EXO_TAP, "query": query, "retrieved_utc": stamp}]
+    endpoint = toi.EXO_TAP
+    position_source = "NASA Exoplanet Archive TOI table"
+    epoch = "J2015.5"
+    queries = [{"endpoint": endpoint, "query": query, "retrieved_utc": now_utc()}]
     try:
-        rows = fetch(query)
-    except Exception as exc:
-        return {"state": "unavailable", "targets": [], "products": [], "excluded": [], "queries": queries,
-                "error": f"{type(exc).__name__}: {exc}"}
+        rows = (fetch or toi._fetch)(query)
+    except (RequestException, OSError, RuntimeError) as exc:
+        queries[0]["error"] = f"{type(exc).__name__}: {exc}"
+        if not toi._is_outage_error(exc):
+            return _bootstrap_unavailable(queries, exc)
+        endpoint, query = toi.EXOFOP_TOI_URL, toi.EXOFOP_TOI_QUERY
+        position_source = "ExoFOP-TESS public TOI CSV"
+        epoch = "unverified"
+        queries.append({"endpoint": endpoint, "query": query, "retrieved_utc": now_utc()})
+        try:
+            mirror_rows = toi.fetch_exofop_tois()
+        except (RequestException, OSError, RuntimeError, ValueError) as mirror_exc:
+            queries[-1]["error"] = f"{type(mirror_exc).__name__}: {mirror_exc}"
+            return _bootstrap_unavailable(queries, mirror_exc)
+        rows = sorted(
+            (row for row in mirror_rows if row.get("tfopwg_disp") in ("PC", "APC")
+             and toi._f(row.get("pl_tranmid")) is not None and toi._f(row.get("st_tmag")) is not None),
+            key=lambda row: (float(row["st_tmag"]), toi._f(row.get("toi")) or math.inf),
+        )[:config["bootstrap_top"]]
+    stamp = queries[-1]["retrieved_utc"] = now_utc()
     valid, excluded = [], []
     for row in rows:
         try:
@@ -151,7 +183,7 @@ def _bootstrap(config, fetch):
         except (ValueError, TypeError, KeyError, OverflowError):
             excluded.append({"name": f"TOI-{row.get('toi', 'unusable row')}", "reason": "invalid catalogue identity/duration/depth"})
     # The native ranking is applied only within this declared brightness-limited sample.
-    result = build_queue({"top": config["bootstrap_top"]}, fetch=lambda q: valid)
+    result = toi.build_queue({"top": config["bootstrap_top"]}, fetch=lambda q: valid)
     targets = []
     from .multi.scaffold import slug_for
     for row in result["queue"]:
@@ -159,17 +191,159 @@ def _bootstrap(config, fetch):
             excluded.append({"name": row["name"], "reason": "frozen/retracted target or unusable coordinates"})
             continue
         targets.append({**row, "source": "exoarchive", "source_id": row["name"], "route": "transit",
-                        "frame": "ICRS", "position_epoch": "J2015.5", "position_source": "NASA Exoplanet Archive TOI table",
-                        "catalogue_query": query, "catalogue_retrieved_utc": stamp})
+                        "frame": "ICRS", "position_epoch": epoch, "position_source": position_source,
+                        "catalogue_endpoint": endpoint, "catalogue_query": query, "catalogue_retrieved_utc": stamp})
     excluded += [{"name": n, "reason": why} for n, why in result["unranked"]]
     return {"state": "answered" if rows else "answered_empty", "targets": targets, "products": [],
             "excluded": excluded, "queries": queries, "raw_rows": rows,
-            "selection": "top brightness-limited TOI sample, then native heuristic rank; not a complete sky census"}
+            "selection": "Ranked the brightness-limited TOI sample by the native heuristic.",
+            "note": "Selected ExoFOP CSV rows locally after the TAP request failed." if len(queries) > 1 else None}
+
+
+_bootstrap = _bootstrap_exoarchive
+
+
+def _bootstrap_unavailable(queries, exc):
+    return {"state": "unavailable", "targets": [], "products": [], "excluded": [], "queries": queries,
+            "error": f"{type(exc).__name__}: {exc}"}
+
+
+def _gaia_bootstrap_rows(config, fetch, query, *, source, route, required, optional):
+    from requests import RequestException
+
+    from .multi.archives.astronomy import GAIA_TAP
+    from .targets import _f
+
+    endpoint = f"{GAIA_TAP}/sync"
+    try:
+        rows = fetch(query) if fetch is not None else _job_adapter("gaia").tap_csv(endpoint, query)
+        rows = rows[:config["bootstrap_top"]]
+    except (RequestException, OSError, RuntimeError, ValueError) as exc:
+        return _bootstrap_unavailable([{"endpoint": endpoint, "query": query, "retrieved_utc": now_utc()}], exc)
+    stamp = now_utc()
+    queries = [{"endpoint": endpoint, "query": query, "retrieved_utc": stamp}]
+    targets, excluded = [], []
+    for row in rows:
+        sid = str(row.get("source_id", "")).strip()
+        name = f"Gaia DR3 {sid}"
+        ra, dec = row.get("ra"), row.get("dec")
+        values = {key: _f(row.get(key)) for key in (*required, *optional)}
+        if (not re.fullmatch(r"[1-9][0-9]*", sid) or not coordinates(ra, dec)
+                or any(values[key] is None for key in required)):
+            excluded.append({"name": name, "reason": "Gaia row has an invalid ID, position or required measurement."})
+            continue
+        targets.append({"name": name, "source": source, "source_id": name, "gaia_dr3_id": sid,
+                        "ra_deg": float(ra), "dec_deg": float(dec), "frame": "ICRS",
+                        "position_source": "Gaia DR3 ICRS J2016.0", "epoch": "J2016.0", "position_epoch": "J2016.0",
+                        "route": route, "source_row": row, **values,
+                        "catalogue_endpoint": endpoint, "catalogue_query": query, "catalogue_retrieved_utc": stamp})
+    return {"state": "answered" if rows else "answered_empty", "targets": targets, "products": [],
+            "excluded": excluded, "queries": queries, "raw_rows": rows}
+
+
+def _bootstrap_gaia(config, fetch):
+    query = (f"SELECT TOP {config['bootstrap_top']} source_id, ra, dec, parallax, phot_g_mean_mag, ruwe "
+             "FROM gaiadr3.gaia_source WHERE phot_g_mean_mag BETWEEN 6 AND 12 "
+             "AND ra IS NOT NULL AND dec IS NOT NULL AND parallax IS NOT NULL "
+             "ORDER BY phot_g_mean_mag ASC, source_id ASC")
+    result = _gaia_bootstrap_rows(config, fetch, query, source="gaia", route="blind_transit",
+                                  required=("parallax", "phot_g_mean_mag"), optional=("ruwe",))
+    for target in result["targets"]:
+        target["gmag"] = target.pop("phot_g_mean_mag")
+    return result
+
+
+def _bootstrap_gaia_nss(config, fetch):
+    required = ("period", "semi_amplitude_primary", "eccentricity")
+    errors = tuple(f"{key}_error" for key in required)
+    columns = ", ".join(f"n.{col}" for col in (*required, *errors))
+    finite_selection = " AND ".join(f"n.{col} IS NOT NULL" for col in required)
+    query = (f"SELECT TOP {config['bootstrap_top']} n.source_id, g.ra, g.dec, n.nss_solution_type, {columns} "
+             "FROM gaiadr3.nss_two_body_orbit AS n JOIN gaiadr3.gaia_source AS g ON n.source_id = g.source_id "
+             "WHERE n.nss_solution_type IN ('SB1', 'AstroSpectroSB1') AND "
+             f"{finite_selection} AND g.ra IS NOT NULL AND g.dec IS NOT NULL "
+             "ORDER BY n.source_id ASC, n.nss_solution_type ASC")
+    result = _gaia_bootstrap_rows(config, fetch, query, source="gaia_nss", route="nss_companion",
+                                  required=required, optional=errors)
+    for target in result["targets"]:
+        target["nss_solution_type"] = target["source_row"].get("nss_solution_type")
+        target.update(period_days=target["period"], period_error_days=target["period_error"],
+                      rv_amplitude_kms=target["semi_amplitude_primary"],
+                      rv_amplitude_error_kms=target["semi_amplitude_primary_error"])
+    return result
+
+
+def _bootstrap_mast(config, fetch):
+    from requests import RequestException
+
+    from .multi.archives.astronomy import MAST_API
+    from .targets import _tic_id
+
+    targets, excluded, queries, raw_rows = [], [], [], []
+    names = set()
+    limit = config["bootstrap_top"]
+    service = "Mast.Caom.Filtered"
+    mast_query = fetch or _job_adapter("mast")._mashup
+    for collection in config["mast_collections"]:
+        if collection not in ("TESS", "Kepler", "K2") or len(targets) >= limit:
+            continue
+        filters = {"obs_collection": [collection], "dataproduct_type": ["timeseries"]}
+        if collection == "TESS":
+            filters["provenance_name"] = ["SPOC"]
+        params = {"columns": "obsid,target_name,s_ra,s_dec",
+                  "filters": [{"paramName": key, "values": values} for key, values in filters.items()]}
+        pagesize = limit - len(targets)
+        query = {"service": service, "params": params, "format": "json", "pagesize": pagesize}
+        request = {"endpoint": MAST_API, "query": query}
+        queries.append(request)
+        try:
+            rows = mast_query(service, params, pagesize=pagesize).get("data", [])[:pagesize]
+        except (RequestException, OSError, RuntimeError, ValueError) as exc:
+            request["error"] = f"{type(exc).__name__}: {exc}"
+            continue
+        finally:
+            stamp = request["retrieved_utc"] = now_utc()
+        raw_rows.extend(rows)
+        for row in rows:
+            name = str(row.get("target_name") or "").strip()
+            ra, dec = row.get("s_ra"), row.get("s_dec")
+            tic = _tic_id(name) if collection == "TESS" else None
+            if not name or not coordinates(ra, dec) or (collection == "TESS" and tic is None):
+                excluded.append({"name": name, "reason": f"{collection} row has an invalid target name or position."})
+                continue
+            source_id = f"{collection}:{name}"
+            if source_id in names:
+                continue
+            names.add(source_id)
+            target = {"name": f"TIC {tic}" if tic else name, "source": "mast", "source_id": source_id,
+                      "ra_deg": float(ra), "dec_deg": float(dec), "frame": "ICRS", "position_epoch": "unverified",
+                      "position_source": f"MAST {collection} observation s_ra/s_dec", "route": "blind_transit",
+                      "source_row": row, "catalogue_endpoint": MAST_API, "catalogue_query": query,
+                      "catalogue_retrieved_utc": stamp}
+            if tic is not None:
+                target["tic"] = tic
+            elif collection == "Kepler" and (match := re.fullmatch(r"kplr([0-9]+)", name, re.I)):
+                target["kic"] = int(match[1])
+            elif collection == "K2" and (match := re.fullmatch(r"ktwo([0-9]+)", name, re.I)):
+                target["epic"] = int(match[1])
+            targets.append(target)
+    failed = sum("error" in q for q in queries)
+    if failed:
+        state = "unavailable" if failed == len(queries) else "partial"
+    else:
+        state = "answered" if raw_rows else "answered_empty"
+    return {"state": state, "targets": targets, "products": [], "excluded": excluded,
+            "queries": queries, "raw_rows": raw_rows}
 
 
 def bootstrap(config, fetch=None):
-    from .targets import _fetch
-    return _bootstrap(config, fetch or _fetch)
+    """Seed targets with the selected source. Test fetches accept ADQL or use the MAST Mashup signature."""
+    source = config.get("bootstrap_source", "auto")
+    if source == "auto":
+        source = next(s for s in BOOTSTRAP_SOURCES if s in config["sources"])
+    generator = {"exoarchive": _bootstrap_exoarchive, "gaia": _bootstrap_gaia,
+                 "gaia_nss": _bootstrap_gaia_nss, "mast": _bootstrap_mast}
+    return generator[source](config, fetch)
 
 
 def catalogue_targets(source, rows, field):
@@ -195,7 +369,7 @@ def catalogue_targets(source, rows, field):
 def merge_targets(targets):
     merged = {}
     for target in targets:
-        key = (target["source"], target["source_id"])
+        key = (target["source"], target.get("gaia_dr3_id") or target["source_id"])
         if key not in merged:
             merged[key] = deepcopy(target)
         elif (merged[key]["ra_deg"], merged[key]["dec_deg"]) != (target["ra_deg"], target["dec_deg"]):
@@ -533,14 +707,27 @@ def scout(root, value, *, executor=None, max_workers: int = 1):
         c = plan["config"]
         sources = {name: {**row, "state": "not_requested" if name not in c["sources"] else "not_tested"}
                    for name, row in inventory().items()}
-        first = jobs.run({"kind": "bootstrap"}) if "exoarchive" in c["sources"] or not c["fields"] else {"targets": [], "products": [], "state": "not_requested"}
-        targets = deepcopy(first.get("targets", []))
-        excluded = first.get("excluded", [])
-        seeds = [t for t in targets if _claimable(root, t)]
-        excluded += [{"name": t["name"], "reason": "already claimed/analysed"} for t in targets if t not in seeds]
-        targets = seeds
-        fields = c["fields"] or seeds[:c["field_limit"]]
-        results = [{"source": "exoarchive", "result": first}]
+        if c["fields"]:
+            order = ["exoarchive"] if "exoarchive" in c["sources"] and c["bootstrap_source"] in ("auto", "exoarchive") else []
+        elif c["bootstrap_source"] == "auto":
+            order = [source for source in BOOTSTRAP_SOURCES if source in c["sources"]]
+        else:
+            order = [c["bootstrap_source"]]
+        targets, excluded, results = [], [], []
+        if not order:
+            results.append({"source": "exoarchive", "result": {"state": "not_requested", "targets": [], "products": []}})
+        for source in order:
+            found = jobs.run({"kind": "bootstrap", "source": source})
+            results.append({"source": source, "kind": "bootstrap", "result": found})
+            excluded.extend(found.get("excluded", []))
+            for target in found.get("targets", []):
+                if _claimable(root, target):
+                    targets.append(deepcopy(target))
+                else:
+                    excluded.append({"name": target["name"], "reason": "The target already has a claim or analysis."})
+            if targets:
+                break
+        fields = c["fields"] or targets[:c["field_limit"]]
         products = []
         catalogue_jobs = [{"kind": "discover", "source": source, "target": field, "limit": c["rows_per_catalogue"],
                            "options": {"radius_arcsec": c["cone_arcsec"]}}
@@ -551,7 +738,8 @@ def scout(root, value, *, executor=None, max_workers: int = 1):
             products += found.get("products", [])
         targets = merge_targets(targets)
         # Round-robin source diversity is explicit ordering, not a discovery score.
-        pools = {s: [t for t in targets if t["source"] == s] for s in ["exoarchive", *sorted(CATALOGUES - {"exoarchive"})]}
+        pools = {s: [t for t in targets if t["source"] == s]
+                 for s in [*order, *sorted(CATALOGUES - set(order))]}
         selected = []
         while len(selected) < c["target_limit"] and any(pools.values()):
             for pool in pools.values():
@@ -601,7 +789,8 @@ def scout(root, value, *, executor=None, max_workers: int = 1):
             results.append({"source": job["source"], "result": found})
             products += found.get("products", [])
         for name, row in sources.items():
-            matching = [r["result"]["state"] for r in results if r["source"] == name]
+            matching = [r["result"]["state"] for r in results
+                        if r["source"] == name or (name == "gaia" and r["source"] == "gaia_nss")]
             if matching:
                 row["state"] = matching[0] if len(set(matching)) == 1 else "partial" if any(
                     s in ("unavailable", "failed", "budget_stopped") for s in matching) else "answered"
@@ -641,7 +830,7 @@ def _ref(value):
 
 def _data_path(plan, product):
     ref = product["ref"]
-    suffix = ".fits" if "fits" in ref["format"] or ref["format"] in ("spoc_lc", "kepler_lc", "tess_lc", "eso_spectrum") else ".vot" if ref["format"] == "ztf_lc" else ".csv" if ref["format"] in ("csv", "table") else ".json" if ref["format"] == "json" else ".txt"
+    suffix = ".fits" if "fits" in ref["format"] or ref["format"] in (*MAST_TRANSIT_FORMATS, "tess_lc", "eso_spectrum") else ".vot" if ref["format"] == "ztf_lc" else ".csv" if ref["format"] in ("csv", "table") else ".json" if ref["format"] == "json" else ".txt"
     return managed_scratch(plan) / "products" / (_product_key(ref) + suffix)
 
 
@@ -660,6 +849,12 @@ def _verify_file(result):
     return path
 
 
+def eligible_transit_products(acquisition):
+    """Return products eligible for known or blind transit screening."""
+    return [row for row in acquisition["products"]
+            if row.get("eligible") and row.get("route") in ("transit", "blind_transit")]
+
+
 def verified_acquisition(root, path):
     path = Path(path)
     if not path.is_absolute():
@@ -676,6 +871,8 @@ def verified_acquisition(root, path):
     for key, cp in result["checkpoints"].items():
         if cp != json.loads((state_path(root, plan) / "checkpoints" / f"{key}.json").read_text()) or cp["sha256"] != sha256_file(out / "jobs" / f"{key}.json"):
             raise ValueError("acquisition checkpoint changed")
+    if any(not row.get("sha256") for row in eligible_transit_products(result)):
+        raise ValueError("eligible transit product lacks a checksum")
     for row in result["products"]:
         if row.get("sha256"):
             _verify_file(row)
@@ -683,12 +880,16 @@ def verified_acquisition(root, path):
 
 
 def bridge_config(root, config, path):
-    """Only verified acquired SPOC inputs can feed the existing transit controller."""
+    """Bind the transit controller to a verified acquisition."""
+    if config.get("mode") == "nss_companion":
+        raise ValueError("nss_companion mode does not accept a transit scout acquisition")
     result = verified_acquisition(root, path)
     out = capsule(root, result)
-    if not any(r.get("eligible") and r.get("route") == "transit" for r in result["products"]):
+    blind = config.get("mode") == "blind_transit"
+    if not any(blind or row["route"] == "transit" for row in eligible_transit_products(result)):
         raise ValueError("no acquired target passed transit input eligibility; review other queues")
-    return {**config, "queue": (out / "TRANSIT_QUEUE.csv").relative_to(root).as_posix(),
+    queue = None if blind else (out / "TRANSIT_QUEUE.csv").relative_to(root).as_posix()
+    return {**config, "queue": queue,
             "acquisition": {"path": (out / "ACQUISITION.json").relative_to(root).as_posix(),
                             "sha256": sha256_file(out / "ACQUISITION.json")}}
 
@@ -701,10 +902,27 @@ def acquisition_pins(root, plan, cid):
     if sha256_file(path) != entry["sha256"]:
         raise ValueError("acquisition manifest hash changed")
     result = verified_acquisition(root, path)
+    return _transit_pins(result, plan, cid)
+
+
+def _transit_pins(acquisition, plan, cid):
+    from .targets import _tic_id
+
     target = plan["targets"][cid]
-    return [row for row in result["products"] if row.get("eligible") and row.get("route") == "transit" and
-            row["product"]["target"]["name"] == target["name"] and
-            int(row["product"]["target"]["tic"]) == int(target["tic"])]
+    tic = _tic_id(target.get("tic"))
+    blind = plan["config"].get("mode") == "blind_transit"
+    matches = []
+    for row in eligible_transit_products(acquisition):
+        acquired = row["product"]["target"]
+        if acquired["name"] != target["name"] or _tic_id(acquired.get("tic")) != tic:
+            continue
+        if blind:
+            if (float(acquired["ra_deg"]), float(acquired["dec_deg"])) != (float(target["ra_deg"]), float(target["dec_deg"])):
+                continue
+        elif row["route"] != "transit":
+            continue
+        matches.append(row)
+    return matches
 
 
 def pinned_inputs(root, plan, cid):
@@ -718,14 +936,15 @@ def pinned_inputs(root, plan, cid):
         raise ValueError("acquisition manifest hash changed")
     target = plan["targets"][cid]
     result = json.loads(path.read_text())
-    rows = [r for r in result["products"] if r.get("eligible") and r.get("route") == "transit" and
-            r["product"]["target"]["name"] == target["name"] and
-            int(r["product"]["target"]["tic"]) == int(target["tic"])]
+    rows = _transit_pins(result, plan, cid)
     if not rows:
-        raise ValueError("selected target has no acquired pinned SPOC input")
+        raise ValueError("selected target has no acquired transit input")
     return [{"archive": "MAST", "product_id": r["product"]["ref"]["product_id"],
-             "url": r["product"]["ref"]["url"], "format": "spoc_lc", "kind": "lightcurve",
-             "target": target["name"], "tic": int(target["tic"]), "expected_sha256": r["sha256"],
+             "url": r["product"]["ref"]["url"],
+             "format": {"k2_lc": "kepler_lc"}.get(r["product"]["ref"]["format"], r["product"]["ref"]["format"]),
+             "kind": "lightcurve", "target": target["name"],
+             **({"tic": int(target["tic"])} if target.get("tic") else {}),
+             "expected_sha256": r["sha256"],
              "expected_bytes": r["bytes"]} for r in rows]
 
 
@@ -767,6 +986,27 @@ def _inline_bytes(extra):
     writer.writeheader()
     writer.writerows(rows)
     return stream.getvalue().encode("utf-8")
+
+
+def _blind_fits_identity(header, target, cone_arcsec, *, fmt=None):
+    from astropy.coordinates import angular_separation
+
+    from .targets import _tic_id
+
+    id_keys = ("tic", "kic", "epic") if fmt == "spoc_lc" else ("epic", "tic", "kic")
+    for key in id_keys:
+        if target.get(key) is not None:
+            keyword = "TICID" if key == "tic" else "KEPLERID"
+            expected = _tic_id(target[key])
+            return expected is not None and _tic_id(header.get(keyword)) == expected, keyword
+    ra, dec = header.get("RA_OBJ"), header.get("DEC_OBJ")
+    note = "FITS RA_OBJ/DEC_OBJ compared with the target coordinates"
+    if not coordinates(ra, dec) or not coordinates(target["ra_deg"], target["dec_deg"]):
+        return False, note
+    angles = [math.radians(float(v)) for v in (ra, dec, target["ra_deg"], target["dec_deg"])]
+    separation = angular_separation(*angles)
+    sep_arcsec = math.degrees(separation) * 3600
+    return sep_arcsec <= cone_arcsec, f"{note}. Separation is {sep_arcsec:.3f} arcsec and the limit is {cone_arcsec:g} arcsec."
 
 
 def fetch_product(product, path, cap):
@@ -860,17 +1100,29 @@ def fetch_product(product, path, cap):
         route = {"image": "image_review", "spectrum": "spectral_review", "lightcurve": "time_series_review",
                  "table": "catalogue_review"}.get(ref.kind, "context_review")
         eligible, state = False, "downloaded"
-        if ref.archive == "mast" and ref.format == "spoc_lc" and target.get("source") == "exoarchive" and target.get("tic"):
+        known_transit = (ref.format == "spoc_lc" and target.get("tic") and target.get("t0_bjd") is not None)
+        blind_transit = ref.format in MAST_TRANSIT_FORMATS and target.get("t0_bjd") is None
+        if ref.archive == "mast" and (known_transit or blind_transit):
             from astropy.io import fits
+
             with fits.open(path, memmap=True) as hdus:
-                same = hdus[0].header.get("TICID") == int(target["tic"])
-                timesys = str(hdus[1].header.get("TIMESYS", hdus[0].header.get("TIMESYS", ""))).upper()
+                header = hdus[0].header
+                ext_header = hdus[1].header if len(hdus) > 1 else header
+                if known_transit:
+                    same = header.get("TICID") == int(target["tic"])
+                    identity_check, identity_note = "Exact TIC header", "TICID vs exact TOI row"
+                else:
+                    cone_arcsec = float(product.get("selection", {}).get("radius_arcsec", target.get("cone_arcsec", 60)))
+                    same, identity_note = _blind_fits_identity(header, target, cone_arcsec, fmt=ref.format)
+                    identity_check = "MAST FITS target identity"
+                timesys = str(ext_header.get("TIMESYS", header.get("TIMESYS", ""))).upper()
                 timed = timesys == "TDB"
             eligible = same and timed and good
             state = "downloaded" if same else "identity_failed"
-            checks += [{"name": "Exact TIC header", "state": "passed" if same else "failed", "note": "TICID vs exact TOI row"},
+            checks += [{"name": identity_check, "state": "passed" if same else "failed", "note": identity_note},
                        {"name": "Declared TDB time system", "state": "passed" if timed else "inconclusive", "note": "FITS TIMESYS"}]
-            route = "transit" if eligible else "time_series_review"
+            if eligible:
+                route = "transit" if known_transit else "blind_transit"
         if cache is not None and not base["cache_hit"] and state == "downloaded":
             try:
                 cache.store(path, ref.archive, ref.product_id, url=ref.url, expected_sha256=ref.expected_sha256)
@@ -890,7 +1142,8 @@ def fetch_product(product, path, cap):
 
 def execute_job(root, plan, job):
     if job["kind"] == "bootstrap":
-        return bootstrap(plan["config"])
+        config = plan["config"]
+        return bootstrap({**config, "bootstrap_source": job.get("source", config.get("bootstrap_source", "auto"))})
     if job["kind"] == "discover":
         return discover(job)
     if job["kind"] == "acquire":
@@ -981,7 +1234,7 @@ def write_report(root, plan, result, acquisition=None):
         for row in acquisition["products"]:
             product = row.get("product", {}).get("ref", {})
             lines.append(f"| {product.get('product_id', 'uncompleted job')} | {row['state']} | {row.get('route', 'unavailable')} | {row.get('bytes', '')} |")
-            if row.get("eligible"):
+            if row.get("eligible") and row.get("route") == "transit":
                 target = row["product"]["target"]
                 if target["name"] not in {t["name"] for t in eligible}:
                     eligible.append({k: v for k, v in target.items() if k not in ("source_row", "field", "scout_rank")})
@@ -994,7 +1247,7 @@ def write_report(root, plan, result, acquisition=None):
     atomic_write_text(out / "REPORT.md", "\n".join(lines) + "\n")
     atomic_write_text(out / "SEARCH_LOG.md", "# Scout search log\n\n" +
                       "SCOUT.json retains exact attempts, queries, field footprints, row caps, source IDs and exclusions.\n" +
-                      "Bootstrap is a brightness-limited TOI sample, not an all-sky completeness claim. No signals tested.\n")
+                      "Bootstrap samples follow the configured source and row limits. Scouting tests archive inputs only.\n")
     targets = result["retrieval_targets"]
     atomic_write_json(out / "sky_record.json", {"schema": "cygnus.sky_record/1", "id": plan["id"],
         "title": "Public archive acquisition audit", "kind": "workflow audit", "status": "completed",

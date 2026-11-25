@@ -61,10 +61,78 @@ records their SHA-256 and size in the native spec. The initial transit fetch
 reuses those pinned files. Later native steps can retrieve follow-up data.
 Run `plan cloud/workflow.yaml` by itself to select from the existing TOI queue.
 
+## Bootstrap sources and recipes
+
+Set `bootstrap_source` in the scout recipe to choose the initial target
+catalogue. With `auto` and no explicit fields, scouting tries the enabled
+Exoplanet Archive, Gaia and MAST routes in that order and stops at the first
+route with an eligible target. Each response keeps its own endpoint, query
+or selection, retrieval time and source identifiers.
+
+| Bootstrap source | Inputs and use |
+| --- | --- |
+| `exoarchive` | Use current TOI rows from the NASA Exoplanet Archive for TOI-targeted transit searches. Scouting requests the ExoFOP-TESS TOI CSV if the primary TAP request fails. |
+| `gaia` | Use Gaia DR3 catalogue sources to seed fields without a TOI. [Gaia scout recipe](../cloud/scout_gaia.yaml) |
+| `gaia_nss` | Use spectroscopic Gaia DR3 non-single-star orbits to seed a companion search. Select this bootstrap explicitly and enable `gaia` in `sources`. [NSS cloud recipe](../cloud/gaia_nss.yaml) |
+| `mast` | Use MAST holdings to seed a search from available photometry. [Blind transit recipe](../cloud/blind_transit.yaml) |
+
+The ExoFOP-TESS mirror provides TOI identities and ephemerides. A mirror
+response retains its own provenance and freshness. [ExoFOP-TESS TOI table](https://exofop.ipac.caltech.edu/tess/view_toi.php)
+
+Run the Gaia scout recipe to seed fields from Gaia and discover available
+photometry. Use the acquisition receipt to plan a blind transit screen
+without a TOI ephemeris, or supply a coordinate queue in the recipe.
+
+```bash
+.venv/bin/python -m cygnus.cloud scout cloud/scout_gaia.yaml
+.venv/bin/python -m cygnus.cloud acquire reports/cloud-scout/<id>/SCOUT.json
+.venv/bin/python -m cygnus.cloud plan cloud/blind_transit.yaml --acquisition reports/cloud-scout/<id>/ACQUISITION.json
+```
+
+## Gaia DR3 companion screen
+
+The NSS recipe ranks up to 25 `SB1` and `AstroSpectroSB1` rows by Gaia
+significance and sets a T0 limit of three targets for cloud dispatch. It uses
+a mass-function threshold of 0.1 solar masses. The solution-quality check
+requires goodness of fit at most 10, significance at least 5 and finite
+orbital errors. The period check flags orbits within 3% of 63, 182.625 or
+365.25 days. The blend check flags RUWE above 2 or multiple peaks in more
+than 10% of Gaia windows. Literature and radial-velocity systematics remain
+untested unless the caller supplies a control result. [Gaia DR3 NSS table](https://gea.esac.esa.int/archive/documentation/GDR3/Gaia_archive/chap_datamodel/sec_dm_non--single_stars_tables/ssec_dm_nss_two_body_orbit.html)
+
+Plan the NSS batch directly from Gaia and run the resulting plan.
+
+```bash
+.venv/bin/python -m cygnus.cloud plan cloud/gaia_nss.yaml
+.venv/bin/python -m cygnus.cloud run state/cloud_runs/<cloud-id>/PLAN.json
+```
+
+The standalone command screens one source. Use `--live` for the first source
+in the bounded query or `--source-id` for an exact Gaia DR3 ID. Both live
+routes require a unique row from the exact-source query. Use `--row` with
+a saved `SOURCE_ROW.json` to repeat the screen offline.
+
+```bash
+.venv/bin/python -m cygnus.nss_cloud screen --live --config cloud/gaia_nss.yaml --out reports/gaia-nss-pilot
+.venv/bin/python -m cygnus.nss_cloud screen --row reports/gaia-nss-pilot/SOURCE_ROW.json --config cloud/gaia_nss.yaml --out reports/gaia-nss-replay
+```
+
+The screen writes the source row, spec, triage JSON, report, search log,
+sky record and a runner completion receipt. A triggered control rejects
+the lead. A source that reaches the mass-function threshold with no
+triggered controls can earn `Unverified lead`.
+
+The screen uses a positive FLAME mass and its uncertainty when available.
+The spectroscopic mass function implies a minimum edge-on companion mass
+conditional on the primary mass and a two-body orbit. Luminous companions,
+triples and other inclinations remain possible. The mass calculation
+requires a measured primary radial-velocity amplitude from an `SB1` or
+`AstroSpectroSB1` orbit. [Gaia DR3 FLAME fields](https://gea.esac.esa.int/archive/documentation/GDR3/Gaia_archive/chap_datamodel/sec_dm_astrophysical_parameter_tables/ssec_dm_astrophysical_parameters.html)
+
 ## Selection and source coverage
 
-The pilot queries at most 100 current TOI rows ordered by TESS magnitude and
-TOI, then applies the existing transparent ranking within that sample. Frozen,
+The TOI bootstrap pilot queries at most 100 current TOI rows ordered by TESS
+magnitude and TOI, then ranks the targets within that sample. Frozen,
 retracted, already claimed and unusable rows are excluded. The magnitude cut
 favors bright targets. [NASA Exoplanet Archive TAP/ADQL](https://exoplanetarchive.ipac.caltech.edu/docs/TAP/usingTAP.html)
 
@@ -79,15 +147,15 @@ catalogues. The native adapters apply these limits.
 
 | Source | Automatic route | Limits and interpretation |
 | --- | --- | --- |
-| MAST | TESS, Kepler/K2 light curves; HST/JWST science images | Exact TIC for known TESS targets; position searches elsewhere. Image products stay images. Metadata is not source-identity clearance. |
+| MAST | TESS, Kepler/K2 light curves; HST/JWST science images | Known TESS targets use an exact TIC match, while other targets use position searches. Image products stay images, and metadata alone cannot establish source identity. |
 | Gaia, VizieR/VSX, SIMBAD, NED, NASA Exoplanet Archive | Catalogue queries and retained tables | Rows follow the query's release and selection limits. Proper-motion matching requires separate review. |
-| IRSA | AllWISE tables and small-radius ZTF time series | Sparse/irregular light curves remain time-series review inputs. |
-| SkyView | Small multi-survey image cutouts | Resolve URLs with the documented `astroquery.skyview.get_image_list` path, then stream selected FITS bytes. A generated request is `planned` until a service answers. |
-| Legacy Survey | Small optical/unWISE image cutouts | Survey/layer and selection retained; required survey credit preserved in native descriptions. |
-| ESO | ObsCore discovery, Datalink science `#this` resolution and bounded public downloads | Auxiliary links are not substituted for science. HTTP 401/outages remain unavailable; a spectrum is not an extracted/calibrated RV. |
+| IRSA | AllWISE tables and small-radius ZTF time series | Sparse or irregular light curves stay time-series review inputs. |
+| SkyView | Small multi-survey image cutouts | Resolve URLs with the documented `astroquery.skyview.get_image_list` path, then stream selected FITS bytes. A generated request stays `planned` until a service answers. |
+| Legacy Survey | Small optical/unWISE image cutouts | The runner retains the survey, layer, selection, and required survey credit in native descriptions. |
+| ESO | ObsCore discovery, Datalink science `#this` resolution and bounded public downloads | Auxiliary links stay separate from science products. HTTP 401 responses and outages remain unavailable, and a spectrum still requires extraction and calibration to yield an RV. |
 | KOA | HIRES metadata table | Raw exposure and calibration acquisition require separate analysis before RV work. |
-| Horizons, SBDB, MPC | Named-object context/observation records | Requires explicit object designations in `solar_objects`; no guessed coordinates. |
-| SkyBoT | Known moving-object search for a field and observation epoch | Requires `epoch_utc` with UTC offset and an IAU/MPC observer code. No guessed epoch or spacecraft location. |
+| Horizons, SBDB, MPC | Named-object context/observation records | This route requires explicit object designations in `solar_objects` and omits guessed coordinates. |
+| SkyBoT | Known moving-object search for a field and observation epoch | This route requires `epoch_utc` with a UTC offset and an IAU/MPC observer code, and omits guessed epochs or spacecraft locations. |
 
 MAST discovery follows its [observation/product query interface](https://astroquery.readthedocs.io/en/latest/mast/mast_obsquery.html).
 SkyView URL resolution follows its [documented image-list interface](https://astroquery.readthedocs.io/en/latest/skyview/skyview.html).
@@ -139,7 +207,9 @@ Small outputs live under `reports/cloud-scout/<id>/`.
 - `SCOUT.json`, `LINEAGE.json`, per-job JSON and source/checkpoint receipts.
 - `TARGET_QUEUE.csv` lists normalized targets with the sampling and ranking rationale.
 - `REVIEW_QUEUE.csv` lists catalogue identities that require scientific review.
-- `TRANSIT_QUEUE.csv` lists targets with acquired, checked SPOC inputs.
+- `TRANSIT_QUEUE.csv` lists TOI targets with acquired, checked SPOC inputs
+  (route `transit`). `cygnus.cloud` reads `blind_transit` targets from
+  `ACQUISITION.json`.
 - `ACQUISITION.json` records download states, analysis routes, native quality
   checks, checksums, byte counts and scratch locations.
 - `REPORT.md`, `SEARCH_LOG.md`, valid `sky_record.json` and `MANIFEST.sha256`.

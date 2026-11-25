@@ -183,7 +183,7 @@ def _saved_scout_path(root, state, step):
     return path
 
 
-def _scout_acquisition(root, state, config, workers):
+def _scout_acquisition(root, state, config, workers, *, mode):
     from . import cloud_scout
 
     if state.done("scout"):
@@ -207,7 +207,8 @@ def _scout_acquisition(root, state, config, workers):
     acquired = acquire(root, scout_path, **_optional_keywords(acquire, max_workers=workers))
     output = cloud_scout.capsule(root, acquired) / "ACQUISITION.json"
     path = output.relative_to(root).as_posix()
-    if not any(row.get("eligible") and row.get("route") == "transit" for row in acquired.get("products", [])):
+    routes = ("transit", "blind_transit") if mode == "blind_transit" else ("transit",)
+    if not any(row.get("eligible") and row.get("route") in routes for row in acquired.get("products", [])):
         reason = "no acquired target met transit input requirements"
         state.log("acquire", "blocked", reason=reason, path=path)
         print(reason)
@@ -264,6 +265,10 @@ def cycle(root, recipe, *, env, name=None, deliver="auto", run_attempts=2, clean
     workers = resolve_workers(workers)
     recipe_path = cloud.inside(root, recipe)
     raw = recipe_path.read_bytes()
+    config = yaml.safe_load(raw.decode("utf-8"))
+    mode = config.get("mode", "toi")
+    if mode == "nss_companion" and (scout_config is not None or acquisition is not None):
+        raise SystemExit("nss_companion mode does not support --scout or --acquisition")
     name = name or f"{recipe_path.stem}-{_digest(raw)[:10]}"
     scout_lineage = {}
     if scout_config is not None:
@@ -299,7 +304,7 @@ def cycle(root, recipe, *, env, name=None, deliver="auto", run_attempts=2, clean
         if scout_config is not None and acquisition is None:
             try:
                 if not plan_row.get("plan"):
-                    acquisition = _scout_acquisition(root, state, yaml.safe_load(scout_raw), workers)
+                    acquisition = _scout_acquisition(root, state, yaml.safe_load(scout_raw), workers, mode=mode)
                     if acquisition is None:
                         return 1
                 elif state.done("acquire"):
@@ -311,7 +316,6 @@ def cycle(root, recipe, *, env, name=None, deliver="auto", run_attempts=2, clean
         if plan_row.get("plan"):
             plan = cloud.load_plan(root, cloud.inside(root, plan_row["plan"]))
         else:
-            config = yaml.safe_load(raw.decode("utf-8"))
             if acquisition:
                 from .cloud_scout import bridge_config
                 config = bridge_config(root, config, acquisition)

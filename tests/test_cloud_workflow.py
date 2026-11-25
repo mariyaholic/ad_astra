@@ -85,7 +85,8 @@ def seed_stage(module, root, plan, cid="toi-2-01", stage="screen", tier="T2", *,
     atomic_write_text(out / "SEARCH_LOG.md", "Synthetic fixture\n")
     import yaml
     from cygnus.multi.scaffold import target_from_row
-    target = target_from_row(plan["targets"][cid], "synthetic fixture")
+    target = target_from_row(plan["targets"][cid], "synthetic fixture",
+                             allow_blind=plan["config"].get("mode") == "blind_transit")
     target.update(frame="ICRS", epoch="J2015.5")
     atomic_write_text(out / "SPEC.yaml", yaml.safe_dump({"schema": "cygnus.campaign/1", "campaign_id": cid,
         "random_seed": 1, "targets": [target], "steps": [], "record": {}}))
@@ -129,6 +130,14 @@ def test_source_lookup_failure_is_recorded_without_stale_fallback(tmp_path):
     plan = module.make_plan(tmp_path, config(), refresh=refresh)
     assert not plan["targets"]
     assert any(row["state"] == "lookup_failed" for row in plan["selection"])
+
+
+def test_toi_plan_records_the_refresh_endpoint(tmp_path):
+    endpoint = "https://example.invalid/exofop-tess"
+    _, plan = plan_fixture(tmp_path, limit=1, refresh=lambda row: {
+        **refreshed(row), "catalogue_endpoint": endpoint})
+    selected, = [item for item in plan["selection"] if item["state"] == "selected"]
+    assert selected["endpoint"] == plan["targets"][selected["id"]]["catalogue_endpoint"] == endpoint
 
 
 @pytest.mark.parametrize("bulk_fails", [False, True])
@@ -335,13 +344,15 @@ def test_budget_detects_a_fast_childs_final_write(tmp_path):
     assert result["state"] == "budget_stopped"
 
 
-def test_native_t2_reuses_pinned_light_curve_and_keeps_missing_pixels_inconclusive(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("mode", "tic"), [("toi", 2), ("blind_transit", 2), ("blind_transit", None)])
+def test_native_t2_reuses_pinned_light_curve_and_keeps_missing_pixels_inconclusive(tmp_path, monkeypatch, mode, tic):
     import yaml
     from _multi_fixtures import write_spoc, product_entry
     from cygnus.fileio import atomic_write_json, atomic_write_text, sha256_file
     from cygnus.campaign import vet as vet_module
-    module, plan = plan_fixture(tmp_path, limit=1, refresh=lambda r: {
-        **refreshed(r), "t0_bjd": 2459002., "period_days": 20.})
+    blind = mode == "blind_transit"
+    module, plan = plan_fixture(tmp_path, limit=1, mode=mode, refresh=lambda r: {
+        **refreshed(r), "tic": tic, "t0_bjd": None if blind else 2459002., "period_days": None if blind else 20.})
     monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path / "scratch"))
     out = seed_stage(module, tmp_path, plan)
     module.checkpoint_path(tmp_path, plan, "toi-2-01", "screen").unlink()
@@ -353,31 +364,49 @@ def test_native_t2_reuses_pinned_light_curve_and_keeps_missing_pixels_inconclusi
     from astropy.io import fits
     with fits.open(path, mode="update") as hdus:
         hdus[0].header["TICID"] = 2
-    target = {"name": "TOI-2.01", "tic": 2, "ra_deg": 10., "dec_deg": 20.,
+    target = {"name": "TOI-2.01", "tic": tic, "ra_deg": 10., "dec_deg": 20.,
               "frame": "ICRS", "epoch": "J2015.5", "position_source": "synthetic fixture",
               "duration_h": 2., "t0_bjd": 2459002., "period_days": 20.}
     spec = {"schema": "cygnus.campaign/1", "runner": "cygnus.multi", "campaign_id": "toi-2-01",
             "outputs": out.relative_to(tmp_path).as_posix(), "random_seed": 1, "targets": [target],
             "veto": {"kind": "ephemeris", "period_days": 20., "t0_bjd": 2459002.,
                      "veto_phase": .02, "source": "synthetic fixture"}, "steps": [], "record": {}}
+    if blind:
+        spec.pop("veto")
+        target.pop("t0_bjd")
+        target.pop("period_days")
     atomic_write_text(out / "SPEC.yaml", yaml.safe_dump(spec))
     rec = json.loads((out / "sky_record.json").read_text())
     rec["targets"] = [target]
     rec["products"] = [{"id": product, "archive": "MAST", "sha256": sha256_file(path)}]
+    if blind:
+        from cygnus.multi.measure_steps import CHECK_BLEND, CHECK_IDENT_PM
+
+        rec["checks"].append({"name": CHECK_IDENT_PM, "state": "passed"})
+        atomic_write_json(out / "stellar_context.json", {target["name"]: {
+            "n_rows": 1, "dilution": {"computed": True, "n_neighbours": 0, "neighbours": []}}})
     atomic_write_json(out / "sky_record.json", rec)
-    entry = product_entry(path, target="TOI-2.01", tic=2, sector=1)
+    entry = product_entry(path, target="TOI-2.01", tic=tic, sector=1)
     atomic_write_json(out / "runner/fetch_products.json", {"result": {"products": {product: entry}}})
     atomic_write_json(out / "runner/known_signal_recovery.json", {"result": {"per_product": {product: {
-        "epochs": [{"epoch_bjd": 2459002., "state": "recovered"}]}}}})
+        "epochs": [] if blind else [{"epoch_bjd": 2459002., "state": "recovered"}]}}}})
     atomic_write_json(out / "period_aliases.json", {"candidates": [{"product": product, "event_bjd": 2459006.,
-                       "depth_ppm": 10000., "n_allowed": 1, "allowed_periods_days": [4.]}]})
+                       "depth_ppm": 10000., "n_allowed": 0 if blind else 1,
+                       "allowed_periods_days": [] if blind else [4.]}]})
     module.save_stage(tmp_path, plan, "toi-2-01", "screen")
     source_hash = sha256_file(out / "sky_record.json")
     monkeypatch.setattr(vet_module, "siblings", lambda tic: ([], "synthetic archive boundary"))
-    monkeypatch.setattr(vet_module, "neighbour_lcs", lambda *args: [])
+    neighbour_tics = []
+
+    def neighbour_lcs(ra, dec, sector, camera, ccd, tic, scratch):
+        neighbour_tics.append(tic)
+        return []
+
+    monkeypatch.setattr(vet_module, "neighbour_lcs", neighbour_lcs)
     monkeypatch.setattr(vet_module, "tpf_for", lambda *args: (_ for _ in ()).throw(FileNotFoundError("no synthetic pixels")))
     result = module.run_stage(tmp_path, plan, "toi-2-01", "T2")
     assert result["status"] == "completed" and result["run_at"] == "T2"
+    assert neighbour_tics == ([] if tic is None else [tic])
     # Only the supervisor commits checkpoints after enforcing the final resource postcondition.
     assert module.verify_stage(tmp_path, plan, "toi-2-01", "T2") is None
     module.save_stage(tmp_path, plan, "toi-2-01", "T2")
@@ -387,6 +416,8 @@ def test_native_t2_reuses_pinned_light_curve_and_keeps_missing_pixels_inconclusi
     states = {c["name"]: c["state"] for c in derived["checks"]}
     assert states["Vetting difference-image localization (E1)"] == "inconclusive"
     assert states["Event-epoch null exceedance (k/N)"] != "not_tested"
+    if blind:
+        assert states[CHECK_BLEND] == "passed"
     assert derived["evidence"] == "Unverified lead"
     assert module.board(tmp_path, plan)["toi-2-01"]["next_stage"] is None
     assert module.verify_stage(tmp_path, plan, "toi-2-01", "T2")["run_at"] == "T2"
@@ -455,6 +486,26 @@ def seed_t2(module, root, plan, cid="toi-2-01", *, checkpoint=True, localization
     if checkpoint:
         module.save_stage(root, plan, cid, "T2")
     return target
+
+
+def test_blind_t3_can_run_with_measured_epochs_and_no_period(tmp_path):
+    import yaml
+
+    module, plan = plan_fixture(
+        tmp_path, limit=1, mode="blind_transit", t3={"tests": ["independent_sky"]},
+        refresh=lambda row: {**refreshed(row), "t0_bjd": None, "period_days": None})
+    cid, = plan["targets"]
+    seed_t2(module, tmp_path, plan)
+    assert module.board(tmp_path, plan)[cid]["next_stage"] == "T3"
+    result = module.run_stage(tmp_path, plan, cid, "T3")
+    out = module.stage_dir(tmp_path, plan, cid, "T3")
+    spec = yaml.safe_load((out / "SPEC.yaml").read_text())
+    assert spec["targets"][0]["defining_events"] == {"E1": 2459001.}
+    assert spec["targets"][0]["period_days"] is None and spec.get("veto") is None
+    diagnostics = json.loads((out / "diagnostics.json").read_text())
+    assert diagnostics["period_aliases_days"] == []
+    assert diagnostics["tests"]["independent_sky"]["state"] == "not_tested"
+    assert result["status"] == "blocked" and module.verify_stage(tmp_path, plan, cid, "T3") is None
 
 
 def test_parallel_targets_keep_stage_order_scratch_and_verified_checkpoints(tmp_path, monkeypatch):
@@ -825,7 +876,8 @@ def test_t3_worker_completes_a_supported_validated_diagnostic_without_promotion(
     assert json.loads((out / "sky_record.json").read_text())["evidence"] == "Unverified lead"
 
 
-def test_screen_uses_fresh_source_period_and_native_runner_interface(tmp_path, monkeypatch):
+@pytest.mark.parametrize("promote_evidence", [False, True])
+def test_screen_uses_fresh_source_period_and_native_runner_interface(tmp_path, monkeypatch, promote_evidence):
     from cygnus.multi import runner, scaffold
     from cygnus.fileio import atomic_write_json
     module, plan = plan_fixture(tmp_path, limit=1, max_tier="T0", refresh=lambda row: {
@@ -840,6 +892,10 @@ def test_screen_uses_fresh_source_period_and_native_runner_interface(tmp_path, m
         ctx = runner.Context(spec, ledger, root)
         ctx.check("Known-signal recovery (positive control)", "passed", "synthetic interface fixture")
         runner.write_record(ctx, True)
+        if promote_evidence:
+            path = ctx.outdir / "sky_record.json"
+            rec = json.loads(path.read_text())
+            atomic_write_json(path, {**rec, "outcome": "lead", "evidence": "Vetted candidate"})
         (ctx.outdir / "runner").mkdir()
         atomic_write_json(ctx.outdir / "runner/RUN_SUMMARY.json", {"complete": True})
         return {"complete": True}
@@ -850,10 +906,274 @@ def test_screen_uses_fresh_source_period_and_native_runner_interface(tmp_path, m
 
     monkeypatch.setattr(runner, "run", native_run)
     monkeypatch.setattr(scaffold, "draft_report", report)
+    if promote_evidence:
+        with pytest.raises(ValueError, match="evidence exceeds the Unverified lead cap"):
+            module.run_stage(tmp_path, plan, "toi-2-01", "screen")
+        assert not (module.stage_dir(tmp_path, plan, "toi-2-01", "screen") / "STAGE.json").exists()
+        return
     result = module.run_stage(tmp_path, plan, "toi-2-01", "screen")
     assert result["status"] == "completed" and len(calls) == 1
     module.save_stage(tmp_path, plan, "toi-2-01", "screen")
     assert module.board(tmp_path, plan)["toi-2-01"]["next_stage"] is None
+
+
+@pytest.mark.parametrize("tic", ["123.0", "123.5", None])
+def test_blind_scaffold_preserves_coordinates_and_optional_identity(tic):
+    import yaml
+
+    from cygnus.multi.scaffold import spec_for, target_from_row
+
+    row = {"name": "Gaia: 123", "ra_deg": "10.5", "dec_deg": "-20", "tic": tic,
+           "gaia_dr3_id": "1234567890123456789", "kic": "123", "epic": "456",
+           "gmag": "12.1", "tmag": 11.4, "epoch": "J2016.0", "position_source": "Gaia DR3",
+           "catalogue_query": {"selection": "synthetic"}, "catalogue_endpoint": "https://example.invalid/catalogue",
+           "catalogue_retrieved_utc": "2026-11-25T00:00:00Z"}
+    with pytest.raises(SystemExit, match="no t0_bjd"):
+        target_from_row(row, "fixture")
+    for invalid in ({"name": " "}, {"ra_deg": "inf"}, {"dec_deg": float("nan")}):
+        with pytest.raises(ValueError, match="name and finite coordinates"):
+            target_from_row({**row, **invalid}, "fixture", allow_blind=True)
+    target = target_from_row(row, "fixture", allow_blind=True)
+    assert target["tic"] == (123 if tic == "123.0" else None)
+    assert target["t0_bjd"] is target["period_days"] is None
+    spec = yaml.safe_load(spec_for(target, parent=None, origin="fixture", seed=1))
+    assert spec["domain"] == "worlds.planetary.blind_transit" and spec.get("veto") is None
+    assert "unverified lead" in spec["objective"] and "no orbital period" in spec["objective"]
+    saved, = spec["targets"]
+    assert saved["ra_deg"] == 10.5 and saved["dec_deg"] == -20
+    assert ("tic" in saved) == (target["tic"] is not None)
+    for key in ("gaia_dr3_id", "kic", "epic", "tmag", "gmag", "epoch", "position_source",
+                "catalogue_query", "catalogue_endpoint", "catalogue_retrieved_utc"):
+        assert saved[key] == target[key]
+
+
+@pytest.mark.parametrize(("changes", "error"), [
+    ({"ra_deg": True}, "finite coordinates"), ({"dec_deg": False}, "finite coordinates"),
+    ({"ra_deg": -0.01}, "coordinate ranges"), ({"ra_deg": 360}, "coordinate ranges"),
+    ({"dec_deg": -90.01}, "coordinate ranges"), ({"dec_deg": 90.01}, "coordinate ranges"),
+    ({"name": "Lead\n"}, "one line"), ({"name": "Lead\r"}, "one line"),
+    ({"name": "Lead\u2028One"}, "one line"), ({"name": "Lead\u2028"}, "one line"),
+])
+def test_blind_scaffold_rejects_invalid_coordinates_and_names(changes, error):
+    from cygnus.multi.scaffold import target_from_row
+
+    row = {"name": "Lead", "ra_deg": 10, "dec_deg": 20, **changes}
+    with pytest.raises(ValueError, match=error):
+        target_from_row(row, "fixture", allow_blind=True)
+
+
+@pytest.mark.parametrize("dec", [-90, 90])
+def test_blind_scaffold_accepts_coordinate_boundaries_and_drops_boolean_measurements(dec):
+    from cygnus.multi.scaffold import target_from_row
+
+    row = {"name": "Lead", "ra_deg": 0, "dec_deg": dec, "t0_bjd": True, "period_days": False}
+    target = target_from_row(row, "fixture", allow_blind=True)
+    assert (target["ra_deg"], target["dec_deg"]) == (0, dec)
+    assert target["t0_bjd"] is target["period_days"] is None
+
+
+@pytest.mark.parametrize("source", ["csv", "receipt", "receipt_and_queue"])
+def test_blind_plan_and_screen_checkpoint(tmp_path, monkeypatch, source):
+    from cygnus import cloud_scout
+    from cygnus.fileio import atomic_write_json, sha256_file
+    from cygnus.ledger import now_utc
+    from cygnus.multi import runner
+
+    module = cloud()
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path / "scratch"))
+    row = {"name": "Gaia DR3 123", "ra_deg": 10.5, "dec_deg": -20., "position_source": "Gaia DR3",
+           "epoch": "J2016.0", "source": "gaia"}
+    recipe = config(mode="blind_transit", max_tier="T0", queue=None)
+    queue = tmp_path / "queue.csv"
+    if source != "receipt":
+        with queue.open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=row)
+            writer.writeheader()
+            writer.writerow(row)
+        recipe["queue"] = queue.name
+    receipt = tmp_path / "ACQUISITION.json"
+    product = "synthetic-s0001-s_lc.fits"
+    stamp = now_utc()
+    query = "synthetic MAST selection"
+    if source != "csv":
+        eligible = {"product": {"target": row, "ref": {"archive": "mast", "product_id": product,
+                    "url": "https://example.invalid/lc", "format": "spoc_lc"},
+                    "queries": [{"endpoint": "https://example.invalid/mast", "query": query}]},
+                    "retrieved_utc": stamp, "eligible": True, "sha256": "a" * 64, "bytes": 15}
+        atomic_write_json(receipt, {"products": [
+            {**eligible, "route": "blind_transit"}, {**eligible, "route": "transit"},
+            {**eligible, "route": "time_series_review"}]})
+        recipe["acquisition"] = {"path": receipt.name, "sha256": sha256_file(receipt)}
+
+        def verify_acquisition(root, path):
+            assert root == tmp_path and path == receipt
+            return json.loads(path.read_text())
+
+        monkeypatch.setattr(cloud_scout, "verified_acquisition", verify_acquisition)
+    else:
+        # Neither a missing stamp nor a naive timestamp can enter a plan.
+        for bad_refresh in (None, lambda row: {"catalogue_retrieved_utc": "2026-11-25T00:00:00"}):
+            bad = module.make_plan(tmp_path, recipe, refresh=bad_refresh)
+            assert not bad["targets"] and bad["selection"][0]["state"] == "lookup_failed"
+    refresh = (lambda row: {"catalogue_retrieved_utc": stamp, "catalogue_query": query}) if source == "csv" else None
+    plan = module.make_plan(tmp_path, recipe, refresh=refresh)
+    cid, = plan["targets"]
+    assert plan["targets"][cid]["t0_bjd"] is None
+    assert plan["selection"][0]["query"] == query and plan["selection"][0]["request_utc"] == stamp
+    source_file = receipt if source == "receipt" else queue
+    assert plan["queue_sha256"] == sha256_file(source_file)
+    plan_file = module.plan_path(tmp_path, plan)
+    assert module.load_plan(tmp_path, plan_file) == plan
+
+    def native_run(path, *, ledger, root):
+        spec = runner.load_spec(path)
+        assert spec.get("veto") is None
+        assert spec["targets"][0]["name"] == row["name"] and "tic" not in spec["targets"][0]
+        if source == "csv":
+            assert "from_targets" in spec["steps"][0]["fetch_products"]
+        else:
+            assert "from_targets" not in spec["steps"][0]["fetch_products"]
+            assert all(p["expected_sha256"] == "a" * 64 for p in spec["input"]["products"])
+            assert all(p["product_id"] == product for p in spec["input"]["products"])
+        ctx = runner.Context(spec, ledger, root)
+        runner.write_record(ctx, True)
+        atomic_write_json(ctx.outdir / "runner/RUN_SUMMARY.json", {"complete": True})
+        event = {"mid_time_BJD_like": 2459006., "persistent": True, "deepest_median_residual": -.001,
+                 "max_cadences": 20, "flux_types": ["SAP", "PDCSAP"], "baselines_days": [1., 2.]}
+        atomic_write_json(ctx.outdir / "runner/residual_screen.json", {"result": {"per_product": {
+            product: {"distinct_events_outside_veto": [event], "entries_outside_veto": 1, "entries": 1,
+                      "rows": 1000, "usable": 900, "k_mad": 5.0}}}})
+
+    monkeypatch.setattr(runner, "run", native_run)
+    result = module.run_stage(tmp_path, plan, cid, "screen")
+    assert result["status"] == "completed" and result["evidence"] == "Unverified lead"
+    assert module.save_stage(tmp_path, plan, cid, "screen") == result
+    assert module.verify_stage(tmp_path, plan, cid, "screen") == result
+    out = module.stage_dir(tmp_path, plan, cid, "screen")
+    assert "The blind screen found" in (out / "REPORT.md").read_text()
+    events = json.loads((out / "period_aliases.json").read_text())
+    assert events["reference_epoch_bjd"] is None
+    assert events["candidates"][0]["allowed_periods_days"] == []
+    assert module.board(tmp_path, plan)[cid]["next_stage"] is None
+    source_file.write_text("changed")
+    with pytest.raises(ValueError, match="source queue changed|acquisition manifest changed"):
+        module.load_plan(tmp_path, plan_file)
+
+
+def test_cloud_normalizes_blind_recipe_and_rejects_invalid_modes():
+    import yaml
+
+    module = cloud()
+    recipe = yaml.safe_load((module.CODE_ROOT / "cloud/blind_transit.yaml").read_text())
+    normalized = module.normalize_config(recipe)
+    assert normalized["mode"] == "blind_transit" and normalized["limit"] == 3
+    assert normalized["t3"] == recipe["t3"]
+    assert normalized["budget"] == recipe["budget"]
+    assert module.normalize_config(config())["mode"] == "toi"
+    with pytest.raises(ValueError, match="toi mode requires a queue"):
+        module.normalize_config(config(queue=None))
+    for invalid in ("NSS", "", None):
+        with pytest.raises(ValueError, match="cloud mode"):
+            module.normalize_config(config(mode=invalid))
+
+
+@pytest.mark.parametrize("acquisition", [None, {"path": "ACQUISITION.json", "sha256": "a" * 64}])
+def test_nss_config_rejects_acquisition(acquisition):
+    with pytest.raises(ValueError, match="nss_companion mode does not support acquisition"):
+        cloud().normalize_config(config(mode="nss_companion", max_tier="T0", acquisition=acquisition))
+
+
+@pytest.mark.parametrize(("source", "name", "expected_cid"), [
+    ("csv", "Gaia DR3 900", "gaia-dr3-900"),
+    ("csv", "Lead 1", "lead-1"),
+    ("live", "Gaia DR3 900", "gaia-dr3-900"),
+])
+def test_nss_plan_and_screen_dispatch(tmp_path, monkeypatch, source, name, expected_cid):
+    from types import SimpleNamespace
+
+    import cygnus
+    from cygnus.fileio import atomic_write_json, sha256_file
+    from cygnus.ledger import now_utc
+
+    module = cloud()
+    calls = []
+    row = {"name": "Gaia DR3 900", "gaia_dr3_id": "900", "ra_deg": 10., "dec_deg": 20.,
+           "epoch": "J2016.0", "position_source": "Gaia DR3", "catalogue_retrieved_utc": now_utc(),
+           "catalogue_query": "synthetic NSS query", "catalogue_endpoint": "https://example.invalid/nss"}
+    queue = tmp_path / "queue.csv"
+    if source == "csv":
+        queue.write_text(f"name,gaia_dr3_id\n{name},900\n")
+    selected = {**row, "name": name}
+    recipe = config(mode="nss_companion", max_tier="T0", limit=1, queue=queue.name if queue.is_file() else None,
+                    nss={"solution_types": ["SB1"], "top": 5})
+
+    def fetch(options):
+        calls.append("discover")
+        assert options == recipe["nss"]
+        return [row, {**row, "name": "Gaia DR3 100", "gaia_dr3_id": "100"}]
+
+    def refresh(queued):
+        calls.append("refresh")
+        assert queued["gaia_dr3_id"] == row["gaia_dr3_id"]
+        return row
+
+    def validate(candidate):
+        calls.append("validate")
+        assert candidate == selected
+
+    def screen(root, out, current, resolved_config, *, ledger, cid=None):
+        calls.append("screen")
+        assert current == selected and resolved_config["nss"] == recipe["nss"] and ledger is not None
+        assert cid == expected_cid
+        rec = record(cid)
+        rec["targets"][0].update(name=name, gaia_dr3_id=row["gaia_dr3_id"],
+                                 epoch=row["epoch"], position_source=row["position_source"])
+        report = out / "REPORT.md"
+        report.write_text("Synthetic NSS screen\n")
+        rec["report"] = report.relative_to(root).as_posix()
+        atomic_write_json(out / "sky_record.json", rec)
+        atomic_write_json(out / "SOURCE_ROW.json", current)
+        (out / "SPEC.yaml").write_text(
+            f"schema: cygnus.campaign/1\ncampaign_id: {cid}\ntargets:\n"
+            f"  - name: {name!r}\n    gaia_dr3_id: {row['gaia_dr3_id']!r}\n"
+            f"    ra_deg: {row['ra_deg']}\n    dec_deg: {row['dec_deg']}\n"
+        )
+        atomic_write_json(out / "runner/RUN_SUMMARY.json", {"complete": True})
+
+    monkeypatch.setattr(cygnus, "nss_cloud", SimpleNamespace(
+        fetch_nss_candidates=fetch, refresh_nss_target=refresh, validate_nss_target_row=validate,
+        run_nss_screen=screen), raising=False)
+    plan = module.make_plan(tmp_path, recipe)
+    cid, = plan["targets"]
+    assert cid == expected_cid and plan["targets"][cid] == selected
+    assert plan["queue_sha256"] == (sha256_file(queue) if source == "csv" else None)
+    assert module.load_plan(tmp_path, module.plan_path(tmp_path, plan)) == plan
+    assert calls == ["refresh" if source == "csv" else "discover", "validate"]
+    result = module.run_stage(tmp_path, plan, cid, "screen")
+    assert calls[-3:] == ["validate", "screen", "validate"]
+    assert module.save_stage(tmp_path, plan, cid, "screen") == result
+    assert module.verify_stage(tmp_path, plan, cid, "screen") == result
+    assert module.board(tmp_path, plan)[cid]["next_stage"] is None
+    out = module.stage_dir(tmp_path, plan, cid, "screen")
+    saved_spec = (out / "SPEC.yaml").read_text()
+    (out / "SPEC.yaml").write_text(saved_spec.replace("'900'", "'1234567'"))
+    with pytest.raises(ValueError, match="checkpoint target/source identity differs"):
+        module.save_stage(tmp_path, plan, cid, "screen")
+    (out / "SPEC.yaml").write_text(saved_spec)
+    saved_rec = json.loads((out / "sky_record.json").read_text())
+    bad_rec = {**saved_rec, "targets": [{**saved_rec["targets"][0], "gaia_dr3_id": "1234567"}]}
+    atomic_write_json(out / "sky_record.json", bad_rec)
+    with pytest.raises(ValueError, match="checkpoint target/source identity differs"):
+        module.save_stage(tmp_path, plan, cid, "screen")
+    atomic_write_json(out / "sky_record.json", saved_rec)
+    saved_src = json.loads((out / "SOURCE_ROW.json").read_text())
+    atomic_write_json(out / "SOURCE_ROW.json", {**saved_src, "ra_deg": 99.0})
+    with pytest.raises(ValueError, match="checkpoint source row identity differs"):
+        module.save_stage(tmp_path, plan, cid, "screen")
+    atomic_write_json(out / "SOURCE_ROW.json", saved_src)
+    atomic_write_json(out / "STAGE.json", {"stage": "screen", "complete": True, "executed": ["native_screen"]})
+    with pytest.raises(ValueError, match="screen checkpoint is incomplete"):
+        module.save_stage(tmp_path, plan, cid, "screen")
 
 
 def test_t3_config_keeps_existing_defaults_and_accepts_explicit_options():

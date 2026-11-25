@@ -1,0 +1,25 @@
+# Supply a verified acquisition receipt with --acquisition or set a coordinate queue.
+schema: cygnus.cloud/1
+mode: blind_transit
+limit: 3
+max_tier: T3
+source_max_age_hours: 24
+max_source_queries: 10
+retries: 1
+budget:
+  scratch_mb: 2048
+  min_free_mb: 1024
+  stage_seconds: 1800
+  run_seconds: 5400
+null_params:
+  n_null: 300
+  n_inject: 100
+  min_n: 100
+discriminating_question: >-
+  Do dips from the blind transit search localize on the target and recur in
+  independent observations?
+t3:
+  tests: [archive_metadata, prf_source_fit, independent_sky]
+  archives: [koa]
+  auto_build: true
+  inputs: {}

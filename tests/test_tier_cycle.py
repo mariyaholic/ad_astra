@@ -317,7 +317,7 @@ def test_cli_lists_contracts(capsys):
     assert "colab_T2" in json.loads(capsys.readouterr().out)
 
 
-def stub_scout(env, monkeypatch, events, *, eligible=True, has_products=True):
+def stub_scout(env, monkeypatch, events, *, eligible=True, has_products=True, route="transit"):
     from cygnus import cloud_scout
 
     root, _, _, _, _ = env
@@ -340,7 +340,7 @@ def stub_scout(env, monkeypatch, events, *, eligible=True, has_products=True):
     def acquire(root_, path):
         assert root_ == root and json.loads(path.read_text())["id"] == scout_id["id"]
         events.append("acquire")
-        result = {**scout_id, "products": [{"route": "transit", "eligible": eligible}]}
+        result = {**scout_id, "products": [{"route": route, "eligible": eligible}]}
         write_receipt("ACQUISITION.json", result)
         return result
 
@@ -353,6 +353,34 @@ def stub_scout(env, monkeypatch, events, *, eligible=True, has_products=True):
     monkeypatch.setattr(cloud_scout, "acquire", acquire)
     monkeypatch.setattr(cloud_scout, "bridge_config", bridge)
     return cloud_scout
+
+
+@pytest.mark.parametrize(("mode", "accepts_blind"), [("blind_transit", True), ("toi", False)])
+def test_cycle_routes_blind_transit_acquisition_by_recipe_mode(env, monkeypatch, mode, accepts_blind):
+    root, tier, cloud, _, _ = env
+    events = []
+    stub_scout(env, monkeypatch, events, route="blind_transit")
+    (root / "recipe.yaml").write_text(yaml.safe_dump(config(mode=mode, max_tier="T0")))
+
+    def make_plan(root_, recipe):
+        assert root_ == root and recipe["mode"] == mode
+        events.append("plan")
+        return {"id": "scout-fixture", "targets": {}, "selection": []}
+
+    monkeypatch.setattr(cloud, "make_plan", make_plan)
+    assert tier.cycle(root, "recipe.yaml", env="local", name="scouted", scout_config="scout.yaml") == 1
+    steps = tier.Cycle(root, "scouted").state["steps"]
+    assert steps["acquire"]["state"] == ("done" if accepts_blind else "blocked")
+    assert events == ([("scout", 1), "acquire", "bridge", "plan"] if accepts_blind else [("scout", 1), "acquire"])
+
+
+@pytest.mark.parametrize("flag", ["--scout", "--acquisition"])
+def test_nss_cycle_rejects_transit_input_flags_before_accessing_paths(env, flag):
+    root, tier, _, _, _ = env
+    (root / "recipe.yaml").write_text(yaml.safe_dump(config(mode="nss_companion", max_tier="T0", queue=None)))
+    with pytest.raises(SystemExit, match="nss_companion mode does not support --scout or --acquisition"):
+        tier.main(["--root", str(root), "cycle", "recipe.yaml", "--env", "local", flag, "missing"])
+    assert not (root / "state/tier_cycles").exists()
 
 
 def test_auto_chains_scout_and_acquire_and_verifies_resume(env, monkeypatch):

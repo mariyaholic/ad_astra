@@ -1,0 +1,22 @@
+schema: cygnus.cloud/1
+mode: nss_companion
+limit: 3
+max_tier: T0
+source_max_age_hours: 24
+max_source_queries: 5
+retries: 1
+budget:
+  scratch_mb: 512
+  min_free_mb: 1024
+  stage_seconds: 600
+  run_seconds: 1800
+discriminating_question: >-
+  Which spectroscopic Gaia DR3 NSS orbits reach a mass function of 0.1 solar
+  masses and survive the scan-law, solution-quality and blend controls?
+nss:
+  solution_types: [SB1, AstroSpectroSB1]
+  top: 25
+  min_mass_function_msun: 0.1
+  max_goodness_of_fit: 10.0
+  min_significance: 5.0
+  max_ruwe: 2.0
