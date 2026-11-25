@@ -1,0 +1,55 @@
+{
+  "schema": "cygnus.human_review/1",
+  "decision": "hold",
+  "reviewer": "cygnus-t3-t4-triage",
+  "review_authority": "automated packet disposition",
+  "utc": "2026-11-25T16:43:30+00:00",
+  "rationale": "E1 in S99 measures 15,464 \u00b1 181 ppm (depth / fit error 85.31). Measure both SB2 component velocities at eclipse and quadrature and compare their orbital phase with the two eclipses.",
+  "target_id": "toi-2666-01",
+  "candidate_id": "CYG-TOI-2666-01",
+  "source_record": "campaigns/toi-2666-01/sky_record.json",
+  "source_record_sha256": "aca26f5ea0d29da56ef952925ccccfc3b4755e8da34415f13ad6808a5cffdbfe",
+  "bound_artifacts": {
+    "period_aliases.json": "5a80a158c6c2f2c348a43be16c1f727e6522e0177b72262c64b8836ea41ff14d",
+    "SPEC.yaml": "58d3073a653b4230dba78b8d7734eb1a0da672db022402576a9bbd6f29b57c7b"
+  },
+  "gate_audit_sha256": "2db1eaff560ad0f067067885756477ae6700a3825c852651ff2d985010f2e473",
+  "git_commit": null,
+  "tier_decision": {
+    "tier": "T2",
+    "allowed": [
+      "target_queue",
+      "fetch_products",
+      "calibrate_screen",
+      "known_signal_recovery",
+      "residual_screen",
+      "prior_art (event-time gate)",
+      "period_aliases",
+      "event_census",
+      "analysis.events.box_measure/null_exceedance",
+      "stellar_context",
+      "multi.nss + archives.spectroscopy.gaia_exact_source",
+      "moving_objects",
+      "alias_cross_instrument",
+      "campaign vet (TPF difference image)",
+      "analysis.pixels",
+      "analysis.localize.block_bootstrap_offset",
+      "FFI/TESScut cutout",
+      "analysis.events.injection_recovery/classify_aliases"
+    ],
+    "next_tier": "T3",
+    "blockers": [
+      "event-epoch null exceedance (k/N) not passed: run the event_null step at T2"
+    ],
+    "reason": "outcome=lead, evidence=Unverified lead",
+    "cost": "medium",
+    "needs_approval": null,
+    "localization": "passed",
+    "defining_events": [
+      "E1"
+    ]
+  },
+  "prior_evidence": "Unverified lead",
+  "reviewed_evidence": "Unverified lead",
+  "evidence_unchanged": true
+}

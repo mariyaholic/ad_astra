@@ -1,0 +1,108 @@
+{
+  "target": "toi-917-01",
+  "catalog": "Tic",
+  "utc": "2026-11-25T16:42:40+00:00",
+  "endpoint": "https://mast.stsci.edu/api/v0/invoke",
+  "astroquery": "0.4.11",
+  "ra_deg": 49.816476,
+  "dec_deg": -59.400109,
+  "frame": "ICRS",
+  "radius_arcsec": 60,
+  "call": "Catalogs.query_region",
+  "transfers": [
+    {
+      "endpoint": "https://mast.stsci.edu/api/v0/invoke",
+      "status_code": 200,
+      "request": {
+        "service": "Mast.Catalogs.Tic.Cone",
+        "params": {
+          "ra": 49.816476,
+          "dec": -59.400109,
+          "radius": 0.016666666666666666
+        },
+        "format": "json",
+        "pagesize": 50000,
+        "page": 1,
+        "use_json": false,
+        "cacheBreaker": "03ec3d26-f50e-4f6f-8db1-233259a8ecec"
+      },
+      "response_sha256": "92174f53d9a0ac1a466dc816a727cbb5048b15b880020de998399562e56ad268"
+    }
+  ],
+  "state": "done",
+  "row_count": 6,
+  "rows": [
+    {
+      "ra": 49.8163550158506,
+      "dec": -59.4001595453813,
+      "ID": "207237016",
+      "GAIA": "4723782641924962688",
+      "Tmag": 11.2459,
+      "GAIAmag": 11.645,
+      "POSflag": "tmgaia2",
+      "disposition": null,
+      "version": "20190415",
+      "dstArcSec": 0.2868193415398025
+    },
+    {
+      "ra": 49.8338290408275,
+      "dec": -59.3973662101704,
+      "ID": "650576032",
+      "GAIA": "4723782538844969600",
+      "Tmag": 20.7846,
+      "GAIAmag": 21.2146,
+      "POSflag": "gaia2",
+      "disposition": null,
+      "version": "20190415",
+      "dstArcSec": 33.29911577766349
+    },
+    {
+      "ra": 49.8314693467293,
+      "dec": -59.3930765495658,
+      "ID": "207237013",
+      "GAIA": "4723782538845747712",
+      "Tmag": 13.8999,
+      "GAIAmag": 14.4146,
+      "POSflag": "tmgaia2",
+      "disposition": null,
+      "version": "20190415",
+      "dstArcSec": 37.363434846941765
+    },
+    {
+      "ra": 49.8320708377223,
+      "dec": -59.3932690632572,
+      "ID": "650576033",
+      "GAIA": "4723782538845747840",
+      "Tmag": 16.8622,
+      "GAIAmag": 17.2922,
+      "POSflag": "gaia2",
+      "disposition": null,
+      "version": "20190415",
+      "dstArcSec": 37.72544661881583
+    },
+    {
+      "ra": 49.8217173813424,
+      "dec": -59.4133668935894,
+      "ID": "207237019",
+      "GAIA": "4723782401406794624",
+      "Tmag": 15.2189,
+      "GAIAmag": 15.8204,
+      "POSflag": "tmgaia2",
+      "disposition": null,
+      "version": "20190415",
+      "dstArcSec": 48.6849341920174
+    },
+    {
+      "ra": 49.7916257247538,
+      "dec": -59.3948565887721,
+      "ID": "650576034",
+      "GAIA": "4723782607564233856",
+      "Tmag": 19.254,
+      "GAIAmag": 20.2447,
+      "POSflag": "gaia2",
+      "disposition": null,
+      "version": "20190415",
+      "dstArcSec": 49.31205363070576
+    }
+  ]
+}

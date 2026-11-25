@@ -39,11 +39,17 @@ Last updated: 2026-10-25 (Asia/Manila; repository transfer and branch cleanup; 2
 
 ## Current state
 
+The Stage 1 review dispositions cover all 20 November 25 T3 packets. Eleven
+residual signals were rejected and nine packets remain on hold. The Sector 79
+TOI-5699.01 PRF comparison favors a neighboring position and leaves large
+residuals during a background excursion. That epoch supplies no target period
+constraint. The nine holds retain Unverified lead evidence.
+[Disposition report](../reports/t3-t4-disposition-2026-11-25/REPORT.md)
+
 The 2026-11-25 fleet review covers 54 unique T2 targets, 11 incomplete attempts
 and two previous closures (`67` records total). The scoped PRF gate admits
 TOI-5699.01 for a source test; its Sector 79 TPF was retrieved to scratch,
-while its calibrated PRF fit awaits ESA Gaia DR3 neighbour coordinates and
-Sector 79 localization remains inconclusive. Held-out MAST SPOC light curves
+and the preceding disposition review now includes its calibrated PRF comparison. Held-out MAST SPOC light curves
 were retrieved and measured for TOI-3576.01 (Sector 83: `-1,881 ± 7,472 ppm`,
 inconclusive) and TOI-6614.01 (Sector 98: `+438 ± 4,368 ppm`, inconclusive).
 All 20 T3 diagnostic packets remain at `archival_ceiling` and the three
