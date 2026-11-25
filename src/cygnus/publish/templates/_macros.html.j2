@@ -55,6 +55,34 @@
 {%- endif %}
 {%- endmacro %}
 
+{% macro depiction_provenance(measured, unmeasured) -%}
+{%- set labels = {
+  'teff_k': 'Stellar effective temperature', 'r_star_rsun': 'Stellar radius',
+  'm_star_msun': 'Stellar mass', 'depth_ppm': 'Transit depth', 'period_days': 'Orbital period',
+  't0_bjd': 'Transit epoch', 'duration_h': 'Transit duration', 'rp_rstar': 'Radius ratio',
+  'rp_rearth': 'Companion radius', 'a_rstar': 'Scaled semimajor axis',
+  'impact_parameter': 'Impact parameter', 'mp_mearth': 'Companion mass'
+} -%}
+{%- set units = {'R_sun': 'R☉', 'M_sun': 'M☉', 'R_earth': 'R⊕', 'M_earth': 'M⊕', 'R_star': 'R★'} -%}
+<table class="depiction-provenance">
+  <caption>Measured constraints vs. Unmeasured artistic choices</caption>
+  <thead><tr><th scope="col">Measured constraints</th><th scope="col">Unmeasured artistic choices</th></tr></thead>
+  <tbody><tr>
+    <td>
+      <ul>
+        {% for m in measured %}
+        <li><strong>{{ labels.get(m.parameter, m.parameter | replace('_', ' ')) }}</strong><br>
+          {{ m.value }}{% if m.uncertainty is not none %} ± {{ m.uncertainty }}{% endif %} {{ units.get(m.unit, m.unit) }}
+          <span class="small">{{ m.source }}</span>
+        </li>
+        {% else %}<li>No numerical constraints recorded.</li>{% endfor %}
+      </ul>
+    </td>
+    <td><ul>{% for choice in unmeasured %}<li>{{ choice | replace('_', ' ') }}</li>{% endfor %}</ul></td>
+  </tr></tbody>
+</table>
+{%- endmacro %}
+
 {% macro availability(a) -%}
 {%- set cls = {'download': 'badge--accent', 'online': '', 'link': 'badge--quiet', 'restricted': 'badge--restricted', 'withdrawn': 'badge--withdrawn'}[a] -%}
 <span class="badge {{ cls }}">{{ AVAILABILITY_LABELS[a] }}</span>

@@ -85,6 +85,18 @@ Before adding a candidate, run the event-identity, units, localization, null-sta
 
 Correct the canonical record and reconcile its campaign, sky record, report, search log, vetting note, rejection record, ledger and publication collection. Keep original measurements and queries as dated history. For a known-object self-match, set the campaign outcome to `pipeline_check`, preserve a dated rejection note, remove the item from the active candidate collection, update the campaign collection status and use `Ledger.retire_candidate` to archive the local candidate row. Run `python -m cygnus.publish check` before rebuilding. [TOI-6695.01 rejection](../campaigns/toi-6695-01/REJECTION.md).
 
+## T4 system depictions
+
+A depiction requires independently supported or established evidence and a nonempty artifact audit with every test marked `passed`. The site also applies the candidate publication rules above.
+
+Generate a spec and a deterministic SVG with `python -m cygnus.publish.depiction build REVIEWED_CANDIDATE.json --posteriors T4_POSTERIORS.json --out publish/files/example`. You can omit `--posteriors` to use measurements from the record. The plate shows transit geometry, an equilibrium temperature band for Bond albedos from 0 to 0.7, and available measurements. It labels model assumptions and missing quantities. Regime labels describe broad size and irradiation bins.
+
+Set `params.depiction.spec` on a public candidate item to the worktree-relative path of `depiction_spec.json`. The build checks the candidate ID, evidence, audit, and spec checksum before rendering the inline plate. Set `params.depiction.concept_image` to publish a PNG, JPEG, or WebP under `publish/files/`. The manifest controls which image the site copies. Use the optional `params.depiction.concept_caption` to describe the illustration.
+
+Use the spec's measured constraints when commissioning or reviewing concept art. Omit invented continents, oceans, cities, rings, and moons. The site badges the image as “Artist's impression · model-constrained” and displays the measured constraints beside the unmeasured artistic choices.
+
+The plate uses Tanner Helland's stellar tint approximation and black-body temperatures from NASA's planetary fact sheets for the Solar System reference ticks. [Color-temperature fit](https://tannerhelland.com/2012/09/18/convert-temperature-rgb-algorithm-code.html) and [planetary fact sheets](https://nssdc.gsfc.nasa.gov/planetary/planetfact.html).
+
 ## Snapshots and withdrawal
 
 Use `snapshot` to copy sanitized manifests from a staging pack into `publish/data/`. The command keeps allowlisted fields, redacts free text, replaces upload-verification notes with neutral text and records the source manifest's SHA-256 and modification time. Run it again when a pack changes and review the diff before building.

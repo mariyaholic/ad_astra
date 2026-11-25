@@ -652,6 +652,19 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("contracts", help="print the tier contracts (inputs, outputs, gates, evidence)")
     sub.add_parser("env", help="show the runtime, worker count, scratch and Drive route")
+    from . import t4
+
+    review = sub.add_parser("review", help="record a human decision on a target")
+    review.add_argument("directory")
+    review.add_argument("--decision", choices=t4.DECISIONS, required=True)
+    review.add_argument("--reviewer", required=True)
+    review.add_argument("--rationale", required=True)
+    review.add_argument("--candidate-id")
+    confirm = sub.add_parser("t4", help="run T4 for a signed and eligible target")
+    confirm.add_argument("directory")
+    confirm.add_argument("--spectra-packet", metavar="JSON", help="path to the spectra packet")
+    confirm.add_argument("--after-utc")
+    confirm.add_argument("--windows", type=int, default=5)
     p = sub.add_parser("pull", help="download a location inside Cygnus/")
     p.add_argument("path", help="logical path inside Cygnus/")
     p.add_argument("--dest", type=Path, help="download directory (defaults to scratch)")
@@ -698,6 +711,22 @@ def main(argv=None):
         return 0
     if args.command == "env":
         print(json.dumps(env_summary(root), indent=2, default=str))
+        return 0
+    if args.command in ("review", "t4"):
+        try:
+            directory = t4.confined_path(root, args.directory)
+            if args.command == "review":
+                result = t4.record_review(root, directory, decision=args.decision,
+                                          reviewer=args.reviewer, rationale=args.rationale,
+                                          candidate_id=args.candidate_id)
+            else:
+                packet = (t4.confined_path(root, args.spectra_packet) if args.spectra_packet is not None else None)
+                result = t4.run_t4(root, directory, spectra_packet=packet,
+                                   after_utc=args.after_utc, n_windows=args.windows)
+        except (OSError, ValueError) as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}, indent=2))
+            return 1
+        print(json.dumps(result, indent=2))
         return 0
     if args.command == "pull":
         from . import storage

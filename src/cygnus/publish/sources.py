@@ -17,9 +17,9 @@ from typing import Any
 from ..candidate_record import AUDIT_STATES, EVIDENCE_LEVELS, CandidateRecord
 from ..ledger import Ledger
 from ..reporting.dossier import emit_dossier_markdown
-from . import markdown
-from .safety import redact
-from .schema import PublicationError
+from . import depiction, markdown
+from .safety import _FORBIDDEN_PARTS, redact, resolve_source
+from .schema import MAX_FILE_BYTES, PublicationError
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -326,6 +326,62 @@ EVIDENCE_LABELS = {
 AUDIT_LABELS = {
     "passed": "Passed", "failed": "Failed", "inconclusive": "Inconclusive", "not_tested": "Not tested",
 }
+
+
+def _depiction_source(worktree: Path, source: Any, suffix: str, *, kind: str | None = None) -> Path:
+    if not isinstance(source, str) or any(ch in source for ch in "\\:\x00"):
+        raise ValueError("depiction source must be a worktree-relative path")
+    rel = Path(source)
+    if rel.is_absolute() or ".." in rel.parts or not rel.parts or rel.suffix.lower() != suffix:
+        raise ValueError(f"depiction source must be a worktree-relative {suffix} file without '..'")
+    root = worktree.resolve()
+    path = resolve_source(root, kind, source) if kind else (root / rel).resolve()
+    if not path.is_relative_to(root):
+        raise ValueError("depiction source escapes the worktree")
+    for parts in (rel.parts, path.relative_to(root).parts):
+        if any(part.startswith(".") or part in _FORBIDDEN_PARTS for part in parts):
+            raise ValueError("depiction source touches a private location")
+    if not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
+        raise ValueError(f"depiction source must be a file within the {MAX_FILE_BYTES}-byte limit")
+    return path
+
+
+def load_depiction(worktree: Path, params: Any, candidate: dict[str, Any]) -> dict[str, Any]:
+    """Validate depiction inputs and return the plate and public provenance."""
+    try:
+        depiction.require_depiction_gate(candidate)
+        if not isinstance(params, dict) or set(params) - {"spec", "concept_image", "concept_caption"}:
+            raise ValueError("params.depiction must contain spec and optional concept_image and concept_caption")
+        path = _depiction_source(worktree, params.get("spec"), ".json")
+        spec = depiction.validate_depiction_spec(json.loads(path.read_text(encoding="utf-8")), candidate["id"])
+        if spec["evidence_level"] not in {candidate["evidence_level"], candidate["evidence_label"]}:
+            raise ValueError("depiction evidence level disagrees with the candidate record")
+        if redact(spec["target"]) != spec["target"]:
+            raise ValueError("depiction target must contain public text")
+
+        image = params.get("concept_image")
+        image_source = None
+        if image is not None:
+            depiction.validate_concept_image(image)
+            image_root = Path("publish/files")
+            if not Path(image).is_relative_to(image_root):
+                raise ValueError("concept_image must be under publish/files/")
+            image_source = _depiction_source(worktree, image, Path(image).suffix.lower(), kind="file")
+            if not image_source.is_relative_to(worktree.resolve() / image_root):
+                raise ValueError("concept_image resolves outside publish/files/")
+            depiction.validate_concept_image(image_source.name)
+        caption = params.get("concept_caption", spec["concept_note"])
+        if caption is not None and not isinstance(caption, str):
+            raise ValueError("concept_caption must be text")
+        return {
+            "svg": depiction.render_system_plate_svg(spec),
+            "measured": [row | {"source": redact(row["source"])} for row in spec["measured_constraints"]],
+            "unmeasured": [redact(choice) for choice in spec["unmeasured"]],
+            "image_source": image_source,
+            "caption": redact(caption) if caption else None,
+        }
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise PublicationError(f"{candidate['id']} depiction: {exc}") from exc
 
 
 def load_candidate(path: Path, ledger: Ledger | None) -> dict[str, Any]:

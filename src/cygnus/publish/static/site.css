@@ -343,6 +343,27 @@ caption { text-align: left; padding: var(--s2) var(--s3); font-size: var(--fs-xs
 .atlas-caption { font-size: var(--fs-sm); color: var(--ink-2); margin: var(--s3) 0 0; }
 .atlas-panel .atlas-coords { font-size: var(--fs-xs); color: var(--ink); margin: 0 0 var(--s1); }
 
+.depiction-section {
+  padding: var(--s4);
+  border: 1px solid var(--border, var(--rule));
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+}
+.depiction-figure { margin: 0 0 var(--s4); }
+.depiction-figure:last-child { margin-bottom: 0; }
+.depiction-figure figcaption { margin-top: var(--s2); color: var(--muted, var(--ink-2)); font-size: var(--fs-sm); }
+.depiction-plate { overflow-x: auto; border-radius: var(--radius-s); }
+.t4-system-plate { display: block; width: 100%; min-width: 660px; height: auto; }
+.depiction-concept img { display: block; max-width: 100%; height: auto; border-radius: var(--radius-s); }
+.depiction-concept .badge { border-color: var(--accent); }
+.depiction-concept p { margin: var(--s2) 0 0; }
+.depiction-provenance { table-layout: fixed; overflow-wrap: anywhere; }
+.depiction-provenance caption { caption-side: top; color: var(--ink); font-size: var(--fs-sm); }
+.depiction-provenance th { white-space: normal; position: static; }
+.depiction-provenance ul { margin: 0; }
+.depiction-provenance .small { display: block; color: var(--muted, var(--ink-2)); }
+
 /* ------------------------------------------------------ document layout */
 .doc { display: grid; gap: var(--s6); grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 1000px) { .doc { grid-template-columns: 230px minmax(0, 1fr); } }
@@ -453,6 +474,7 @@ details.disclose > .body { padding: 0 var(--s4) var(--s4); }
   .atlas-pt-known, [data-theme="light"] .atlas-pt-known { fill: CanvasText; stroke: Canvas; }
   .atlas-pt-lead { fill: Highlight; stroke: Highlight; }
   .atlas-pt-lead-ring, .atlas-reticle, circle.atlas-pt-lead[fill="none"] { fill: none; stroke: Highlight; }
+  .t4-system-plate { forced-color-adjust: none; }
   .audit-bar rect { forced-color-adjust: none; fill: CanvasText; stroke: CanvasText; }
   .audit-bar .seg-failed { fill: Highlight; }
   .audit-bar .seg-inconclusive { fill: GrayText; }
