@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import re
 from pathlib import Path
 
@@ -39,11 +40,34 @@ def _f(v):
         return None
 
 
+def _finite_float(value):
+    if isinstance(value, bool):
+        return None
+    number = _f(value)
+    return number if number is not None and math.isfinite(number) else None
+
+
 EXO_TAP = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync"
 
 
-def target_from_row(row: dict, source: str) -> dict:
+def target_from_row(row: dict, source: str, *, allow_blind: bool = False) -> dict:
     """Normalise a target-queue row (``targets.build_queue`` columns)."""
+    if allow_blind:
+        from ..targets import _tic_id
+
+        name = row.get("name")
+        ra, dec = _finite_float(row.get("ra_deg")), _finite_float(row.get("dec_deg"))
+        if not isinstance(name, str) or not name.strip() or ra is None or dec is None:
+            raise ValueError("blind transit target needs a name and finite coordinates")
+        if any(ord(ch) < 32 or ch in "\x7f\x85\u2028\u2029" for ch in name) or len(name.splitlines()) != 1:
+            raise ValueError("blind transit target name must be on one line")
+        if not (0 <= ra < 360 and -90 <= dec <= 90):
+            raise ValueError("blind transit target coordinates are outside the sky coordinate ranges")
+        return {"name": name, "ra_deg": ra, "dec_deg": dec, "tic": _tic_id(row.get("tic")),
+                "t0_bjd": _finite_float(row.get("t0_bjd")), "position_source": row.get("position_source") or source,
+                **{key: _finite_float(row.get(key)) for key in ("period_days", "depth_ppm", "duration_h", "tmag", "gmag")},
+                **{key: row.get(key) for key in ("gaia_dr3_id", "kic", "epic", "epoch", "catalogue_query",
+                                                 "catalogue_retrieved_utc", "catalogue_endpoint")}}
     t0 = _f(row.get("t0_bjd"))
     if t0 is None:
         raise SystemExit(f"{row['name']}: no t0_bjd; a known-object test needs the catalogued epoch")
@@ -103,7 +127,7 @@ def lookup_planet(name: str, fetch=None) -> dict:
 
 
 def spec_for(t: dict, *, parent: str | None, origin: str, seed: int, archives: str | None = None) -> str:
-    """YAML text of a known-object campaign for one normalised target. Periodic targets get an
+    """YAML text of a transit campaign for one normalised target. Periodic targets get an
     ephemeris veto (every predicted transit in the data is a positive control); single transits a
     ±12 h veto about the catalogued epoch.
 
@@ -113,9 +137,12 @@ def spec_for(t: dict, *, parent: str | None, origin: str, seed: int, archives: s
     """
     slug = slug_for(t["name"])
     out = f"campaigns/{slug}/"
+    blind = t.get("t0_bjd") is None
     periodic = bool(t.get("period_days"))
     dur = t.get("duration_h") or 2.0
-    if periodic:
+    if blind:
+        veto = ""
+    elif periodic:
         vp = max(0.02, round(1.5 * dur / 24 / t["period_days"], 4))
         veto = "\n".join(["veto:", "  kind: ephemeris", f"  period_days: {t['period_days']}", f"  t0_bjd: {t['t0_bjd']}",
                           f"  veto_phase: {vp}", f"  depth_ppm: {t.get('depth_ppm')}", f"  duration_h: {t.get('duration_h')}",
@@ -125,7 +152,7 @@ def spec_for(t: dict, *, parent: str | None, origin: str, seed: int, archives: s
         veto = "veto:\n  kind: single_epoch\n  veto_hours: 12"
         what = "the catalogued single transit in its retrieved light curve"
     disp = f", {t['disposition']}" if t.get("disposition") else ""
-    domain = "transit" if periodic else "monotransit"
+    domain = "blind_transit" if blind else "transit" if periodic else "monotransit"
     if archives:
         arch_list = [x.strip() for x in archives.split(",") if x.strip()]
         fetch = ("  - fetch_products:\n"
@@ -138,26 +165,30 @@ def spec_for(t: dict, *, parent: str | None, origin: str, seed: int, archives: s
     else:
         fetch = "  - fetch_products:\n      from_targets: {max_products_per_target: 6}"
         arch_comment = ""
+    if blind and not t.get("tic") and (not archives or "mast" in arch_list):
+        if not archives:
+            fetch = "  - fetch_products:\n      from_targets:\n        archives: [mast]\n        max_products_per_target: 6"
+        position_search = "\n        options:\n          mast: {radius_arcsec: 2.0}"
+        fetch = fetch.replace("        max_products_per_target: 6",
+                              "        max_products_per_target: 6" + position_search)
     rv_step = "  - rv_bounds: {}\n" if archives and "eso" in archives else ""
-    return _yaml_nulls(f"""# CYGNUS known-object test for {t['name']}, generated {now_utc()[:10]} by `python -m cygnus.multi new`.
-{arch_comment}# Target values are copied from: {origin}. Run with
-#   python -m cygnus.multi run {out.rstrip('/')}.yaml
-#   python -m cygnus.multi report {out.rstrip('/')}.yaml
-schema: cygnus.campaign/1
-runner: cygnus.multi
-campaign_id: {slug}
-parent: {parent or 'none'}
-domain: worlds.planetary.{domain}
-objective: >
-  Known-object test on {t['name']} (TIC {t['tic']}{disp}): check that the calibrated residual screen
+    kind = "blind transit search" if blind else "known-object test"
+    objective = ("""  Screen the full usable light curve for transit-like dips.
+  Treat each recovered dip as an unverified lead until vetting. A dip alone implies no orbital period."""
+                 if blind else f"""  Known-object test on {t['name']} (TIC {t['tic']}{disp}): check that the calibrated residual screen
   recovers {what}, measure the depth, then screen the same light curves for further transit-like
   dips outside the catalogued transits. A further dip is an unverified lead until vetted; it does
-  not imply a period.
-outputs: {out}
-random_seed: {seed}
-
-targets:
-  - name: {t['name']}
+  not imply a period.""")
+    if blind:
+        fields = {key: t[key] for key in ("name", "ra_deg", "dec_deg")}
+        fields.update(frame="ICRS", epoch=position_epoch(t), position_source=t["position_source"])
+        for key in ("tic", "gaia_dr3_id", "kic", "epic", "tmag", "gmag", "catalogue_query",
+                    "catalogue_retrieved_utc", "catalogue_endpoint"):
+            if t.get(key) not in (None, ""):
+                fields[key] = t[key]
+        target = "\n".join(f"    {key}: {json.dumps(value, allow_nan=False)}" for key, value in fields.items()).lstrip()
+    else:
+        target = f"""name: {t['name']}
     tic: {t['tic']}
     ra_deg: {t['ra_deg']}
     dec_deg: {t['dec_deg']}
@@ -171,9 +202,36 @@ targets:
     tmag: {t.get('tmag')}
     catalogue_row_updated: "{t.get('catalogue_row_updated', '')}"
     catalogue_query: {json.dumps(t.get("catalogue_query") or "")}
-    catalogue_retrieved_utc: {json.dumps(t.get("catalogue_retrieved_utc") or "")}
+    catalogue_retrieved_utc: {json.dumps(t.get("catalogue_retrieved_utc") or "")}"""
+        veto = "\n# Catalogued transits are excluded from the search for further dips and are the positive control.\n" + veto
+    ephemeris_steps = "" if blind else """  - period_aliases:
+      depth_ratio: [0.5, 2.0]
+      min_period_days: 1.0
+      min_coverage: 0.5
+      excluded_below: 0.3
+      duration_frac_err: 0.1
+"""
+    independent_steps = "" if blind else "  - fetch_independent: {}\n  - alias_cross_instrument: {}\n"
+    title = json.dumps(f"Blind transit search for {t['name']}") if blind else f"Known-object test, {t['name']}"
+    summary = ("    Calibrated search for transit-like dips across the usable light curve."
+               if blind else f"""    Known-object test on {t['name']}: positive control on the catalogued transit(s), calibrated
+    screen for further dips, catalogue cross-match.""")
+    return _yaml_nulls(f"""# CYGNUS {kind} for {t['name']}, generated {now_utc()[:10]} by `python -m cygnus.multi new`.
+{arch_comment}# Target values are copied from: {origin}. Run with
+#   python -m cygnus.multi run {out.rstrip('/')}.yaml
+#   python -m cygnus.multi report {out.rstrip('/')}.yaml
+schema: cygnus.campaign/1
+runner: cygnus.multi
+campaign_id: {slug}
+parent: {parent or 'none'}
+domain: worlds.planetary.{domain}
+objective: >
+{objective}
+outputs: {out}
+random_seed: {seed}
 
-# Catalogued transits are excluded from the search for further dips and are the positive control.
+targets:
+  - {target}
 {veto}
 
 steps:
@@ -201,31 +259,22 @@ steps:
   - event_census:
       pad_days: 0.25
       z_max: 5.0
-  - period_aliases:
-      depth_ratio: [0.5, 2.0]
-      min_period_days: 1.0
-      min_coverage: 0.5
-      excluded_below: 0.3
-      duration_frac_err: 0.1
-  - moving_objects:
+{ephemeris_steps}  - moving_objects:
       radius_arcsec: 600
-  - fetch_independent: {{}}
-  - alias_cross_instrument: {{}}
-{rv_step}  - variability_guard:
+{independent_steps}{rv_step}  - variability_guard:
       match_arcsec: 10
   - prior_art:
       radius_arcsec: 30
 
 record:
   path: {out}sky_record.json
-  title: Known-object test, {t['name']}
-  kind: known-object test
+  title: {title}
+  kind: {kind}
   outcome: pipeline_check
   report: {out}REPORT.md
   search_log: {out}SEARCH_LOG.md
   summary: >
-    Known-object test on {t['name']}: positive control on the catalogued transit(s), calibrated
-    screen for further dips, catalogue cross-match.
+{summary}
   checks:
     - {{name: "Product integrity (SHA-256)", state: not_tested}}
     - {{name: "{CHECK_KNOWN}", state: not_tested}}
@@ -295,7 +344,7 @@ def _fmt(v, nd=0):
     return str(v)
 
 
-def _transit_sections(known, cal, evs, repeats) -> list[str]:
+def _transit_sections(known, cal, evs, repeats, *, blind=False) -> list[str]:
     """Report sections that only apply when light curves were screened."""
     L: list[str] = []
     L += ["", "## Positive control (catalogued transit)", "",
@@ -312,6 +361,8 @@ def _transit_sections(known, cal, evs, repeats) -> list[str]:
           " the error is statistical only. A depth unlike the catalogue's may reflect dilution, detrending or"
           " an epoch/duration error; it is reported, not used as a pass mark.", ""]
 
+    if blind:
+        L = [""]
     L += ["## Calibration and sensitivity", "",
           "| Product | k* (sign-flip null) | At grid floor | 90 % completeness depth at k = 5, by duration | at k* |", "|---|---|---|---|---|"]
     for pid, c in cal.items():
@@ -321,16 +372,23 @@ def _transit_sections(known, cal, evs, repeats) -> list[str]:
         L.append(f"| `{pid}` | {_fmt(c.get('k_star'))} | {c.get('k_star_at_grid_floor')} | {dec} | {kst} |")
     L += ["", "The null result (if any) excludes only dips deeper than the 90 %-completeness depth for their duration.", ""]
 
-    L += ["## Screen events outside the catalogued epoch", ""]
+    L += ["## Screen events" if blind else "## Screen events outside the catalogued epoch", ""]
     if evs:
-        L += ["Entries merged where they overlap in time. *Persistent* = SAP and PDCSAP at two or more baselines.", "",
+        persistence = ("Persistent events recur across two or more detrending baselines. "
+                       "Where both reductions are available, the screen also requires agreement between them."
+                       if blind else
+                       "Entries merged where they overlap in time. *Persistent* = SAP and PDCSAP at two or more baselines.")
+        L += [persistence, "",
               "| Product | Mid time (BJD) | Deepest median residual | Max cadences | Flux | Baselines (d) | Persistent |",
               "|---|---|---|---|---|---|---|"]
         for pid, e in sorted(evs, key=lambda x: (not x[1]["persistent"], x[1]["deepest_median_residual"])):
             L.append(f"| `{pid}` | {e['mid_time_BJD_like']:.5f} | {e['deepest_median_residual']:.5f} | {e['max_cadences']} | "
                      f"{'+'.join(e['flux_types'])} | {', '.join(f'{b:g}' for b in e['baselines_days'])} | {'yes' if e['persistent'] else 'no'} |")
-        L += ["", "None has been vetted: centroids, pointing, background, momentum dumps and other reductions are **not tested**."
-              " Most screen events in TESS light curves are systematics; each is at most an unverified lead.", ""]
+        note = ("See the checks below for the artifact tests performed during screening. Each dip remains an unverified lead."
+                if blind else
+                "None has been vetted: centroids, pointing, background, momentum dumps and other reductions are **not tested**."
+                " Most screen events in TESS light curves are systematics; each is at most an unverified lead.")
+        L += ["", note, ""]
     else:
         L += ["None at the threshold used.", ""]
 
@@ -375,6 +433,7 @@ def draft_report(spec: dict, root: Path) -> list[Path]:
     n_pers = sum(e["persistent"] for _, e in evs)
     cid = spec["campaign_id"]
     screened = "residual_screen" in o
+    blind = spec.get("domain") == "worlds.planetary.blind_transit"
     nss_out = (o.get("astrometric_vetting") or {}).get("result", {}).get("targets", {})
 
     L = [DRAFT_MARKER, f"# {rec.get('title', cid)}", "",
@@ -388,11 +447,13 @@ def draft_report(spec: dict, root: Path) -> list[Path]:
          "## Bottom line", ""]
     if kstate.get("state") == "passed":
         L.append(f"The calibrated screen **recovered the catalogued transit** of {tgt.get('name')} ({kstate.get('note')}).")
-    elif kstate:
+    elif kstate and not blind:
         L.append(f"Positive control **{kstate.get('state', 'not_tested').replace('_', ' ')}**: {kstate.get('note', '')}.")
     if not screened:
         L.append("No light curve was screened in this campaign (steps run: "
                  + ", ".join(summ.get("steps_run", [])) + "); see *Checks* for what was tested.")
+    elif blind:
+        L.append(f"The blind screen found {n_out} threshold entries, {len(evs)} distinct events and {n_pers} persistent events.")
     elif n_out:
         L.append(f"Outside the catalogued epoch the screen left {n_out} threshold entries forming **{len(evs)} distinct event(s)**, "
                  f"**{n_pers} persistent** (SAP and PDCSAP, two or more baselines). None is vetted; see *Screen events*.")
@@ -406,7 +467,10 @@ def draft_report(spec: dict, root: Path) -> list[Path]:
                  f"{c['n_allowed']} of {c['n_aliases']} period aliases remain. See *Repeat candidates*.")
     for name, r in nss_out.items():
         L.append(f"Gaia DR3 NSS, {name}: **{r.get('state')}** — {r.get('note')}.")
-    L += ["", "This is a pipeline check on a known object, not a discovery claim."
+    if blind:
+        L += ["", "Each recovered dip remains an unverified lead pending vetting. A dip alone implies no orbital period.", ""]
+    else:
+        L += ["", "This is a pipeline check on a known object, not a discovery claim."
           + (" Two transits allow only the listed period aliases; they do not fix the period." if repeats else
              " No period is implied by a single transit." if screened else ""), ""]
 
@@ -432,7 +496,7 @@ def draft_report(spec: dict, root: Path) -> list[Path]:
         L += ["", "An NSS solution at or above the significance threshold means the companion is already known to Gaia; no"
               " solution is *inconclusive* (Gaia's NSS sensitivity is incomplete), never a pass. Full rows: `nss.json`.", ""]
     if screened:
-        L += _transit_sections(known, cal, evs, repeats)
+        L += _transit_sections({} if blind else known, cal, evs, repeats, blind=blind)
     if prior:
         L += ["## Catalogue cross-match", ""]
     for name, res in prior.items():
@@ -473,8 +537,11 @@ def draft_report(spec: dict, root: Path) -> list[Path]:
               "No light curve was retrieved, so there are no rows, thresholds or entries to report:", ""]
         for pid, p in prods.items():
             S.append(f"- `{pid}` — {p.get('archive')}, {p.get('kind')} ({p.get('description') or p.get('format')})")
-    S += ["", "## Not searched / not tested", ""]
-    if screened:
+    S += ["", "## Search coverage" if blind else "## Not searched / not tested", ""]
+    if blind:
+        S += ["- The screen covered usable cadences in the retrieved light-curve products.",
+              "- The sky record lists the status of localization, artifact and literature checks.", ""]
+    elif screened:
         S += ["- Sectors beyond those listed above (at most six light curves per target are retrieved).",
               "- Full-frame-image and non-SPOC light curves; alternative detrending; difference-image centroids;"
               " pointing correlation; ADS literature.", ""]

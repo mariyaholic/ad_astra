@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+from datetime import datetime
 from io import BytesIO
+from pathlib import Path
 from threading import Barrier, Event, Lock
 from types import SimpleNamespace
 
@@ -31,6 +33,231 @@ def toi(number=2, **changes):
     return {"toi": f"{number}.01", "tid": str(number), "tfopwg_disp": "PC", "ra": "10", "dec": "20",
             "pl_tranmid": "2459002", "pl_orbper": "20", "pl_trandep": "1000", "pl_trandurh": "2",
             "st_tmag": "11", "rowupdate": "2026-10-01", **changes}
+
+
+EXOFOP_CSV = (
+    "\ufeffTOI,TIC ID,TFOPWG Disposition,RA,Dec,TESS Mag,Depth (ppm),Duration (hours),Epoch (BJD),"
+    "Period (days),Sectors,Date TOI Alerted (UTC),Date Modified\n"
+    '2.01,2,PC,12:30:00.0,-00:30:00.0,9.8,1200,2.4,2459002,20,"1,2",2026-09-01,2026-10-01\n'
+    "3.01,3,APC,10.5,+20.75,10.5,1000,2.1,2459003,21,1,2026-09-02,2026-10-02\n"
+)
+
+
+def test_exofop_csv_normalizes_columns_and_coordinates():
+    from cygnus import targets
+
+    requested = []
+    rows = targets.fetch_exofop_tois(fetch=lambda url: requested.append(url) or EXOFOP_CSV)
+    assert requested == [targets.EXOFOP_TOI_URL]
+    assert tuple(rows[0]) == targets.TOI_COLUMNS
+    assert rows[0] == {"toi": "2.01", "tid": "2", "tfopwg_disp": "PC", "ra": 187.5, "dec": -0.5,
+                       "st_tmag": "9.8", "pl_trandep": "1200", "pl_trandurh": "2.4", "pl_tranmid": "2459002",
+                       "pl_orbper": "20", "sectors": "1,2", "toi_created": "2026-09-01", "rowupdate": "2026-10-01"}
+    assert (rows[1]["ra"], rows[1]["dec"]) == (10.5, 20.75)
+    assert targets.exofop_toi_row({"RA": "00:00:00.0", "Dec": "+90:00:00"})["dec"] == 90
+
+
+@pytest.mark.parametrize(("ra", "dec"), [("24:00:00", "-90:00:01"), ("04:60:00", "+12:11:60"),
+                                        ("360", "91"), ("-1", "-91"), ("nan", "inf"), ("inf", "-inf")])
+def test_exofop_rejects_invalid_coordinate_pairs(ra, dec):
+    from cygnus.targets import exofop_toi_row
+
+    row = exofop_toi_row({"RA": ra, "Dec": dec})
+    assert row["ra"] is None and row["dec"] is None
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_target_numbers_reject_booleans(value):
+    from cygnus.targets import _f
+
+    assert _f(value) is None
+
+
+@pytest.mark.parametrize(("ra", "dec"), [(True, 20), (10, False)])
+def test_scout_coordinates_reject_booleans(ra, dec):
+    assert not scout().coordinates(ra, dec)
+
+
+def test_exofop_http_stream_is_throttled_bounded_and_closed(monkeypatch):
+    from cygnus import targets
+
+    calls = []
+    payload = EXOFOP_CSV.encode()
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            calls.append("closed")
+
+        def raise_for_status(self):
+            calls.append("status")
+
+        def iter_content(self, chunk_size):
+            assert 0 < chunk_size <= 64 * 1024
+            yield payload[:20]
+            yield payload[20:]
+
+    def get(url, *, stream, timeout):
+        assert stream and timeout > 0
+        calls.append(url)
+        return Response()
+
+    monkeypatch.setattr("cygnus.ingest.netio.default_session", lambda: SimpleNamespace(get=get))
+    monkeypatch.setattr(targets.throttle, "wait", lambda url: calls.append(("throttle", url)))
+    assert len(targets.fetch_exofop_tois()) == 2
+    monkeypatch.setattr(targets, "_EXOFOP_MAX_BYTES", len(payload) - 1)
+    with pytest.raises(RuntimeError, match="byte cap"):
+        targets.fetch_exofop_tois()
+    assert calls == [("throttle", targets.EXOFOP_TOI_URL), targets.EXOFOP_TOI_URL, "status", "closed"] * 2
+
+
+@pytest.mark.parametrize("bulk", [False, True])
+def test_exact_toi_refresh_falls_back_on_tap_http_failure(bulk, monkeypatch):
+    from requests import HTTPError, Response
+
+    from cygnus import targets
+
+    queue_row = {"name": "TOI-2.01", "tic": 2}
+    calls = []
+
+    def tap(query):
+        calls.append(query)
+        if query.endswith("WHERE tid IN (4)"):
+            return [toi(4)]
+        response = Response()
+        response.status_code = 403
+        raise HTTPError("Forbidden", response=response)
+
+    def mirror():
+        calls.append(targets.EXOFOP_TOI_URL)
+        return parse_mirror(fetch=lambda url: EXOFOP_CSV)
+
+    parse_mirror = targets.fetch_exofop_tois
+    monkeypatch.setattr(targets, "_fetch", tap)
+    monkeypatch.setattr(targets, "fetch_exofop_tois", mirror)
+    if bulk:
+        lookup = targets.bulk_refresh_rows([queue_row, {"tic": 3}, {"tic": 4}], chunk_size=1, fallback_exofop=True)
+        refreshed = targets.refresh_queue_target(queue_row, fetch=lookup)
+        other = targets.refresh_queue_target({"name": "TOI-3.01", "tic": 3}, fetch=lookup)
+        primary = targets.refresh_queue_target({"name": "TOI-4.01", "tic": 4}, fetch=lookup)
+        assert other["catalogue_retrieved_utc"] == refreshed["catalogue_retrieved_utc"]
+        assert calls[2].endswith("WHERE tid IN (3)")
+        assert primary["catalogue_endpoint"] == targets.EXO_TAP and primary["catalogue_query"] == calls[3]
+    else:
+        refreshed = targets.refresh_queue_target(queue_row, fetch=tap, exofop_fetch=mirror)
+    assert calls[0].endswith("WHERE tid IN (2)" if bulk else "WHERE tid = 2")
+    assert calls.count(targets.EXOFOP_TOI_URL) == 1
+    assert refreshed["catalogue_endpoint"] == targets.EXOFOP_TOI_URL
+    assert refreshed["catalogue_query"] == "sort=toi&output=csv"
+    assert datetime.fromisoformat(refreshed["catalogue_retrieved_utc"]).utcoffset() is not None
+    assert (refreshed["ra_deg"], refreshed["dec_deg"], refreshed["period_days"]) == (187.5, -0.5, 20)
+
+
+@pytest.mark.parametrize("bulk", [False, True])
+@pytest.mark.parametrize("matches", [0, 1, 2])
+def test_exact_toi_refresh_uses_healthy_tap_answer_without_mirror(bulk, matches):
+    from cygnus import targets
+
+    queue_row = {"name": "TOI-2.01", "tic": 2}
+    calls = []
+
+    def tap(query):
+        calls.append(query)
+        return [toi()] * matches
+
+    def mirror():
+        pytest.fail("a healthy TAP response must not use the mirror")
+
+    def refresh():
+        if bulk:
+            lookup = targets.bulk_refresh_rows([queue_row], fetch=tap, fallback_exofop=True, exofop_fetch=mirror)
+            return targets.refresh_queue_target(queue_row, fetch=lookup)
+        return targets.refresh_queue_target(queue_row, fetch=tap, exofop_fetch=mirror)
+
+    if matches == 1:
+        row = refresh()
+        assert row["catalogue_endpoint"] == targets.EXO_TAP
+        assert row["catalogue_query"] == calls[0]
+        assert datetime.fromisoformat(row["catalogue_retrieved_utc"]).utcoffset() is not None
+    else:
+        with pytest.raises(ValueError, match=f"got {matches}"):
+            refresh()
+    assert len(calls) == 1
+
+
+def test_exact_toi_refresh_does_not_fallback_on_http_400_or_bad_csv():
+    from requests import HTTPError, Response
+
+    from cygnus import targets
+
+    queue_row = {"name": "TOI-2.01", "tic": 2}
+
+    def bad_request(query):
+        resp = Response()
+        resp.status_code = 400
+        raise HTTPError("Invalid ADQL", response=resp)
+
+    def wrong_columns(query):
+        raise ValueError("TOI TAP CSV is missing identity columns")
+
+    def mirror():
+        pytest.fail("client errors and bad CSV schemas must not fall back to the mirror")
+
+    with pytest.raises(HTTPError):
+        targets.refresh_queue_target(queue_row, fetch=bad_request, exofop_fetch=mirror)
+    with pytest.raises(ValueError, match="identity columns"):
+        targets.refresh_queue_target(queue_row, fetch=wrong_columns, exofop_fetch=mirror)
+
+
+@pytest.mark.parametrize("bulk", [False, True])
+@pytest.mark.parametrize("disabled", [False, True])
+def test_refresh_respects_mirror_opt_out_and_injected_tap_fetch(bulk, disabled, monkeypatch):
+    from cygnus import targets
+
+    queue_row = {"name": "TOI-2.01", "tic": 2}
+
+    def tap(query):
+        raise OSError("synthetic TAP outage")
+
+    def mirror():
+        pytest.fail("mirror fetch was disabled or absent for an injected TAP fetch")
+
+    monkeypatch.setattr(targets, "fetch_exofop_tois", mirror)
+    options = {"fetch": tap, "fallback_exofop": not disabled, "exofop_fetch": mirror if disabled else None}
+    with pytest.raises(OSError, match="synthetic TAP outage"):
+        if bulk:
+            targets.bulk_refresh_rows([queue_row], **options)
+        else:
+            targets.refresh_queue_target(queue_row, **options)
+
+
+def test_cloud_plan_tries_individual_tap_before_exofop_after_bulk_failure(tmp_path, monkeypatch):
+    from cygnus import cloud, targets
+
+    (tmp_path / "queue.csv").write_text("name,tic,rank\nTOI-2.01,2,1\nTOI-3.01,3,2\n")
+    calls = []
+
+    def tap(query):
+        selection = query.split(" WHERE ")[1]
+        calls.append(selection)
+        if selection == "tid = 2":
+            return [toi()]
+        raise ConnectionError("synthetic TAP outage")
+
+    def mirror():
+        calls.append(targets.EXOFOP_TOI_URL)
+        return [toi(3)]
+
+    monkeypatch.setattr(targets, "_fetch", tap)
+    monkeypatch.setattr(targets, "fetch_exofop_tois", mirror)
+    cfg = {"schema": "cygnus.cloud/1", "queue": "queue.csv", "limit": 2, "max_source_queries": 2, "max_tier": "T0"}
+    plan = cloud.make_plan(tmp_path, cfg)
+
+    assert calls == ["tid IN (2, 3)", "tid = 2", "tid = 3", targets.EXOFOP_TOI_URL]
+    assert [row["endpoint"] for row in plan["selection"]] == [targets.EXO_TAP, targets.EXOFOP_TOI_URL]
+    assert list(plan["targets"]) == ["toi-2-01", "toi-3-01"]
 
 
 def adapters(monkeypatch, calls, *, outage=False):
@@ -77,7 +304,8 @@ def test_inventory_accounts_for_every_registered_source_without_fake_download_su
     assert all(row["reason"] for row in inventory.values())
 
 
-@pytest.mark.parametrize("change", [{"sources": ["typo"]}, {"field_limit": 0},
+@pytest.mark.parametrize("change", [{"sources": ["typo"]}, {"sources": ["koa"]}, {"field_limit": 0},
+                                   {"bootstrap_source": "unknown"}, {"bootstrap_source": "gaia", "sources": ["mast"]},
                                    {"bootstrap_top": 10001}, {"cone_arcsec": float("nan")},
                                    {"budget": {"product_mb": float("inf")}}])
 def test_unbounded_or_unknown_scout_requests_are_rejected(change):
@@ -95,6 +323,159 @@ def test_bootstrap_uses_fresh_bounded_catalogue_not_a_saved_queue(tmp_path):
     assert len(result["excluded"]) == 3
     assert result["queries"][0]["query"] == seen[0]
     assert result["targets"][0]["position_epoch"] == "J2015.5"
+
+
+def test_exoarchive_bootstrap_preserves_mirror_provenance_on_tap_failure(monkeypatch):
+    from cygnus import targets
+
+    module = scout()
+    parsed = targets.fetch_exofop_tois(fetch=lambda url: EXOFOP_CSV)
+    monkeypatch.setattr(targets, "fetch_exofop_tois", lambda: parsed)
+
+    def unavailable(query):
+        raise ConnectionError("synthetic TAP error")
+
+    result = module.bootstrap(module.normalize_config(config(bootstrap_top=1)), fetch=unavailable)
+    assert result["state"] == "answered"
+    assert [q["endpoint"] for q in result["queries"]] == [targets.EXO_TAP, targets.EXOFOP_TOI_URL]
+    assert "synthetic TAP error" in result["queries"][0]["error"]
+    target, = result["targets"]
+    assert target["name"] == "TOI-2.01" and target["source"] == "exoarchive"
+    assert target["catalogue_endpoint"] == targets.EXOFOP_TOI_URL
+    assert target["catalogue_query"] == result["queries"][1]["query"]
+    assert target["catalogue_retrieved_utc"] == result["queries"][1]["retrieved_utc"]
+    assert "ExoFOP" in target["position_source"] and "ExoFOP" in result["note"]
+
+
+def gaia_row(**changes):
+    return {"source_id": "1234567890123456789", "ra": "10", "dec": "20", "parallax": "5.3",
+            "phot_g_mean_mag": "6.5", "ruwe": "1.02", **changes}
+
+
+def test_auto_bootstrap_falls_through_tap_and_mirror_outages_to_gaia(tmp_path, monkeypatch):
+    from requests import HTTPError, Response
+
+    from cygnus import targets
+    from cygnus.multi.archives.astronomy import GAIA_TAP, GaiaAdapter
+
+    module = scout()
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path / "scratch"))
+    calls = []
+    response = Response()
+    response.status_code = 403
+
+    def tap(query):
+        calls.append(targets.EXO_TAP)
+        raise HTTPError("403 Forbidden", response=response)
+
+    def mirror():
+        calls.append(targets.EXOFOP_TOI_URL)
+        raise OSError("synthetic ExoFOP outage")
+
+    def gaia(self, endpoint, query):
+        if "BETWEEN" in query:
+            calls.append(endpoint)
+            return [gaia_row(), gaia_row(source_id="2", parallax="nan")]
+        return []
+
+    monkeypatch.setattr(targets, "_fetch", tap)
+    monkeypatch.setattr(targets, "fetch_exofop_tois", mirror)
+    monkeypatch.setattr(GaiaAdapter, "tap_csv", gaia)
+    receipt = module.scout(tmp_path, config(sources=["exoarchive", "gaia"]), executor=module.direct_executor)
+    attempts = [a for a in receipt["attempts"] if a.get("kind") == "bootstrap"]
+    assert [(a["source"], a["result"]["state"]) for a in attempts] == [("exoarchive", "unavailable"), ("gaia", "answered")]
+    assert calls == [targets.EXO_TAP, targets.EXOFOP_TOI_URL, f"{GAIA_TAP}/sync"]
+    assert receipt["sources"]["exoarchive"]["state"] == "unavailable"
+    assert receipt["fields"] and receipt["retrieval_targets"] and len(receipt["targets"]) == 1
+    assert receipt["fields"][0]["gaia_dr3_id"] == "1234567890123456789"
+    assert any("invalid ID" in row["reason"] for row in receipt["excluded"])
+
+
+@pytest.mark.parametrize("source", ["gaia", "gaia_nss"])
+def test_explicit_gaia_bootstrap_routes_and_provenance(tmp_path, monkeypatch, source):
+    from cygnus.multi.archives.astronomy import GAIA_TAP, GaiaAdapter
+
+    module = scout()
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path / "scratch"))
+    seen = []
+    orbit = {"period": "85.7", "period_error": "2.1", "semi_amplitude_primary": "8.4",
+             "semi_amplitude_primary_error": "0.41", "eccentricity": "0.3", "eccentricity_error": "0.09"}
+
+    def tap(self, endpoint, query):
+        if "POINT" in query:
+            return []
+        seen.append((endpoint, query))
+        if source == "gaia_nss":
+            return [gaia_row(nss_solution_type="AstroSpectroSB1", **orbit),
+                    gaia_row(nss_solution_type="SB1", **{**orbit, "period": "inf"}, source_id="2")]
+        return [gaia_row()]
+
+    monkeypatch.setattr(GaiaAdapter, "tap_csv", tap)
+    receipt = module.scout(tmp_path, config(sources=["gaia"], bootstrap_source=source), executor=module.direct_executor)
+    assert [a["source"] for a in receipt["attempts"] if a.get("kind") == "bootstrap"] == [source]
+    assert receipt["sources"]["exoarchive"]["state"] == "not_requested"
+    target, = receipt["targets"]
+    assert target["source"] == source
+    assert target["source_id"] == target["name"] == "Gaia DR3 1234567890123456789"
+    assert target["gaia_dr3_id"] == "1234567890123456789"
+    assert (target["ra_deg"], target["dec_deg"], target["epoch"]) == (10, 20, "J2016.0")
+    assert target["position_source"] == "Gaia DR3 ICRS J2016.0"
+    assert seen == [(target["catalogue_endpoint"], target["catalogue_query"])]
+    assert target["catalogue_endpoint"] == f"{GAIA_TAP}/sync"
+    assert datetime.fromisoformat(target["catalogue_retrieved_utc"]).utcoffset() is not None
+    query = target["catalogue_query"]
+    assert "TOP 5" in query
+    if source == "gaia":
+        assert "gaiadr3.gaia_source" in query and "phot_g_mean_mag BETWEEN 6 AND 12" in query
+        assert query.endswith("ORDER BY phot_g_mean_mag ASC, source_id ASC")
+        assert target["route"] == "blind_transit" and target["gmag"] == 6.5 and target["ruwe"] == 1.02
+    else:
+        assert "gaiadr3.nss_two_body_orbit" in query and "JOIN gaiadr3.gaia_source" in query
+        assert "('SB1', 'AstroSpectroSB1')" in query
+        assert target["route"] == "nss_companion" and target["nss_solution_type"] == "AstroSpectroSB1"
+        assert all(target[k] == float(v) and target["source_row"][k] == v for k, v in orbit.items())
+
+
+def test_mast_only_bootstrap_bounds_timeseries_samples_and_preserves_queries():
+    from cygnus.multi.archives.astronomy import MAST_API
+
+    module = scout()
+    c = module.normalize_config(config(sources=["mast"], bootstrap_top=3, mast_collections=["TESS", "Kepler", "K2", "HST"]))
+    seen = []
+
+    def mashup(service, params, *, pagesize):
+        assert service == "Mast.Caom.Filtered"
+        filters = {r["paramName"]: r["values"] for r in params["filters"]}
+        collection, = filters["obs_collection"]
+        assert filters["dataproduct_type"] == ["timeseries"]
+        if collection == "TESS":
+            assert filters["provenance_name"] == ["SPOC"]
+        seen.append((collection, pagesize))
+        names = {"TESS": "2", "Kepler": "kplr000000003", "K2": "ktwo000000004"}
+        return {"data": [{"target_name": names[collection], "s_ra": 10., "s_dec": 20., "obsid": len(seen)}]}
+
+    result = module.bootstrap(c, fetch=mashup)
+    assert seen == [("TESS", 3), ("Kepler", 2), ("K2", 1)]
+    assert [t["source_id"] for t in result["targets"]] == ["TESS:2", "Kepler:kplr000000003", "K2:ktwo000000004"]
+    assert [result["targets"][i][key] for i, key in enumerate(("tic", "kic", "epic"))] == [2, 3, 4]
+    for target, query in zip(result["targets"], result["queries"], strict=True):
+        assert target["route"] == "blind_transit"
+        assert target["catalogue_endpoint"] == query["endpoint"] == MAST_API
+        assert target["catalogue_query"] == query["query"]
+        assert target["catalogue_retrieved_utc"] == query["retrieved_utc"]
+
+
+def test_gaia_scout_recipe_normalizes():
+    import yaml
+
+    path = Path(__file__).resolve().parents[1] / "cloud" / "scout_gaia.yaml"
+    recipe = scout().normalize_config(yaml.safe_load(path.read_text(encoding="utf-8")))
+    assert recipe["sources"] == ["gaia", "mast", "koa"]
+    assert recipe["bootstrap_source"] == "gaia" and recipe["bootstrap_top"] == 25
+    assert (recipe["field_limit"], recipe["target_limit"], recipe["rows_per_catalogue"], recipe["products_per_source"],
+            recipe["cone_arcsec"], recipe["max_jobs"]) == (1, 2, 5, 1, 60, 25)
+    assert recipe["mast_collections"] == ["TESS", "Kepler", "K2"]
+    assert recipe["fields"] == recipe["solar_objects"] == []
 
 
 def test_catalogue_candidates_keep_source_ids_and_do_not_merge_by_position():
@@ -255,6 +636,121 @@ def test_acquired_spoc_is_tic_bound_and_reused_by_cloud_plan(tmp_path, monkeypat
     monkeypatch.setattr("cygnus.ingest.netio.fetch_to_file", lambda *a, **k: {"truncated": False})
     mismatch = module.fetch_product(product, path, 1024**2)
     assert not mismatch["eligible"] and mismatch["state"] == "identity_failed"
+
+
+@pytest.mark.parametrize(("fmt", "identity", "header", "timesys", "eligible"), [
+    ("spoc_lc", {"tic": 2}, {"TICID": "2.0"}, "TDB", True),
+    ("spoc_lc", {"tic": 1}, {"TICID": True}, "TDB", False),
+    ("spoc_lc", {"tic": 2}, {"TICID": 3, "RA_OBJ": 10., "DEC_OBJ": 20.}, "TDB", False),
+    ("spoc_lc", {"tic": 2}, {"TICID": 2}, "UTC", False),
+    ("spoc_lc", {}, {"RA_OBJ": 10.001, "DEC_OBJ": 20.}, "TDB", True),
+    ("kepler_lc", {"kic": 3}, {"KEPLERID": "3"}, "TDB", True),
+    ("kepler_lc", {"kic": 3}, {"KEPLERID": 2, "RA_OBJ": 10., "DEC_OBJ": 20.}, "TDB", False),
+    ("kepler_lc", {"epic": 201000001, "tic": 2}, {"KEPLERID": "201000001"}, "TDB", True),
+    ("k2_lc", {"epic": 201000001, "tic": 2}, {"KEPLERID": 201000001.0}, "TDB", True),
+    ("k2_lc", {"epic": 201000001}, {"KEPLERID": "201000002", "RA_OBJ": 10., "DEC_OBJ": 20.}, "TDB", False),
+    ("k2_lc", {}, {"RA_OBJ": 10.001, "DEC_OBJ": 20.}, "TDB", True),
+    ("k2_lc", {}, {"RA_OBJ": 10.01, "DEC_OBJ": 20.}, "TDB", False),
+    ("k2_lc", {}, {"RA_OBJ": 10., "DEC_OBJ": 91.}, "TDB", False),
+])
+def test_blind_mast_fits_uses_mission_identity_or_configured_cone(
+        tmp_path, monkeypatch, fmt, identity, header, timesys, eligible):
+    from _multi_fixtures import write_spoc
+    from astropy.io import fits
+
+    module = scout()
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path / "scratch"))
+    target = {"name": "Gaia DR3 1234567890123456789", "source": "gaia", "ra_deg": 10., "dec_deg": 20., **identity}
+    product = {"target": target, "selection": {"radius_arcsec": 5.}, "ref": {"archive": "mast",
+        "product_id": "synthetic.fits", "url": "https://example.invalid/synthetic.fits", "format": fmt, "kind": "lightcurve"}}
+    path = tmp_path / "scratch/data/synthetic.fits"
+
+    def fetch(url, dest, **kwargs):
+        write_spoc(dest, n=1728, cadence_s=600, bjdrefi=2459000, t_start=0, dips=[2.], sector=1)
+        with fits.open(dest, mode="update") as hdus:
+            hdus[0].header.update(header)
+            hdus[1].header["TIMESYS"] = timesys
+        return {"truncated": False}
+
+    monkeypatch.setattr("cygnus.ingest.netio.fetch_to_file", fetch)
+    result = module.fetch_product(product, path, 1024**2)
+    assert result["eligible"] is eligible
+    assert result["route"] == ("blind_transit" if eligible else "time_series_review")
+    checks = {c["name"]: c["state"] for c in result["checks"]}
+    assert checks["MAST FITS target identity"] == ("passed" if eligible or timesys != "TDB" else "failed")
+    assert checks["Declared TDB time system"] == ("passed" if timesys == "TDB" else "inconclusive")
+    assert result["state"] == ("identity_failed" if timesys == "TDB" and not eligible else "downloaded")
+
+
+@pytest.mark.parametrize(("header", "time_check"), [({"TIMESYS": "TDB"}, "passed"), ({}, "inconclusive")])
+def test_acquire_single_hdu_mast_fits_checks_primary_header(tmp_path, monkeypatch, header, time_check):
+    from astropy.io import fits
+
+    module = scout()
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path))
+
+    def fetch(url, dest, **kwargs):
+        fits.PrimaryHDU(header=fits.Header({"TICID": 2, **header})).writeto(dest)
+        return {"truncated": False}
+
+    monkeypatch.setattr("cygnus.ingest.netio.fetch_to_file", fetch)
+    product = {"target": {"name": "TIC 2", "tic": 2, "ra_deg": 10., "dec_deg": 20.}, "ref": {
+        "archive": "mast", "product_id": "primary.fits", "url": "https://example.invalid/primary.fits",
+        "format": "spoc_lc", "kind": "lightcurve"}}
+    result = module.fetch_product(product, tmp_path / "primary.fits", 1024**2)
+
+    assert result["state"] == "downloaded" and not result["eligible"]
+    checks = {row["name"]: row["state"] for row in result["checks"]}
+    assert checks["MAST FITS target identity"] == "passed"
+    assert checks["Declared TDB time system"] == time_check
+    assert checks["mast readable"] == "failed"
+
+
+def test_scout_bridge_rejects_transit_acquisition_in_nss_mode(tmp_path):
+    with pytest.raises(ValueError, match="^nss_companion mode does not accept a transit scout acquisition$"):
+        scout().bridge_config(tmp_path, {"mode": "nss_companion"}, tmp_path / "ACQUISITION.json")
+
+
+def test_blind_acquisition_verifies_files_and_preserves_mission_format_in_pins(tmp_path, monkeypatch):
+    from _multi_fixtures import write_spoc
+    from astropy.io import fits
+
+    module = scout()
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path / "scratch"))
+    field = {"name": "Synthetic field", "ra_deg": 10., "dec_deg": 20., "position_source": "synthetic"}
+
+    def discover(job):
+        product = {"target": job["target"], "selection": job["options"],
+                   "ref": {"archive": "mast", "product_id": "synthetic.fits", "format": "kepler_lc",
+                           "url": "https://example.invalid/synthetic.fits"}}
+        return {"state": "answered", "products": [product], "targets": [], "queries": []}
+
+    def fetch(url, dest, **kwargs):
+        write_spoc(dest, n=1728, cadence_s=600, bjdrefi=2459000, t_start=0, dips=[2.], sector=1)
+        with fits.open(dest, mode="update") as hdus:
+            hdus[0].header.update({"RA_OBJ": 10., "DEC_OBJ": 20.})
+        return {"truncated": False}
+
+    monkeypatch.setattr(module, "discover", discover)
+    monkeypatch.setattr("cygnus.ingest.netio.fetch_to_file", fetch)
+    c = config(sources=["mast"], fields=[field], mast_collections=["Kepler"])
+    found = module.scout(tmp_path, c, executor=module.direct_executor)
+    out = module.capsule(tmp_path, found)
+    acquired = module.acquire(tmp_path, out / "SCOUT.json", executor=module.direct_executor)
+    path = out / "ACQUISITION.json"
+    verified = module.verified_acquisition(tmp_path, path)
+    assert verified == acquired
+    row, = module.eligible_transit_products(verified)
+    assert row["route"] == "blind_transit"
+    assert module.eligible_transit_products({"products": [row, {"eligible": True, "route": "transit"},
+                                                          {**row, "eligible": False}]})[-1]["route"] == "transit"
+    cfg = module.bridge_config(tmp_path, {"mode": "blind_transit"}, path)
+    pin_plan = {"config": cfg, "targets": {"synthetic-field": field}}
+    pin, = module.pinned_inputs(tmp_path, pin_plan, "synthetic-field")
+    assert pin["format"] == "kepler_lc" and "tic" not in pin and pin["expected_sha256"] == row["sha256"]
+    module._verify_file(row).write_bytes(b"changed FITS")
+    with pytest.raises(ValueError, match="checksum"):
+        module.verified_acquisition(tmp_path, path)
 
 
 def test_acquisition_resume_and_transit_bridge_are_bound_to_downloaded_bytes(tmp_path, monkeypatch):

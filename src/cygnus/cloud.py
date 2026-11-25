@@ -73,9 +73,18 @@ def normalize_config(config):
     config = deepcopy(config)
     allowed = {"schema", "queue", "limit", "max_tier", "budget", "discriminating_question", "seed",
                "null_params", "t3", "t3_prf_resolution", "source_max_age_hours", "max_source_queries",
-               "retries", "acquisition"}
+               "retries", "acquisition", "mode", "nss"}
     if set(config) - allowed or config.get("schema") != "cygnus.cloud/1":
         raise ValueError("cloud config schema/keys are invalid")
+    mode = config.setdefault("mode", "toi")
+    if mode not in ("toi", "blind_transit", "nss_companion"):
+        raise ValueError("cloud mode must be toi, blind_transit or nss_companion")
+    if "nss" in config and (mode != "nss_companion" or not isinstance(config["nss"], dict)):
+        raise ValueError("nss must be a mapping in nss_companion mode")
+    if mode == "nss_companion":
+        if "acquisition" in config:
+            raise ValueError("nss_companion mode does not support acquisition")
+        config.setdefault("nss", {})
     if config.get("max_tier", "T3") not in ("T0", "T1", "T2", "T3"):
         raise ValueError("cloud max_tier must be T0 through T3; T4 is not enabled")
     config.setdefault("max_tier", "T3")
@@ -120,7 +129,13 @@ def normalize_config(config):
     if not t3["archives"] or any(a not in ("koa", "eso") for a in t3["archives"]):
         raise ValueError("T3 metadata archives must be koa/eso")
     config["t3"] = t3
-    inside(Path.cwd(), config["queue"])
+    queue = config.setdefault("queue", None)
+    if queue is not None:
+        if not isinstance(queue, str):
+            raise ValueError("queue must be a relative path")
+        inside(Path.cwd(), queue)
+    elif mode == "toi":
+        raise ValueError("toi mode requires a queue")
     return config
 
 
@@ -167,6 +182,49 @@ def checkpoint_path(root, plan, cid, stage):
     return inside(root, f"state/cloud_runs/{plan['id']}/checkpoints/{cid}.{stage}.json")
 
 
+def _source_files(root, config):
+    queue = inside(root, config["queue"]) if config.get("queue") else None
+    acquisition = config.get("acquisition")
+    receipt = inside(root, acquisition["path"]) if acquisition else None
+    if receipt and sha256_file(receipt) != acquisition["sha256"]:
+        raise ValueError("acquisition manifest changed")
+    return queue, receipt
+
+
+def _source_stamp(value):
+    stamp = datetime.fromisoformat(str(value or "").replace("Z", "+00:00"))
+    if stamp.utcoffset() is None:
+        raise ValueError("source retrieval time has no time zone")
+    return stamp
+
+
+def _blind_target(row):
+    from .multi.scaffold import target_from_row
+
+    return target_from_row(row, row.get("position_source") or "MAST/Gaia blind transit target", allow_blind=True)
+
+
+def _blind_acquisition_targets(acquisition):
+    from .cloud_scout import eligible_transit_products
+
+    rows = {}
+    for entry in eligible_transit_products(acquisition):
+        product = entry["product"]
+        target = deepcopy(product["target"])
+        query = next(iter(product.get("queries") or entry.get("queries") or ()), {})
+        stamp = entry.get("retrieved_utc") or acquisition.get("retrieved_utc")
+        if stamp is not None:
+            target["acquisition_retrieved_utc"] = stamp
+        target["catalogue_retrieved_utc"] = target.get("catalogue_retrieved_utc") or query.get("retrieved_utc") or stamp
+        target["catalogue_query"] = target.get("catalogue_query") or query.get("query")
+        target["catalogue_endpoint"] = target.get("catalogue_endpoint") or (
+            query.get("endpoint") if not product["target"].get("catalogue_query") else None)
+        target["epoch"] = target.get("epoch") or target.get("position_epoch")
+        identity = tuple(target.get(key) for key in ("name", "tic", "ra_deg", "dec_deg"))
+        rows.setdefault(identity, target)
+    return list(rows.values())
+
+
 def make_plan(root, config, *, refresh=None):
     """Select a finite queue batch and refresh its exact catalogue identities."""
     from .batch import LedgerLock
@@ -175,17 +233,28 @@ def make_plan(root, config, *, refresh=None):
 
     root = Path(root).resolve()
     config = normalize_config(config)
-    if config.get("acquisition"):
+    mode = config["mode"]
+    queue, receipt = _source_files(root, config)
+    source_path = queue or receipt
+    source_sha256 = sha256_file(source_path) if source_path else None
+    acquisition = None
+    if receipt:
         from .cloud_scout import verified_acquisition
-        receipt = inside(root, config["acquisition"]["path"])
-        if sha256_file(receipt) != config["acquisition"]["sha256"]:
-            raise ValueError("acquisition manifest changed")
-        verified_acquisition(root, receipt)
-    queue = inside(root, config["queue"])
-    rows = read_queue(queue)
+        acquisition = verified_acquisition(root, receipt)
+    if mode == "nss_companion":
+        from . import nss_cloud
+
+        rows = read_queue(queue) if queue else list(nss_cloud.fetch_nss_candidates(config["nss"]))
+    elif mode == "blind_transit" and acquisition is not None:
+        rows = _blind_acquisition_targets(acquisition)
+    elif queue:
+        rows = read_queue(queue)
+    else:
+        raise ValueError("blind_transit mode requires a queue or verified acquisition receipt")
     taken = {p.stem for p in (root / "campaigns").glob("*.yaml")}
     taken |= {p.parent.name for p in (root / "campaigns").glob("*/REJECTION.md")}
-    rows.sort(key=lambda r: (float(r.get("rank") or math.inf), r.get("name", "")))
+    if queue or mode != "nss_companion":
+        rows.sort(key=lambda r: (float(r.get("rank") or math.inf), r.get("name") or ""))
     selection, selected, seen = [], {}, set()
     queries = 0
     lock_path = root / "state/cloud_selection"
@@ -196,7 +265,7 @@ def make_plan(root, config, *, refresh=None):
         for prior in (root / "state/cloud_runs").glob("*/PLAN.json"):
             taken.update(json.loads(prior.read_text())["targets"])
         bulk_fetch = None
-        if refresh is None:
+        if mode == "toi" and refresh is None:
             candidates, tics, candidate_ids = [], set(), set()
             for row in rows:
                 cid = slug_for(row.get("name", ""))
@@ -215,18 +284,55 @@ def make_plan(root, config, *, refresh=None):
                     bulk_fetch = bulk_refresh_rows(candidates)
                 except Exception:  # noqa: BLE001, S110 - Each bounded lookup can still query TAP directly.
                     pass
-        for row in rows:
-            cid = slug_for(row.get("name", ""))
-            item = {"id": cid, "name": row.get("name"), "rank": row.get("rank"),
+        for order, row in enumerate(rows, 1):
+            cid = slug_for(row.get("name") or "")
+            item = {"id": cid, "name": row.get("name"), "rank": row.get("rank", order if not queue else None),
                     "rationale": row.get("rationale", "queue ordering; not a measurement")}
-            if cid in FROZEN:
+            uses_query = mode == "toi" or (queue is not None and mode == "nss_companion") or (
+                mode == "blind_transit" and refresh is not None)
+            if not cid:
+                state, reason = "excluded", "target name cannot form a campaign identifier"
+            elif cid in FROZEN:
                 state, reason = "excluded", "frozen/retracted specialist target"
             elif cid in taken or cid in seen:
                 state, reason = "excluded", "already claimed, analysed or duplicated"
             elif len(selected) >= config["limit"]:
                 state, reason = "excluded", "outside this finite batch limit"
-            elif queries >= config["max_source_queries"]:
+            elif uses_query and queries >= config["max_source_queries"]:
                 state, reason = "excluded", "source-query budget exhausted"
+            elif mode != "toi":
+                queries += int(uses_query)
+                try:
+                    if mode == "blind_transit":
+                        current = dict(row)
+                        if refresh is not None:
+                            current.update(refresh(deepcopy(row)))
+                        if current.get("name") != row.get("name"):
+                            raise ValueError("exact source identity changed")
+                        target = _blind_target(current)
+                        if acquisition is not None and any(
+                                target[key] != _blind_target(row)[key] for key in ("ra_deg", "dec_deg", "tic")):
+                            raise ValueError("refreshed coordinates or TIC differ from the acquisition target")
+                        _source_stamp(current.get("catalogue_retrieved_utc"))
+                        if current.get("acquisition_retrieved_utc") is not None:
+                            _source_stamp(current["acquisition_retrieved_utc"])
+                        current.update(target)
+                        reason = ("eligible target from the verified acquisition receipt" if acquisition is not None
+                                  else "blind target selected from the coordinate queue")
+                    else:
+                        current = (refresh or nss_cloud.refresh_nss_target)(deepcopy(row)) if queue else row
+                        if queue:
+                            if not row.get("gaia_dr3_id") or str(current.get("gaia_dr3_id")) != row["gaia_dr3_id"]:
+                                raise ValueError("exact Gaia source ID changed or is missing")
+                            current = {**current, "name": row["name"]}
+                        nss_cloud.validate_nss_target_row(current)
+                        reason = "validated Gaia NSS solution selected"
+                    item.update(endpoint=current.get("catalogue_endpoint"), query=current.get("catalogue_query"),
+                                request_utc=current.get("catalogue_retrieved_utc"))
+                    selected[cid] = current
+                    state = "selected"
+                except (Exception, SystemExit) as exc:
+                    state, reason = "lookup_failed", f"{type(exc).__name__}: {exc}"
             else:
                 queries += 1
                 try:
@@ -242,6 +348,7 @@ def make_plan(root, config, *, refresh=None):
                         current = refresh_queue_target(deepcopy(row), fetch=bulk_fetch)
                     else:
                         current = refresh_queue_target(deepcopy(row))
+                    item["endpoint"] = current.get("catalogue_endpoint", EXO_TAP)
                     if query := current.get("catalogue_query"):
                         item["query"] = query
                     if retrieved_utc := current.get("catalogue_retrieved_utc"):
@@ -263,7 +370,7 @@ def make_plan(root, config, *, refresh=None):
             seen.add(cid)
             selection.append({**item, "state": state, "reason": reason})
         body = {"schema": "cygnus.cloud_plan/1", "created_utc": now_utc(), "config": config,
-                "queue_sha256": sha256_file(queue), "code": code_identity(),
+                "queue_sha256": source_sha256, "code": code_identity(),
                 "targets": selected, "selection": selection}
         plan = {"id": "cloud-" + digest(body)[:16], **body}
         path = plan_path(root, plan)
@@ -283,7 +390,12 @@ def load_plan(root, path):
         raise ValueError("plan lineage changed")
     if Path(path).resolve() != plan_path(root, plan).resolve():
         raise ValueError("plan path differs from its lineage")
-    if sha256_file(inside(root, plan["config"]["queue"])) != plan["queue_sha256"]:
+    config = plan["config"]
+    queue, receipt = _source_files(root, config)
+    source = queue or receipt
+    if source is None and config.get("mode", "toi") != "nss_companion":
+        raise ValueError("plan is missing its source queue or acquisition receipt")
+    if (sha256_file(source) if source else None) != plan["queue_sha256"]:
         raise ValueError("source queue changed; create a new plan")
     if code_identity() != plan["code"]:
         raise ValueError("source/runtime version changed; create a new plan")
@@ -350,6 +462,10 @@ def _stage_decision(root, plan, cid, stage, *, upstream_localization=None):
     import yaml
 
     from .multi.scaffold import target_from_row
+    config = plan["config"]
+    mode = config.get("mode", "toi")
+    if stage != "screen" and (mode == "nss_companion" or rank(stage) > rank(config["max_tier"])):
+        raise ValueError("stage is outside the configured workflow or tier ceiling")
     out = stage_dir(root, plan, cid, stage)
     _stage_files(out, hash_files=False)
     record = json.loads((out / "sky_record.json").read_text())
@@ -357,18 +473,50 @@ def _stage_decision(root, plan, cid, stage, *, upstream_localization=None):
     proof = json.loads((out / "STAGE.json").read_text())
     if problems or record.get("id") != cid or record.get("status") != "completed":
         raise ValueError("checkpoint needs a valid, matching completed sky record: " + "; ".join(problems))
-    expected = target_from_row(plan["targets"][cid], "exact source")
-    spec = yaml.safe_load((out / "SPEC.yaml").read_text())
-    targets, positions = spec.get("targets", []), record.get("targets", [])
-    if (len(targets) != 1 or len(positions) != 1 or positions[0].get("name") != expected["name"] or
-            any(targets[0].get(k) != expected[k] for k in ("name", "tic", "t0_bjd", "period_days", "ra_deg", "dec_deg"))):
-        raise ValueError("checkpoint target/source identity or ephemeris differs from the exact row")
-    if proof.get("stage") != stage or not proof.get("complete"):
+    row = plan["targets"][cid]
+    if mode == "nss_companion":
+        from . import nss_cloud
+
+        nss_cloud.validate_nss_target_row(row)
+        spec = yaml.safe_load((out / "SPEC.yaml").read_text())
+        targets, positions = spec.get("targets", []), record.get("targets", [])
+        if (len(targets) != 1 or len(positions) != 1 or
+                positions[0].get("name") != row["name"] or
+                targets[0].get("name") != row["name"] or
+                str(targets[0].get("gaia_dr3_id")) != str(row["gaia_dr3_id"]) or
+                str(positions[0].get("gaia_dr3_id")) != str(row["gaia_dr3_id"]) or
+                any(targets[0].get(k) != row[k] for k in ("ra_deg", "dec_deg")) or
+                any(positions[0].get(k) != row[k] for k in ("ra_deg", "dec_deg"))):
+            raise ValueError("checkpoint target/source identity differs from the exact row")
+        source_row_path = out / "SOURCE_ROW.json"
+        if source_row_path.is_file():
+            saved_row = json.loads(source_row_path.read_text())
+            if (str(saved_row.get("gaia_dr3_id")) != str(row["gaia_dr3_id"]) or
+                    any(saved_row.get(k) != row[k] for k in ("name", "ra_deg", "dec_deg"))):
+                raise ValueError("checkpoint source row identity differs from the exact row")
+    else:
+        blind = mode == "blind_transit"
+        expected = _blind_target(row) if blind else target_from_row(row, "exact source")
+        spec = yaml.safe_load((out / "SPEC.yaml").read_text())
+        targets, positions = spec.get("targets", []), record.get("targets", [])
+        keys = ("name", "tic", "ra_deg", "dec_deg")
+        if not blind:
+            keys += ("t0_bjd", "period_days")
+        if (len(targets) != 1 or len(positions) != 1 or positions[0].get("name") != expected["name"] or
+                any(targets[0].get(k) != expected[k] for k in keys) or
+                (blind and (spec.get("veto") or
+                            any(positions[0].get(k) != expected[k] for k in ("ra_deg", "dec_deg"))))):
+            raise ValueError("checkpoint target/source identity or ephemeris differs from the exact row")
+    if proof.get("stage") != stage or proof.get("complete") is not True:
         raise ValueError("checkpoint has no completed stage execution proof")
     decision = gate(record, plan["config"])
     if stage == "screen":
-        summary = json.loads((out / "runner/RUN_SUMMARY.json").read_text())
-        if summary.get("complete") is not True or "native_screen" not in proof.get("executed", []):
+        summary_path = out / "runner/RUN_SUMMARY.json"
+        screen_step = "nss_screen" if mode == "nss_companion" else "native_screen"
+        if mode == "nss_companion" and not summary_path.is_file():
+            summary_path = out / "RUN_SUMMARY.json"
+        summary = json.loads(summary_path.read_text())
+        if summary.get("complete") is not True or screen_step not in proof.get("executed", []):
             raise ValueError("screen checkpoint is incomplete")
     elif stage == "T2":
         if not all((out / rel).is_file() for rel in ("SOURCE_RECORD.json", "period_aliases.json", "vetting/vetting.json")):
@@ -475,6 +623,8 @@ def _target_board_row(root, plan, cid):
                       latest["decision"]["artifact_blockers"] else "covered positive control failed; review required")
         elif current == "T3":
             nxt, reason = None, "requested T3 diagnostics executed; evidence unchanged"
+        elif plan["config"].get("mode") == "nss_companion":
+            nxt, reason = None, "Gaia NSS screening completed"
         elif current == "T2":
             nxt = "T3" if rank(earned) >= 3 and rank(plan["config"]["max_tier"]) >= 3 else None
             reason = ("T2 gates passed; T3 budget/question supplied" if nxt else
@@ -503,6 +653,10 @@ def board(root, plan):
 
 def write_report(root, plan):
     from .colab import build_manifest
+    from .multi.scaffold import position_epoch
+
+    config = plan["config"]
+    mode = config.get("mode", "toi")
     out = report_dir(root, plan)
     out.mkdir(parents=True, exist_ok=True)
     rows = board(root, plan)
@@ -521,8 +675,10 @@ def write_report(root, plan):
                      f"{(last.get('reason') or row['reason']).replace('|', '/')} |")
     for cid, row in rows.items():
         source = plan["targets"][cid]
-        lines += ["", f"## {source['name']}", "",
-                  f"Catalogue position: {float(source['ra_deg']):.8f}, {float(source['dec_deg']):.8f} deg; ICRS, epoch J2015.5.",
+        ra, dec = float(source["ra_deg"]), float(source["dec_deg"])
+        position = (f"Catalogue position: {ra:.8f}, {dec:.8f} deg; ICRS, epoch J2015.5." if mode == "toi" else
+                    f"Catalogue position {ra:.8f}, {dec:.8f} deg in ICRS at epoch {position_epoch(source)}.")
+        lines += ["", f"## {source['name']}", "", position,
                   f"Ranking rationale: {str(source.get('rationale') or 'dated queue heuristic').replace(chr(10), ' ')}."]
         if row["run_at"]:
             leaf = stage_dir(root, plan, cid, row["run_at"])
@@ -557,8 +713,10 @@ def write_report(root, plan):
             if path.exists():
                 receipts[f"{cid}.{stage}"] = json.loads(path.read_text())
     atomic_write_json(out / "CHECKPOINTS.json", receipts)
+    source = config.get("queue") or (config.get("acquisition") or {}).get("path") or "Live Gaia NSS selection"
+    source_hash = f" with SHA-256 `{plan['queue_sha256']}`" if plan["queue_sha256"] else ""
     atomic_write_text(out / "SEARCH_LOG.md", "# Cloud search log\n\n" +
-                      f"Plan: {plan['id']}; queue: {plan['config']['queue']}; SHA-256: {plan['queue_sha256']}.\n" +
+                      f"Plan `{plan['id']}` used `{source}`{source_hash}.\n" +
                       f"Rows accounted: {len(plan['selection'])}; selected: {len(rows)}; " +
                       f"excluded/lookup failed: {len(plan['selection']) - len(rows)}.\n" +
                       "SELECTION.json retains every exclusion and ranking rationale. Exact refreshed rows/config are in LINEAGE.json.\n" +
@@ -567,7 +725,9 @@ def write_report(root, plan):
     active = bool(rows) and any(r["next_stage"] for r in rows.values())
     source_errors = any(r["state"] == "lookup_failed" for r in plan["selection"])
     targets = [{"name": row["name"], "ra_deg": float(row["ra_deg"]), "dec_deg": float(row["dec_deg"]),
-                "frame": "ICRS", "epoch": "J2015.5", "position_source": "NASA Exoplanet Archive exact TOI row"}
+                "frame": "ICRS", "epoch": "J2015.5" if mode == "toi" else position_epoch(row),
+                "position_source": ("NASA Exoplanet Archive exact TOI row" if mode == "toi" else
+                                    row.get("position_source") or "Gaia DR3 NSS solution")}
                for row in plan["targets"].values()]
     atomic_write_json(out / "sky_record.json", {"schema": SCHEMA, "id": plan["id"],
         "title": "Cloud campaign execution audit", "kind": "workflow audit",
@@ -737,6 +897,75 @@ def _archive_stage(root, plan, cid, stage, out):
     os.replace(out, dest)
 
 
+def _record_blind_events(out):
+    """Carry measured screen epochs into the native vet and null input format."""
+    from .priorart import review_event_time_prior_art
+
+    screen_path = out / "runner/residual_screen.json"
+    products = json.loads(screen_path.read_text())["result"]["per_product"] if screen_path.is_file() else {}
+    events = []
+    for pid, product in products.items():
+        for event in product["distinct_events_outside_veto"]:
+            time_bjd, residual = event["mid_time_BJD_like"], event["deepest_median_residual"]
+            if event["persistent"] and time_bjd is not None and residual is not None and residual < 0:
+                events.append({"product": pid, "event_bjd": time_bjd, "depth_ppm": -residual * 1e6,
+                               "n_allowed": 0, "allowed_periods_days": []})
+    if not events:
+        return
+    prior_path = out / "runner/prior_art.json"
+    catalogues = json.loads(prior_path.read_text())["result"]["targets"] if prior_path.is_file() else {}
+    timing, state, note = review_event_time_prior_art(catalogues, events)
+    if not catalogues:
+        state, note = "not_tested", "Published ephemerides were unavailable for the measured epochs."
+    atomic_write_json(out / "period_aliases.json", {"reference_epoch_bjd": None, "candidates": events,
+                                                   "event_time_screen": timing})
+    path = out / "sky_record.json"
+    record = json.loads(path.read_text())
+    record.update(outcome="lead", evidence="Unverified lead")
+    checks = {c["name"]: c for c in record["checks"]}
+    fetch_path = out / "runner/fetch_products.json"
+    fetched = json.loads(fetch_path.read_text())["result"]["products"] if fetch_path.is_file() else {}
+    native_vet_supported = all(
+        p.get("archive", "MAST") == "MAST" and p.get("format", "spoc_lc") in ("spoc_lc", "tess_lc")
+        for p in fetched.values())
+    for name, check_state, check_note in (
+            ("Period aliases (blind transit events)", "inconclusive" if native_vet_supported else "not_tested",
+             "Persistent dips supply measured epochs. Their recurrence and orbital period remain undetermined."
+             if native_vet_supported else "Native T2 vetting requires TESS SPOC light curves."),
+            ("Event-time prior art", state, note)):
+        checks[name] = {"name": name, "state": check_state, "note": check_note, "source": "period_aliases.json"}
+    record["checks"] = list(checks.values())
+    atomic_write_json(path, record)
+
+
+def _blind_blend_check(out, record, report, aliases, target):
+    """Compare the saved Gaia neighbour fluxes with the fitted blind-event depths."""
+    from .multi.measure_steps import CHECK_BLEND, CHECK_IDENT_PM
+
+    path = out / "stellar_context.json"
+    if not path.is_file() or not any(c["name"] == CHECK_IDENT_PM and c["state"] == "passed" for c in record["checks"]):
+        return
+    source = json.loads(path.read_text()).get(target["name"], {})
+    census = source.get("dilution", {})
+    neighbours = census.get("neighbours", [])
+    match = source.get("match") or {}
+    fits = notebook_helpers()["fitted_defining_events"](record, report, aliases)
+    if (not fits or not census.get("computed") or len(neighbours) != census.get("n_neighbours") or
+            census.get("neighbours_without_g") or source.get("n_rows", 500) >= 500 or
+            (target.get("gaia_dr3_id") and str(match.get("source_id")) != str(target["gaia_dr3_id"]))):
+        return
+    depth = min(event["fit"]["depth_ppm"] - 3 * event["fit"]["depth_err_ppm"] for event in fits)
+    brightest = max((n["max_depth_ppm_if_fully_eclipsed"] for n in neighbours), default=0)
+    state = "passed" if depth > brightest else "inconclusive"
+    note = (f"The lowest fitted depth after subtracting three reported uncertainties is {depth:.1f} ppm. "
+            f"The largest possible dip from the listed Gaia neighbours is {brightest:.1f} ppm "
+            "under full eclipse and the recorded Gaia G flux and aperture assumptions.")
+    checks = {c["name"]: c for c in record["checks"]}
+    checks[CHECK_BLEND] = {"name": CHECK_BLEND, "state": state, "note": note,
+                           "source": "stellar_context.json and vetting/vetting.json"}
+    record["checks"] = list(checks.values())
+
+
 def run_stage(root, plan, cid, stage):
     """One in-process worker body. CLI run supervises it in a bounded child process."""
     import yaml
@@ -754,10 +983,13 @@ def run_stage(root, plan, cid, stage):
     state = _target_board_row(root, plan, cid)
     if state["next_stage"] != stage:
         raise ValueError(f"stage gate: {cid} next stage is {state['next_stage']}, not {stage}")
+    config = plan["config"]
+    mode = config.get("mode", "toi")
     row = plan["targets"][cid]
-    stamp = datetime.fromisoformat(row["catalogue_retrieved_utc"].replace("Z", "+00:00"))
-    if stage == "screen" and (datetime.now(timezone.utc) - stamp).total_seconds() > plan["config"]["source_max_age_hours"] * 3600:
-        raise ValueError("exact source row is too old; generate a fresh plan")
+    if stage == "screen" and (mode != "nss_companion" or row.get("catalogue_retrieved_utc")):
+        stamp = _source_stamp(row.get("catalogue_retrieved_utc"))
+        if (datetime.now(timezone.utc) - stamp).total_seconds() > config["source_max_age_hours"] * 3600:
+            raise ValueError("exact source row is too old; generate a fresh plan")
     out = stage_dir(root, plan, cid, stage)
     if out.exists():
         _archive_stage(root, plan, cid, stage, out)
@@ -766,9 +998,20 @@ def run_stage(root, plan, cid, stage):
     led = Ledger(ledger_path)
     upstream_localization = None
     try:
-        if stage == "screen":
-            target = multi_scaffold.target_from_row(row, "NASA Exoplanet Archive TOI table")
-            source = f"exact TOI/TIC refresh {row['catalogue_retrieved_utc']}; {row['catalogue_query']}"
+        if stage == "screen" and mode == "nss_companion":
+            from . import nss_cloud
+
+            nss_cloud.validate_nss_target_row(row)
+            nss_cloud.run_nss_screen(root, out, row, config, ledger=led, cid=cid)
+            executed, complete = ["nss_screen"], True
+        elif stage == "screen":
+            if mode == "blind_transit":
+                target = _blind_target(row)
+                target.update(t0_bjd=None, period_days=None)
+                source = f"blind target selection retrieved {row['catalogue_retrieved_utc']}"
+            else:
+                target = multi_scaffold.target_from_row(row, "NASA Exoplanet Archive TOI table")
+                source = f"exact TOI/TIC refresh {row['catalogue_retrieved_utc']}; {row['catalogue_query']}"
             spec = _paths(yaml.safe_load(multi_scaffold.spec_for(target, parent=None, origin=source,
                                                                seed=plan["config"]["seed"])), out, root)
             if plan["config"].get("acquisition"):
@@ -784,6 +1027,8 @@ def run_stage(root, plan, cid, stage):
             atomic_write_json(out / "SOURCE_ROW.json", row)
             _draft_files(out, spec, root)
             multi_runner.run(spec["_path"], ledger=led, root=root)
+            if mode == "blind_transit":
+                _record_blind_events(out)
             multi_scaffold.draft_report(spec, root)
             executed, complete = ["native_screen"], True
         else:
@@ -817,11 +1062,17 @@ def run_stage(root, plan, cid, stage):
                     ctx._results["fetch_products"] = got
                     atomic_write_json(out / "runner/fetch_products.json", {"result": got, "run_id": receipt.id})
                 with led.recorded_run(f"cygnus.campaign:{cid}:cloud-T2:vet", seed=ctx.seed):
-                    report = vet_module.vet(spec, root)
+                    if mode == "blind_transit" and not spec["targets"][0].get("tic"):
+                        vet_target = {"tic": None, **spec["targets"][0]}
+                        report = vet_module.vet({**spec, "targets": [vet_target]}, root, neighbours=False)
+                    else:
+                        report = vet_module.vet(spec, root)
                     if not helpers["fitted_defining_events"](base, report, aliases):
                         raise ValueError("T2 native vet has no measurable defining event")
                 base = helpers["merge_vetting"](base, report)
                 base = retain_vetting_checks(base, report)
+                if mode == "blind_transit":
+                    _blind_blend_check(out, base, report, aliases, spec["targets"][0])
                 executed = ["fetch_products", "vet"]
                 if decide(base, spec={}).tier == "closed":
                     null = {"events": [], "skipped_closed": True}
@@ -899,6 +1150,9 @@ def run_stage(root, plan, cid, stage):
             rec["status"] = "completed" if complete else "running"
             atomic_write_json(out / "sky_record.json", rec)
             _followup_report(out, rec, stage, notes)
+        record = json.loads((out / "sky_record.json").read_text())
+        if record.get("evidence") not in (None, "Unverified lead"):
+            raise ValueError("automated cloud evidence exceeds the Unverified lead cap")
         atomic_write_json(out / "STAGE.json", {"stage": stage, "complete": complete, "executed": executed,
                                                 "finished_utc": now_utc()})
         if complete:

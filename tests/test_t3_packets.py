@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -20,6 +21,13 @@ SOURCE = {"archive": "Test archive", "product_id": "fixture1", "url": "https://e
 EVENT = {"target": TARGET, "event_label": "E1", "event_bjd": MID, "provenance": SOURCE}
 RECORD = {"id": "fixture", "evidence": "Unverified lead",
           "targets": [{"frame": "ICRS", "epoch": "J2015.5"}]}
+
+
+@pytest.fixture
+def blind_target():
+    target = {**TARGET, "route": "blind_transit"}
+    del target["tic"]
+    return target
 
 
 @pytest.fixture
@@ -148,6 +156,47 @@ def test_prf_stage_requires_provenance_for_both_inputs(tmp_path, pixel_inputs):
     assert result["packet"]["event_bjd"] == MID
 
 
+def test_blind_prf_stage_matches_target_pixel_file_by_position(tmp_path, blind_target, pixel_inputs):
+    from astropy.io import fits
+
+    stage = t2_stage(tmp_path)
+    ra, dec = blind_target["ra_deg"], blind_target["dec_deg"]
+    primary = fits.PrimaryHDU(header=fits.Header({"RA_OBJ": ra + .0001, "DEC_OBJ": dec, "SECTOR": 1}))
+    time = np.arange(-.2, .201, .005)
+    flux = np.full((len(time), 2, 2), 1000.)
+    flux[np.abs(time) < .05, 0, 0] -= 10.
+    table = fits.BinTableHDU.from_columns([
+        fits.Column(name="TIME", format="D", array=time),
+        fits.Column(name="FLUX", format="4E", dim="(2,2)", unit="e-/s", array=flux),
+        fits.Column(name="FLUX_ERR", format="4E", dim="(2,2)", unit="e-/s", array=np.ones_like(flux)),
+        fits.Column(name="QUALITY", format="J", array=np.zeros(len(time), dtype=int)),
+    ])
+    table.header.update({"TIMESYS": "TDB", "TIMEUNIT": "d", "TIMEREF": "SOLARSYSTEM", "BJDREFI": int(MID)})
+    aperture = fits.ImageHDU(np.ones((2, 2)), header=fits.Header({
+        "CTYPE1": "RA---TAN", "CTYPE2": "DEC--TAN", "CRVAL1": ra, "CRVAL2": dec,
+        "CRPIX1": 1.5, "CRPIX2": 1.5, "CDELT1": -.005, "CDELT2": .005,
+    }))
+    path = tmp_path / "tess-s0001_tp.fits"
+    fits.HDUList([primary, table, aperture]).writeto(path)
+    (tmp_path / "gaia.csv").write_text(f"source_id,ra,dec,pmra,pmdec\n1,{ra},{dec},0,0\n2,{ra},{dec + .003},0,0\n")
+    gaia = {"state": "done", "target_gaia": "1", "source_file": "gaia.csv", "neighbours": [{"source_id": "2"}]}
+
+    def load_tpf(target, event):
+        source = {"id": path.name, "sha256": sha256_file(path)}
+        return packets._tpf_inputs(tmp_path, path, target, {**event, "gaia_neighbours": gaia}, source)
+
+    def build(target):
+        return packets.build_prf_packet_from_stage(
+            tmp_path, stage, "out", target=target, tpf_loader=load_tpf,
+            prf_loader=lambda *_: {"prf": pixel_inputs["prf"], "provenance": SOURCE})
+
+    assert not build({**blind_target, "ra_deg": ra + .01})["built"]
+    result = build(blind_target)
+    assert result["built"], result
+    assert result["packet"]["tic"] is None
+    assert_packet(tmp_path, result["packet"])
+
+
 def test_rv_packet_can_use_the_measured_epoch_and_surviving_alias(tmp_path, rv_inputs):
     stage = t2_stage(tmp_path)
     dataset = {**packets.RV_CONVENTIONS, "rows": rv_inputs["rows"], "provenance": SOURCE}
@@ -165,6 +214,24 @@ def test_rv_packet_can_use_the_measured_epoch_and_surviving_alias(tmp_path, rv_i
     assert len(rows) == 30 and float(rows[0]["time_bjd_tdb"]) == MID
     result = diagnostics.run_diagnostics(tmp_path, RECORD, {"rv_fit": packet}, ["rv_fit"], target=TARGET)
     assert diagnostics.synthesize_t3_verdict(RECORD, result, TARGET)["verdict"] == "recommend_close_companion"
+
+
+def test_blind_rv_stage_skips_tic_queries_and_accepts_supplied_series(tmp_path, monkeypatch, blind_target, rv_inputs):
+    stage = t2_stage(tmp_path)
+
+    def unexpected_archive(name):
+        pytest.fail(f"Unexpected archive lookup for a target without a TIC: {name}")
+
+    monkeypatch.setattr("cygnus.multi.archives.base.get", unexpected_archive)
+    assert packets._exoarchive_rvs(blind_target) == packets._vizier_rvs(blind_target) == []
+    unavailable = packets.build_rv_packet_from_stage(tmp_path, stage, "out", target=blind_target)
+    assert not unavailable["built"] and "No archival RV series" in unavailable["reason"]
+
+    dataset = {**packets.RV_CONVENTIONS, "rows": rv_inputs["rows"], "provenance": SOURCE}
+    result = packets.build_rv_packet_from_stage(tmp_path, stage, "out", target=blind_target, fetcher=lambda _: [dataset])
+    assert result["built"], result
+    assert result["packet"]["tic"] is None
+    assert_packet(tmp_path, result["packet"])
 
 
 @pytest.mark.parametrize("first_periods", [[], list(range(1, 34))])
@@ -215,6 +282,41 @@ def independent(*items, aliases=(4.,), discovery=("discovery.fits",), sectors=(1
     return packets.check_independent_sky(
         TARGET, defining_events=TARGET["defining_events"], period_aliases=aliases,
         discovery_products=discovery, discovery_sectors=sectors, adapters={"fixtures": lambda _, **kw: items})
+
+
+def test_blind_independent_sky_matches_tess_light_curves_by_position(monkeypatch, blind_target):
+    from cygnus.multi.archives.base import ProductRef
+
+    off_target = ProductRef("mast", "offset.fits", format="spoc_lc", extra={"sector": 2})
+    on_target = ProductRef("mast", "repeat.fits", format="spoc_lc", extra={"sector": 2})
+    series = photometry(on_target.product_id, 2, dip=.0012)
+
+    def discover(target, *, collection, **options):
+        if collection != "TESS":
+            return []
+        assert target.tic is None and options["radius_arcsec"] == 3
+        return [off_target, on_target]
+
+    def fetch(ref, path, **options):
+        path.write_text(ref.product_id)
+        return path
+
+    def read(path, ref):
+        offset = .01 if ref == off_target else .0001
+        return SimpleNamespace(
+            primary={"RA_OBJ": blind_target["ra_deg"] + offset, "DEC_OBJ": blind_target["dec_deg"], "SECTOR": 2},
+            time_scale="TDB", time_unit="d", bjdref=2457000, time_bjd=series["time_bjd_tdb"],
+            table_header={}, fluxes={"PDCSAP": series["flux"]}, flux_errs={"PDCSAP": series["flux_err"]},
+            quality=np.zeros_like(series["flux"], dtype=int))
+
+    archive = SimpleNamespace(discover=discover, fetch=fetch, read=read)
+    monkeypatch.setattr("cygnus.multi.archives.base.get", lambda name: archive)
+    result = packets.check_independent_sky(
+        blind_target, defining_events=blind_target["defining_events"], period_aliases=[4.], discovery_sectors=[1])
+
+    assert result["state"] == "passed", result
+    assert [row["product_id"] for row in result["products"]] == [on_target.product_id]
+    assert "archive_errors" not in result
 
 
 def test_independent_sky_filters_products_and_reductions_before_measuring():
