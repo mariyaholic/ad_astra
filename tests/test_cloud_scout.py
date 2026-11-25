@@ -3,8 +3,16 @@ from __future__ import annotations
 
 import importlib.util
 import json
+from io import BytesIO
+from threading import Barrier, Event, Lock
+from types import SimpleNamespace
 
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def disable_external_cache(monkeypatch):
+    monkeypatch.setenv("CYGNUS_CACHE_DISABLE", "1")
 
 
 def scout():
@@ -163,13 +171,62 @@ def test_download_cap_does_not_accept_a_truncated_product(tmp_path, monkeypatch)
     def fetch(url, dest, **kwargs):
         assert kwargs["max_bytes"] == 1024
         atomic_write_text(dest, "truncated fixture")
+        atomic_write_text(dest.with_name(dest.name + ".part"), "partial fixture")
         return {"truncated": True, "bytes": 1024}
     monkeypatch.setattr("cygnus.ingest.netio.fetch_to_file", fetch)
     product = {"target": {"name": "field", "ra_deg": 10., "dec_deg": 20.},
                "ref": {"archive": "mast", "product_id": "x.fits", "url": "https://example.invalid/x.fits",
                        "format": "fits_image", "kind": "image", "extra": {}}}
-    result = module.fetch_product(product, tmp_path / "scratch/x.fits", 1024)
+    path = tmp_path / "scratch/x.fits"
+    result = module.fetch_product(product, path, 1024)
     assert result["state"] == "budget_stopped" and not result["eligible"]
+    assert not path.exists() and not path.with_name(path.name + ".part").exists()
+
+
+def test_truncated_acquisition_releases_quota_for_the_next_product(tmp_path, monkeypatch):
+    from requests import Response
+
+    from cygnus import throttle
+    from cygnus.ingest import netio
+
+    module = scout()
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path / "scratch"))
+    names = ["large.csv", "small.csv"]
+    bodies = [b"x" * (2 * 1024**2), b"row\n" + b"1\n" * (256 * 1024 - 2)]
+    requested = []
+
+    def discover(job):
+        return {"state": "answered", "products": [
+            {"target": job["target"], "ref": {"archive": "mast", "product_id": name,
+             "url": f"https://example.invalid/{name}", "format": "csv", "kind": "table"}} for name in names]}
+
+    def request(method, url, **kwargs):
+        name = url.rsplit("/", 1)[-1]
+        requested.append(name)
+        response = Response()
+        response.status_code = 200
+        response.raw = BytesIO(bodies[names.index(name)])
+        return response
+
+    monkeypatch.setattr(module, "discover", discover)
+    monkeypatch.setattr(throttle, "wait", lambda _: None)
+    monkeypatch.setattr(netio, "default_session", lambda: SimpleNamespace(request=request))
+    field = {"name": "field", "ra_deg": 10., "dec_deg": 20., "position_source": "synthetic fixture"}
+    c = config(sources=["mast"], fields=[field],
+               mast_collections=["TESS"], budget={"product_mb": 1, "scratch_mb": 1, "min_free_mb": 1})
+    found = module.scout(tmp_path, c, executor=module.direct_executor, max_workers=2)
+    acquired = module.acquire(tmp_path, module.capsule(tmp_path, found) / "SCOUT.json",
+                              executor=module.direct_executor, max_workers=2)
+
+    first, second = acquired["products"]
+    assert requested == names
+    assert first["state"] == "budget_stopped" and "byte cap" in first["note"]
+    managed = module.managed_scratch(found)
+    assert not list(managed.rglob("large.csv*"))
+    assert second["state"] == "downloaded" and second["bytes"] == 512 * 1024
+    assert all(check["state"] == "passed" for check in second["checks"])
+    assert module._verify_file(second).read_bytes() == bodies[1]
+    assert module._scratch_size(managed) == second["bytes"]
 
 
 def test_acquired_spoc_is_tic_bound_and_reused_by_cloud_plan(tmp_path, monkeypatch):
@@ -417,3 +474,246 @@ def test_request_trace_restores_class_method_lookup_after_use(monkeypatch):
     monkeypatch.setattr(ArchiveAdapter, "tap_csv", changed)
     adapter.discover(Target("field", 10., 20.))
     assert seen and "koa_hires" in seen[0]
+
+
+def test_parallel_scout_and_acquire_keep_receipt_order_and_reserve_scratch(tmp_path, monkeypatch):
+    from cygnus.fileio import sha256_file
+
+    module = scout()
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path / "scratch"))
+    catalogues = ["gaia", "vizier", "simbad"]
+    collections = ["TESS", "Kepler", "K2", "HST", "JWST"]
+    position = {"name": "field", "ra_deg": 10., "dec_deg": 20., "position_source": "synthetic"}
+    c = config(sources=[*catalogues, "mast", "horizons", "skybot"], fields=[position], solar_objects=["Ceres"],
+               epoch_utc="2026-10-01T00:00:00Z", mast_collections=collections, budget={
+                   "scratch_mb": 15 / 1024**2, "product_mb": 5 / 1024**2, "min_free_mb": 1})
+    catalogue_overlap, discovery_overlap, download_overlap = Barrier(3), Barrier(3), Barrier(3)
+    third_found = Event()
+    completion, caps = [], []
+    guard = Lock()
+
+    def product_discovery(job):
+        source = job["source"]
+        products = []
+        if source in catalogues:
+            catalogue_overlap.wait(timeout=5)
+        if source == "mast":
+            name = job["options"]["collection"]
+            if name in collections[:3]:
+                discovery_overlap.wait(timeout=5)
+                if name == collections[0]:
+                    assert third_found.wait(timeout=5)
+                with guard:
+                    completion.append(name)
+                if name == collections[2]:
+                    third_found.set()
+            products.append({"target": job["target"], "ref": {"archive": "mast", "product_id": name,
+                             "url": f"https://example.invalid/{name}", "format": "csv", "kind": "table"}})
+        return {"state": "answered" if products else "answered_empty", "targets": [], "products": products,
+                "queries": []}
+
+    def download(url, dest, *, max_bytes, **kwargs):
+        name = url.rsplit("/", 1)[1]
+        with guard:
+            caps.append((name, max_bytes))
+        if name in collections[:3]:
+            download_overlap.wait(timeout=5)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        data = b"a\n1\n"[:max_bytes]
+        dest.write_bytes(data)
+        return {"truncated": len(data) < 4}
+
+    monkeypatch.setattr(module, "discover", product_discovery)
+    monkeypatch.setattr("cygnus.ingest.netio.fetch_to_file", download)
+    found = module.scout(tmp_path, c, executor=module.direct_executor, max_workers=3)
+    assert completion.index("K2") < completion.index("TESS")
+    assert [r["source"] for r in found["attempts"]] == ["exoarchive", *catalogues, *(["mast"] * 5), "horizons", "skybot"]
+    assert [p["ref"]["product_id"] for p in found["products"]] == collections
+    state = module.state_path(tmp_path, found)
+    out = module.capsule(tmp_path, found)
+
+    def no_new_job(*args):
+        pytest.fail("checkpointed job was restarted")
+
+    assert module.scout(tmp_path, state / "PLAN.json", executor=no_new_job, max_workers=3) == found
+    acquired = module.acquire(tmp_path, out / "SCOUT.json", executor=module.direct_executor, max_workers=3)
+    assert [p["product"]["ref"]["product_id"] for p in acquired["products"]] == collections
+    assert [p["state"] for p in acquired["products"]] == ["downloaded"] * 3 + ["budget_stopped"] * 2
+    assert dict(caps) == {"TESS": 5, "Kepler": 5, "K2": 5, "HST": 3, "JWST": 3}
+    assert module._scratch_size(module.managed_scratch(found)) == 12
+    assert len(acquired["checkpoints"]) == 3
+    for key, saved in (found["checkpoints"] | acquired["checkpoints"]).items():
+        assert json.loads((state / "checkpoints" / f"{key}.json").read_text()) == saved
+        assert sha256_file(out / "jobs" / f"{key}.json") == saved["sha256"]
+        assert "reserved_cap" not in saved["job"]
+    caps.clear()
+    resumed = module.acquire(tmp_path, out / "SCOUT.json", executor=module.direct_executor, max_workers=3)
+    assert resumed["products"][:3] == acquired["products"][:3]
+    assert caps == [("HST", 3), ("JWST", 3)]
+
+
+def test_parallel_jobs_apply_limits_in_input_order_and_reuse_verified_results(tmp_path):
+    module = scout()
+    plan = module._plan(tmp_path, config(max_jobs=2))
+    overlap = Barrier(2)
+
+    def executor(root, plan, job, job_path, output, remaining):
+        assert remaining > 0
+        overlap.wait(timeout=5)
+        return {"state": "answered", "id": job["id"]}
+
+    jobs = module.Jobs(tmp_path, plan, executor)
+    descs = [{"kind": "discover", "id": k} for k in range(4)]
+    found = jobs.run_many(descs, max_workers=3)
+    assert [row.get("id") for row in found] == [0, 1, None, None]
+    assert [row["state"] for row in found] == ["answered", "answered", "budget_stopped", "budget_stopped"]
+    assert jobs.count == len(jobs.receipts) == 2
+    resumed = module.Jobs(tmp_path, plan, executor)
+    resumed.started -= plan["config"]["budget"]["run_seconds"]
+    assert resumed.run_many(descs, max_workers=3) == found
+    assert resumed.count == 0
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_duplicate_unavailable_job_runs_once_per_batch(tmp_path, workers):
+    module = scout()
+    plan = module._plan(tmp_path, config())
+    calls = []
+
+    def executor(root, plan, job, job_path, output, remaining):
+        calls.append(job["key"])
+        return {"state": "unavailable", "details": []}
+
+    desc = {"kind": "discover", "id": "unavailable"}
+    jobs = module.Jobs(tmp_path, plan, executor)
+    results = jobs.run_many([desc, dict(desc)], max_workers=workers)
+    assert len(calls) == 1
+    assert [row["state"] for row in results] == ["unavailable", "unavailable"]
+    results[0]["details"].append("changed")
+    assert results[1]["details"] == []
+
+
+def test_parallel_job_error_awaits_running_job_and_stops_scheduling(tmp_path):
+    module = scout()
+    plan = module._plan(tmp_path, config())
+    overlap, finished = Barrier(2), Event()
+
+    def executor(root, plan, job, job_path, output, remaining):
+        assert job["id"] in {"broken", "running"}
+        overlap.wait(timeout=5)
+        if job["id"] == "broken":
+            raise ValueError("synthetic executor error")
+        finished.set()
+        return {"state": "answered"}
+
+    jobs = module.Jobs(tmp_path, plan, executor)
+    descs = [{"kind": "discover", "id": key} for key in ("broken", "running", "broken", "unscheduled")]
+    with pytest.raises(ValueError, match="synthetic executor error"):
+        jobs.run_many(descs, max_workers=2)
+
+    assert finished.is_set()
+    assert jobs.count == 2
+    assert jobs._descriptor(descs[1])["key"] in jobs.receipts
+
+
+def test_direct_product_cache_hit_miss_and_disable(tmp_path, monkeypatch):
+    import cygnus
+    from cygnus.fileio import sha256_file
+
+    module = scout()
+    monkeypatch.delenv("CYGNUS_CACHE_DISABLE")
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path))
+    calls, payload = [], b"a\n1\n"
+    source = tmp_path / "source"
+    source.write_bytes(payload)
+    checksum = sha256_file(source)
+    product = {"target": {"name": "field", "ra_deg": 10., "dec_deg": 20.}, "ref": {
+        "archive": "mast", "product_id": "table", "url": "https://example.invalid/table", "format": "csv",
+        "kind": "table", "size_bytes": len(payload), "expected_sha256": checksum}}
+
+    def materialize(path, archive, pid, **kwargs):
+        calls.append("materialize")
+        assert (archive, pid) == ("mast", "table")
+        assert kwargs == {"url": product["ref"]["url"], "expected_sha256": checksum,
+                          "expected_bytes": len(payload), "max_bytes": 8}
+        if "store" in calls:
+            path.write_bytes(payload)
+            return {"sha256": checksum}
+        return None
+
+    def store(path, archive, pid, **kwargs):
+        assert sha256_file(path) == checksum
+        calls.append("store")
+        return {"sha256": checksum}
+
+    def fetch(url, path, **kwargs):
+        calls.append("download")
+        path.write_bytes(payload)
+        return {"truncated": False}
+
+    monkeypatch.setattr(cygnus, "cache", SimpleNamespace(materialize=materialize, store=store), raising=False)
+    monkeypatch.setattr("cygnus.ingest.netio.fetch_to_file", fetch)
+    miss = module.fetch_product(product, tmp_path / "miss", 8)
+    hit = module.fetch_product(product, tmp_path / "hit", 8)
+    monkeypatch.setenv("CYGNUS_CACHE_DISABLE", "1")
+    disabled = module.fetch_product(product, tmp_path / "disabled", 8)
+    assert [r["state"] for r in (miss, hit, disabled)] == ["downloaded"] * 3
+    assert [r["cache_hit"] for r in (miss, hit, disabled)] == [False, True, False]
+    assert [r["sha256"] for r in (miss, hit, disabled)] == [checksum] * 3
+    assert hit["queries"][0]["operation"] == "cache_materialize"
+    assert calls == ["materialize", "download", "store", "materialize", "download"]
+
+
+@pytest.mark.parametrize("runner", ["multi", "campaign"])
+def test_native_fetch_cache_rechecks_pins_and_tolerates_store_failure(tmp_path, monkeypatch, runner):
+    import hashlib
+    from importlib import import_module
+
+    import cygnus
+
+    module = import_module(f"cygnus.{runner}.steps")
+    monkeypatch.delenv("CYGNUS_CACHE_DISABLE")
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path))
+    payload = b"input bytes"
+    checksum = hashlib.sha256(payload).hexdigest()
+    calls = []
+    content = None
+
+    def materialize(path, archive, pid, **kwargs):
+        calls.append("materialize")
+        assert (archive, pid) == ("MAST", path.name)
+        assert kwargs["expected_bytes"] == len(payload) and kwargs["max_bytes"] == 24
+        if content is not None:
+            path.write_bytes(content)
+            return {"sha256": checksum}
+        return None
+
+    def store(path, archive, pid, **kwargs):
+        calls.append("store")
+        assert kwargs["expected_sha256"] == checksum
+        raise OSError("synthetic cache write failure")
+
+    def download(url, path, **kwargs):
+        calls.append("download")
+        path.write_bytes(payload)
+
+    def fetch(pid, **pins):
+        product = {"product_id": pid, "expected_sha256": checksum, "expected_bytes": len(payload), **pins}
+        ctx = SimpleNamespace(scratch=tmp_path, spec={"input": {"products": [product]}},
+                              ledger_has_product=lambda *a: True, check=lambda *a: None)
+        if runner == "multi":
+            return module._fetch_product(ctx, product, [tmp_path], max_bytes=24)[1]
+        return module.step_fetch_products(ctx, {"max_product_bytes": 24})["products"][pid]
+
+    monkeypatch.setattr(cygnus, "cache", SimpleNamespace(materialize=materialize, store=store), raising=False)
+    monkeypatch.setattr("cygnus.ingest.netio.fetch_to_file", download)
+    assert fetch("miss.fits")["fetched_now"]
+    content = payload
+    assert not fetch("hit.fits")["fetched_now"]
+    content = b"short"
+    with pytest.raises(RuntimeError, match="checksum/size mismatch"):
+        fetch("bad-size.fits", expected_sha256=None)
+    content = b"x" * len(payload)
+    with pytest.raises(RuntimeError, match="checksum/size mismatch"):
+        fetch("bad-hash.fits")
+    assert calls == ["materialize", "download", "store", "materialize", "materialize", "materialize"]

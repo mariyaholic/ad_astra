@@ -5,11 +5,75 @@ Synthetic stages stand in for native science; the archive and git boundaries are
 from __future__ import annotations
 
 import json
+import shutil
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
-
 from test_cloud_workflow import config, pool, refreshed, seed_stage
+
+
+@pytest.mark.parametrize("marker", ["CI", "CODEX_CLOUD", "ANTIGRAVITY_ENV", "KUBERNETES_SERVICE_HOST", "CYGNUS_CLOUD"])
+def test_detect_env_honors_colab_and_cloud_markers(marker, tmp_path, monkeypatch):
+    from cygnus import tier
+
+    is_dir = Path.is_dir
+    monkeypatch.setattr(Path, "is_dir", lambda path: path != Path("/opt/antigravity") and is_dir(path))
+    mount = tmp_path / "drive"
+    assert tier.detect_env({}, colab_drive=mount) == "local"
+    assert tier.detect_env({marker: "1"}, colab_drive=mount) == "cloud-agent"
+    assert tier.detect_env({"COLAB_RELEASE_TAG": "runtime", marker: "1"}, colab_drive=mount) == "colab"
+    mount.mkdir()
+    assert tier.detect_env({marker: "1"}, colab_drive=mount) == "colab"
+    monkeypatch.setattr(Path, "is_dir", lambda path: path == Path("/opt/antigravity"))
+    assert tier.detect_env({}, colab_drive=tmp_path / "absent") == "cloud-agent"
+
+
+def test_workers_respect_cpu_and_override(monkeypatch):
+    from cygnus import tier
+
+    monkeypatch.setattr(tier.os, "cpu_count", lambda: 64)
+    assert tier.default_workers({}) == 4
+    assert tier.default_workers({"CYGNUS_WORKERS": "bad"}) == 4
+    assert tier.default_workers({"CYGNUS_WORKERS": "32"}) == 8
+    assert tier.default_workers({"CYGNUS_WORKERS": "-1"}) == 1
+    monkeypatch.setattr(tier.os, "cpu_count", lambda: 6)
+    assert tier.resolve_workers(None, {}) == 3
+    assert tier.resolve_workers("auto", {"CYGNUS_WORKERS": "7"}) == 7
+    assert tier.resolve_workers("0") == 1
+    assert tier.resolve_workers(99) == 8
+    monkeypatch.setattr(tier.os, "cpu_count", lambda: None)
+    assert tier.default_workers({}) == 1
+
+
+def test_env_summary_is_available_offline(tmp_path, monkeypatch, capsys):
+    import cygnus
+    from cygnus import storage, tier
+
+    python = tmp_path / ".venv" / ("Scripts/python.exe" if tier.os.name == "nt" else "bin/python")
+    python.parent.mkdir(parents=True)
+    python.touch()
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path / "scratch"))
+    monkeypatch.setenv("CYGNUS_WORKERS", "6")
+    monkeypatch.setattr(tier, "detect_env", lambda: "cloud-agent")
+    monkeypatch.setattr(storage, "resolve_route", lambda: SimpleNamespace(label="test route"))
+    monkeypatch.setattr(cygnus, "cache", SimpleNamespace(stats=lambda: {"entries": 2}), raising=False)
+    assert tier.main(["--root", str(tmp_path), "env"]) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["detected_env"] == "cloud-agent"
+    assert summary["python"] and "cpu_count" in summary
+    assert summary["recommended_workers"] == 6 and summary["venv_ready"] is True
+    assert summary["scratch"] == str(tmp_path / "scratch")
+    assert summary["storage_route"] == "test route"
+    assert summary["cache"] == {"entries": 2}
+
+    def offline():
+        raise OSError("offline")
+
+    monkeypatch.setattr(storage, "resolve_route", offline)
+    assert tier.env_summary(tmp_path)["storage_route"] is None
+    assert tier.env_summary(tmp_path / "absent")["venv_ready"] is False
 
 
 @pytest.fixture
@@ -20,7 +84,8 @@ def env(tmp_path, monkeypatch):
     (tmp_path / "docs/STATUS.md").write_text("# Status\n")
     (tmp_path / "recipe.yaml").write_text(yaml.safe_dump(config(limit=1, max_tier="T0")))
     monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path / "scratch"))
-    monkeypatch.setattr(targets, "refresh_queue_target", refreshed)
+    monkeypatch.setattr(targets, "refresh_queue_target", lambda row, **kwargs: refreshed(row))
+    monkeypatch.setattr(targets, "bulk_refresh_rows", lambda rows: lambda query: [], raising=False)
     monkeypatch.setattr(handback, "git_code_check", lambda repo: lambda commit, files=None: [])
     monkeypatch.setattr(storage, "resolve_route", lambda *a, **k: None)
     monkeypatch.setattr(tier, "preflight", lambda root, env: ([], [], {"checks": []}))
@@ -52,14 +117,52 @@ def test_local_cycle_goes_from_recipe_to_verified_ingest_and_resumes(env, monkey
     assert handback.check_imported(root) == []
     assert state["steps"]["cleanup"]["state"] == "skipped"       # local default keeps scratch
     monkeypatch.setattr(cloud, "make_plan", lambda *a, **k: pytest.fail("resume must reuse PLAN.json"))
+    monkeypatch.setattr(cloud, "write_report", lambda *a, **k: pytest.fail("report was already written"))
+    monkeypatch.setattr(handback, "pack", lambda *a, **k: pytest.fail("handback was already packed"))
+    monkeypatch.setattr(tier, "deliver_handback", lambda *a, **k: pytest.fail("handback was already delivered"))
     assert tier.cycle(root, "recipe.yaml", env="local", name="pilot") == 0
     assert calls["run"] == 1
     journal = (root / "state/tier_cycles/pilot/JOURNAL.jsonl").read_text().splitlines()
     assert [json.loads(row)["step"] for row in journal].count("plan") == 1
 
 
+@pytest.mark.parametrize("remove_handback", [False, True])
+def test_drive_resume_rejects_a_handback_when_delivered_bytes_differ(env, monkeypatch, remove_handback):
+    from cygnus import storage
+
+    root, tier, _, handback, calls = env
+    drive = root / "mounted/Cygnus"
+    route = storage.Route("path", str(drive), "test")
+    monkeypatch.setattr(storage, "resolve_route", lambda: route)
+    options = {"env": "local", "name": "repack", "deliver": "drive"}
+    assert tier.cycle(root, "recipe.yaml", **options) == 0
+    state = tier.Cycle(root, "repack")
+    packed = root / state.step("report")["capsule"] / handback.HANDBACK_FILE
+    delivery = state.step("deliver")
+    remote = drive / delivery["location"] / handback.HANDBACK_FILE
+    original_digest = delivery["handback_sha256"]
+    assert tier.sha256_file(packed) == tier.sha256_file(remote) == original_digest
+
+    packed_utc = "2099-01-01T00:00:00Z"
+    if remove_handback:
+        packed.unlink()
+        monkeypatch.setattr(handback, "now_utc", lambda: packed_utc)
+    else:
+        claims = json.loads(packed.read_text())
+        tier.atomic_write_json(packed, {**claims, "packed_utc": packed_utc})
+        monkeypatch.setattr(handback, "pack", lambda *a, **k: pytest.fail("resume should reuse the verified handback"))
+    assert tier.cycle(root, "recipe.yaml", **options) == 1
+
+    assert calls["run"] == 1
+    assert tier.sha256_file(packed) != original_digest
+    assert tier.sha256_file(remote) == original_digest
+    delivery = tier.Cycle(root, "repack").step("deliver")
+    assert delivery["state"] == "blocked"
+    assert "immutable upload refused" in delivery["error"]
+
+
 def test_cloud_agent_without_a_drive_route_delivers_through_the_checkout_and_cleans_scratch(env):
-    root, tier, cloud, handback, calls = env
+    root, tier, _, _, _ = env
     assert tier.cycle(root, "recipe.yaml", env="cloud-agent", name="agent") == 0
     state = json.loads((root / "state/tier_cycles/agent/CYCLE.json").read_text())
     assert state["steps"]["deliver"]["mode"] == "git"
@@ -69,12 +172,56 @@ def test_cloud_agent_without_a_drive_route_delivers_through_the_checkout_and_cle
     assert not (root / "scratch/cloud" / claims["id"]).exists()
 
 
-def test_transient_run_failure_is_retried_then_left_for_a_rerun(env, monkeypatch):
+def test_drive_delivery_resumes_after_location_write_fails(env, monkeypatch):
+    from cygnus import storage
+
     root, tier, cloud, handback, calls = env
+    drive = root / "mounted/Cygnus"
+    drive.mkdir(parents=True)
+    route = storage.Route("path", str(drive), "test")
+    monkeypatch.setattr(storage, "resolve_route", lambda **kwargs: route)
+    copyfile = shutil.copyfile
+
+    def fail_location_write(source, dest, **kwargs):
+        if Path(source).name == "LOCATION.json" and Path(dest).is_relative_to(drive):
+            raise OSError("could not write LOCATION.json")
+        return copyfile(source, dest, **kwargs)
+
+    monkeypatch.setattr(shutil, "copyfile", fail_location_write)
+    assert tier.cycle(root, "recipe.yaml", env="local", name="drive-retry", deliver="drive") == 1
+    steps = tier.Cycle(root, "drive-retry").state["steps"]
+    assert steps["pack"]["state"] == "done" and steps["deliver"]["state"] == "blocked"
+    assert "LOCATION.json" in steps["deliver"]["error"]
+    capsule = root / steps["report"]["capsule"]
+    remote = drive / "colab_runs" / capsule.name
+    packed = tier.sha256_file(capsule / handback.HANDBACK_FILE)
+    assert tier.sha256_file(remote / handback.HANDBACK_FILE) == packed
+
+    monkeypatch.setattr(shutil, "copyfile", copyfile)
+    monkeypatch.setattr(cloud, "write_report", lambda *a, **k: pytest.fail("report was already written"))
+    monkeypatch.setattr(handback, "pack", lambda *a, **k: pytest.fail("handback was already packed"))
+    assert tier.cycle(root, "recipe.yaml", env="local", name="drive-retry", deliver="drive") == 0
+    assert calls["run"] == 1
+    assert tier.sha256_file(capsule / handback.HANDBACK_FILE) == packed
+    assert tier.sha256_file(remote / handback.HANDBACK_FILE) == packed
+    assert (remote / "LOCATION.json").is_file()
+    delivery = tier.Cycle(root, "drive-retry").step("deliver")
+    assert delivery["state"] == "done" and "error" not in delivery
+
+
+def test_transient_run_failure_is_retried_then_left_for_a_rerun(env, monkeypatch):
+    from cygnus import storage
+
+    root, tier, cloud, _, calls = env
+    drive = root / "mounted/Cygnus"
+    drive.mkdir(parents=True)
+    route = storage.Route("path", str(drive), "test")
+    monkeypatch.setattr(storage, "resolve_route", lambda **kwargs: route)
     sleeps = []
 
     def failing(root_, plan):
         calls["run"] += 1
+        (tier.scratch_dir(f"cloud/{plan['id']}") / "input.csv").write_text("downloaded input\n")
         journal = cloud.plan_path(root_, plan).parent / "ATTEMPTS.jsonl"
         journal.parent.mkdir(parents=True, exist_ok=True)
         with journal.open("a") as stream:
@@ -82,14 +229,28 @@ def test_transient_run_failure_is_retried_then_left_for_a_rerun(env, monkeypatch
         return 1
     good = cloud.run_plan
     monkeypatch.setattr(cloud, "run_plan", failing)
-    assert tier.cycle(root, "recipe.yaml", env="local", name="flaky", sleep=sleeps.append) == tier.EXIT_RETRY
+    assert tier.cycle(root, "recipe.yaml", env="cloud-agent", name="flaky", sleep=sleeps.append) == 75
     assert calls["run"] == 2 and sleeps == [30]
+    state = tier.Cycle(root, "flaky")
+    hid = Path(state.step("report")["capsule"]).name
+    managed = root / "scratch/cloud" / hid
+    assert managed.is_dir() and (managed / "input.csv").is_file()
+    assert state.step("cleanup")["state"] == "skipped"
+    partial = f"colab_runs/{hid}-partial-a2"
+    assert state.step("deliver")["location"] == partial
+    assert (drive / partial / "HANDBACK.json").is_file()
+    assert not (drive / "colab_runs" / hid).exists()
+    review = root / "review"
+    assert tier._pull_location(review, partial, None, ingest=True)["ingest"]["id"] == hid
+
     monkeypatch.setattr(cloud, "run_plan", good)
-    assert tier.cycle(root, "recipe.yaml", env="local", name="flaky") == 0
+    assert tier.cycle(root, "recipe.yaml", env="cloud-agent", name="flaky") == 0
+    assert (drive / "colab_runs" / hid / "HANDBACK.json").is_file()
+    assert not managed.exists()
 
 
 def test_coverage_guard_is_not_retried_and_still_hands_back_an_honest_incomplete(env, monkeypatch):
-    root, tier, cloud, handback, calls = env
+    root, tier, cloud, _, calls = env
 
     def guarded(root_, plan):
         calls["run"] += 1
@@ -118,14 +279,357 @@ def test_cloud_agents_require_a_clean_preflight_but_local_tolerates_pip_check(tm
 
 
 def test_changed_recipe_under_the_same_cycle_name_is_refused(env):
-    root, tier, cloud, handback, calls = env
+    root, tier, _, _, _ = env
     assert tier.cycle(root, "recipe.yaml", env="local", name="fixed") == 0
     (root / "recipe.yaml").write_text(yaml.safe_dump(config(limit=2, max_tier="T0")))
     with pytest.raises(SystemExit, match="different recipe"):
         tier.cycle(root, "recipe.yaml", env="local", name="fixed")
 
 
+@pytest.mark.parametrize("change", ["path", "content", "added", "dropped"])
+def test_cycle_resume_requires_the_same_acquisition(env, monkeypatch, change):
+    from cygnus import cloud_scout
+
+    root, tier, _, _, _ = env
+    (root / "A.json").write_text("{}\n")
+    (root / "B.json").write_text("{}\n")
+    monkeypatch.setattr(cloud_scout, "bridge_config", lambda root, config, path: config)
+    cmd = ["--root", str(root), "cycle", "recipe.yaml", "--env", "local", "--name", "acquired"]
+    original = [] if change == "added" else ["--acquisition", "./A.json"]
+    assert tier.main(cmd + original) == 0
+    state = tier.Cycle(root, "acquired").state
+    if original:
+        assert state["acquisition"] == "A.json"
+        assert state["acquisition_sha256"] == tier.sha256_file(root / "A.json")
+    else:
+        assert "acquisition" not in state and "acquisition_sha256" not in state
+    if change == "content":
+        (root / "A.json").write_text('{"changed": true}\n')
+    replacement = {"path": "B.json", "content": "A.json", "added": "A.json", "dropped": None}[change]
+    resumed = cmd + ["--acquisition", replacement] if replacement else cmd
+    with pytest.raises(SystemExit, match="different acquisition"):
+        tier.main(resumed)
+
+
 def test_cli_lists_contracts(capsys):
     from cygnus import tier
     assert tier.main(["contracts"]) == 0
     assert "colab_T2" in json.loads(capsys.readouterr().out)
+
+
+def stub_scout(env, monkeypatch, events, *, eligible=True, has_products=True):
+    from cygnus import cloud_scout
+
+    root, _, _, _, _ = env
+    (root / "scout.yaml").write_text("schema: cygnus.scout/1\n")
+    scout_id = {"id": "scout-fixture"}
+
+    def write_receipt(filename, result):
+        path = cloud_scout.capsule(root, result) / filename
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(result))
+
+    def scout(root_, value, *, max_workers):
+        assert root_ == root and value == {"schema": "cygnus.scout/1"}
+        events.append(("scout", max_workers))
+        result = {**scout_id, "targets": [{"name": "test target"}],
+                  "products": [{"ref": "test product"}] if has_products else []}
+        write_receipt("SCOUT.json", result)
+        return result
+
+    def acquire(root_, path):
+        assert root_ == root and json.loads(path.read_text())["id"] == scout_id["id"]
+        events.append("acquire")
+        result = {**scout_id, "products": [{"route": "transit", "eligible": eligible}]}
+        write_receipt("ACQUISITION.json", result)
+        return result
+
+    def bridge(root_, config_, path):
+        assert root_ == root and path == "reports/cloud-scout/scout-fixture/ACQUISITION.json"
+        events.append("bridge")
+        return config_
+
+    monkeypatch.setattr(cloud_scout, "scout", scout)
+    monkeypatch.setattr(cloud_scout, "acquire", acquire)
+    monkeypatch.setattr(cloud_scout, "bridge_config", bridge)
+    return cloud_scout
+
+
+def test_auto_chains_scout_and_acquire_and_verifies_resume(env, monkeypatch):
+    root, tier, cloud, _, _ = env
+    events = []
+    cloud_scout = stub_scout(env, monkeypatch, events)
+    original_acquire = cloud_scout.acquire
+    make_plan, run_plan, deliver = cloud.make_plan, cloud.run_plan, tier.deliver_handback
+
+    def acquire(root_, path, *, max_workers):
+        events.append(("acquire workers", max_workers))
+        return original_acquire(root_, path)
+
+    def plan(root_, config_):
+        events.append("plan")
+        return make_plan(root_, config_)
+
+    def run(root_, plan_, *, max_workers):
+        events.append(("run", max_workers))
+        return run_plan(root_, plan_)
+
+    def delivered(*args, **kwargs):
+        events.append("deliver")
+        return deliver(*args, **kwargs)
+
+    monkeypatch.setattr(tier, "detect_env", lambda: "local")
+    monkeypatch.setenv("CYGNUS_WORKERS", "3")
+    monkeypatch.setattr(cloud_scout, "acquire", acquire)
+    monkeypatch.setattr(cloud, "make_plan", plan)
+    monkeypatch.setattr(cloud, "run_plan", run)
+    monkeypatch.setattr(tier, "deliver_handback", delivered)
+    recipe = root / "cloud/workflow.yaml"
+    recipe.parent.mkdir()
+    shutil.copyfile(root / "recipe.yaml", recipe)
+    cmd = ["--root", str(root), "auto", "--name", "scouted", "--scout", "scout.yaml"]
+    assert tier.main(cmd) == 0
+    assert events == [("scout", 3), ("acquire workers", 3), "acquire", "bridge", "plan", ("run", 3), "deliver"]
+    cycle = tier.Cycle(root, "scouted")
+    assert cycle.state["env"] == "local"
+    assert cycle.state["scout_config"] == "scout.yaml"
+    assert cycle.state["scout_config_sha256"] == tier.sha256_file(root / "scout.yaml")
+    assert cycle.state["steps"]["scout"]["targets"] == 1
+    assert cycle.state["steps"]["acquire"]["path"].endswith("/ACQUISITION.json")
+    for step in ("scout", "acquire"):
+        monkeypatch.setattr(cloud_scout, step, lambda *a, **k: pytest.fail("completed work was repeated"))
+    monkeypatch.setattr(tier, "_scout_acquisition", lambda *a, **k: pytest.fail("plan was already recorded"))
+    assert tier.cycle(root, "cloud/workflow.yaml", name="scouted", env="local", scout_config="scout.yaml") == 0
+    assert events.count("deliver") == 1
+    (root / cycle.state["steps"]["acquire"]["path"]).write_text("{}")
+    assert tier.main(cmd) == 1
+    assert events.count("deliver") == 1
+
+
+@pytest.mark.parametrize(("has_products", "blocked"), [(False, "scout"), (True, "acquire")])
+def test_cycle_blocks_before_plan_without_eligible_inputs(env, monkeypatch, has_products, blocked):
+    root, tier, cloud, _, _ = env
+    events = []
+    stub_scout(env, monkeypatch, events, eligible=False, has_products=has_products)
+    monkeypatch.setattr(cloud, "make_plan", lambda *a, **k: pytest.fail("no eligible input"))
+    assert tier.main(["--root", str(root), "cycle", "recipe.yaml", "--name", "empty", "--env", "local",
+                      "--scout", "scout.yaml", "--workers", "10"]) == 1
+    steps = tier.Cycle(root, "empty").state["steps"]
+    assert steps[blocked]["state"] == "blocked" and "plan" not in steps
+    assert events[0] == ("scout", 8)
+    if has_products:
+        assert steps["acquire"]["reason"] == "no acquired target met transit input requirements"
+        assert tier.cycle(root, "recipe.yaml", name="empty", env="local", scout_config="scout.yaml") == 1
+        assert events == [("scout", 8), "acquire", "acquire"]
+    else:
+        assert events == [("scout", 8)]
+    (root / "scout.yaml").write_text("schema: changed\n")
+    with pytest.raises(SystemExit, match="different scout configuration"):
+        tier.cycle(root, "recipe.yaml", name="empty", env="local", scout_config="scout.yaml")
+
+
+@pytest.mark.parametrize("accepts_index", [False, True])
+def test_cache_transfers_are_best_effort_and_ordered(env, monkeypatch, accepts_index):
+    import cygnus
+    from cygnus import storage
+
+    root, tier, cloud, _, _ = env
+    events = []
+    run_plan, deliver = cloud.run_plan, tier.deliver_handback
+    route = SimpleNamespace(label="test route")
+    monkeypatch.setattr(storage, "resolve_route", lambda: route)
+
+    def hydrate(path, *, route):
+        events.append(("pull", path, route.label))
+        raise OSError("cache unavailable")
+
+    def push(path):
+        events.append(("push", path))
+
+    def indexed_push(path, *, index):
+        assert index == root / "storage/locations.jsonl"
+        push(path)
+
+    def run(*args):
+        events.append("run")
+        return run_plan(*args)
+
+    def delivered(*args, **kwargs):
+        events.append("deliver")
+        return deliver(*args, **kwargs)
+
+    cache = SimpleNamespace(hydrate_from_drive=hydrate, sync_to_drive=indexed_push if accepts_index else push)
+    monkeypatch.setattr(cygnus, "cache", cache, raising=False)
+    monkeypatch.setattr(cloud, "run_plan", run)
+    monkeypatch.setattr(tier, "deliver_handback", delivered)
+    assert tier.cycle(root, "recipe.yaml", name="cache", env="local",
+                      pull_cache="data/products-in", push_cache="data/products-out") == 0
+    assert events == [("pull", "data/products-in", "test route"), "run", "deliver", ("push", "data/products-out")]
+    steps = tier.Cycle(root, "cache").state["steps"]
+    assert steps["pull_cache"]["state"] == "failed" and steps["push_cache"]["state"] == "done"
+    assert "scout_config" not in tier.Cycle(root, "cache").state
+
+
+@pytest.mark.parametrize(("env", "mode", "route_kind", "area", "kind"), [
+    ("cloud-agent", "auto", "rclone", "handbacks", "handback"),
+    ("cloud-agent", "auto", "gdrive", "cloud_runs", "cloud_run"),
+    ("colab", "auto", "path", "colab_runs", "colab_run"),
+    ("local", "drive", "path", "colab_runs", "colab_run"),
+])
+def test_deliver_handback_uses_matching_writer(tmp_path, monkeypatch, env, mode, route_kind, area, kind):
+    from cygnus import handback, storage, tier
+
+    capsule = tmp_path / "cloud-fixture"
+    capsule.mkdir()
+    route = SimpleNamespace(kind=route_kind, label="test Drive route")
+    monkeypatch.setitem(storage.AREA_WRITER, "cloud_runs", "gdrive")
+    monkeypatch.setattr(storage, "resolve_route", lambda: route)
+    events = []
+
+    def upload(local, path, **kwargs):
+        assert local == capsule and path == f"{area}/{capsule.name}"
+        assert kwargs["route"] is route and kwargs["kind"] == kind
+        events.append("upload")
+        return {"id": path}
+
+    def ingest(source, root, **kwargs):
+        assert source == capsule and root == tmp_path
+        events.append("ingest")
+        return {"id": capsule.name, "imported": {}}
+
+    monkeypatch.setattr(storage, "upload", upload)
+    monkeypatch.setattr(handback, "ingest", ingest)
+    result = tier.deliver_handback(tmp_path, capsule, env=env, mode=mode)
+    assert result["ok"] and result["mode"] == "drive"
+    assert result["location"] == f"{area}/{capsule.name}" and result["route"] == route.label
+    assert events == ["upload", "ingest"]
+
+
+def test_explicit_drive_delivery_requires_a_compatible_route(tmp_path, monkeypatch):
+    from cygnus import handback, storage, tier
+
+    monkeypatch.setattr(storage, "resolve_route", lambda: None)
+    monkeypatch.setattr(handback, "ingest", lambda *a, **k: pytest.fail("Drive delivery is required"))
+    result = tier.deliver_handback(tmp_path, tmp_path, env="local", mode="drive")
+    assert not result["ok"]
+    assert all(word in result["error"] for word in ("CYGNUS_DRIVE", "rclone", "gdrive CLI", "Colab"))
+
+
+@pytest.mark.parametrize("ingest", [False, True])
+def test_tier_pull_cli_downloads_capsule_and_optionally_ingests(env, monkeypatch, capsys, ingest):
+    from cygnus import colab, colab_sync, storage
+
+    root, tier, _, handback, _ = env
+    assert tier.cycle(root, "recipe.yaml", env="local", name="source") == 0
+    capsys.readouterr()
+    source = root / tier.Cycle(root, "source").state["steps"]["report"]["capsule"]
+    rel = f"cloud_runs/{source.name}"
+    receipt = storage.make_entry(rel, kind="other", writer="fixture", producer="fixture")
+    (source / "LOCATION.json").write_text(json.dumps(receipt))
+    route = SimpleNamespace(kind="gdrive", label="gdrive fixture")
+    monkeypatch.setattr(storage, "require_route", lambda **kwargs: route)
+    monkeypatch.setattr(storage, "list_children", lambda *args, **kwargs: [
+        {"Name": p.name, "IsDir": p.is_dir()} for p in source.iterdir()
+    ], raising=False)
+    calls = []
+
+    def pull(path, dest, *, files=None, verify=True, route, run):
+        assert path == rel and route.kind == "gdrive" and run is colab_sync._background_run
+        calls.append((verify, files))
+        for name in files or colab.read_manifest(source / "MANIFEST.sha256"):
+            (dest / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source / name, dest / name)
+        return {"id": rel, "dest": str(dest), "manifest_sha256": tier.sha256_file(source / "MANIFEST.sha256")}
+
+    monkeypatch.setattr(storage, "pull", pull, raising=False)
+    review = root / "review"
+    cmd = ["--root", str(review), "pull", f"Cygnus/{rel}"]
+    if ingest:
+        dest = root / "custom-destination"
+        cmd += ["--dest", str(dest), "--ingest"]
+    else:
+        dest = root / "scratch/tier_pull" / rel
+    assert tier.main(cmd) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["dest"] == str(dest)
+    assert (dest / "HANDBACK.json").is_file()
+    assert calls == [(True, None), (False, ["HANDBACK.json", "LOCATION.json", "MANIFEST.sha256"])]
+    assert (review / "docs/handbacks" / source.name).is_dir() == ingest
+    if ingest:
+        assert result["ingest"]["id"] == source.name
+        assert handback.check_imported(review) == []
+
+
+def test_pull_ingest_preserves_completed_handback_when_remote_is_incomplete(env, monkeypatch):
+    from cygnus import storage
+
+    root, tier, cloud, handback, _ = env
+    assert tier.cycle(root, "recipe.yaml", env="local", name="finished") == 0
+    steps = tier.Cycle(root, "finished").state["steps"]
+    completed = root / steps["report"]["capsule"]
+    before = {name: file.read_bytes() for name, file in handback._files(completed).items()}
+
+    plan = cloud.load_plan(root, root / steps["plan"]["plan"])
+    remote_checkout = root / "remote-checkout"
+    cloud.write_report(remote_checkout, plan)
+    incomplete = cloud.report_dir(remote_checkout, plan)
+    claims = handback.pack(incomplete, environment="local", repo=root)
+    assert {row["status"] for row in claims["targets"].values()} == {"incomplete"}
+
+    drive = root / "mounted/Cygnus"
+    drive.mkdir(parents=True)
+    route = storage.Route("path", str(drive), "test")
+    monkeypatch.setattr(storage, "resolve_route", lambda **kwargs: route)
+    rel = f"colab_runs/{completed.name}"
+    storage.upload(incomplete, rel, kind="colab_run", producer="fixture", route=route,
+                   index=remote_checkout / "storage/locations.jsonl")
+
+    with pytest.raises(handback.HandbackError, match="does not supersede"):
+        tier._pull_location(root, rel, completed, ingest=True)
+    assert {name: file.read_bytes() for name, file in handback._files(completed).items()} == before
+    assert handback.check_imported(root) == []
+
+
+def test_tier_pull_cli_supports_legacy_mounted_routes(tmp_path, monkeypatch):
+    from cygnus import storage, tier
+
+    drive = tmp_path / "Cygnus"
+    source = drive / "data" / "fixture.txt"
+    source.parent.mkdir(parents=True)
+    source.write_text("public bytes\n")
+    monkeypatch.delattr(storage, "pull", raising=False)
+    monkeypatch.setattr(storage, "require_route", lambda **kwargs: storage.Route("path", str(drive), "test"))
+    dest = tmp_path / "download"
+    assert tier.main(["pull", "data", "--dest", str(dest)]) == 0
+    assert (dest / source.name).read_bytes() == source.read_bytes()
+
+
+def test_colab_cycle_round_trips_a_mounted_handback(env, monkeypatch, capsys):
+    from cygnus import storage
+
+    root, tier, _, handback, _ = env
+    drive = root / "mounted/Cygnus"
+    drive.mkdir(parents=True)
+    route = storage.Route("path", str(drive), "test")
+    monkeypatch.setattr(storage, "resolve_route", lambda **kwargs: route)
+    assert tier.cycle(root, "recipe.yaml", env="colab", name="mounted") == 0
+    delivery = tier.Cycle(root, "mounted").state["steps"]["deliver"]
+    assert delivery["mode"] == "drive" and delivery["location"].startswith("colab_runs/")
+    saved = drive / delivery["location"]
+    assert (saved / "MANIFEST.sha256").is_file() and (saved / "LOCATION.json").is_file()
+    assert storage.read_index(root / "storage/locations.jsonl")[0]["id"] == delivery["location"]
+
+    capsys.readouterr()
+    review = root / "review"
+    assert tier.main(["--root", str(review), "pull", delivery["location"], "--ingest"]) == 0
+    assert json.loads(capsys.readouterr().out)["ingest"]["id"] == saved.name
+    assert handback.check_imported(review) == []
+
+
+def test_autopilot_recipe_is_bounded():
+    from cygnus import cloud, tier
+
+    recipe = tier.WORKTREE / "cloud/autopilot.yaml"
+    normalized = cloud.normalize_config(yaml.safe_load(recipe.read_text()))
+    assert normalized["limit"] == 5 and normalized["max_tier"] == "T3"
+    assert normalized["discriminating_question"]

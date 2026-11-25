@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import inspect
 import io
 import json
 import math
+import os
 from pathlib import Path
 from typing import Any, Callable
 
@@ -22,6 +24,14 @@ from .lightcurve import (contiguous_runs, in_veto, local_resid, phase_of, read_c
 from . import systematics
 
 MAST_DOWNLOAD = "https://mast.stsci.edu/api/v0.1/Download/file?uri=mast%3ATESS%2Fproduct%2F{pid}"
+
+
+def _cache():
+    try:
+        from cygnus import cache
+        return cache
+    except ImportError:
+        return None
 
 
 def portable(path: Path) -> str:
@@ -163,8 +173,6 @@ def _discover_via_adapters(ctx, t: dict, opts: dict) -> list[dict]:
             continue
         row_cap = None
         if adapter.row_limited:
-            import inspect
-
             row_cap = per.get("limit", inspect.signature(adapter.discover).parameters["limit"].default)
         for ref in refs:
             d = ref.as_dict()
@@ -195,9 +203,10 @@ def _fetch_product(ctx, p: dict, dirs: list[Path], max_bytes=None) -> tuple[str,
 
     pid = p["product_id"]
     archive = p.get("archive") or "MAST"
-    if max_bytes and p.get("size_bytes") and int(p["size_bytes"]) > int(max_bytes):
+    max_bytes = int(max_bytes) if max_bytes else None
+    if max_bytes is not None and p.get("size_bytes") and int(p["size_bytes"]) > max_bytes:
         ctx.note(f"{p.get('target') or pid}/{archive}: {pid} skipped before download — archive states "
-                 f"{int(p['size_bytes'])} bytes > max_product_bytes {int(max_bytes)}.")
+                 f"{int(p['size_bytes'])} bytes > max_product_bytes {max_bytes}.")
         return None
     fmt = p.get("format") or "spoc_lc"
     # namespace scratch file names by archive so same-named products cannot collide
@@ -205,40 +214,73 @@ def _fetch_product(ctx, p: dict, dirs: list[Path], max_bytes=None) -> tuple[str,
     # an inline product is a query result carried by discovery: always rewrite it, so a cached file from an
     # earlier (different or truncated) query is never reused under the same name
     path = None if p.get("inline") else next((d / fname for d in dirs if (d / fname).is_file()), None)
+    url = p.get("url") or (MAST_DOWNLOAD.format(pid=pid) if archive.upper() == "MAST" else None)
+    expected_sha256, expected_bytes = p.get("expected_sha256"), p.get("expected_bytes")
+    cache = None
     fetched = False
     if path is None:
+        if not p.get("inline") and os.environ.get("CYGNUS_CACHE_DISABLE") != "1":
+            cache = _cache()
+        if cache is not None:
+            dest = ctx.scratch / fname
+            try:
+                if cache.materialize(dest, archive, pid, url=url, expected_sha256=expected_sha256,
+                                     expected_bytes=expected_bytes, max_bytes=max_bytes) is not None:
+                    path = dest
+            except Exception:  # noqa: BLE001, S110 - Archive retrieval remains available after a cache error.
+                pass
+    if path is None:
         path = ctx.scratch / fname
-        url = p.get("url")
-        if archive.upper() == "MAST" and not url:
-            url = MAST_DOWNLOAD.format(pid=pid)
         try:
             adapter = _base.get(archive.lower() if archive.lower() in _base.available() else archive)
         except KeyError:
             adapter = None
         # a bare MAST product with no explicit URL keeps the original downloader
         if url and (archive.upper() == "MAST" or adapter is None):
-            fetch_to_file(url, path, timeout_s=120)
+            fetch_kwargs = {"timeout_s": 120, **({"max_bytes": max_bytes} if max_bytes is not None else {})}
+            download = fetch_to_file(url, path, **fetch_kwargs)
+            if download and download.get("truncated"):
+                path.unlink(missing_ok=True)
+                ctx.note(f"{pid} exceeded the {max_bytes}-byte download cap. The partial product was removed.")
+                return None
         elif adapter is not None:
             extra = {k: v for k, v in p.items()
                      if k not in ("product_id", "url", "format", "expected_sha256", "description", "target")}
+            options = {"max_bytes": max_bytes}
+            try:
+                inspect.signature(adapter.fetch).bind_partial(**options)
+            except (TypeError, ValueError):
+                options = {}
             try:
                 adapter.fetch(_base.ProductRef(archive=archive, product_id=pid, url=url, format=fmt,
                                                expected_sha256=p.get("expected_sha256"), extra=extra),
-                              path, timeout_s=120)
+                              path, timeout_s=120, **options)
+            except _base.AdapterTruncated as exc:
+                path.unlink(missing_ok=True)
+                ctx.note(str(exc))
+                return None
             except _base.AdapterUnavailable as exc:
                 # e.g. observing routes (a request queue, nothing archived yet): a note, not a crash
                 ctx.note(f"{p.get('target') or pid}/{archive}: {NOT_FETCHED_NOTE} — {exc}")
+                return None
+            if max_bytes is not None and path.is_file() and path.stat().st_size > max_bytes:
+                path.unlink(missing_ok=True)
+                ctx.note(f"{pid} exceeded the {max_bytes}-byte download cap. The oversized product was removed.")
                 return None
         else:
             raise RuntimeError(f"{pid}: no URL and no adapter for archive {archive!r}")
         fetched = True
     digest, size = _sha256(path), path.stat().st_size
-    if p.get("expected_sha256") and (digest != p["expected_sha256"] or
-                                     (p.get("expected_bytes") and size != int(p["expected_bytes"]))):
+    if ((expected_sha256 and digest != expected_sha256) or
+            (expected_bytes not in (None, "") and size != int(expected_bytes))):
         raise RuntimeError(f"{pid}: checksum/size mismatch (sha256 {digest}, {size} bytes); refusing to analyse")
+    if fetched and cache is not None and not p.get("truncated"):
+        try:
+            cache.store(path, archive, pid, url=url, expected_sha256=expected_sha256)
+        except Exception:  # noqa: BLE001, S110 - The download already passed its integrity checks.
+            pass
     if not ctx.ledger_has_product(archive, pid):
-        ledger_url = p.get("url") or (MAST_DOWNLOAD.format(pid=pid) if archive.upper() == "MAST" else None)
-        ctx.ledger.add_product(archive, pid, url=ledger_url, local_path=path,
+        ctx.ledger.add_product(archive, pid, url=url, local_path=path,
                                checksum=digest, license_=p.get("license", "see DATA_SOURCES.md"),
                                extra={"campaign": ctx.campaign_id, "tic": p.get("tic"),
                                       "sector": p.get("sector"), "format": fmt})

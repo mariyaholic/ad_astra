@@ -1,27 +1,17 @@
-"""One command per environment: run a tier batch to a verified, ingested handback.
-
-  local        python -m cygnus.tier cycle cloud/workflow.yaml --env local
-  cloud agent  python3.12 tools/setup_cloud.py && .venv/bin/python -m cygnus.tier cycle cloud/workflow.yaml --env cloud-agent
-  Colab        open notebooks/cygnus_higher_tiers_colab.ipynb, Run all; then locally
-               python -m cygnus.tier colab ingest --latest
-
-Each cycle step (preflight, plan, run, report, pack, deliver, ingest, cleanup) is journaled in
-ignored ``state/tier_cycles/<name>/``; rerunning the same command resumes at the first unfinished
-step and reuses the same PLAN.json, whose stages skip when their checkpoints verify. Science stays
-in ``cygnus.cloud`` and the native tools; tier contracts and handback checks are in
-``cygnus.handback``. No step promotes evidence, publishes, commits or pushes.
-
-Other commands: ``contracts``, ``verify DIR``, ``ingest DIR``, ``check``, ``status NAME``,
-``colab stage``.
-"""
+"""Run a tier batch to a verified handback, with optional scouting and acquisition."""
 from __future__ import annotations
 
 import argparse
 import hashlib
+import inspect
 import json
+import os
+import re
 import runpy
 import shutil
+import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -35,6 +25,67 @@ EXIT_RETRY = 75   # EX_TEMPFAIL: rerun the same command later
 # Checks that may fail on a shared workstation interpreter without making the run unverifiable:
 # the 2026-10-17 preflight failed only `pip check` (an unrelated Gradio pin). Cloud agents get none.
 LOCAL_TOLERATED = {"pip_check"}
+DRIVE_ROUTE_HELP = ("Set CYGNUS_DRIVE to a Cygnus/ route, configure an rclone remote or the gdrive CLI, "
+                    "or mount Drive in Colab.")
+
+
+def detect_env(env: dict | None = None, *, colab_drive: Path = Path("/content/drive")) -> str:
+    env = os.environ if env is None else env
+    if env.get("COLAB_RELEASE_TAG") or colab_drive.is_dir():
+        return "colab"
+    if any(env.get(key) for key in ("CI", "CODEX_CLOUD", "ANTIGRAVITY_ENV", "KUBERNETES_SERVICE_HOST",
+                                    "CYGNUS_CLOUD")) or Path("/opt/antigravity").is_dir():
+        return "cloud-agent"
+    return "local"
+
+
+def default_workers(env: dict | None = None) -> int:
+    env = os.environ if env is None else env
+    try:
+        return max(1, min(8, int(env.get("CYGNUS_WORKERS", ""))))
+    except (TypeError, ValueError):
+        return max(1, min(4, (os.cpu_count() or 2) // 2))
+
+
+def resolve_workers(value: int | str | None, env: dict | None = None) -> int:
+    return default_workers(env) if value in (None, "auto") else max(1, min(8, int(value)))
+
+
+def env_summary(root: Path) -> dict:
+    from . import storage
+
+    try:
+        route = storage.resolve_route()
+    except Exception:  # noqa: BLE001
+        route = None
+    try:
+        scratch = str(scratch_dir())
+    except OSError:
+        scratch = None
+    python = Path(root) / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    summary = {"detected_env": detect_env(), "python": sys.version.split()[0], "cpu_count": os.cpu_count(),
+               "recommended_workers": default_workers(), "venv_ready": python.is_file(),
+               "storage_route": route.label if route else None, "scratch": scratch}
+    try:
+        from . import cache
+    except ImportError:
+        return summary
+    try:
+        summary["cache"] = cache.stats()
+    except Exception as exc:  # noqa: BLE001
+        summary["cache"] = {"error": type(exc).__name__}
+    return summary
+
+
+def _optional_keywords(function, **options):
+    try:
+        parameters = inspect.signature(function).parameters
+    except (TypeError, ValueError):
+        return {}
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters.values()):
+        return options
+    return {key: value for key, value in options.items() if key in parameters and
+            parameters[key].kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)}
 
 
 def _digest(data: bytes) -> str:
@@ -52,15 +103,26 @@ class Cycle:
         self.journal = self.dir / "JOURNAL.jsonl"
         self.state = json.loads(self.path.read_text(encoding="utf-8")) if self.path.is_file() else None
 
-    def open(self, recipe, env, recipe_sha256):
+    def open(self, recipe, env, recipe_sha256, *, scout_config=None, scout_config_sha256=None,
+             acquisition=None, acquisition_sha256=None):
         fresh = {"schema": "cygnus.tier_cycle/1", "name": self.name, "env": env, "recipe": recipe,
                  "recipe_sha256": recipe_sha256, "created_utc": now_utc(), "steps": {}}
+        if scout_config is not None:
+            fresh.update(scout_config=scout_config, scout_config_sha256=scout_config_sha256)
+        if acquisition is not None:
+            fresh.update(acquisition=acquisition, acquisition_sha256=acquisition_sha256)
         if self.state is None:
             self.state = fresh
             self.save()
         elif (self.state["recipe"], self.state["recipe_sha256"], self.state["env"]) != (recipe, recipe_sha256, env):
             raise SystemExit(f"cycle {self.name} was started with a different recipe or environment; "
                              "use --name for a new cycle (recipes are never edited under a running cycle)")
+        elif (self.state.get("scout_config"), self.state.get("scout_config_sha256")) != (scout_config,
+                                                                                       scout_config_sha256):
+            raise SystemExit(f"cycle {self.name} was started with a different scout configuration; use --name")
+        elif (self.state.get("acquisition"), self.state.get("acquisition_sha256")) != (acquisition,
+                                                                                     acquisition_sha256):
+            raise SystemExit(f"Use a new --name because cycle {self.name} started with a different acquisition.")
         return self
 
     def save(self):
@@ -97,31 +159,135 @@ def _last_failure(state_dir):
     return bad[-1] if bad else None
 
 
+def _saved_scout_path(root, state, step):
+    from .cloud import inside
+
+    row = state.step(step)
+    path = inside(root, row["path"])
+    if not path.is_file() or sha256_file(path) != row["sha256"]:
+        raise ValueError(f"saved {step} receipt is missing or changed at {row['path']}")
+    return path
+
+
+def _scout_acquisition(root, state, config, workers):
+    from . import cloud_scout
+
+    if state.done("scout"):
+        scout_path = _saved_scout_path(root, state, "scout")
+    else:
+        scout = cloud_scout.scout
+        found = scout(root, config, **_optional_keywords(scout, max_workers=workers))
+        targets = found.get("targets") or found.get("retrieval_targets") or []
+        if not targets or not found.get("products"):
+            reason = "scout returned no targets or products"
+            state.log("scout", "blocked", reason=reason, targets=len(targets))
+            print(reason)
+            return None
+        scout_path = cloud_scout.capsule(root, found) / "SCOUT.json"
+        state.log("scout", "done", path=scout_path.relative_to(root).as_posix(),
+                  sha256=sha256_file(scout_path), targets=len(targets))
+    if state.done("acquire"):
+        return _saved_scout_path(root, state, "acquire").relative_to(root).as_posix()
+
+    acquire = cloud_scout.acquire
+    acquired = acquire(root, scout_path, **_optional_keywords(acquire, max_workers=workers))
+    output = cloud_scout.capsule(root, acquired) / "ACQUISITION.json"
+    path = output.relative_to(root).as_posix()
+    if not any(row.get("eligible") and row.get("route") == "transit" for row in acquired.get("products", [])):
+        reason = "no acquired target met transit input requirements"
+        state.log("acquire", "blocked", reason=reason, path=path)
+        print(reason)
+        return None
+    state.log("acquire", "done", path=path, sha256=sha256_file(output))
+    return path
+
+
+def _cache_transfer(state, step, logical_path):
+    from . import storage
+
+    try:
+        from . import cache
+    except ImportError:
+        state.log(step, "skipped", path=logical_path, reason="product cache unavailable")
+        return
+    try:
+        route = storage.resolve_route()
+        if route is None:
+            state.log(step, "skipped", path=logical_path, reason="Drive route unavailable")
+            return
+        options = {"route": route, "verify": True}
+        if step == "pull_cache":
+            transfer = cache.hydrate_from_drive
+        else:
+            transfer = cache.sync_to_drive
+            options["index"] = state.root / "storage/locations.jsonl"
+        result = transfer(storage.logical(logical_path), **_optional_keywords(transfer, **options))
+        if isinstance(result, dict) and result.get("ok") is False:
+            state.log(step, "failed", path=logical_path, reason="cache transfer did not verify")
+            return
+    except Exception as exc:  # noqa: BLE001
+        state.log(step, "failed", path=logical_path, reason=f"cache transfer failed ({type(exc).__name__})")
+        return
+    state.log(step, "done", path=logical_path, route=route.label)
+
+
 def cycle(root, recipe, *, env, name=None, deliver="auto", run_attempts=2, cleanup=None, acquisition=None,
-          sleep=time.sleep, harness=None):
+          sleep=time.sleep, harness=None, scout_config=None, workers=1, pull_cache=None, push_cache=None):
     """Run every unfinished step. Returns 0 when the handback was verified and delivered."""
     import yaml
-    from . import cloud
+
+    from . import cloud, storage
     from .batch import LedgerLock
 
     root = Path(root).resolve()
+    env = detect_env() if env == "auto" else env
+    workers = resolve_workers(workers)
     recipe_path = cloud.inside(root, recipe)
     raw = recipe_path.read_bytes()
     name = name or f"{recipe_path.stem}-{_digest(raw)[:10]}"
-    state = Cycle(root, name).open(recipe_path.relative_to(root).as_posix(), env, _digest(raw))
-    lock = LedgerLock(state.dir / "cycle")
+    scout_lineage = {}
+    if scout_config is not None:
+        scout_path = cloud.inside(root, scout_config)
+        scout_raw = scout_path.read_bytes()
+        scout_lineage = {"scout_config": scout_path.relative_to(root).as_posix(),
+                         "scout_config_sha256": _digest(scout_raw)}
+    cycle_dir = root / "state/tier_cycles" / handback.safe_id(name)
+    cycle_dir.mkdir(parents=True, exist_ok=True)
+    lock = LedgerLock(cycle_dir / "cycle")
     lock.acquire()
     try:
+        acquisition_sha256 = None
+        if acquisition is not None:
+            try:
+                acquisition_path = cloud.inside(root, acquisition)
+                acquisition = acquisition_path.relative_to(root).as_posix()
+                acquisition_sha256 = sha256_file(acquisition_path)
+            except (OSError, ValueError) as exc:
+                raise SystemExit(f"cycle {name} cannot read its acquisition: {exc}") from exc
+        state = Cycle(root, name).open(recipe_path.relative_to(root).as_posix(), env, _digest(raw), **scout_lineage,
+                                       acquisition=acquisition, acquisition_sha256=acquisition_sha256)
         if not state.done("preflight"):
             failed, warned, receipt = preflight(root, env)
             atomic_write_json(state.dir / "PREFLIGHT.json", receipt)
             if failed:
                 state.log("preflight", "blocked", failed=failed,
-                          action="fix the isolated environment: python3.12 tools/setup_cloud.py")
+                          action="fix the isolated environment with python3.12 tools/setup_cloud.py --ensure")
                 print(f"preflight failed: {failed}; see {state.dir.relative_to(root).as_posix()}/PREFLIGHT.json")
                 return 1
             state.log("preflight", "done", warnings=warned)
-        plan_row = state.step("plan")
+        plan_row = state.state["steps"].get("plan", {})
+        if scout_config is not None and acquisition is None:
+            try:
+                if not plan_row.get("plan"):
+                    acquisition = _scout_acquisition(root, state, yaml.safe_load(scout_raw), workers)
+                    if acquisition is None:
+                        return 1
+                elif state.done("acquire"):
+                    _saved_scout_path(root, state, "scout")
+                    _saved_scout_path(root, state, "acquire")
+            except (OSError, ValueError, yaml.YAMLError) as exc:
+                print(f"scout or acquisition failed for cycle {name}: {exc}")
+                return 1
         if plan_row.get("plan"):
             plan = cloud.load_plan(root, cloud.inside(root, plan_row["plan"]))
         else:
@@ -137,10 +303,20 @@ def cycle(root, recipe, *, env, name=None, deliver="auto", run_attempts=2, clean
             return 1
         capsule = cloud.report_dir(root, plan)
         run = state.step("run")
-        if run["state"] != "done":
+        ran_now = run["state"] != "done"
+        if ran_now:
+            # Clear saved results before the run so an interrupted resume can rebuild them.
+            for step in ("report", "pack", "deliver"):
+                state.state["steps"].pop(step, None)
+            state.save()
+            # The runner includes existing files when it builds the manifest.
+            (capsule / storage.LOCATION_FILE).unlink(missing_ok=True)
+            if pull_cache:
+                _cache_transfer(state, "pull_cache", pull_cache)
             code = 1
             for attempt in range(run_attempts):
-                code = cloud.run_plan(root, plan)
+                run_plan = cloud.run_plan
+                code = run_plan(root, plan, **_optional_keywords(run_plan, max_workers=workers))
                 failure = _last_failure(cloud.plan_path(root, plan).parent) if code else None
                 kind = handback.classify_failure(" ".join(str(failure.get(k) or "") for k in ("reason", "error"))
                                                  if failure else None)
@@ -153,65 +329,106 @@ def cycle(root, recipe, *, env, name=None, deliver="auto", run_attempts=2, clean
                 # A blocked or failed target is still an honest result: pack what verifies, mark the step.
                 state.log("run", "partial", exit=code,
                           action="incomplete targets are reported; rerun this command to resume them")
-        lock_plan = LedgerLock(cloud.plan_path(root, plan).parent / "ledger.sqlite")
-        lock_plan.acquire()
-        try:
-            cloud.write_report(root, plan)
-        finally:
-            lock_plan.release()
-        state.log("report", "done", capsule=capsule.relative_to(root).as_posix())
-        try:
-            claims = handback.pack(capsule, environment=env, harness=harness, repo=root)
-        except handback.HandbackError as exc:
-            state.log("pack", "blocked", error=str(exc)[-2000:], failure=handback.classify_failure(str(exc)))
-            print(exc)
-            return 1
-        state.log("pack", "done", manifest_sha256=claims["manifest_sha256"], counts=claims["counts"])
-        result = deliver_handback(root, capsule, env=env, mode=deliver)
-        state.log("deliver", "done" if result["ok"] else "blocked", **result)
+        if ran_now or not state.done("report") or not (capsule / "REPORT.md").is_file():
+            lock_plan = LedgerLock(cloud.plan_path(root, plan).parent / "ledger.sqlite")
+            lock_plan.acquire()
+            try:
+                (capsule / storage.LOCATION_FILE).unlink(missing_ok=True)
+                cloud.write_report(root, plan)
+            finally:
+                lock_plan.release()
+            state.log("report", "done", capsule=capsule.relative_to(root).as_posix())
+        claims = None
+        repacked = False
+        packed = capsule / handback.HANDBACK_FILE
+        if not ran_now and state.done("pack") and packed.is_file():
+            try:
+                saved = json.loads(packed.read_text(encoding="utf-8"))
+                if isinstance(saved, dict) and handback.verify(capsule, repo=root)["ok"]:
+                    claims = saved
+            except (OSError, ValueError):
+                claims = None
+        if claims is None:
+            repacked = True
+            try:
+                claims = handback.pack(capsule, environment=env, harness=harness, repo=root)
+            except handback.HandbackError as exc:
+                state.log("pack", "blocked", error=str(exc)[-2000:], failure=handback.classify_failure(str(exc)))
+                print(exc)
+                return 1
+            state.log("pack", "done", manifest_sha256=claims["manifest_sha256"], counts=claims["counts"])
+        partial = run["state"] == "partial"
+        deliver_row = state.step("deliver")
+        handback_sha256 = sha256_file(packed)
+        if (not ran_now and not repacked and state.done("deliver")
+                and deliver_row.get("handback_sha256") == handback_sha256):
+            result = {k: v for k, v in deliver_row.items() if k not in ("state", "attempts", "utc")}
+        else:
+            delivery_options = {"partial_attempts": run["attempts"]} if partial else {}
+            result = deliver_handback(root, capsule, env=env, mode=deliver, **delivery_options)
+            if result["ok"]:
+                result["handback_sha256"] = handback_sha256
+            state.state["steps"].pop("deliver", None)
+            state.log("deliver", "done" if result["ok"] else "blocked", **result)
         if not result["ok"]:
             print(json.dumps(result, indent=2))
             return 1
-        cleanup = (env == "cloud-agent") if cleanup is None else cleanup
+        if push_cache:
+            _cache_transfer(state, "push_cache", push_cache)
+        retryable = partial and (run.get("failure") or {}).get("retryable") is True
+        cleanup = (env == "cloud-agent" and not retryable) if cleanup is None else cleanup
         if cleanup:
             managed = scratch_dir(f"cloud/{plan['id']}")
             freed = sum(p.stat().st_size for p in managed.rglob("*") if p.is_file())
             shutil.rmtree(managed, ignore_errors=True)
             state.log("cleanup", "done", freed_bytes=freed, path=f"scratch:cloud/{plan['id']}")
         else:
-            state.log("cleanup", "skipped", note="scratch kept (local default); public inputs are re-fetchable by product ID")
+            state.log("cleanup", "skipped", note="scratch kept for retry" if retryable else "scratch kept")
         incomplete = [cid for cid, row in claims["targets"].items() if row["status"] != "completed"]
         print(json.dumps({"cycle": name, "handback": capsule.relative_to(root).as_posix(),
                           "counts": claims["counts"], "delivery": result, "incomplete": incomplete}, indent=2))
-        retry = state.step("run").get("failure") or {}
-        return EXIT_RETRY if state.step("run")["state"] == "partial" and retry.get("retryable") else 0
+        return EXIT_RETRY if retryable else 0
     finally:
         lock.release()
 
 
-def deliver_handback(root, capsule, *, env, mode="auto"):
-    """local: ingest in place. cloud-agent: Drive under Cygnus/handbacks/ when a route exists, else the
-    checkout itself (the task diff) after an in-place ingest so the agent's own test suite passes."""
+def deliver_handback(root, capsule, *, env, mode="auto", partial_attempts=None):
+    """Upload through the configured Drive writer when requested, and ingest in the checkout."""
     from . import storage
     root, capsule = Path(root), Path(capsule)
     large = sorted(rel for rel, p in handback._files(capsule).items()
                    if p is not None and p.stat().st_size > handback.IMPORT_MAX_BYTES)
     out = {"ok": True, "mode": mode, "large_files": large}
-    if env == "cloud-agent" and mode in ("auto", "drive"):
-        route = storage.resolve_route()
-        if mode == "drive" and (route is None or route.kind != storage.AREA_WRITER["handbacks"]):
-            return {**out, "ok": False, "error": "no rclone route to Cygnus/handbacks/: set CYGNUS_DRIVE to an "
-                                                 "rclone spec (docs/STORAGE.md) or deliver by git"}
-        if route is not None and route.kind == storage.AREA_WRITER["handbacks"]:
+    if mode == "drive" or (mode == "auto" and env in ("cloud-agent", "colab")):
+        try:
+            route = storage.resolve_route()
+        except (storage.StorageError, OSError, subprocess.SubprocessError) as exc:
+            if mode == "drive":
+                return {**out, "ok": False, "error": f"{exc}. {DRIVE_ROUTE_HELP}"}
+            route = None
+        areas = {"rclone": ("handbacks", "handback"), "gdrive": ("cloud_runs", "cloud_run"),
+                 "path": ("colab_runs", "colab_run")}
+        area, kind = (getattr(storage, "default_area_for", areas.get)(route.kind)
+                      or (None, None)) if route else (None, None)
+        if route is not None and storage.AREA_WRITER.get(area) == route.kind:
             log = []
+            folder = capsule.name if partial_attempts is None else f"{capsule.name}-partial-a{partial_attempts}"
+
+            def upload():
+                (capsule / storage.LOCATION_FILE).unlink(missing_ok=True)
+                return storage.upload(capsule, f"{area}/{folder}", kind=kind, producer="cygnus.tier cycle",
+                                      route=route, index=root / "storage/locations.jsonl")
+
             try:
-                entry = handback.with_retries(lambda: storage.upload(
-                    capsule, f"handbacks/{capsule.name}", kind="handback", producer="cygnus.tier cycle",
-                    route=route, notes="cloud-agent handback; verify locally with python -m cygnus.tier"), log=log)
+                # storage.upload returns only after the manifest payload has been read back.
+                entry = handback.with_retries(upload, log=log)
                 out.update(mode="drive", location=entry["id"], route=route.label)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 return {**out, "ok": False, "mode": "drive", "error": str(exc)[-500:], "attempts": log,
                         **handback.classify_failure(str(exc))}
+        elif mode == "drive":
+            return {**out, "ok": False,
+                    "error": f"Drive delivery requires a route with write access to its Cygnus/ area. {DRIVE_ROUTE_HELP}"}
         else:
             out["mode"] = "git"
             if large:
@@ -227,14 +444,26 @@ def deliver_handback(root, capsule, *, env, mode="auto"):
 def _fetch(route, rel, dest, names):
     """Copy named files of Cygnus/<rel> into dest through this harness's route."""
     from . import colab_sync, storage
+    from .cloud import inside
+
+    pull = getattr(storage, "pull", None)
+    if pull is not None:
+        result = pull(rel, dest, files=names, verify=False, route=route, run=colab_sync._background_run)
+        if result.get("ok") is False:
+            raise storage.StorageError(f"retrieval of Cygnus/{rel} failed")
+        return
+    for name in names:
+        inside(dest, name)
     dest.mkdir(parents=True, exist_ok=True)
     if route.kind == "path":
         base = Path(route.join(rel))
         for name in names:
             target = dest / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(base / name, target)
+            shutil.copyfile(inside(base, name), target)
         return
+    if route.kind != "rclone":
+        raise storage.StorageError(f"the {route.kind} route requires cygnus.storage.pull()")
     listing = dest.parent / f"{dest.name}.files.txt"
     listing.write_text("\n".join(names) + "\n", encoding="utf-8")
     # --no-traverse is one Drive lookup per file: fast for a few names, very slow for a whole export
@@ -252,14 +481,22 @@ def colab_exports(route):
 
     Order comes from each LOCATION.json's created_utc, not folder names; a folder without a readable
     LOCATION.json is still an unfinished export and sorts first (it will be rejected, not skipped)."""
-    from . import colab_sync
+    from . import colab_sync, storage
+
+    list_children = getattr(storage, "list_children", None)
+    read_bytes = getattr(storage, "read_bytes", None)
+    rows = (list_children(route, "colab_runs", run=colab_sync._background_run) if list_children else
+            colab_sync._children(route, "colab_runs"))
     found = []
-    for row in colab_sync._children(route, "colab_runs"):
+    for row in rows:
         if not (row["IsDir"] and row["Name"].startswith("t2-")):
             continue
         try:
-            created = colab_sync._location(route, f"colab_runs/{row['Name']}/LOCATION.json").get("created_utc") or ""
-        except Exception:
+            path = f"colab_runs/{row['Name']}/LOCATION.json"
+            location = (json.loads(read_bytes(route, path, run=colab_sync._background_run)) if read_bytes else
+                        colab_sync._location(route, path))
+            created = location.get("created_utc") or ""
+        except (storage.StorageError, OSError, ValueError, AttributeError, subprocess.SubprocessError):
             created = ""
         found.append((created, row["Name"]))
     return [name for _, name in sorted(found)]
@@ -324,21 +561,120 @@ def colab_stage(root, *, route=None):
     return {"id": kit_id, "state": "staged", "entry": entry, "attempts": log}
 
 
+def _pull_location(root, path, dest, *, ingest=False, verify=True):
+    from . import colab_sync, storage
+    from .cloud import HANDBACK_BASE, inside
+
+    rel = storage.logical(path)
+    dest = Path(dest).resolve() if dest else scratch_dir() / "tier_pull" / rel
+    run = colab_sync._background_run
+    route = storage.require_route(run=run)
+    if not ingest:
+        return _download_location(rel, dest, route=route, run=run, verify=verify)
+
+    folder = rel.rsplit("/", 1)[-1]
+    partial = re.fullmatch(r"(cloud-[0-9a-f]{16})-partial-a[0-9]+", folder)
+    hid = handback.safe_id(partial[1] if partial else folder)
+    base = Path(root).resolve() / HANDBACK_BASE
+    origin = f"Drive Cygnus/{rel} via {route.label}"
+    with tempfile.TemporaryDirectory(dir=scratch_dir()) as temp:
+        source = Path(temp) / HANDBACK_BASE / hid
+        result = _download_location(rel, source, route=route, run=run, verify=verify, ingest=True)
+        if result.get("ok") is False:
+            result["dest"] = str(dest)
+            return result
+        receipt = handback.ingest(source, root, origin=origin, route_label=route.label)
+        if dest.resolve().is_relative_to(base.resolve()):
+            dest = base / hid
+        elif not dest.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(source, dest)
+        else:
+            for name, file in handback._files(source).items():
+                target = inside(dest, name)
+                if not target.is_file() or sha256_file(target) != sha256_file(file):
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(file, target)
+    result["dest"] = str(dest)
+    result["ingest"] = {"id": receipt["id"], "imported": len(receipt["imported"]),
+                        "retained_elsewhere": len(receipt["retained_elsewhere"])}
+    return result
+
+
+def _download_location(rel, dest, *, route, run, verify, ingest=False):
+    from . import storage
+    from .cloud import inside
+
+    pull = getattr(storage, "pull", None)
+    if pull is not None:
+        result = pull(rel, dest, verify=verify, route=route, run=run)
+        if result.get("ok") is False:
+            return result
+        list_children = getattr(storage, "list_children", None)
+        if list_children and (ingest or result.get("manifest_sha256")):
+            metadata = {"MANIFEST.sha256", "LOCATION.json", handback.HANDBACK_FILE}
+            names = sorted(row["Name"] for row in list_children(route, rel, run=run)
+                           if row["Name"] in metadata and not row["IsDir"])
+            if names:
+                _fetch(route, rel, dest, names)
+        manifest_sha256 = result.get("manifest_sha256")
+        if verify and manifest_sha256 and sha256_file(dest / "MANIFEST.sha256") != manifest_sha256:
+            raise storage.StorageError(f"manifest changed while downloading Cygnus/{rel}")
+    else:
+        if route.kind == "path":
+            base = inside(Path(route.base), rel)
+            hashes = {}
+            for item in base.rglob("*"):
+                name = item.relative_to(base).as_posix()
+                file = inside(base, name)
+                if file.is_file():
+                    hashes[name] = sha256_file(file)
+        elif route.kind == "rclone":
+            hashes = storage.remote_hashes(route, rel, run=run)
+        else:
+            raise storage.StorageError(f"the {route.kind} route requires cygnus.storage.pull()")
+        if not hashes and not storage.visible(route, rel, run=run):
+            raise storage.StorageError(f"Cygnus/{rel} is unavailable via {route.label}")
+        dest.mkdir(parents=True, exist_ok=True)
+        if hashes:
+            _fetch(route, rel, dest, sorted(hashes))
+        if verify and any(sha256_file(dest / name) != digest for name, digest in hashes.items()):
+            raise storage.StorageError(f"downloaded files differ from Cygnus/{rel}")
+        result = {"id": rel, "dest": str(dest), "route": route.label, "files": len(hashes)}
+
+    return result
+
+
 # --------------------------------------------------------------------------- CLI
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m cygnus.tier", description=__doc__.split("\n\n")[0])
     parser.add_argument("--root", default=str(WORKTREE))
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("contracts", help="print the tier contracts (inputs, outputs, gates, evidence)")
-    c = sub.add_parser("cycle", help="preflight, plan, run, report, pack, deliver, ingest; resumable")
-    c.add_argument("recipe")
-    c.add_argument("--env", required=True, choices=("local", "cloud-agent"))
-    c.add_argument("--name", help="cycle name (default: recipe name + digest)")
-    c.add_argument("--deliver", default="auto", choices=("auto", "drive", "git"))
-    c.add_argument("--acquisition", help="verified scout ACQUISITION.json for plan --acquisition")
-    c.add_argument("--run-attempts", type=int, default=2)
-    c.add_argument("--harness", help="free-text harness label for the handback (no host names)")
-    c.add_argument("--cleanup", action=argparse.BooleanOptionalAction, default=None)
+    sub.add_parser("env", help="show the runtime, worker count, scratch and Drive route")
+    p = sub.add_parser("pull", help="download a location inside Cygnus/")
+    p.add_argument("path", help="logical path inside Cygnus/")
+    p.add_argument("--dest", type=Path, help="download directory (defaults to scratch)")
+    p.add_argument("--ingest", action="store_true", help="verify and import a downloaded handback")
+    p.add_argument("--no-verify", action="store_true", help="allow pulls without a storage manifest")
+    for command in ("cycle", "auto"):
+        automatic = command == "auto"
+        c = sub.add_parser(command, help="run a resumable tier cycle" if not automatic else
+                           "detect the runtime and run a resumable tier cycle")
+        c.add_argument("recipe", **({"nargs": "?", "default": "cloud/workflow.yaml"} if automatic else {}))
+        c.add_argument("--env", required=not automatic, default="auto",
+                       choices=("auto", "local", "cloud-agent", "colab"))
+        c.add_argument("--name", help="cycle name (default: recipe name + digest)")
+        c.add_argument("--deliver", default="auto", choices=("auto", "drive", "git"))
+        c.add_argument("--acquisition", help="verified scout ACQUISITION.json for plan --acquisition")
+        c.add_argument("--scout", help="scout recipe to run before planning")
+        c.add_argument("--workers", type=lambda value: value if value == "auto" else int(value),
+                       default="auto" if automatic else 1)
+        c.add_argument("--pull-cache", help="Drive cache location to hydrate before running science")
+        c.add_argument("--push-cache", help="Drive cache location to sync after delivery")
+        c.add_argument("--run-attempts", type=int, default=2)
+        c.add_argument("--harness", help="free-text harness label for the handback (no host names)")
+        c.add_argument("--cleanup", action=argparse.BooleanOptionalAction, default=None)
     for name in ("verify", "ingest"):
         p = sub.add_parser(name, help=f"{name} a handback directory")
         p.add_argument("directory")
@@ -360,10 +696,25 @@ def main(argv=None):
     if args.command == "contracts":
         print(json.dumps(handback.contracts(), indent=2))
         return 0
-    if args.command == "cycle":
+    if args.command == "env":
+        print(json.dumps(env_summary(root), indent=2, default=str))
+        return 0
+    if args.command == "pull":
+        from . import storage
+
+        try:
+            result = _pull_location(root, args.path, args.dest, ingest=args.ingest, verify=not args.no_verify)
+        except (storage.StorageError, handback.HandbackError, OSError, ValueError,
+                subprocess.SubprocessError) as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}, indent=2))
+            return 1
+        print(json.dumps(result, indent=2, default=str))
+        return 1 if result.get("ok") is False else 0
+    if args.command in ("cycle", "auto"):
         return cycle(root, args.recipe, env=args.env, name=args.name, deliver=args.deliver,
                      run_attempts=max(1, args.run_attempts), cleanup=args.cleanup,
-                     acquisition=args.acquisition, harness=args.harness)
+                     acquisition=args.acquisition, harness=args.harness, scout_config=args.scout,
+                     workers=args.workers, pull_cache=args.pull_cache, push_cache=args.push_cache)
     if args.command == "verify":
         found = handback.verify(Path(args.directory), repo=root)
         print(json.dumps({k: found.get(k) for k in ("id", "format", "ok", "problems", "warnings")}, indent=2))
@@ -393,14 +744,16 @@ def main(argv=None):
     route = None if args.local else storage.require_route(run=colab_sync._background_run)
     if args.local:
         runs = [args.run or Path(args.local).name]
+    elif args.run:
+        runs = [args.run]
     else:
         found = colab_exports(route)
-        runs = found if args.all else [args.run] if args.run else found[-1:]
+        runs = found if args.all else found[-1:]
     results, failed = [], False
     for run in runs:
         try:
             results.append(colab_ingest(root, run, route=route, local=args.local))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             failed = True
             results.append({"id": run, "state": "rejected" if isinstance(exc, handback.HandbackError) else "error",
                             "error": str(exc)[-800:], **handback.classify_failure(str(exc))})

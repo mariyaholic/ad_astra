@@ -11,7 +11,8 @@ import csv
 import math
 from pathlib import Path
 
-from .base import AdapterError, AdapterUnavailable, ArchiveAdapter, ProductRef, SourceCheck, Target, as_products, register
+from .base import (AdapterError, AdapterTruncated, AdapterUnavailable, ArchiveAdapter, ProductRef, SourceCheck, Target,
+                   as_products, register)
 
 # --------------------------------------------------------------------------- helpers
 
@@ -201,17 +202,55 @@ class GaiaAdapter(ArchiveAdapter):
                 "rows": rows, "inline": True}]
         return as_products(out, self.name, "csv")
 
-    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 120.0) -> Path:
+    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 120.0, max_bytes: int | None = None) -> Path:
         if ref.extra.get("inline"):
-            rows = ref.extra.get("rows", [])
-            columns = list(rows[0].keys()) if rows else []
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            with dest.open("w", encoding="utf-8", newline="") as fh:
-                w = csv.DictWriter(fh, fieldnames=columns)
-                w.writeheader()
-                w.writerows(rows)
-            return dest
-        return super().fetch(ref, dest, timeout_s=timeout_s)
+            return _write_inline_csv(self, ref, dest, max_bytes)
+        return super().fetch(ref, dest, timeout_s=timeout_s, max_bytes=max_bytes)
+
+
+def _write_inline_csv(adapter: ArchiveAdapter, ref: ProductRef, dest: Path, max_bytes: int | None) -> Path:
+    import io
+
+    rows = ref.extra.get("rows", [])
+    columns = list(rows[0].keys()) if rows else []
+    buf = io.StringIO(newline="")
+    w = csv.DictWriter(buf, fieldnames=columns)
+    w.writeheader()
+    w.writerows(rows)
+    payload = buf.getvalue().encode("utf-8")
+    if max_bytes is not None and len(payload) > max_bytes:
+        raise AdapterTruncated(f"{adapter.name}:{ref.product_id}: truncated at max_bytes={max_bytes}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(payload)
+    return dest
+
+
+def _fetch_bounded(adapter: ArchiveAdapter, url: str, dest: Path, *, params: dict, timeout_s: float,
+                   max_bytes: int | None, product_id: str, fits_header: bool = False) -> Path:
+    if max_bytes is not None and adapter._http is None:
+        from cygnus.ingest.netio import fetch_to_file
+
+        download = fetch_to_file(url, dest, params=params, timeout_s=timeout_s, max_bytes=max_bytes,
+                                 sess=adapter._session)
+        if download.get("truncated"):
+            dest.unlink(missing_ok=True)
+            raise AdapterTruncated(f"{adapter.name}:{product_id}: truncated at max_bytes={max_bytes}")
+        if fits_header:
+            with dest.open("rb") as fh:
+                head = fh.read(80)
+            if not head.startswith(b"SIMPLE"):
+                dest.unlink(missing_ok=True)
+                raise AdapterError(f"{adapter.name} returned non-FITS content for {product_id}: {head!r}")
+        return dest
+    r = adapter.http_get(url, params=params, timeout=timeout_s)
+    r.raise_for_status()
+    if max_bytes is not None and len(r.content) > max_bytes:
+        raise AdapterTruncated(f"{adapter.name}:{product_id}: truncated at max_bytes={max_bytes}")
+    if fits_header and not r.content.startswith(b"SIMPLE"):
+        raise AdapterError(f"{adapter.name} returned non-FITS content for {product_id}: {r.content[:80]!r}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(r.content)
+    return dest
 
 
 # --------------------------------------------------------------------------- SkyView
@@ -242,17 +281,12 @@ class SkyViewAdapter(ArchiveAdapter):
                          "position": f"{target.ra_deg:.6f},{target.dec_deg:.6f}"})
         return as_products(rows, self.name, "fits_image")
 
-    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 180.0) -> Path:
+    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 180.0, max_bytes: int | None = None) -> Path:
         params = {"Survey": ref.extra["survey"], "Position": ref.extra.get("position"),
                   "Size": ref.extra.get("size_deg", 0.5), "Pixels": ref.extra.get("pixels", 500),
                   "Return": "FITS", "coordinates": "J2000", "projection": "Tan", "scaling": "Linear"}
-        r = self.http_get(SKYVIEW_CGI, params=params, timeout=timeout_s)
-        r.raise_for_status()
-        if not r.content.startswith(b"SIMPLE"):
-            raise AdapterError(f"SkyView returned non-FITS content for {ref.product_id}: {r.content[:80]!r}")
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(r.content)
-        return dest
+        return _fetch_bounded(self, SKYVIEW_CGI, dest, params=params, timeout_s=timeout_s, max_bytes=max_bytes,
+                              product_id=ref.product_id, fits_header=True)
 
 
 # --------------------------------------------------------------------------- CDS (VizieR + SIMBAD)
@@ -284,16 +318,10 @@ class VizierAdapter(ArchiveAdapter):
                              "format": "csv", "description": f"VizieR {table} cone r={radius_arcsec:g}\" ({len(rows)} rows)",
                              "rows": rows, "inline": True}], self.name, "csv")
 
-    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 120.0) -> Path:
+    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 120.0, max_bytes: int | None = None) -> Path:
         if ref.extra.get("inline"):
-            rows = ref.extra.get("rows", [])
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            with dest.open("w", encoding="utf-8", newline="") as fh:
-                w = csv.DictWriter(fh, fieldnames=list(rows[0].keys()) if rows else [])
-                w.writeheader()
-                w.writerows(rows)
-            return dest
-        return super().fetch(ref, dest, timeout_s=timeout_s)
+            return _write_inline_csv(self, ref, dest, max_bytes)
+        return super().fetch(ref, dest, timeout_s=timeout_s, max_bytes=max_bytes)
 
 
 @register
@@ -319,8 +347,8 @@ class SimbadAdapter(ArchiveAdapter):
                              "description": f"SIMBAD cone r={radius_arcsec:g}\" ({len(rows)} rows)",
                              "rows": rows, "inline": True}], self.name, "csv")
 
-    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 120.0) -> Path:
-        return VizierAdapter.fetch(self, ref, dest, timeout_s=timeout_s)
+    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 120.0, max_bytes: int | None = None) -> Path:
+        return VizierAdapter.fetch(self, ref, dest, timeout_s=timeout_s, max_bytes=max_bytes)
 
 
 # --------------------------------------------------------------------------- NED
@@ -350,8 +378,8 @@ class NedAdapter(ArchiveAdapter):
                              "description": f"NED cone r={radius_arcsec:g}\" ({len(rows)} rows)",
                              "rows": rows, "inline": True}], self.name, "csv")
 
-    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 120.0) -> Path:
-        return VizierAdapter.fetch(self, ref, dest, timeout_s=timeout_s)
+    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 120.0, max_bytes: int | None = None) -> Path:
+        return VizierAdapter.fetch(self, ref, dest, timeout_s=timeout_s, max_bytes=max_bytes)
 
 
 # --------------------------------------------------------------------------- ESO
@@ -433,15 +461,12 @@ class IrsaAdapter(ArchiveAdapter):
                              "description": f"AllWISE cone r={radius_arcsec:g}\" ({len(rows)} rows)",
                              "rows": rows, "inline": True}], self.name, "csv")
 
-    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 120.0) -> Path:
+    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 120.0, max_bytes: int | None = None) -> Path:
         if ref.format == "ztf_lc":
             params = {"POS": f"CIRCLE {ref.extra['ra']} {ref.extra['dec']} {ref.extra['radius'] / 3600}"}
-            r = self.http_get(IRSA_ZTF, params=params, timeout=timeout_s)
-            r.raise_for_status()
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(r.content)
-            return dest
-        return VizierAdapter.fetch(self, ref, dest, timeout_s=timeout_s)
+            return _fetch_bounded(self, IRSA_ZTF, dest, params=params, timeout_s=timeout_s, max_bytes=max_bytes,
+                                  product_id=ref.product_id)
+        return VizierAdapter.fetch(self, ref, dest, timeout_s=timeout_s, max_bytes=max_bytes)
 
 
 # --------------------------------------------------------------------------- Legacy Survey
@@ -469,20 +494,15 @@ class LegacySurveyAdapter(ArchiveAdapter):
                  "ra": target.ra_deg, "dec": target.dec_deg, "size_arcsec": size_arcsec, "layer": layer}]
         return as_products(rows, self.name, "fits_image")
 
-    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 180.0) -> Path:
+    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 180.0, max_bytes: int | None = None) -> Path:
         # the viewer's ``size`` is an integer number of pixels (a float such as "60.0" is an HTTP 500, checked
         # 2026-09-26); convert the requested width at an explicit pixel scale
         pixscale = float(ref.extra.get("pixscale", 0.262))
         params = {"ra": ref.extra["ra"], "dec": ref.extra["dec"],
                   "size": max(1, int(round(float(ref.extra["size_arcsec"]) / pixscale))), "pixscale": pixscale,
                   "layer": ref.extra["layer"], "fits": "1"}
-        r = self.http_get(f"{LS_VIEWER}/cutout.fits", params=params, timeout=timeout_s)
-        r.raise_for_status()
-        if not r.content.startswith(b"SIMPLE"):
-            raise AdapterError(f"Legacy Survey returned non-FITS content: {r.content[:80]!r}")
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(r.content)
-        return dest
+        return _fetch_bounded(self, f"{LS_VIEWER}/cutout.fits", dest, params=params, timeout_s=timeout_s,
+                              max_bytes=max_bytes, product_id=ref.product_id, fits_header=True)
 
 
 # --------------------------------------------------------------------------- NASA Exoplanet Archive
@@ -521,5 +541,5 @@ class ExoArchiveAdapter(ArchiveAdapter):
                              "description": f"Exoplanet Archive {mode} rows ({len(rows)})",
                              "rows": rows, "inline": True}], self.name, "csv")
 
-    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 120.0) -> Path:
-        return VizierAdapter.fetch(self, ref, dest, timeout_s=timeout_s)
+    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 120.0, max_bytes: int | None = None) -> Path:
+        return VizierAdapter.fetch(self, ref, dest, timeout_s=timeout_s, max_bytes=max_bytes)

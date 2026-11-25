@@ -18,9 +18,13 @@ import os
 import runpy
 import shutil
 import signal
+import stat
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from copy import deepcopy
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -161,10 +165,10 @@ def checkpoint_path(root, plan, cid, stage):
 
 
 def make_plan(root, config, *, refresh=None):
-    """Select a finite queue batch and refresh exact identities. No FITS or science run."""
-    from .multi.scaffold import read_queue, slug_for, target_from_row
-    from .targets import refresh_queue_target, EXO_TAP, TOI_COLUMNS
+    """Select a finite queue batch and refresh its exact catalogue identities."""
     from .batch import LedgerLock
+    from .multi.scaffold import read_queue, slug_for, target_from_row
+    from .targets import EXO_TAP, TOI_COLUMNS, _tic_id, bulk_refresh_rows, refresh_queue_target
 
     root = Path(root).resolve()
     config = normalize_config(config)
@@ -188,6 +192,26 @@ def make_plan(root, config, *, refresh=None):
     try:
         for prior in (root / "state/cloud_runs").glob("*/PLAN.json"):
             taken.update(json.loads(prior.read_text())["targets"])
+        bulk_fetch = None
+        if refresh is None:
+            candidates, tics, candidate_ids = [], set(), set()
+            for row in rows:
+                cid = slug_for(row.get("name", ""))
+                if cid in FROZEN or cid in taken or cid in candidate_ids:
+                    continue
+                candidate_ids.add(cid)
+                tic = _tic_id(row.get("tic"))
+                if tic is None or tic in tics:
+                    continue
+                tics.add(tic)
+                candidates.append(row)
+                if len(tics) >= config["max_source_queries"]:
+                    break
+            if candidates:
+                try:
+                    bulk_fetch = bulk_refresh_rows(candidates)
+                except Exception:  # noqa: BLE001, S110 - Each bounded lookup can still query TAP directly.
+                    pass
         for row in rows:
             cid = slug_for(row.get("name", ""))
             item = {"id": cid, "name": row.get("name"), "rank": row.get("rank"),
@@ -203,14 +227,27 @@ def make_plan(root, config, *, refresh=None):
             else:
                 queries += 1
                 try:
-                    item.update(endpoint=EXO_TAP, query=f"SELECT {', '.join(TOI_COLUMNS)} FROM toi WHERE tid = {int(row['tic'])}",
-                                request_utc=now_utc())
-                    current = (refresh or refresh_queue_target)(deepcopy(row))
-                    if current["name"] != row["name"] or int(current["tic"]) != int(row["tic"]):
+                    tic = _tic_id(row.get("tic"))
+                    if tic is None:
+                        raise ValueError("invalid TIC identifier")
+                    query, request_utc = getattr(bulk_fetch, "_provenance", {}).get(tic) or (
+                        f"SELECT {', '.join(TOI_COLUMNS)} FROM toi WHERE tid = {tic}", now_utc())
+                    item.update(endpoint=EXO_TAP, query=query, request_utc=request_utc)
+                    if refresh is not None:
+                        current = refresh(deepcopy(row))
+                    elif bulk_fetch is not None:
+                        current = refresh_queue_target(deepcopy(row), fetch=bulk_fetch)
+                    else:
+                        current = refresh_queue_target(deepcopy(row))
+                    if query := current.get("catalogue_query"):
+                        item["query"] = query
+                    if retrieved_utc := current.get("catalogue_retrieved_utc"):
+                        item["request_utc"] = retrieved_utc
+                    if current["name"] != row["name"] or _tic_id(current["tic"]) != tic:
                         raise ValueError("exact source identity changed")
-                    if not current.get("catalogue_query") or not current.get("catalogue_retrieved_utc"):
+                    if not query or not retrieved_utc:
                         raise ValueError("exact source provenance is missing")
-                    stamp = datetime.fromisoformat(current["catalogue_retrieved_utc"].replace("Z", "+00:00"))
+                    stamp = datetime.fromisoformat(retrieved_utc.replace("Z", "+00:00"))
                     if stamp.tzinfo is None:
                         raise ValueError("source retrieval time has no time zone")
                     target = target_from_row(current, "NASA Exoplanet Archive TOI table")
@@ -276,22 +313,31 @@ def gate(record, config):
     return {**decision.as_dict(), "escalation": escalation or bool(artifacts), "artifact_blockers": artifacts}
 
 
-def _stage_files(out):
+class _ForbiddenStageArtifact(ValueError):
+    pass
+
+
+def _stage_files(out, *, hash_files=True):
+    if out.is_symlink():
+        raise _ForbiddenStageArtifact("checkpoint artifact symlink is forbidden")
     files = {}
     for p in sorted(out.rglob("*")):
         if p.is_symlink():
-            raise ValueError("checkpoint artifact symlink is forbidden")
+            raise _ForbiddenStageArtifact("checkpoint artifact symlink is forbidden")
         if p.is_file():
             if p.name.lower().endswith((".fits", ".fits.gz", ".sqlite", ".sqlite-wal", ".sqlite-shm")):
-                raise ValueError("bulk/ledger file in scientific artifact directory")
-            files[p.relative_to(out).as_posix()] = sha256_file(p)
+                raise _ForbiddenStageArtifact("bulk/ledger file in scientific artifact directory")
+            if hash_files:
+                files[p.relative_to(out).as_posix()] = sha256_file(p)
     return files
 
 
 def _stage_decision(root, plan, cid, stage):
     import yaml
+
     from .multi.scaffold import target_from_row
     out = stage_dir(root, plan, cid, stage)
+    _stage_files(out, hash_files=False)
     record = json.loads((out / "sky_record.json").read_text())
     problems = validate(record, Path(root))
     proof = json.loads((out / "STAGE.json").read_text())
@@ -391,38 +437,40 @@ def read_attempts(path):
     return entries, False
 
 
+def _target_board_row(root, plan, cid):
+    completed = {}
+    for stage in STAGES:
+        found = verify_stage(root, plan, cid, stage)
+        if found:
+            completed[stage] = found
+    latest = next(reversed(completed.values()), None)
+    nxt, reason = "screen", "not screened"
+    if latest:
+        earned, current = latest["earned"], latest["run_at"]
+        if earned == "closed":
+            nxt, reason = None, "closed by recorded evidence"
+        elif latest["decision"]["escalation"]:
+            nxt = None
+            reason = ("failed native artifact checks; review required: " +
+                      "; ".join(latest["decision"]["artifact_blockers"]) if
+                      latest["decision"]["artifact_blockers"] else "covered positive control failed; review required")
+        elif current == "T3":
+            nxt, reason = None, "requested T3 diagnostics executed; evidence unchanged"
+        elif current == "T2":
+            nxt = "T3" if rank(earned) >= 3 and rank(plan["config"]["max_tier"]) >= 3 else None
+            reason = ("T2 gates passed; T3 budget/question supplied" if nxt else
+                      "; ".join(latest["decision"]["blockers"]) or "configured tier ceiling")
+        else:
+            nxt = "T2" if rank(earned) >= 2 and rank(plan["config"]["max_tier"]) >= 2 else None
+            reason = "; ".join(latest["decision"]["blockers"]) or "configured tier ceiling"
+    return {"earned": latest["earned"] if latest else None,
+            "run_at": latest["run_at"] if latest else None,
+            "evidence": latest["evidence"] if latest else None,
+            "completed_stages": list(completed), "next_stage": nxt, "reason": reason}
+
+
 def board(root, plan):
-    rows = {}
-    for cid in plan["targets"]:
-        completed = {}
-        for stage in STAGES:
-            found = verify_stage(root, plan, cid, stage)
-            if found:
-                completed[stage] = found
-        latest = next(reversed(completed.values()), None)
-        nxt, reason = "screen", "not screened"
-        if latest:
-            earned, current = latest["earned"], latest["run_at"]
-            if earned == "closed":
-                nxt, reason = None, "closed by recorded evidence"
-            elif latest["decision"]["escalation"]:
-                nxt = None
-                reason = ("failed native artifact checks; review required: " +
-                          "; ".join(latest["decision"]["artifact_blockers"]) if
-                          latest["decision"]["artifact_blockers"] else "covered positive control failed; review required")
-            elif current == "T3":
-                nxt, reason = None, "requested T3 diagnostics executed; evidence unchanged"
-            elif current == "T2":
-                nxt = "T3" if rank(earned) >= 3 and rank(plan["config"]["max_tier"]) >= 3 else None
-                reason = ("T2 gates passed; T3 budget/question supplied" if nxt else
-                          "; ".join(latest["decision"]["blockers"]) or "configured tier ceiling")
-            else:
-                nxt = "T2" if rank(earned) >= 2 and rank(plan["config"]["max_tier"]) >= 2 else None
-                reason = "; ".join(latest["decision"]["blockers"]) or "configured tier ceiling"
-        rows[cid] = {"earned": latest["earned"] if latest else None,
-                     "run_at": latest["run_at"] if latest else None,
-                     "evidence": latest["evidence"] if latest else None,
-                     "completed_stages": list(completed), "next_stage": nxt, "reason": reason}
+    rows = {cid: _target_board_row(root, plan, cid) for cid in plan["targets"]}
     journal = plan_path(root, plan).parent / "ATTEMPTS.jsonl"
     attempts, interrupted = read_attempts(journal)
     for attempt in attempts:
@@ -535,47 +583,70 @@ def _stop_child(process):
         process.wait(timeout=5)
 
 
-def supervise(argv, cwd, log, scratch, *, timeout_s, max_bytes, min_free_bytes, env=None):
+def _scratch_files(scratch):
+    for path in scratch.rglob("*"):
+        try:
+            info = path.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        if stat.S_ISREG(info.st_mode):
+            yield path, info.st_size
+
+
+def _scratch_size(scratch):
+    return sum(size for _, size in _scratch_files(scratch))
+
+
+def supervise(argv, cwd, log, scratch, *, timeout_s, max_bytes, min_free_bytes, env=None,
+              budget_root=None, budget_lock=None, worker_max_bytes=None):
     """Bound an owned worker. Scratch is sampled, so a single response can overshoot the cap."""
     scratch = Path(scratch)
     scratch.mkdir(parents=True, exist_ok=True)
     Path(log).parent.mkdir(parents=True, exist_ok=True)
     started, peak, reason = time.monotonic(), 0, None
-    def scratch_size():
-        total = 0
-        for path in scratch.rglob("*"):
-            try:
-                if path.is_file() and not path.is_symlink():
-                    total += path.stat().st_size
-            except FileNotFoundError:  # a downloader atomically renamed a partial file
-                continue
-        return total
+    scratch_resolved = scratch.resolve()
+    budget_root = Path(budget_root).resolve() if budget_root is not None else scratch_resolved
+
+    def space():
+        with budget_lock if budget_lock is not None else nullcontext():
+            worker_size = peer_size = 0
+            for path, file_size in _scratch_files(budget_root):
+                if path.is_relative_to(scratch_resolved):
+                    worker_size += file_size
+                else:
+                    peer_size += file_size
+            size = worker_size + peer_size
+            if worker_max_bytes is not None:
+                if worker_size > worker_max_bytes:
+                    return size, "worker scratch byte budget exceeded"
+            elif size > max_bytes:
+                return size, "managed scratch byte budget exceeded"
+            if shutil.disk_usage(budget_root).free < min_free_bytes:
+                return size, "minimum free scratch space breached"
+            return size, None
+
     options = ({"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
                if os.name == "nt" else {"start_new_session": True})
     with Path(log).open("w", encoding="utf-8") as stream:
         process = subprocess.Popen(argv, cwd=cwd, env=env, stdout=stream, stderr=subprocess.STDOUT, **options)
         try:
             while process.poll() is None:
-                size = scratch_size()
-                peak = max(peak, size)
-                if size > max_bytes:
-                    reason = "managed scratch byte budget exceeded"
-                elif shutil.disk_usage(scratch).free < min_free_bytes:
-                    reason = "minimum free scratch space breached"
-                elif time.monotonic() - started >= timeout_s:
+                if time.monotonic() - started >= timeout_s:
                     reason = "stage/run wall-clock budget exceeded"
+                    _stop_child(process)
+                    break
+                size, reason = space()
+                peak = max(peak, size)
                 if reason:
                     _stop_child(process)
                     break
-                time.sleep(0.25)
+                time.sleep(min(0.25, max(0.0, timeout_s - (time.monotonic() - started))))
         finally:
             _stop_child(process)
-    final_size = scratch_size()
+    final_size, final_reason = space()
     peak = max(peak, final_size)
-    if reason is None and final_size > max_bytes:
-        reason = "managed scratch byte budget exceeded at worker completion"
-    if reason is None and shutil.disk_usage(scratch).free < min_free_bytes:
-        reason = "minimum free scratch space breached at worker completion"
+    if reason is None and final_reason:
+        reason = f"{final_reason} at worker completion"
     return {"state": "budget_stopped" if reason else "ok" if process.returncode == 0 else "failed",
             "returncode": process.returncode, "seconds": round(time.monotonic() - started, 3),
             "scratch_bytes_peak": peak, "reason": reason}
@@ -639,6 +710,14 @@ def _followup_report(out, record, stage, notes):
                       "\nSource inputs and exact methods are retained in SOURCE_RECORD.json, SOURCE_SPEC.yaml and runner receipts.\n")
 
 
+def _archive_stage(root, plan, cid, stage, out):
+    history = inside(root, f"state/cloud_runs/{plan['id']}/history/{cid}")
+    history.mkdir(parents=True, exist_ok=True)
+    dest = history / stage
+    archive_previous(dest, "previous_attempt")
+    os.replace(out, dest)
+
+
 def run_stage(root, plan, cid, stage):
     """One in-process worker body. CLI run supervises it in a bounded child process."""
     import yaml
@@ -652,7 +731,7 @@ def run_stage(root, plan, cid, stage):
     root = Path(root).resolve()
     if cid in FROZEN:
         raise PermissionError("routine cloud execution cannot reopen a frozen/retracted specialist target")
-    state = board(root, plan)[cid]
+    state = _target_board_row(root, plan, cid)
     if state["next_stage"] != stage:
         raise ValueError(f"stage gate: {cid} next stage is {state['next_stage']}, not {stage}")
     row = plan["targets"][cid]
@@ -661,12 +740,7 @@ def run_stage(root, plan, cid, stage):
         raise ValueError("exact source row is too old; generate a fresh plan")
     out = stage_dir(root, plan, cid, stage)
     if out.exists():
-        # Preserve failed attempts in ignored state; never delete authoritative source/checkpoints.
-        history = inside(root, f"state/cloud_runs/{plan['id']}/history/{cid}")
-        history.mkdir(parents=True, exist_ok=True)
-        dest = history / stage
-        archive_previous(dest, "previous_attempt")
-        os.replace(out, dest)
+        _archive_stage(root, plan, cid, stage, out)
     out.mkdir(parents=True, exist_ok=True)
     ledger_path = plan_path(root, plan).parent / "ledger.sqlite"
     led = Ledger(ledger_path)
@@ -803,74 +877,140 @@ def run_stage(root, plan, cid, stage):
         led.close()
 
 
-def run_plan(root, plan):
-    from .batch import LedgerLock, close_orphan_runs, TRANSIENT
+def run_plan(root, plan, *, max_workers: int = 1):
+    from .batch import TRANSIENT, LedgerLock, close_orphan_runs
 
     root = Path(root).resolve()
     state = plan_path(root, plan).parent
     managed = scratch_dir(f"cloud/{plan['id']}")
     budget = plan["config"]["budget"]
+    max_workers = min(8, max(1, max_workers))
+    parallel = max_workers > 1
     lock = LedgerLock(state / "ledger.sqlite")
+    guard = threading.Lock()
+    space_lock = threading.Lock()
     lock.acquire()
-    started, failed = time.monotonic(), False
+    deadline = time.monotonic() + budget["run_seconds"]
     journal = state / "ATTEMPTS.jsonl"
+    max_bytes = int(budget["scratch_mb"] * 1024**2)
+    min_free = int(budget["min_free_mb"] * 1024**2)
+    worker_max_bytes = max_bytes // max_workers if parallel else None
+    resource_options = ({"budget_root": managed, "budget_lock": space_lock, "worker_max_bytes": worker_max_bytes}
+                        if parallel else {})
+
+    def append_attempt(result):
+        with journal.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(result, allow_nan=False) + "\n")
+
+    def failed_target(cid, result):
+        append_attempt(result)
+        close_orphan_runs(state / "ledger.sqlite", cid, "cloud attempt incomplete/failed")
+        if not parallel:
+            write_report(root, plan)
+        return False
+
+    def archive_forbidden_stage(cid, stage):
+        out = inside(report_dir(root, plan), f"targets/{cid}") / stage
+        try:
+            _stage_files(out, hash_files=False)
+        except _ForbiddenStageArtifact as exc:
+            _archive_stage(root, plan, cid, stage, out)
+            return str(exc)
+        return None
+
+    def run_target(cid):
+        scratch = inside(managed, f"targets/{cid}") if parallel else managed
+        for stage in STAGES:
+            current = _target_board_row(root, plan, cid)
+            if current["next_stage"] != stage:
+                continue
+            if time.monotonic() >= deadline:
+                return False
+            print(f"{cid}: {stage}; earned={current['earned']}", flush=True)
+            if stage == "screen" and plan["config"].get("acquisition"):
+                from .cloud_scout import seed_products
+                with guard:
+                    try:
+                        if parallel:
+                            seed_products(root, plan, cid, scratch, budget_root=managed,
+                                          worker_max_bytes=worker_max_bytes)
+                        else:
+                            seed_products(root, plan, cid, scratch)
+                    except Exception as exc:  # noqa: BLE001 - Other targets can finish after a seed failure.
+                        return failed_target(cid, {
+                            "target": cid, "stage": stage, "attempt": 1, "utc": now_utc(), "state": "failed",
+                            "returncode": None, "reason": "could not seed acquired products",
+                            "error": f"{type(exc).__name__}: {exc}",
+                        })
+            result = None
+            for attempt in range(plan["config"]["retries"] + 1):
+                with guard:
+                    if time.monotonic() >= deadline:
+                        break
+                    close_orphan_runs(state / "ledger.sqlite", cid, "exclusive cloud worker resume")
+                log = state / "logs" / f"{cid}.{stage}.{time.time_ns()}.log"
+                env = {**os.environ, "CYGNUS_SCRATCH": str(scratch), "MPLBACKEND": "Agg",
+                       "PYTHONUNBUFFERED": "1", "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1",
+                       "MKL_NUM_THREADS": "1"}
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                result = supervise([sys.executable, "-m", "cygnus.cloud", "--root", str(root), "_worker",
+                                    str(plan_path(root, plan)), cid, stage], root, log, scratch,
+                                   timeout_s=min(budget["stage_seconds"], remaining), max_bytes=max_bytes,
+                                   min_free_bytes=min_free, env=env, **resource_options)
+                if parallel and result["state"] == "ok" and time.monotonic() >= deadline:
+                    result.update(state="budget_stopped", reason="stage/run wall-clock budget exceeded")
+                if result["returncode"] == 2 and result["state"] == "failed":
+                    result.update(state="blocked", reason="requested diagnostics lack usable inputs or archive access")
+                tail = " / ".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-4:])
+                result.update(target=cid, stage=stage, attempt=attempt + 1, utc=now_utc(),
+                              log=log.relative_to(root).as_posix(), error=tail if result["returncode"] else None)
+                with guard:
+                    if result["state"] == "ok":
+                        try:
+                            save_stage(root, plan, cid, stage)
+                        except Exception as exc:  # noqa: BLE001 - Journal the checkpoint failure for this target.
+                            archive_forbidden_stage(cid, stage)
+                            result.update(state="failed", reason="could not save stage checkpoint",
+                                          error=f"{type(exc).__name__}: {exc}")
+                            return failed_target(cid, result)
+                    else:
+                        forbidden = archive_forbidden_stage(cid, stage)
+                        if forbidden:
+                            result["reason"] = result["reason"] or forbidden
+                    append_attempt(result)
+                    if not parallel:
+                        write_report(root, plan)
+                if result["state"] == "ok":
+                    break
+                if result["state"] in ("budget_stopped", "blocked") or not any(s.lower() in tail.lower() for s in TRANSIENT):
+                    break
+            if result is None or result["state"] != "ok":
+                with guard:
+                    close_orphan_runs(state / "ledger.sqlite", cid, "cloud attempt incomplete/failed")
+                return False
+        return True
+
     try:
         attempts, interrupted = read_attempts(journal)
         if interrupted:
             archive_previous(journal, "interrupted_append")
             atomic_write_text(journal, "".join(json.dumps(row) + "\n" for row in attempts))
-        for cid in plan["targets"]:
-            for stage in STAGES:
-                current = board(root, plan)[cid]
-                if current["next_stage"] != stage:
-                    continue
-                remaining = budget["run_seconds"] - (time.monotonic() - started)
-                if remaining <= 0:
-                    failed = True
-                    break
-                print(f"{cid}: {stage}; earned={current['earned']}", flush=True)
-                if stage == "screen" and plan["config"].get("acquisition"):
-                    from .cloud_scout import seed_products
-                    seed_products(root, plan, cid, managed)
-                success = False
-                for attempt in range(plan["config"]["retries"] + 1):
-                    close_orphan_runs(state / "ledger.sqlite", cid, "exclusive cloud worker resume")
-                    log = state / "logs" / f"{cid}.{stage}.{time.time_ns()}.log"
-                    env = {**os.environ, "CYGNUS_SCRATCH": str(managed), "MPLBACKEND": "Agg",
-                           "PYTHONUNBUFFERED": "1", "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1",
-                           "MKL_NUM_THREADS": "1"}
-                    remaining = budget["run_seconds"] - (time.monotonic() - started)
-                    if remaining <= 0:
-                        break
-                    result = supervise([sys.executable, "-m", "cygnus.cloud", "--root", str(root), "_worker",
-                                        str(plan_path(root, plan)), cid, stage], root, log, managed,
-                                       timeout_s=min(budget["stage_seconds"], remaining),
-                                       max_bytes=int(budget["scratch_mb"] * 1024**2),
-                                       min_free_bytes=int(budget["min_free_mb"] * 1024**2), env=env)
-                    if result["returncode"] == 2 and result["state"] == "failed":
-                        result.update(state="blocked", reason="requested diagnostics lack usable inputs or archive access")
-                    tail = " / ".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-4:])
-                    result.update(target=cid, stage=stage, attempt=attempt + 1, utc=now_utc(),
-                                  log=log.relative_to(root).as_posix(), error=tail if result["returncode"] else None)
-                    with journal.open("a", encoding="utf-8") as stream:
-                        stream.write(json.dumps(result, allow_nan=False) + "\n")
-                    write_report(root, plan)
-                    if result["state"] == "ok":
-                        save_stage(root, plan, cid, stage)
-                        success = True
-                        break
-                    if result["state"] in ("budget_stopped", "blocked") or not any(s.lower() in tail.lower() for s in TRANSIENT):
-                        break
-                if not success:
-                    close_orphan_runs(state / "ledger.sqlite", cid, "cloud attempt incomplete/failed")
-                    failed = True
-                    break
-        write_report(root, plan)
+        if parallel:
+            with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                results = list(executor.map(run_target, plan["targets"]))
+        else:
+            results = [run_target(cid) for cid in plan["targets"]]
     finally:
-        lock.release()
-    if not plan["targets"] and any(r["state"] == "lookup_failed" for r in plan["selection"]):
-        failed = True
-    return 1 if failed else 0
+        try:
+            # Build the manifest after the workers exit and while the writer lock is held.
+            with guard:
+                write_report(root, plan)
+        finally:
+            lock.release()
+    source_failed = not plan["targets"] and any(r["state"] == "lookup_failed" for r in plan["selection"])
+    return 1 if source_failed or not all(results) else 0
 
 
 def main(argv=None):
@@ -881,16 +1021,24 @@ def main(argv=None):
     plan_parser.add_argument("config")
     plan_parser.add_argument("--acquisition", help="use a verified scout ACQUISITION.json and acquired transit queue")
     sub.add_parser("sources", help="show actual archive scouting/download capabilities")
-    sub.add_parser("scout", help="discover a finite target/product sample or resume its PLAN.json").add_argument("config")
-    sub.add_parser("acquire", help="download a verified SCOUT.json within its budget").add_argument("scout")
+    scout_parser = sub.add_parser("scout", help="discover a finite target/product sample or resume its PLAN.json")
+    scout_parser.add_argument("config")
+    acquire_parser = sub.add_parser("acquire", help="download a verified SCOUT.json within its budget")
+    acquire_parser.add_argument("scout")
+    for command in (scout_parser, acquire_parser):
+        command.add_argument("--workers", type=int, default=1, help="concurrent workers (1 through 8)")
     for name in ("run", "status", "report"):
-        sub.add_parser(name).add_argument("plan")
+        command = sub.add_parser(name)
+        command.add_argument("plan")
+        if name == "run":
+            command.add_argument("--workers", type=int, default=1, help="concurrent targets (1 through 8)")
     worker = sub.add_parser("_worker", help="internal supervised stage; use run")
     worker.add_argument("plan")
     worker.add_argument("target")
     worker.add_argument("stage", choices=STAGES)
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
+    max_workers = min(8, max(1, getattr(args, "workers", 1)))
     if args.command in ("sources", "scout", "acquire"):
         from . import cloud_scout
         if args.command == "sources":
@@ -900,10 +1048,10 @@ def main(argv=None):
             import yaml
             path = inside(root, args.config)
             value = path if path.suffix == ".json" else yaml.safe_load(path.read_text())
-            result = cloud_scout.scout(root, value)
+            result = cloud_scout.scout(root, value, max_workers=max_workers)
             print((cloud_scout.capsule(root, result) / "SCOUT.json").relative_to(root).as_posix())
         else:
-            result = cloud_scout.acquire(root, args.scout)
+            result = cloud_scout.acquire(root, args.scout, max_workers=max_workers)
             print((cloud_scout.capsule(root, result) / "ACQUISITION.json").relative_to(root).as_posix())
         if args.command == "acquire":
             return 0 if any(r.get("state") == "downloaded" for r in result["products"]) else 1
@@ -920,7 +1068,7 @@ def main(argv=None):
         return 0
     plan = load_plan(root, Path(args.plan) if Path(args.plan).is_absolute() else inside(root, args.plan))
     if args.command == "run":
-        return run_plan(root, plan)
+        return run_plan(root, plan, max_workers=max_workers)
     if args.command == "_worker":
         result = run_stage(root, plan, args.target, args.stage)
         print(json.dumps(result, indent=2), flush=True)

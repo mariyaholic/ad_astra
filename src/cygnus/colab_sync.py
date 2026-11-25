@@ -3,23 +3,23 @@
 from __future__ import annotations
 
 import argparse
-from collections import Counter
 import json
 import os
-from pathlib import Path, PurePosixPath
 import re
-import shutil
 import subprocess
 import sys
+import tempfile
+from collections import Counter
+from pathlib import Path, PurePosixPath
 
-from .colab import read_manifest, sha256_file
-from .campaign.tiers import decide, unmapped_checks
-from .config import WORKTREE, scratch_dir
 from . import storage
+from .campaign.tiers import decide, unmapped_checks
+from .colab import read_manifest, sha256_file
+from .config import WORKTREE, scratch_dir
 
 
 def _background_run(args, **kwargs):
-    """Keep rclone child processes windowless when launched by pythonw on Windows."""
+    """Keep Drive child processes windowless when launched by pythonw on Windows."""
     if os.name == 'nt':
         kwargs['creationflags'] = kwargs.get('creationflags', 0) | subprocess.CREATE_NO_WINDOW
     return subprocess.run(args, **kwargs)
@@ -164,6 +164,11 @@ def mark(result: dict, root: Path) -> None:
     _write(status, new)
 
 
+def _tier_inputs(entries):
+    return [name for name in entries if name in ('tier_board.json', 'done.json') or
+            re.fullmatch(r'campaigns/[A-Za-z0-9._-]+/(sky_record.json|REJECTION.md)', name)]
+
+
 def fetch(run: str, route: storage.Route | None = None) -> Path:
     """Read only bounded tier inputs under Cygnus; reuse matching cached files."""
     run = _safe_id(run)
@@ -171,15 +176,16 @@ def fetch(run: str, route: storage.Route | None = None) -> Path:
     rel = f'colab_runs/{run}'
     dest = scratch_dir(f'colab_audit/{run}')
 
+    if route.kind != 'rclone':
+        storage.pull(rel, dest, files=['LOCATION.json', 'MANIFEST.sha256'], verify=False,
+                     route=route, run=_background_run)
+        entries, _ = _manifest(dest)
+        storage.pull(rel, dest, files=_tier_inputs(entries), route=route, run=_background_run)
+        return dest
+
     def copy(names):
-        if route.kind == 'path':
-            base = Path(route.join(rel))
-            for name in names:
-                target = dest / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(base / name, target)
-        else:
-            selection = dest.parent / f'{run}.selection.txt'
+        with tempfile.TemporaryDirectory() as scratch:
+            selection = Path(scratch) / 'selection.txt'
             selection.write_text('\n'.join(names) + '\n', encoding='utf-8')
             p = _background_run(['rclone', 'copy', route.join(rel), str(dest),
                                 '--files-from-raw', str(selection), '--no-traverse',
@@ -191,17 +197,16 @@ def fetch(run: str, route: storage.Route | None = None) -> Path:
 
     copy(['LOCATION.json', 'MANIFEST.sha256'])
     entries, _ = _manifest(dest)
-    selected = [name for name in entries if name in ('tier_board.json', 'done.json') or
-                re.fullmatch(r'campaigns/[A-Za-z0-9._-]+/(sky_record.json|REJECTION.md)', name)]
-    needed = [name for name in selected if not (dest / name).is_file() or sha256_file(dest / name) != entries[name]]
+    needed = [name for name in _tier_inputs(entries)
+              if not (dest / name).is_file() or sha256_file(dest / name) != entries[name]]
     if needed:
         copy(needed)
     return dest
 
 
 def _children(route, rel):
-    if route.kind == 'path':
-        return [{'Name': p.name, 'IsDir': p.is_dir()} for p in Path(route.join(rel)).iterdir()]
+    if route.kind != 'rclone':
+        return storage.list_children(route, rel, run=_background_run)
     p = storage._rclone(['lsjson', route.join(rel), '--max-depth', '1'], _background_run, timeout=120)
     if p.returncode:
         raise storage.StorageError('Drive listing failed: ' + p.stderr[-1000:])
@@ -209,8 +214,8 @@ def _children(route, rel):
 
 
 def _location(route, rel):
-    if route.kind == 'path':
-        return json.loads(Path(route.join(rel)).read_text(encoding='utf-8'))
+    if route.kind != 'rclone':
+        return json.loads(storage.read_bytes(route, rel, run=_background_run))
     p = storage._rclone(['cat', route.join(rel)], _background_run, timeout=120)
     if p.returncode:
         raise storage.StorageError('Drive location read failed: ' + p.stderr[-1000:])
@@ -233,9 +238,18 @@ def sync_all(root: Path, route: storage.Route | None = None) -> dict:
                 summary['skipped_legacy'].append(run)
                 continue
             _safe_id(run)
+            if 'LINEAGE.json' in names:
+                lineage = _location(route, rel + '/LINEAGE.json')
+                if isinstance(lineage, dict) and lineage.get('schema') == 'cygnus.cloud_plan/1':
+                    summary['skipped_legacy'].append(run)
+                    continue
+            loc = _location(route, rel + '/LOCATION.json') if 'LOCATION.json' in names else {}
+            if 'kind' in loc and loc['kind'] != 'colab_run':
+                summary['skipped_legacy'].append(run)
+                continue
             if not {'LOCATION.json', 'MANIFEST.sha256', 'done.json'} <= names:
                 raise ValueError('incomplete tiered export: required metadata not shipped')
-            loc = storage.validate(_location(route, rel + '/LOCATION.json'))
+            loc = storage.validate(loc)
             if loc['id'] != rel:
                 raise ValueError('folder/LOCATION identity mismatch')
             marks = root / 'docs/colab_runs' / run / 'TIER_MARKS.json'
@@ -258,6 +272,7 @@ def sync_all(root: Path, route: storage.Route | None = None) -> dict:
             summary['updated'].append(run)
         except Exception as exc:
             summary['errors'][run] = str(exc)
+    summary['exit_code'] = int(bool(summary['errors']))
     return summary
 
 

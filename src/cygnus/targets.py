@@ -17,7 +17,10 @@ import csv
 import io
 import math
 import re
+import time
+from collections.abc import Callable
 
+from . import throttle
 from .ledger import now_utc
 
 EXO_TAP = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync"
@@ -29,12 +32,26 @@ DEFAULT_FORMULA = "depth_ppm * sqrt(duration_h) * 10**(-0.2*(tmag-10))"
 def _fetch(adql: str) -> list[dict]:
     import requests
 
-    r = requests.post(EXO_TAP, data={"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv", "QUERY": adql},
-                      headers={"User-Agent": "cygnus-targets/0.1"}, timeout=120)
-    r.raise_for_status()
-    if r.text.lstrip().startswith("<"):
-        raise RuntimeError(f"TAP error: {r.text[:300]}")
-    return list(csv.DictReader(io.StringIO(r.text)))
+    from .ingest.netio import _RETRY_STATUS, default_session, retry_delay
+
+    data = {"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv", "QUERY": adql}
+    http = default_session()
+    for attempt in range(1, 4):
+        throttle.wait(EXO_TAP)
+        try:
+            response = http.post(EXO_TAP, data=data, headers={"User-Agent": "cygnus-targets/0.1"}, timeout=120)
+        except requests.RequestException as exc:
+            if attempt == 3:
+                raise
+            retry_after = exc.response.headers.get("Retry-After") if exc.response is not None else None
+        else:
+            if response.status_code not in _RETRY_STATUS or attempt == 3:
+                response.raise_for_status()
+                if response.text.lstrip().startswith("<"):
+                    raise RuntimeError(f"TAP error: {response.text[:300]}")
+                return list(csv.DictReader(io.StringIO(response.text)))
+            retry_after = response.headers.get("Retry-After")
+        time.sleep(retry_delay(attempt, retry_after))
 
 
 def _f(v):
@@ -79,17 +96,47 @@ def build_queue(params: dict, fetch=_fetch) -> dict:
             "queue": ranked[:top]}
 
 
-def bulk_fetcher(rows: list[dict]):
-    """A claim-time ``fetch`` seam backed by one bulk TOI-table query instead of one HTTP round
-    trip per target. The refreshed row's own query is always a single-TOI ``tid = N`` lookup, so
-    the fetcher filters the preloaded rows by the tid it finds in the ADQL."""
+def _tic_id(value) -> int | None:
+    match = re.fullmatch(r"([0-9]+)(?:\.0+)?", str(value).strip())
+    try:
+        return (int(match.group(1)) or None) if match else None
+    except ValueError:
+        return None
+
+
+def bulk_fetcher(rows: list[dict]) -> Callable[[str], list[dict]]:
+    """Serve exact TIC lookups from preloaded TOI rows."""
+    by_tic = {}
+    for row in rows:
+        tid = _tic_id(row.get("tid"))
+        if tid is not None:
+            by_tic.setdefault(tid, []).append(row)
+
     def fetch(adql: str) -> list[dict]:
         m = re.search(r"\btid\s*=\s*(\d+)", adql)
         if not m:
             raise ValueError(f"bulk fetcher only covers single-TOI tid queries, got: {adql[:120]}")
         tid = int(m.group(1))
-        return [r for r in rows if int(float(r.get("tid") or -1)) == tid]
+        return list(by_tic.get(tid, ()))
     return fetch
+
+
+def bulk_refresh_rows(rows: list[dict], *, fetch=None, chunk_size: int = 100) -> Callable[[str], list[dict]]:
+    """Fetch current TOI rows in bounded queries and retain each TIC's query receipt."""
+    if chunk_size < 1:
+        raise ValueError("chunk_size must be positive")
+    tids = list(dict.fromkeys(tid for row in rows if (tid := _tic_id(row.get("tic"))) is not None))
+    all_rows = []
+    provenance = {}
+    for start in range(0, len(tids), chunk_size):
+        chunk = tids[start:start + chunk_size]
+        adql = f"SELECT {', '.join(TOI_COLUMNS)} FROM toi WHERE tid IN ({', '.join(map(str, chunk))})"
+        all_rows.extend((fetch or _fetch)(adql))
+        retrieved_utc = now_utc()
+        provenance.update({tid: (adql, retrieved_utc) for tid in chunk})
+    lookup = bulk_fetcher(all_rows)
+    lookup._provenance = provenance
+    return lookup
 
 
 def refresh_queue_target(row: dict, fetch=None) -> dict:
@@ -102,11 +149,14 @@ def refresh_queue_target(row: dict, fetch=None) -> dict:
     name = str(row.get("name") or "")
     if not re.fullmatch(r"TOI-\d+\.\d+", name):
         raise ValueError(f"invalid queued TOI identifier: {name!r}")
-    tic = int(float(row["tic"]))
+    tic = _tic_id(row["tic"])
+    if tic is None:
+        raise ValueError(f"{name}: invalid TIC identifier")
     adql = f"SELECT {', '.join(TOI_COLUMNS)} FROM toi WHERE tid = {tic}"
     rows = (fetch or _fetch)(adql)
+    catalogue_query, retrieved_utc = getattr(fetch, "_provenance", {}).get(tic) or (adql, now_utc())
     matches = [r for r in rows if f"TOI-{r.get('toi')}" == name
-               and int(float(r.get("tid") or -1)) == tic]
+               and _tic_id(r.get("tid")) == tic]
     if len(matches) != 1:
         raise ValueError(f"{name} / TIC {tic}: expected exactly one current TOI row, got {len(matches)}")
     r = matches[0]
@@ -121,6 +171,6 @@ def refresh_queue_target(row: dict, fetch=None) -> dict:
         "period_days": _f(r.get("pl_orbper")),
         "disposition": r.get("tfopwg_disp") or "",
         "toi_rowupdate": r.get("rowupdate") or "",
-        "catalogue_query": adql, "catalogue_retrieved_utc": now_utc(),
+        "catalogue_query": catalogue_query, "catalogue_retrieved_utc": retrieved_utc,
     })
     return refreshed

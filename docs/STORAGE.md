@@ -1,57 +1,103 @@
-# Where Cygnus data lives
+# Cygnus storage
 
-Every CLI, harness and notebook finds stored Cygnus data the same way: **`storage/locations.jsonl`** in this repository. It is one JSON object per location, in git, so every harness can read it whatever its Drive access. `python -m cygnus.storage list` prints it with links.
+`storage/locations.jsonl` records persistent locations under `Cygnus/`.
+The repository index retains the logical path, producer, writer, commit,
+manifest SHA-256, file count and dated visibility observations. Each stored
+location also carries its entry in `LOCATION.json`. Local copy paths in the
+index use the `scratch:` prefix.
 
-**2026-10-03 verification:** this harness resolved an rclone route and read
-`Cygnus/colab_runs/p02-b02-2026-10-02`. Its LOCATION entry is now indexed, and
-`storage check` records current visibility. The dated scope limitations below
-describe their original tokens; they do not establish current access failures.
-See [Colab sync](COLAB_SYNC.md) for bounded tier audits and automatic repo-note updates.
+## Resolve a Drive route
+
+Run `python -m cygnus.storage where` to see which route the current runtime
+resolved. Identify locations by their path inside `Cygnus/`, such as
+`cloud_runs/<id>`. Keep remote names and credentials in local configuration.
+
+Cygnus checks routes in this order.
+
+1. `CYGNUS_DRIVE` accepts the configured rclone remote and folder, a mounted
+   directory, or `gdrive-cli:<folder-id>` with the ID of the `Cygnus/` folder.
+   `CYGNUS_DRIVE=gdrive-cli:Cygnus` asks the CLI to resolve the folder by name.
+2. Colab can mount Drive at `/content/drive`. Cygnus uses
+   `/content/drive/MyDrive/Cygnus` when present.
+3. Cygnus tries the first configured rclone Drive remote that can see
+   `Cygnus/`.
+4. Cygnus checks for an authenticated `gdrive` CLI on the cloud VM and a
+   visible `Cygnus/` folder. Use the folder ID if more than one folder has
+   that name.
+
+| Area | Writer | Contents |
+| --- | --- | --- |
+| `colab_runs/` | Mounted folder | Colab notebook exports and tier-cycle handbacks |
+| `batches/` | rclone | Batch journals, summaries, logs and ledger snapshots |
+| `data/` | rclone | Archive packs under `data/tier1/` |
+| `handbacks/` | rclone | Tier-cycle handbacks |
+| `cloud_runs/` | gdrive CLI | Tier-cycle handbacks and cache snapshots |
+
+Each area accepts one writer type because Drive permits duplicate folder
+names and clients can have different visibility. Upload checks every
+manifest-listed SHA-256 against the files read back through the same route
+before writing the location entry. All Drive operations stay inside
+`Cygnus/`. Keep credentials out of entries, manifests, logs and commits.
+
+On 2026-09-26 one workstation's `drive.file` token could not see a folder
+written by the Colab mount. A different route read the tiered exports on
+2026-10-03. Check visibility in each runtime. For an export absent from a
+route, use a route that can read it or ingest a locally downloaded copy.
+[Colab sync](COLAB_SYNC.md)
+
+## List and pull locations
 
 ```bash
-python -m cygnus.storage where            # how THIS harness reaches the Drive folder Cygnus/
-python -m cygnus.storage list             # every recorded location: link, writer, who can see it
-python -m cygnus.storage check [ID]       # record whether this harness can see a location
-python -m cygnus.storage upload LOCAL batches/<id> --kind batch --producer "…"   # copy, verify, record
-python -m cygnus.storage add LOCATION.json   # record an entry another runtime wrote (e.g. Colab)
+python -m cygnus.storage where
+python -m cygnus.storage list
+python -m cygnus.storage ls cloud_runs
+python -m cygnus.storage check cloud_runs/<id>
+python -m cygnus.storage pull cloud_runs/<id> /path/to/download
+python -m cygnus.tier env
+python -m cygnus.tier pull cloud_runs/<id> --ingest
 ```
 
-## Rules
+`storage list` reads the repository index. `storage ls` lists children visible
+through the active Drive route. `storage check` updates the index with a
+visibility observation. `storage pull` verifies the manifest payload by
+default. Use `--file <name>` to select files and `--workers <count>` to set
+gdrive download concurrency. Use `--no-verify` to download a folder without
+a manifest.
 
-1. **Name locations by their path inside `Cygnus/`**, e.g. `colab_runs/<batch>`, never by an rclone remote name. Remote names are local configuration: this workstation's Claude Code harness has `gdrive:`, another harness has `cygnus:`, and Colab mounts `/content/drive/MyDrive`. Each harness resolves `Cygnus/` itself, in this order:
-   1. `$CYGNUS_DRIVE`: an rclone spec (`gdrive:Cygnus`) or a directory (`/content/drive/MyDrive/Cygnus`, `G:/My Drive/Cygnus`);
-   2. the Colab mount;
-   3. the first rclone Drive remote that has a `Cygnus/` folder.
-2. **Every location gets an index entry**, and the same entry sits beside the data as `LOCATION.json`. An entry records:
-   - kind, writer and producer (notebook, batch id, harness);
-   - the pinned commit;
-   - the SHA-256 of its `MANIFEST.sha256` and the file count;
-   - links:
-     - `folder` opens the exact Drive folder when its ID is known;
-     - `search` is a Drive search for the folder name, which works in any browser for the account owner;
-   - `visible_via`: each access route that was checked, with `visible` / `not_visible` and the date;
-   - the local copy, only scratch-relative (`scratch:…`), never a machine path.
-3. **Visibility is observed, never assumed.** On 2026-09-26 the original `drive.file`-scoped workstation token could not read a mount-written folder (`rclone cat` exited 3, directory not found); another harness could. Broader authorization and subsequent token changes can alter visibility. The 2026-10-03 route read the tiered exports successfully. Run `check` in each harness and record the dated result rather than treating the original scope failure as permanent.
-4. **One writer kind per area**, so a logical path always means one folder:
+On a workstation, cloud VM or Colab runtime, `tier pull` downloads into
+`scratch:tier_pull/<logical-path>` by default. Use `--dest` to choose the
+download directory. Add `--ingest` for a handback to verify its scientific
+workflow receipts and import its review files into the checkout. [Tier run commands](TIERS.md)
 
-   | Area | Written through | Holds |
-   |---|---|---|
-   | `colab_runs/` | a mounted folder (Colab `drive.mount()`) | Colab batch evidence: companion ledger, journal, reports, manifest |
-   | `batches/` | rclone | workstation batch state: journal, summary, logs, ledger snapshot |
-   | `data/` | rclone | archive packs (`data/tier1/`) |
-   | `handbacks/` | rclone | cloud-agent tier handbacks (`python -m cygnus.tier`, docs/TIERS.md) |
+Use `python -m cygnus.storage upload LOCAL batches/<id> --kind batch --producer NAME`
+to upload through rclone. Use `python -m cygnus.storage add LOCATION.json` to
+index an entry written by another runtime.
 
-   A `drive.file` token that wrote into `colab_runs/` would create a second folder of the same name beside Colab's (Drive allows duplicates). `cygnus.storage upload` refuses that.
-5. **Uploads are verified from Drive's side**: after the copy, every file's SHA-256 is read back through the same route and must match the manifest. Only then is the entry written.
-6. **Nothing outside `Cygnus/`** is read, written or deleted (AGENTS.md). Credentials never go into an entry, a manifest, a log or a commit.
+## Product cache
 
-## Links in a public repository
+`cygnus.cache` keeps reusable archive product bytes and checksum receipts in
+`scratch:product_cache` by default. Set `CYGNUS_CACHE` to use a different
+local directory. Cache entries carry archive product identity and content
+hashes so a later download can reuse verified bytes.
 
-The repository is public, so folder IDs in the index are visible to anyone. A folder link opens only for accounts the folder is shared with. Nothing in `Cygnus/` is shared, so a link reveals that a folder exists, not what is in it. If that is unwanted, drop `drive_folder_id` and keep the `search` link, which contains only the folder name.
+```bash
+python -m cygnus.cache stats
+python -m cygnus.cache prune --max-mb 2048
+python -m cygnus.cache sync cloud_runs/product-cache-2026-11
+python -m cygnus.cache hydrate cloud_runs/product-cache-2026-11
+```
 
-## Current locations (2026-09-26)
+Use a logical path in the active route's writer area for `sync`.
+`cygnus.cache sync` automatically creates a new immutable `snapshot-<hex16>`
+child under that path for each distinct cache state. Omit the path to use
+`product-cache` in the active route's writer area. `hydrate` selects the
+newest verified snapshot before adding entries to the local cache.
+Add `--pull-cache <logical-path>` and `--push-cache <logical-path>` to
+`cygnus.tier auto` to hydrate before science execution and sync after
+handback delivery.
 
-See `python -m cygnus.storage list`:
-- the three workstation batches (`batches/nss-2026-09-26`, `batches/regen-2026-09-26`, and `batches/suite-2026-09-26` with a ledger snapshot);
-- the Tier-1 pack (`data/tier1`, 149 files);
-- the Colab equivalence pilot (`colab_runs/equiv-colab-2026-09-26`). Its folder is not visible to this workstation's `gdrive:` token, and a verified copy is in scratch.
+## Links in the public index
+
+Folder IDs in the index are public. Drive grants access according to the
+folder's sharing settings. To keep a folder ID out of the index, omit
+`drive_folder_id` and retain the search link, which uses the folder name.

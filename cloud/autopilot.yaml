@@ -1,0 +1,23 @@
+schema: cygnus.cloud/1
+queue: campaigns/tess-periodic-02/target_queue.csv
+limit: 5
+max_tier: T3
+source_max_age_hours: 24
+max_source_queries: 10
+retries: 1
+budget:
+  scratch_mb: 2048
+  min_free_mb: 1024
+  stage_seconds: 1800
+  run_seconds: 5400
+discriminating_question: >-
+  Do calibrated source models localize the retained transit away from the
+  target, or do archival velocities support a stellar companion at its epoch?
+null_params:
+  n_null: 300
+  n_inject: 100
+  min_n: 100
+t3:
+  tests: [archive_metadata, rv_fit, prf_source_fit]
+  archives: [koa]
+  inputs: {}
