@@ -1,4 +1,4 @@
-"""Build the data bundle for the sky-explorer prototype (design-system/mockups/explorer/).
+"""Build the offline sky explorer bundle in design-system/mockups/explorer/.
 
 Inputs, all recorded files:
 
@@ -9,13 +9,14 @@ Inputs, all recorded files:
 * background sky, star fields, planet parameters, survey images: data/ (see fetch_sky_data.py and
   data/PROVENANCE.json)
 
-Where a footprint cannot be parsed from the recorded query it is listed without a shape rather than
-guessed. Run:  python design-system/mockups/build_explorer.py
+Queries with an unknown footprint appear in the request list.
+Run with python design-system/mockups/build_explorer.py.
 """
 
 from __future__ import annotations
 
 import csv
+import html
 import json
 import math
 import re
@@ -23,8 +24,6 @@ import shutil
 from pathlib import Path
 
 import numpy as np
-
-import build_mockups as bm
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
@@ -358,8 +357,27 @@ def central_star(fs: dict, pos: tuple) -> dict | None:
             "pmdec": fs["pmdec"][i], "ra2016": fs["ra"][i], "dec2016": fs["dec"][i], "sep_j2000_arcsec": round(d, 2)}
 
 
+def axes_svg(w, h, xlim, ylim, xlabel, ylabel, xticks, yticks, body, ml=58, mb=38, mt=10, mr=10, fmt_y="{:.3f}"):
+    xlabel = html.escape(xlabel, quote=True)
+    ylabel = html.escape(ylabel, quote=True)
+    pw, ph = w - ml - mr, h - mt - mb
+    X = lambda v: ml + (v - xlim[0]) / (xlim[1] - xlim[0]) * pw
+    Y = lambda v: mt + (1 - (v - ylim[0]) / (ylim[1] - ylim[0])) * ph
+    g = [f'<rect class="plot-frame" x="{ml}" y="{mt}" width="{pw}" height="{ph}"/>']
+    for v in xticks:
+        g.append(f'<line class="tickline" x1="{X(v):.1f}" x2="{X(v):.1f}" y1="{mt + ph}" y2="{mt + ph + 4}"/>'
+                 f'<text class="tick" x="{X(v):.1f}" y="{mt + ph + 16}" text-anchor="middle">{v:g}</text>')
+    for v in yticks:
+        g.append(f'<line class="gridline" x1="{ml}" x2="{ml + pw}" y1="{Y(v):.1f}" y2="{Y(v):.1f}"/>'
+                 f'<text class="tick" x="{ml - 6}" y="{Y(v) + 4:.1f}" text-anchor="end">{fmt_y.format(v)}</text>')
+    g.append(f'<text class="axlab" x="{ml + pw / 2:.1f}" y="{h - 4}" text-anchor="middle">{xlabel}</text>')
+    g.append(f'<text class="axlab" transform="translate(12 {mt + ph / 2:.1f}) rotate(-90)" text-anchor="middle">{ylabel}</text>')
+    return g + [f'<svg x="{ml}" y="{mt}" width="{pw}" height="{ph}" overflow="hidden">' + body(X, Y, ml, mt) + "</svg>"]
+
+
 def plot_svg(pd: dict) -> str:
     """Render one sky-record plot (numbers from cygnus.skyrecord.plot_data) as SVG, any target."""
+    label = html.escape(pd["label"], quote=True)
     if pd["type"] == "timeseries":
         bx, by = zip(*pd["bins"])
         t0, t1 = pd["t_range"]
@@ -372,13 +390,13 @@ def plot_svg(pd: dict) -> str:
         off = pd.get("time_offset_bjd")
         xl = f"{pd['time_col']} (BJD − {off:.0f}), days" if off else f"{pd['time_col']}, days"
         yt = [round(v, 3) for v in np.linspace(lo, hi, 4)]
-        g = bm.axes_svg(720, 230, (t0 - 0.3, t1 + 0.3), (lo - pad, hi + pad), xl, "Relative flux", ticks, yt, body)
-        return f'<svg class="plot" viewBox="0 0 720 230" role="img" aria-label="{pd["label"]}">' + "".join(g) + "</svg>"
+        g = axes_svg(720, 230, (t0 - 0.3, t1 + 0.3), (lo - pad, hi + pad), xl, "Relative flux", ticks, yt, body)
+        return f'<svg class="plot" viewBox="0 0 720 230" role="img" aria-label="{label}">' + "".join(g) + "</svg>"
     win = pd["window_hours"]
     raw, bins = pd["raw"], pd["bins"]
     fl = [b for _, b in raw]
     lo, hi = float(np.percentile(fl, 0.5)), float(np.percentile(fl, 99.5))
-    pad = (hi - lo) * 0.1
+    pad = (hi - lo) * 0.1 or 0.001
     def body(X, Y, ml, mt):
         out = ""
         if pd.get("veto_phase"):
@@ -389,9 +407,9 @@ def plot_svg(pd: dict) -> str:
         return out
     xt = [v for v in range(-int(win), int(win) + 1) if v % 2 == 0]
     yt = [round(v, 3) for v in np.linspace(lo, hi, 4)]
-    g = bm.axes_svg(440, 250, (-win, win), (lo - pad, hi + pad), "Hours from mid-transit (declared ephemeris)",
-                    "Relative flux", xt, yt, body)
-    return f'<svg class="plot" viewBox="0 0 440 250" role="img" aria-label="{pd["label"]}">' + "".join(g) + "</svg>"
+    g = axes_svg(440, 250, (-win, win), (lo - pad, hi + pad), "Hours from mid-transit (declared ephemeris)",
+                 "Relative flux", xt, yt, body)
+    return f'<svg class="plot" viewBox="0 0 440 250" role="img" aria-label="{label}">' + "".join(g) + "</svg>"
 
 
 def record_for_site(r: dict) -> dict:
@@ -522,7 +540,7 @@ def build() -> None:
         if host and host in systems:
             T["system"] = {"host": host, **systems[host]}
         elif host:
-            T["system_note"] = f"No planets for host name “{host}” in the NASA Exoplanet Archive pscomppars table on the fetch date."
+            T["system_note"] = f"The NASA Exoplanet Archive pscomppars query returned zero planets for host name “{host}” on the fetch date."
         recs = col["by_target"].get(n, [])
         if recs:
             T["records"] = [record_for_site(r) for r in recs]

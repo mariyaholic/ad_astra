@@ -1,5 +1,4 @@
-{# Shared presentation macros. Missing values render as an explicit, styled
-   "not recorded" — never as a blank or an invented default. #}
+{# Shared presentation macros label missing values explicitly. #}
 
 {% macro val(v, missing='not recorded') -%}
 {%- if v is none or v == '' -%}<span class="unset">{{ missing }}</span>{%- else -%}{{ v }}{%- endif -%}
@@ -14,7 +13,7 @@
 {%- endmacro %}
 
 {% macro hash(h, label='sha256') -%}
-{%- if h -%}<span class="id" title="{{ label }} {{ h }}">{{ label }} {{ h | short_hash }}</span> <button type="button" class="copy" data-copy="{{ h }}" hidden>copy</button>
+{%- if h -%}<span class="id" title="{{ label }} {{ h }}">{{ label }} {{ h | short_hash }}</span> <button type="button" class="copy" data-copy="{{ h }}" hidden>copy checksum</button>
 {%- else -%}<span class="unset">no checksum recorded</span>{%- endif -%}
 {%- endmacro %}
 
@@ -69,7 +68,7 @@
 {% macro state_legend() -%}
 <ul class="legend" aria-label="Legend">
   <li><svg viewBox="0 0 14 10" aria-hidden="true"><rect class="seg-held" width="14" height="10" rx="1"/></svg>Retrieved, held privately</li>
-  <li><svg viewBox="0 0 14 10" aria-hidden="true"><rect class="seg-excluded" x=".5" y=".5" width="13" height="9" rx="1"/></svg>Excluded (not retrieved)</li>
+  <li><svg viewBox="0 0 14 10" aria-hidden="true"><rect class="seg-excluded" x=".5" y=".5" width="13" height="9" rx="1"/></svg>Excluded before retrieval</li>
   <li><svg viewBox="0 0 14 10" aria-hidden="true"><rect class="seg-failed" width="14" height="10" rx="1"/></svg>Retrieval failed</li>
 </ul>
 {%- endmacro %}

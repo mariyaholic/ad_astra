@@ -1,4 +1,4 @@
-"""Fetch the public catalogue data behind the sky-explorer prototype.
+"""Fetch the public catalogue data behind the sky explorer.
 
 Everything the explorer draws comes from one of these recorded sources; each
 fetch writes its own provenance (endpoint, query verbatim, UTC time, row count,
@@ -11,8 +11,7 @@ SHA-256) into data/PROVENANCE.json.
 * Atmospheres       NASA Exoplanet Archive spectra / transitspec / emissionspec for those planets
 * Field imagery      CDS hips2fits colour cutouts: Pan-STARRS DR1 (Dec > -29) else 2MASS
 
-Target positions are NOT fetched here: they come from the project's own
-docs/tier1_pack/NAME_RESOLUTIONS.json.
+The fetches use target positions from docs/tier1_pack/NAME_RESOLUTIONS.json.
 
 Run:  python design-system/mockups/fetch_sky_data.py [--only NAME ...] [--missing]
 """
@@ -23,17 +22,16 @@ import argparse
 import hashlib
 import io
 import json
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-
-import requests
 
 WT = Path(__file__).resolve().parents[2]
 OUT = Path(__file__).resolve().parent / "data"
 IMG = OUT / "fields"
 PROV = OUT / "PROVENANCE.json"
-UA = {"User-Agent": "cygnus-sky-explorer-prototype/0.1 (public-data fetch)"}
+UA = {"User-Agent": "cygnus-sky-explorer/0.1 (public-data fetch)"}
 
 GAIA_TAP = "https://gea.esac.esa.int/tap-server/tap/sync"
 VIZIER_TAP = "https://tapvizier.cds.unistra.fr/TAPVizieR/tap/sync"
@@ -65,6 +63,8 @@ def sha(b: bytes) -> str:
 
 
 def tap(url: str, adql: str, timeout: int = 300) -> bytes:
+    import requests
+
     r = requests.post(url, data={"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv", "QUERY": adql},
                       headers=UA, timeout=timeout)
     r.raise_for_status()
@@ -100,7 +100,7 @@ def fetch_density(prov: dict) -> None:
 
 
 def slug(name: str) -> str:
-    return "".join(c.lower() if c.isalnum() else "-" for c in name).strip("-").replace("--", "-")
+    return re.sub(r"-+", "-", "".join(c.lower() if c.isalnum() else "-" for c in name)).strip("-")
 
 
 def fetch_fields(prov: dict, targets: dict, only: set[str]) -> None:
@@ -176,6 +176,8 @@ def fetch_spectra(prov: dict) -> None:
 
 
 def fetch_images(prov: dict, targets: dict, only: set[str]) -> None:
+    import requests
+
     IMG.mkdir(parents=True, exist_ok=True)
     for name, t in targets.items():
         if only and name not in only:

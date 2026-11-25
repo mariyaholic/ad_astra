@@ -1,15 +1,81 @@
-"""Map groups preserve evidence boundaries and dated tier provenance."""
+"""Check the Explorer build, page controls and recorded target groups."""
 import importlib
 import json
+import shutil
+import subprocess
+import sys
 from pathlib import Path
+from xml.etree import ElementTree
 
 import pytest
+
+MOCKUPS = Path(__file__).resolve().parents[1] / 'design-system/mockups'
 
 
 @pytest.fixture
 def explorer(monkeypatch):
-    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / 'design-system/mockups'))
+    monkeypatch.syspath_prepend(str(MOCKUPS))
     return importlib.import_module('build_explorer')
+
+
+def test_axes_svg_runs_without_legacy_builder(monkeypatch):
+    monkeypatch.setitem(sys.modules, 'build_mockups', None)
+    spec = importlib.util.spec_from_file_location('standalone_explorer', MOCKUPS / 'build_explorer.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    def body(x, y, left, top):
+        return f'<circle cx="{x(5) - left:g}" cy="{y(0.5) - top:g}" r="1"/>'
+
+    svg = ''.join(module.axes_svg(200, 120, (0, 10), (0, 1), 'Time "days"', "Flux 'relative' <1",
+                                  [0, 5, 10], [0.5], body))
+    assert 'class="plot-frame"' in svg
+    assert '>Time &quot;days&quot;</text>' in svg
+    assert '>Flux &#x27;relative&#x27; &lt;1</text>' in svg
+    assert '>0.500</text>' in svg
+    assert '<circle cx="66" cy="36" r="1"/>' in svg
+
+
+def test_archive_mapping_is_importable_without_requests(monkeypatch):
+    monkeypatch.setitem(sys.modules, 'requests', None)
+    spec = importlib.util.spec_from_file_location('standalone_archive', MOCKUPS / 'fetch_sky_data.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.EXO_HOSTS['WASP-12'] == 'WASP-12'
+
+
+@pytest.mark.parametrize(('name', 'expected'), [('Obj (A) -- 1', 'obj-a-1'), ('.. α Cen // B !', 'α-cen-b')])
+def test_archive_and_builder_use_matching_slugs(explorer, name, expected):
+    archive = importlib.import_module('fetch_sky_data')
+    assert archive.slug(name) == explorer.slug(name) == expected
+
+
+@pytest.mark.parametrize('plot', [
+    {'type': 'fold', 'window_hours': 2, 'raw': [(-1, 1.0), (1, 1.0)]},
+    {'type': 'timeseries', 't_range': (0, 2), 'time_col': 'Time "BJD"'},
+])
+def test_plot_svg_renders_constant_flux_and_escapes_label(explorer, plot):
+    label = 'Flux "relative" \'+1\' <1 & unity'
+    svg = explorer.plot_svg({**plot, 'bins': [(0, 1.0), (1, 1.0)], 'label': label})
+    parsed = ElementTree.fromstring(svg)
+    assert parsed.attrib['aria-label'] == label
+    assert 'aria-label="Flux &quot;relative&quot; &#x27;+1&#x27; &lt;1 &amp; unity"' in svg
+    assert parsed.find('.//path[@class="raw"]' if plot['type'] == 'fold' else './/path[@class="pts"]') is not None
+
+
+def test_explorer_javascript_syntax():
+    node = shutil.which('node')
+    if node is None:
+        pytest.skip('Node.js is required to check Explorer JavaScript syntax')
+    subprocess.run([node, '--check', str(MOCKUPS / 'explorer/explorer.js')], check=True)
+
+
+def test_explorer_uses_buttons_for_sources():
+    page = (MOCKUPS / 'explorer/index.html').read_text(encoding='utf-8')
+    assert 'mock-note' not in page
+    assert 'href="#sources"' not in page
+    assert page.count('data-open="sources">Sources</button>') == 2
+    assert '<a class="skip" href="#sky">Skip to sky map</a>' in page
 
 
 def test_map_groups_do_not_promote_completed_screens(explorer):

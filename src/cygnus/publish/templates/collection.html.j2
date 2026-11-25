@@ -23,7 +23,7 @@
       {% if it.description %}<p class="prose">{{ it.description }}</p>{% endif %}
 
       {% if it.access == 'restricted' or it.availability == 'restricted' %}
-      <div class="callout"><p class="callout-title">Not public</p><p>{{ it.access_note or 'This item is listed for reference only.' }}</p></div>
+      <div class="callout"><p class="callout-title">Restricted access</p><p>{{ it.access_note or 'This listing provides a public reference for the restricted item.' }}</p></div>
 
       {% elif it.kind == 'document' %}
       <dl class="meta">
@@ -37,7 +37,7 @@
       {% elif it.kind == 'campaign' %}
       <dl class="meta">
         <dt>Campaign</dt><dd class="id">{{ it.data.id }}</dd>
-        <dt>Status</dt><dd>{% if it.data.status == 'draft' %}<span class="badge badge--draft">Draft · not executed</span>{% else %}{{ it.data.status }}{% endif %}</dd>
+        <dt>Status</dt><dd>{% if it.data.status == 'draft' %}<span class="badge badge--draft">Draft</span>{% else %}{{ it.data.status }}{% endif %}</dd>
         <dt>Domain</dt><dd class="id">{{ m.val(it.data.domain) }}</dd>
         <dt>Steps</dt><dd>{{ it.data.steps | length }}</dd>
       </dl>
@@ -54,7 +54,7 @@
         <dt>Snapshot</dt><dd class="mono">{{ m.val(d.snapshot_utc) }}</dd>
         <dt>Terms recorded</dt><dd>{% if d.licenses %}{{ d.licenses | join('; ') }}{% else %}<span class="unset">not recorded</span>{% endif %}</dd>
       </dl>
-      <div class="callout callout--note small"><p>These are third-party archive products. They are described here and linked to the originating archive; the files themselves are not redistributed by this site.</p></div>
+      <div class="callout callout--note small"><p>This manifest describes third-party products. Follow the source links to access the files through their archives.</p></div>
       {{ m.state_legend() }}
       <div class="bars"><div class="bar-row"><span>{{ d.pack_dir }}</span>{{ m.state_bar(d.counts, d.rows | length, d.pack_dir) }}<span class="total">{{ d.rows | length }} rows</span></div></div>
       <div class="table-wrap" tabindex="0" role="region" aria-label="{{ d.pack_dir }} products">
@@ -117,7 +117,7 @@
               {% for p in ms.products %}
                 {% if p.resolved %}<span class="id">{{ p.ref }}</span> · {{ p.product.archive }}{% if p.product.archive_link %} · <a class="ext" href="{{ p.product.archive_link }}" rel="noopener">archive</a>{% endif %}
                 {% else %}<span class="id">{{ p.ref }}</span> <span class="state state--inconclusive">unresolved</span>
-                  <span class="muted">No exact ledger product has this ID.{% if p.possible %} Closest by prefix: <span class="id">{{ p.possible | join(', ') }}</span> (not assumed to be the same product).{% endif %}</span>
+                  <span class="muted">Resolution requires an exact ledger ID.{% if p.possible %} Ledger IDs with a similar prefix include <span class="id">{{ p.possible | join(', ') }}</span>.{% endif %}</span>
                 {% endif %}
               {% else %}<span class="unset">none recorded</span>{% endfor %}
             </td>
@@ -130,12 +130,12 @@
 
       {% elif it.kind == 'ledger_runs' %}
       {% set log = it.data %}
-      <p class="small">{{ log.runs | length }} runs of <span class="id">{{ log.script }}</span>: {% for k, n in log.counts | dictsort %}{{ n }} {{ k }}{{ ', ' if not loop.last }}{% endfor %}. “Open” means the run was started but no close was recorded.</p>
+      <p class="small">The ledger lists {{ log.runs | length }} runs for <span class="id">{{ log.script }}</span> ({% for k, n in log.counts | dictsort %}{{ n }} {{ k }}{{ ', ' if not loop.last }}{% endfor %}). Cygnus labels runs without a closing record “open”.</p>
       <p><a href="{{ url('log/') }}#{{ it.id }}">Full run table in the search log →</a></p>
 
       {% elif it.kind == 'module_register' %}
       {% set reg = it.data %}
-      <p class="small">Build status as recorded in <span class="id">{{ reg.source }}</span>: {% for k, n in reg.counts | dictsort %}{{ n }} {{ k }}{{ ', ' if not loop.last }}{% endfor %}. “Planned” modules are designs, not working features.</p>
+      <p class="small">The register in <span class="id">{{ reg.source }}</span> lists {% for k, n in reg.counts | dictsort %}{{ n }} {{ k }}{{ ', ' if not loop.last }}{% endfor %}. Planned modules are design specifications awaiting implementation.</p>
       <div class="table-wrap" tabindex="0" role="region" aria-label="Module register">
         <table>
           <thead><tr><th scope="col">Module</th><th scope="col">Function</th><th scope="col">Status</th></tr></thead>
@@ -149,7 +149,7 @@
 
       {% elif it.kind == 'candidate' %}
       <dl class="meta">
-        <dt>Working ID</dt><dd class="id">{{ it.data.id }} <span class="muted">(not an official designation)</span></dd>
+        <dt>Working ID</dt><dd class="id">{{ it.data.id }}</dd>
         <dt>Evidence</dt><dd>{{ it.data.evidence_label }}</dd>
       </dl>
       <p><a href="{{ it.page_url }}">Dossier →</a></p>
@@ -169,7 +169,7 @@
         <dt>Updated</dt><dd class="mono">{{ m.val(c.updated, 'not since publication') }}</dd>
         <dt>License</dt><dd>{{ m.val(c.license, 'not specified by the project') }}</dd>
         <dt>Public files</dt><dd>{{ c.downloads | length }}</dd>
-        {% if c.size %}<dt>Described volume</dt><dd>{{ fmt_bytes(c.size) }} <span class="muted">(listed items; not all hosted here)</span></dd>{% endif %}
+        {% if c.size %}<dt>Listed volume</dt><dd>{{ fmt_bytes(c.size) }}</dd>{% endif %}
         <dt>Metadata</dt><dd><a href="{{ c.url }}collection.json">collection.json</a></dd>
       </dl>
     </div>
@@ -179,7 +179,7 @@
       <p class="cite">{{ c.citation }} {{ c.url }} (accessed YYYY-MM-DD).</p>
       <button type="button" class="copy" data-copy="{{ c.citation }} {{ c.url }}" hidden>copy citation</button>
       {% else %}
-      <p class="small">No citation text supplied. Cite as: <span class="cite">{{ site.title }}, “{{ c.title }}”, {{ c.published }}, {{ c.url }}.</span></p>
+      <p class="cite">{{ site.title }}, “{{ c.title }}”, {{ c.published }}, {{ c.url }}.</p>
       {% endif %}
       <p class="small muted">Cite third-party products through their originating archive, as each archive requests.</p>
     </div>

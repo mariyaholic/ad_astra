@@ -9,13 +9,14 @@
   <h1><span class="id">{{ d.id }}</span>{% if item.title != d.id %}<br>{{ item.title }}{% endif %}</h1>
   {% if item.description %}<p class="lede">{{ item.description }}</p>{% endif %}
   {% if d.objective %}<p class="prose small">{{ d.objective }}</p>{% endif %}
-  <p class="badges">{% if d.status == 'draft' %}<span class="badge badge--draft">Draft · not executed</span>{% else %}<span class="badge">{{ d.status }}</span>{% endif %}</p>
+  <p class="badges">{% if d.status == 'draft' %}<span class="badge badge--draft">Draft</span>{% else %}<span class="badge">{{ d.status }}</span>{% endif %}</p>
 </header>
 
 {% if d.status == 'draft' %}
 <div class="callout callout--draft" role="note">
   <p class="callout-title">Draft campaign — no results</p>
-  <p>This campaign has not been executed. It has {{ d.targets | length }} target{{ '' if d.targets | length == 1 else 's' }}, no search log, and no measurements. {% if d.status_note %}The specification itself says: “{{ d.status_note }}”.{% endif %} Nothing here is a finding.</p>
+  <p>The draft lists {{ d.targets | length }} target{{ '' if d.targets | length == 1 else 's' }}. Running the campaign will produce a search log and may yield measurements.</p>
+  {% if d.status_note %}<p>The specification records the status as “{{ d.status_note }}”.</p>{% endif %}
 </div>
 {% endif %}
 
@@ -32,7 +33,7 @@
 
     <section class="section" aria-labelledby="method">
       <h2 class="section-title" id="method">Method <span class="count">{{ d.steps | length }} steps, run in order</span></h2>
-      {% if register_url %}<p class="small muted">Implementation status is taken from the <a href="{{ register_url }}">module register</a>. A step whose module is only designed cannot run yet.</p>{% endif %}
+      {% if register_url %}<p class="small muted">The <a href="{{ register_url }}">module register</a> tracks implementation. Each step requires an implemented module.</p>{% endif %}
       <ol class="steps">
         {% for s in d.steps %}
         <li>
@@ -63,7 +64,7 @@
     <section class="section" aria-labelledby="log">
       <h2 class="section-title" id="log">Search log</h2>
       {% if d.status == 'draft' %}
-      <div class="empty"><h3>No search has run</h3><p>Screened, excluded, rejected and retained counts will be recorded here once the campaign executes. A draft has none.</p></div>
+      <div class="empty"><h3>Search pending</h3><p>The search log will list how many targets the campaign screened, excluded, rejected, and retained.</p></div>
       {% else %}
       {% set docs = coll['items'] | selectattr('kind', 'equalto', 'document') | list %}
       {% if docs %}<ul class="related">{% for dd in docs %}<li><span class="related-type">Document</span><a href="{{ dd.page_url }}">{{ dd.title }}</a></li>{% endfor %}</ul>
@@ -74,16 +75,16 @@
     <section class="section" aria-labelledby="negatives">
       <h2 class="section-title" id="negatives">Negative results and limitations</h2>
       {% if d.status == 'draft' %}
-      <p>No results of any kind yet. Known limitations of the plan as written:</p>
+      <p>The campaign is still in planning.</p>
       <ul>
-        {% if not d.targets %}<li>The target pool is empty; selection criteria are not yet pinned.</li>{% endif %}
+        {% if not d.targets %}<li>Target selection is pending.</li>{% endif %}
         {% set unset_thr = d.thresholds | selectattr('value', 'none') | list %}
         {% if unset_thr %}<li>{{ unset_thr | length }} threshold{{ '' if unset_thr | length == 1 else 's' }} ({{ unset_thr | map(attribute='name') | join(', ') }}) remain unset until calibration.</li>{% endif %}
         {% set planned = d.steps | selectattr('module') | selectattr('module.status_class', 'equalto', 'planned') | list %}
-        {% if planned %}<li>{{ planned | length }} of {{ d.steps | length }} steps depend on modules that are designed but not implemented ({{ planned | map(attribute='name') | join(', ') }}).</li>{% endif %}
+        {% if planned %}<li>{{ planned | length }} of {{ d.steps | length }} steps depend on modules awaiting implementation ({{ planned | map(attribute='name') | join(', ') }}).</li>{% endif %}
       </ul>
       {% else %}
-      <p>Recorded in the campaign's report and search log, including every check marked not tested.</p>
+      <p>The campaign report and search log record limitations and checks marked “not tested”.</p>
       {% endif %}
     </section>
   </div>

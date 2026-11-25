@@ -5,7 +5,7 @@
 <header class="page-head">
   <p class="kicker">Campaigns · {{ campaigns | length }}</p>
   <h1>Campaigns</h1>
-  <p class="lede">A campaign is a finite, reviewable search: a declared target pool, a fixed sequence of analysis steps, thresholds calibrated before use, and a search log that keeps rejected leads and null results.</p>
+  <p class="lede">Each campaign defines a target pool and a sequence of analysis steps. Cygnus calibrates thresholds before use and records rejected leads and null results in the search log.</p>
 </header>
 {% if campaigns %}
 <ul class="entries">
@@ -17,7 +17,7 @@
       <div>
         <h2 class="entry-title"><a href="{{ v.page_url }}"><span class="id">{{ d.id }}</span>{% if v.title != d.id %} — {{ v.title }}{% endif %}</a></h2>
         {% if v.description %}<p class="entry-summary">{{ v.description }}</p>{% endif %}
-        <div class="badges">{% if d.status == 'draft' %}<span class="badge badge--draft">Draft · not executed</span>{% else %}<span class="badge">{{ d.status }}</span>{% endif %}</div>
+        <div class="badges">{% if d.status == 'draft' %}<span class="badge badge--draft">Draft</span>{% else %}<span class="badge">{{ d.status }}</span>{% endif %}</div>
       </div>
       <dl class="entry-facts">
         <div><dt>Steps</dt><dd>{{ d.steps | length }}</dd></div>

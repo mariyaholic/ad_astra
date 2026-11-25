@@ -19,7 +19,7 @@
     </ol>
     {% endif %}
     {% if item.files %}<div class="section">{{ m.files(item.files) }}</div>{% endif %}
-    <p class="small muted section">Part of <a href="{{ coll.url }}">{{ coll.title }}</a>.{% if d.redacted %} Locations of private storage in this public copy read “[private path]” or “[private Drive store]”.{% endif %}</p>
+    <p class="small muted section">This document belongs to the <a href="{{ coll.url }}">{{ coll.title }}</a> collection.{% if d.redacted %} The public copy replaces private storage locations with “[private path]” or “[private Drive store]”.{% endif %}</p>
   </aside>
   <article class="doc-body prose">
     {{ d.html | safe }}
