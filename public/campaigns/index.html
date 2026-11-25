@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Campaigns · Project Cygnus / Astraea</title>
-<meta name="description" content="Cygnus re-examines public archive data for signals that survey pipelines may have discarded, and records every test that could show a signal is an artifact. This site publishes the parts of that work the operator has chosen to release.">
+<meta name="description" content="Cygnus re-examines public observations for signals outside standard survey selections. The published records document the measurements, artifact checks and limits of each result.">
 <link rel="stylesheet" href="/static/sky-theme.css">
 <link rel="stylesheet" href="/static/site.css">
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
@@ -33,7 +33,7 @@
         <li><a href="/about/">About</a></li>
       </ul>
     </nav>
-    <button type="button" class="theme-toggle" data-theme-toggle hidden>Theme</button>
+    <button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false" hidden>Theme: Sky</button>
   </div>
 </header>
 <main id="main" tabindex="-1">
@@ -41,7 +41,7 @@
 <header class="page-head">
   <p class="kicker">Campaigns · 180</p>
   <h1>Campaigns</h1>
-  <p class="lede">A campaign is a finite, reviewable search: a declared target pool, a fixed sequence of analysis steps, thresholds calibrated before use, and a search log that keeps rejected leads and null results.</p>
+  <p class="lede">Each campaign defines a target pool and a sequence of analysis steps. Cygnus calibrates thresholds before use and records rejected leads and null results in the search log.</p>
 </header>
 <ul class="entries">
   <li>
@@ -49,7 +49,7 @@
       <div class="entry-type">worlds.planetary.monotransit</div>
       <div>
         <h2 class="entry-title"><a href="/campaigns/tess-mono-01/"><span class="id">tess-mono-01</span> — TESS single-transit search</a></h2>
-<p class="entry-summary">Search TESS SPOC light curves and cutouts for isolated transits, then audit each against detrending, blending, pointing and prior-art alternatives.</p>        <div class="badges"><span class="badge badge--draft">Draft · not executed</span></div>
+<p class="entry-summary">Search TESS SPOC light curves and cutouts for isolated transits, then audit each against detrending, blending, pointing and prior-art alternatives.</p>        <div class="badges"><span class="badge badge--draft">Draft</span></div>
       </div>
       <dl class="entry-facts">
         <div><dt>Steps</dt><dd>5</dd></div>
@@ -2569,10 +2569,10 @@
 </main>
 <footer class="site-footer">
   <div class="wrap">
-    <p><strong>Project Cygnus / Astraea</strong><br>A public, curated view of a private research worktree. External archive products are linked to their source archives, not re-hosted.</p>
-    <p>Identifiers beginning <span class="id">CYG-</span> are local working identifiers, not official designations. Evidence levels describe evidence, not importance.</p>
-    <p>Built <time datetime="2026-10-03T03:39:47Z" class="mono">2026-10-03T03:39:47Z</time> by cygnus 0.1.0 from curated publication manifests.
-      <a href="/data/catalog.json">Machine-readable catalog</a> · <a href="/methods/#publication-boundary">What is public</a></p>
+    <p><strong>Project Cygnus / Astraea</strong><br>Cygnus publishes selected research records and links to original products at their source archives.</p>
+    <p>Cygnus uses the <span class="id">CYG-</span> prefix for local working identifiers. Official designations come from the relevant catalog or naming authority. Evidence levels describe how well observations and audit checks support each candidate.</p>
+    <p>Cygnus 0.1.0 built this site from publication manifests on <time datetime="2026-11-25T01:04:57Z" class="mono">2026-11-25T01:04:57Z</time>.
+      <a href="/data/catalog.json">Machine-readable catalog</a> · <a href="/methods/#publication-boundary">Publication policy</a></p>
   </div>
 </footer>
 </body>

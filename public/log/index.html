@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Search log · Project Cygnus / Astraea</title>
-<meta name="description" content="Cygnus re-examines public archive data for signals that survey pipelines may have discarded, and records every test that could show a signal is an artifact. This site publishes the parts of that work the operator has chosen to release.">
+<meta name="description" content="Cygnus re-examines public observations for signals outside standard survey selections. The published records document the measurements, artifact checks and limits of each result.">
 <link rel="stylesheet" href="/static/sky-theme.css">
 <link rel="stylesheet" href="/static/site.css">
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
@@ -33,7 +33,7 @@
         <li><a href="/about/">About</a></li>
       </ul>
     </nav>
-    <button type="button" class="theme-toggle" data-theme-toggle hidden>Theme</button>
+    <button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false" hidden>Theme: Sky</button>
   </div>
 </header>
 <main id="main" tabindex="-1">
@@ -41,63 +41,14 @@
 <header class="page-head">
   <p class="kicker">Search log</p>
   <h1>Search and retrieval log</h1>
-  <p class="lede">Runs, retrievals, exclusions and failures from published collections — including the ones that went nowhere. Nothing is dropped from this record because it was unproductive.</p>
+  <p class="lede">The log records runs and retrievals from published collections, including exclusions, failures, and runs that yielded no leads.</p>
 </header>
 
 
-<section class="section" id="run-1" aria-labelledby="run-1-t">
-  <h2 class="section-title" id="run-1-t">Run #1: data_probe.mast_tesscut <span class="count">1 run · <a href="/collections/archive-access-probe-2026-09-23/#run-1">archive-access-probe-2026-09-23</a></span></h2>
-  <div class="table-wrap" tabindex="0" role="region" aria-label="Run #1: data_probe.mast_tesscut">
-    <table>
-      <thead><tr><th scope="col" class="num">Run</th><th scope="col">Script</th><th scope="col">Status</th><th scope="col">Started (UTC)</th><th scope="col">Finished (UTC)</th><th scope="col">Recorded summary</th></tr></thead>
-      <tbody>
-        <tr><td class="num">#1</td><td class="id">data_probe.mast_tesscut</td><td><span class="state state--completed">completed</span></td><td class="mono small nowrap">2026-09-23T17:35:32Z</td><td class="mono small nowrap">2026-09-23T17:35:40Z</td><td class="small">1289 cadences in scratch+ledger</td></tr>
-      </tbody>
-    </table>
-  </div>
-</section>
-<section class="section" id="ingest-runs" aria-labelledby="ingest-runs-t">
-  <h2 class="section-title" id="ingest-runs-t">Ingest run log (cygnus.ingest.tier1) <span class="count">28 runs · <a href="/collections/tier1-baseline-pack-2026-09/#ingest-runs">tier1-baseline-pack-2026-09</a></span></h2>
-  <div class="table-wrap" tabindex="0" role="region" aria-label="Ingest run log (cygnus.ingest.tier1)">
-    <table>
-      <thead><tr><th scope="col" class="num">Run</th><th scope="col">Script</th><th scope="col">Status</th><th scope="col">Started (UTC)</th><th scope="col">Finished (UTC)</th><th scope="col">Recorded summary</th></tr></thead>
-      <tbody>
-        <tr><td class="num">#2</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--aborted">aborted</span></td><td class="mono small nowrap">2026-09-23T17:53:01Z</td><td class="mono small nowrap">2026-09-24T07:35:09Z</td><td class="small">closed retrospectively 2026-09-24T07:35:09Z: tier1 ingest process ended without recording a close (pre-2026-09-24 code opened runs without a guaranteed close); no ingest process alive at repair time; outcome unknown, so marked aborted rather than completed or failed. Products these runs logged remain valid in the products table.</td></tr>
-        <tr><td class="num">#3</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--aborted">aborted</span></td><td class="mono small nowrap">2026-09-23T17:53:01Z</td><td class="mono small nowrap">2026-09-24T07:35:09Z</td><td class="small">closed retrospectively 2026-09-24T07:35:09Z: tier1 ingest process ended without recording a close (pre-2026-09-24 code opened runs without a guaranteed close); no ingest process alive at repair time; outcome unknown, so marked aborted rather than completed or failed. Products these runs logged remain valid in the products table.</td></tr>
-        <tr><td class="num">#4</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--failed">failed</span></td><td class="mono small nowrap">2026-09-23T18:25:57Z</td><td class="mono small nowrap">2026-09-23T18:27:05Z</td><td class="small">failed=1</td></tr>
-        <tr><td class="num">#5</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--aborted">aborted</span></td><td class="mono small nowrap">2026-09-23T18:25:57Z</td><td class="mono small nowrap">2026-09-24T07:35:10Z</td><td class="small">closed retrospectively 2026-09-24T07:35:10Z: tier1 ingest process ended without recording a close (pre-2026-09-24 code opened runs without a guaranteed close); no ingest process alive at repair time; outcome unknown, so marked aborted rather than completed or failed. Products these runs logged remain valid in the products table.</td></tr>
-        <tr><td class="num">#6</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--failed">failed</span></td><td class="mono small nowrap">2026-09-23T18:35:28Z</td><td class="mono small nowrap">2026-09-23T18:36:25Z</td><td class="small">failed=1</td></tr>
-        <tr><td class="num">#7</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--failed">failed</span></td><td class="mono small nowrap">2026-09-23T18:35:28Z</td><td class="mono small nowrap">2026-09-23T18:47:22Z</td><td class="small">failed=7; local=3</td></tr>
-        <tr><td class="num">#8</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--completed">completed</span></td><td class="mono small nowrap">2026-09-23T18:37:24Z</td><td class="mono small nowrap">2026-09-23T18:57:22Z</td><td class="small">excluded=1; local=27</td></tr>
-        <tr><td class="num">#9</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--completed">completed</span></td><td class="mono small nowrap">2026-09-23T19:23:57Z</td><td class="mono small nowrap">2026-09-23T19:31:26Z</td><td class="small">failed=6; local=9</td></tr>
-        <tr><td class="num">#10</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--completed">completed</span></td><td class="mono small nowrap">2026-09-23T19:23:57Z</td><td class="mono small nowrap">2026-09-23T19:45:45Z</td><td class="small">failed=4; local=6</td></tr>
-        <tr><td class="num">#11</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--aborted">aborted</span></td><td class="mono small nowrap">2026-09-23T19:40:25Z</td><td class="mono small nowrap">2026-09-24T07:35:10Z</td><td class="small">closed retrospectively 2026-09-24T07:35:10Z: tier1 ingest process ended without recording a close (pre-2026-09-24 code opened runs without a guaranteed close); no ingest process alive at repair time; outcome unknown, so marked aborted rather than completed or failed. Products these runs logged remain valid in the products table.</td></tr>
-        <tr><td class="num">#12</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--completed">completed</span></td><td class="mono small nowrap">2026-09-23T19:40:26Z</td><td class="mono small nowrap">2026-09-23T19:48:39Z</td><td class="small">local=1</td></tr>
-        <tr><td class="num">#13</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--completed">completed</span></td><td class="mono small nowrap">2026-09-23T19:53:42Z</td><td class="mono small nowrap">2026-09-23T19:54:27Z</td><td class="small">failed=6; local=10</td></tr>
-        <tr><td class="num">#14</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--aborted">aborted</span></td><td class="mono small nowrap">2026-09-23T19:53:43Z</td><td class="mono small nowrap">2026-09-24T07:35:10Z</td><td class="small">closed retrospectively 2026-09-24T07:35:10Z: tier1 ingest process ended without recording a close (pre-2026-09-24 code opened runs without a guaranteed close); no ingest process alive at repair time; outcome unknown, so marked aborted rather than completed or failed. Products these runs logged remain valid in the products table.</td></tr>
-        <tr><td class="num">#15</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--completed">completed</span></td><td class="mono small nowrap">2026-09-23T20:07:16Z</td><td class="mono small nowrap">2026-09-23T20:07:20Z</td><td class="small">failed=1; local=1</td></tr>
-        <tr><td class="num">#16</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--completed">completed</span></td><td class="mono small nowrap">2026-09-23T20:07:16Z</td><td class="mono small nowrap">2026-09-23T20:19:39Z</td><td class="small">failed=5; local=6</td></tr>
-        <tr><td class="num">#17</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--aborted">aborted</span></td><td class="mono small nowrap">2026-09-23T20:07:16Z</td><td class="mono small nowrap">2026-09-24T07:35:10Z</td><td class="small">closed retrospectively 2026-09-24T07:35:10Z: tier1 ingest process ended without recording a close (pre-2026-09-24 code opened runs without a guaranteed close); no ingest process alive at repair time; outcome unknown, so marked aborted rather than completed or failed. Products these runs logged remain valid in the products table.</td></tr>
-        <tr><td class="num">#18</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--completed">completed</span></td><td class="mono small nowrap">2026-09-23T20:16:18Z</td><td class="mono small nowrap">2026-09-23T20:27:44Z</td><td class="small">failed=4; local=4</td></tr>
-        <tr><td class="num">#19</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--completed">completed</span></td><td class="mono small nowrap">2026-09-23T20:38:50Z</td><td class="mono small nowrap">2026-09-23T21:07:42Z</td><td class="small">excluded=1; failed=6; local=17</td></tr>
-        <tr><td class="num">#20</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--aborted">aborted</span></td><td class="mono small nowrap">2026-09-23T21:05:55Z</td><td class="mono small nowrap">2026-09-24T07:35:10Z</td><td class="small">closed retrospectively 2026-09-24T07:35:10Z: tier1 ingest process ended without recording a close (pre-2026-09-24 code opened runs without a guaranteed close); no ingest process alive at repair time; outcome unknown, so marked aborted rather than completed or failed. Products these runs logged remain valid in the products table.</td></tr>
-        <tr><td class="num">#21</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--aborted">aborted</span></td><td class="mono small nowrap">2026-09-23T21:21:58Z</td><td class="mono small nowrap">2026-09-24T07:35:10Z</td><td class="small">closed retrospectively 2026-09-24T07:35:10Z: tier1 ingest process ended without recording a close (pre-2026-09-24 code opened runs without a guaranteed close); no ingest process alive at repair time; outcome unknown, so marked aborted rather than completed or failed. Products these runs logged remain valid in the products table.</td></tr>
-        <tr><td class="num">#22</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--completed">completed</span></td><td class="mono small nowrap">2026-09-23T22:19:20Z</td><td class="mono small nowrap">2026-09-23T22:24:03Z</td><td class="small">local=10</td></tr>
-        <tr><td class="num">#23</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--failed">failed</span></td><td class="mono small nowrap">2026-09-23T22:25:50Z</td><td class="mono small nowrap">2026-09-23T22:44:14Z</td><td class="small">failed=10; local=1</td></tr>
-        <tr><td class="num">#24</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--aborted">aborted</span></td><td class="mono small nowrap">2026-09-24T00:16:25Z</td><td class="mono small nowrap">2026-09-24T07:35:10Z</td><td class="small">closed retrospectively 2026-09-24T07:35:10Z: tier1 ingest process ended without recording a close (pre-2026-09-24 code opened runs without a guaranteed close); no ingest process alive at repair time; outcome unknown, so marked aborted rather than completed or failed. Products these runs logged remain valid in the products table.</td></tr>
-        <tr><td class="num">#25</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--aborted">aborted</span></td><td class="mono small nowrap">2026-09-24T00:29:10Z</td><td class="mono small nowrap">2026-09-24T07:35:10Z</td><td class="small">closed retrospectively 2026-09-24T07:35:10Z: tier1 ingest process ended without recording a close (pre-2026-09-24 code opened runs without a guaranteed close); no ingest process alive at repair time; outcome unknown, so marked aborted rather than completed or failed. Products these runs logged remain valid in the products table.</td></tr>
-        <tr><td class="num">#26</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--failed">failed</span></td><td class="mono small nowrap">2026-09-24T00:42:08Z</td><td class="mono small nowrap">2026-09-24T00:42:16Z</td><td class="small">failed=1</td></tr>
-        <tr><td class="num">#27</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--completed">completed</span></td><td class="mono small nowrap">2026-09-24T00:42:37Z</td><td class="mono small nowrap">2026-09-24T00:42:54Z</td><td class="small">excluded=1; local=3</td></tr>
-        <tr><td class="num">#28</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--completed">completed</span></td><td class="mono small nowrap">2026-09-24T00:45:19Z</td><td class="mono small nowrap">2026-09-24T00:47:03Z</td><td class="small">excluded=1; local=8</td></tr>
-        <tr><td class="num">#29</td><td class="id">cygnus.ingest.tier1</td><td><span class="state state--completed">completed</span></td><td class="mono small nowrap">2026-09-24T00:50:18Z</td><td class="mono small nowrap">2026-09-24T01:58:16Z</td><td class="small">drive_only=33; excluded=2; failed=8; local=57</td></tr>
-      </tbody>
-    </table>
-  </div>
-</section>
 
 <section class="section" aria-labelledby="neg">
   <h2 class="section-title" id="neg">Exclusions and failures</h2>
-  <p class="prose small">Every archive manifest row that did not produce a held product, with the reason recorded at the time.</p>
+  <p class="prose small">The table lists exclusions and retrieval failures from the published archive manifests with the reasons recorded at the time.</p>
   <div class="table-wrap" tabindex="0" role="region" aria-label="Exclusions and failures">
     <table>
       <thead><tr><th scope="col">Pack</th><th scope="col">Product / probe</th><th scope="col">State</th><th scope="col">When (UTC)</th><th scope="col">Recorded reason</th></tr></thead>
@@ -127,10 +78,10 @@
 </main>
 <footer class="site-footer">
   <div class="wrap">
-    <p><strong>Project Cygnus / Astraea</strong><br>A public, curated view of a private research worktree. External archive products are linked to their source archives, not re-hosted.</p>
-    <p>Identifiers beginning <span class="id">CYG-</span> are local working identifiers, not official designations. Evidence levels describe evidence, not importance.</p>
-    <p>Built <time datetime="2026-10-03T03:39:47Z" class="mono">2026-10-03T03:39:47Z</time> by cygnus 0.1.0 from curated publication manifests.
-      <a href="/data/catalog.json">Machine-readable catalog</a> · <a href="/methods/#publication-boundary">What is public</a></p>
+    <p><strong>Project Cygnus / Astraea</strong><br>Cygnus publishes selected research records and links to original products at their source archives.</p>
+    <p>Cygnus uses the <span class="id">CYG-</span> prefix for local working identifiers. Official designations come from the relevant catalog or naming authority. Evidence levels describe how well observations and audit checks support each candidate.</p>
+    <p>Cygnus 0.1.0 built this site from publication manifests on <time datetime="2026-11-25T01:04:57Z" class="mono">2026-11-25T01:04:57Z</time>.
+      <a href="/data/catalog.json">Machine-readable catalog</a> · <a href="/methods/#publication-boundary">Publication policy</a></p>
   </div>
 </footer>
 </body>

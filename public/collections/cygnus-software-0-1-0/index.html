@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>cygnus 0.1.0: analysis toolkit build status · Project Cygnus / Astraea</title>
-<meta name="description" content="Which parts of the Cygnus Python toolkit exist, which are scaffolds, and which are only designed, as recorded in the project&#39;s module register.">
+<meta name="description" content="The module register lists the toolkit modules by implementation status, from implemented code to scaffolds and planned modules.">
 <link rel="stylesheet" href="/static/sky-theme.css">
 <link rel="stylesheet" href="/static/site.css">
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
@@ -33,7 +33,7 @@
         <li><a href="/about/">About</a></li>
       </ul>
     </nav>
-    <button type="button" class="theme-toggle" data-theme-toggle hidden>Theme</button>
+    <button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false" hidden>Theme: Sky</button>
   </div>
 </header>
 <main id="main" tabindex="-1">
@@ -42,19 +42,19 @@
   <p class="crumbs"><a href="/repository/">Repository</a><span aria-hidden="true">/</span>collections<span aria-hidden="true">/</span><span class="id">cygnus-software-0-1-0</span></p>
   <p class="kicker">Collection · software</p>
   <h1>cygnus 0.1.0: analysis toolkit build status</h1>
-  <p class="lede">Which parts of the Cygnus Python toolkit exist, which are scaffolds, and which are only designed, as recorded in the project&#39;s module register.</p>
-  <p class="badges"><span class="badge">Published</span> <span class="badge">Scaffold · most detection modules not yet built</span></p>
+  <p class="lede">The module register lists the toolkit modules by implementation status, from implemented code to scaffolds and planned modules.</p>
+  <p class="badges"><span class="badge">Published</span> <span class="badge">The module register records implementation status by module.</span></p>
 </header>
 
 <div class="grid-2">
   <div>
-<div class="prose"><p>Cygnus is a Python package (<code>src/cygnus</code>, version 0.1.0). Its core is standard-library only; the science stack installs through optional extras (<code>mast</code>, <code>timing</code>, <code>imaging</code>, <code>moving</code>, <code>test</code>). The register below is read from the analysis-stack document at build time, so the site cannot claim more than the project records.</p></div>
+<div class="prose"><p>Cygnus is a Python package (<code>src/cygnus</code>, version 0.1.0). The core uses the Python standard library. Install optional dependencies through the <code>mast</code>, <code>timing</code>, <code>imaging</code>, <code>moving</code> and <code>test</code> extras. At build time, the site reads the module register in the analysis-stack document.</p></div>
     <h2 class="section-title">Contents <span class="count">2 items</span></h2>
     <section class="section" id="module-register" aria-labelledby="module-register-title">
       <h3 id="module-register-title">Layer-2 module register</h3>
       <p class="badges"><span class="badge ">Read online</span> <span class="badge badge--quiet" title="Authored in this project">Project-authored</span> <span class="badge badge--quiet">module register</span></p>
 
-      <p class="small">Build status as recorded in <span class="id">ANALYSIS_STACK.md</span>: 18 implemented, 11 planned, 1 verified. “Planned” modules are designs, not working features.</p>
+      <p class="small">The register in <span class="id">ANALYSIS_STACK.md</span> lists 18 implemented, 11 planned, 1 verified. Planned modules are design specifications awaiting implementation.</p>
       <div class="table-wrap" tabindex="0" role="region" aria-label="Module register">
         <table>
           <thead><tr><th scope="col">Module</th><th scope="col">Function</th><th scope="col">Status</th></tr></thead>
@@ -99,7 +99,7 @@
       <h3 id="source-archive-title">Source code archive</h3>
       <p class="badges"><span class="badge badge--restricted">Not public</span> <span class="badge badge--quiet" title="Authored in this project">Project-authored</span> <span class="badge badge--quiet">file</span></p>
 
-      <div class="callout"><p class="callout-title">Not public</p><p>No license has been chosen for the code yet. The source is not distributed until the operator selects one.</p></div>
+      <div class="callout"><p class="callout-title">Restricted access</p><p>The project uses the Apache-2.0 license; distribution of the packaged source archive remains restricted pending operator approval.</p></div>
 
 
     </section>
@@ -119,7 +119,7 @@
     </div>
     <div class="panel">
       <p class="panel-title">Cite</p>
-      <p class="small">No citation text supplied. Cite as: <span class="cite">Project Cygnus / Astraea, “cygnus 0.1.0: analysis toolkit build status”, 2026-09-24, /collections/cygnus-software-0-1-0/.</span></p>
+      <p class="cite">Project Cygnus / Astraea, “cygnus 0.1.0: analysis toolkit build status”, 2026-09-24, /collections/cygnus-software-0-1-0/.</p>
       <p class="small muted">Cite third-party products through their originating archive, as each archive requests.</p>
     </div>
     <div class="panel">
@@ -133,10 +133,10 @@
 </main>
 <footer class="site-footer">
   <div class="wrap">
-    <p><strong>Project Cygnus / Astraea</strong><br>A public, curated view of a private research worktree. External archive products are linked to their source archives, not re-hosted.</p>
-    <p>Identifiers beginning <span class="id">CYG-</span> are local working identifiers, not official designations. Evidence levels describe evidence, not importance.</p>
-    <p>Built <time datetime="2026-10-03T03:39:47Z" class="mono">2026-10-03T03:39:47Z</time> by cygnus 0.1.0 from curated publication manifests.
-      <a href="/data/catalog.json">Machine-readable catalog</a> · <a href="/methods/#publication-boundary">What is public</a></p>
+    <p><strong>Project Cygnus / Astraea</strong><br>Cygnus publishes selected research records and links to original products at their source archives.</p>
+    <p>Cygnus uses the <span class="id">CYG-</span> prefix for local working identifiers. Official designations come from the relevant catalog or naming authority. Evidence levels describe how well observations and audit checks support each candidate.</p>
+    <p>Cygnus 0.1.0 built this site from publication manifests on <time datetime="2026-11-25T01:04:57Z" class="mono">2026-11-25T01:04:57Z</time>.
+      <a href="/data/catalog.json">Machine-readable catalog</a> · <a href="/methods/#publication-boundary">Publication policy</a></p>
   </div>
 </footer>
 </body>

@@ -1,5 +1,19 @@
 # Project status and handoff
 
+<!-- [private Drive store]:t2-p02-b02-2026-10-02-10deebcecc06:start -->
+
+**Handback t2-p02-b02-2026-10-02-10deebcecc06** (colab, cygnus.higher_tier_export/1): T2: 17, closed: 2, incomplete: 11. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-t2-p02-b02-2026-10-02-10deebcecc06/REPORT.md).
+
+<!-- [private Drive store]:t2-p02-b02-2026-10-02-10deebcecc06:end -->
+
+
+<!-- [private Drive store]:t2-p02-b02-2026-10-02-10deebcecc06:start -->
+
+**Colab sync t2-p02-b02-2026-10-02-10deebcecc06:** T2: 17, closed: 2, missing: 11; 19/30 checkpointed. Post-run tiers derived from manifest-verified sky records; saved starting board is historical. Bulk products and scientific interpretations remain unreviewed. [Tier marks](colab_runs/t2-p02-b02-2026-10-02-10deebcecc06/TIER_MARKS.md).
+
+<!-- [private Drive store]:t2-p02-b02-2026-10-02-10deebcecc06:end -->
+
+
 <!-- [private Drive store]:smoke-2026-10-01:start -->
 
 **Colab sync smoke-2026-10-01:** T2: 3; 3/3 checkpointed. Post-run tiers derived from manifest-verified sky records; saved starting board is historical. Bulk products and scientific interpretations remain unreviewed. [Tier marks](colab_runs/smoke-2026-10-01/TIER_MARKS.md).
@@ -14,7 +28,7 @@
 <!-- [private Drive store]:p02-b02-2026-10-02:end -->
 
 
-Last updated: 2026-10-03 (Asia/Manila). Read after `AGENTS.md`.
+Last updated: 2026-10-25 (Asia/Manila; repository transfer and branch cleanup; 2026-10-17 cloud software preparation and hosted base-environment setup). Read after `AGENTS.md`.
 
 ## Current state
 
@@ -23,7 +37,14 @@ TOI-2666.01 and TOI-3500.02. No established discovery, component orbit or
 proved planet is claimed. TOI-6695.01 and TOI-7610.01 remain retracted pipeline
 checks; their rejection notes and original measurements are preserved.
 Canonical candidate records are `publish/candidates/*.json`. The latest bounded
-follow-up and validation are in [the 2026-09-30 packet](../reports/lead-resolution-2026-09-30/VALIDATION.md).
+follow-up and validation of the specialist spectral work are in [the 2026-09-30 packet](../reports/lead-resolution-2026-09-30/VALIDATION.md).
+The newer [2026-10-11 advancement packet](../reports/lead-advancement-2026-10-11/REPORT.md)
+completes native event-null/injection checks on retained epochs and adds official
+S107 SPOC pixels plus a public HIRES red-order/QA pilot. All three remain
+conservative T2 and Unverified leads: source/orbit gates are unresolved.
+S107 official pixel localization fails the new diagnostic; February 2021 HIRES
+red orders pass browse QA but May red orders fail; the recovered CHIRON thesis
+explicitly has no orbit. Original frozen campaigns remain historical comparisons.
 
 The recovered spectrum rerun accounted for 31 unique cached inputs (29 profiles
 and two retained failures). Relative CCF comparisons reached 10.9458 / 10.8503
@@ -37,14 +58,87 @@ between chats by these notes.
 
 ## Batch state and next work
 
+- Hosted base environment configured 2026-10-17: private `ad_astra` for
+  the repository under its former owner, Python 3.12 `.venv`, CI extras, five accepted variables,
+  Package managers plus 20 astronomy hosts, and guarded start instructions.
+  Hosted onboarding reports 734 passed, one skipped and 37 deselected tests,
+  1,283 campaign specs validated, and passing site/explorer, leak and HTTP checks.
+  This covers the existing GitHub checkout. New controller/scouting files remain
+  uncommitted locally and require publication to the selected GitHub branch;
+  the start skill stops research if they are absent. No archive sweep or science
+  pilot was run. Snapshot publication status is recorded in WORKSTACK and the
+  [cloud guide](CODEX_CLOUD.md); model/effort availability remains unverified.
+
+- Public archive scout/acquisition added 2026-10-17: fresh finite catalogue
+  scouting, explicit source-capability inventory, bounded public input retrieval,
+  provenance/checkpoint integrity and `plan --acquisition` reuse are implemented.
+  Only acquired, input-checked SPOC data enter the native transit route; other
+  products retain review routes. One real workstation Gaia query/download control
+  retained a verified 313-byte catalogue CSV, not a scientific lead. Other source
+  endpoints and hosted execution remain unverified live. Final offline gate:
+  788 passed, 37 deselected, three warnings; Ruff/diff checks passed. See
+  [scouting operations and coverage](CLOUD_SCOUTING.md). Full final offline
+  validation is recorded in WORKSTACK; shared-interpreter dependency limitations
+  below still apply.
+
+- Codex Cloud workflow development 2026-10-17: local setup and a serial
+  `cygnus.cloud` controller now prepare fresh exact-source queue selection,
+  native T0/T1 screening, gated T2 vet/null checks and configured T3 metadata or
+  validated-input conditional RV/PRF diagnostics. Notebook source/product/event
+  and checkpoint integrity rules are reused. Failed artifact checks stop
+  continuation; missing T3 input packets remain not_tested and incomplete.
+  This is software preparation with synthetic/native regression coverage,
+  not a live cloud research run or a change to any lead/tier above. Full-workflow
+  Linux preflight, archive access, hosted Luna/xhigh and the first pilot remain
+  unverified. See [the environment and task guide](CODEX_CLOUD.md) and WORKSTACK.
+  Final local offline suite: 764 passed, 37 deselected, three warnings; Ruff and
+  diff checks passed. Actual shared-interpreter preflight fails Gradio dependency
+  compatibility; the newer cloud workflow still needs isolated hosted preflight.
+
+- Specialist advancement 2026-10-11: exact source rows refreshed; eight retained/reference
+  event rows plus S107 conditional epoch pass configured local null/injection tests.
+  These are not original-search FAP calibration. Current-check records and bounded
+  archival findings are in the new advancement packet. Next: resolve 224/3500 source
+  assignment and obtain precision-validated 2666 component series; do not promote
+  a browse spectrum, failed-QA epoch or a periodogram label into an orbit.
+
+- Cloud higher-tier batch on 2026-10-10 finished through the Codex browser:
+  two verified local checkpoints reused, all 28 remaining targets attempted.
+  Final result: 19/30 checkpoints, 17 T2, two closed routes (TOI-2191.01,
+  TOI-4880.01), 11 incomplete event-coverage guard failures. None passes the
+  implemented T3 scientific gate or full saved-spec eligibility. No evidence
+  promotion or canonical candidate replacement. Review native diagnostics;
+  do not bypass the coverage guard. [Cloud report](../reports/cloud-t2-2026-10-10/REPORT.md).
+  The local entry below preserves the earlier execution history.
+
+- Local higher-tier execution on 2026-10-10: source `p02-b02-2026-10-02`
+  yielded 30 eligible and 70 excluded. Two targets have verified T2 checkpoints
+  (TOI-1938.01, TOI-2629.01); TOI-2557.01 failed the event-null coverage guard;
+  27 targets could not enter science because exact source receipts were missing.
+  The shared rclone client returned HTTP 403 `RATE_LIMIT_EXCEEDED`, including
+  a bounded later retry. This was a local CPU run, not Google Colab execution.
+  Both checkpointed targets retain Unverified-lead labels and have inconclusive
+  localization; other scientific checks include failures. Resume the same lineage
+  when source access returns, then review the outputs before any promotion.
+  [Execution report and retained diagnostics](../reports/local-t2-2026-10-10/REPORT.md).
+
+- Reusable T2 follow-up notebook built: `notebooks/cygnus_higher_tiers_colab.ipynb`.
+  It discovers first-stage exports, derives eligible targets and keeps
+  source/revision-bound resume state; no manually copied target list. The
+  initial shipped-cell and sync tests passed, but independent review found four
+  integrity/completion gaps. Corrections and regression checks now pass, and
+  focused independent re-review cleared the four gaps and stale closure receipt.
+  Real CPU Colab/live-archive execution is now recorded in the cloud report above.
+  [Operation and limits](HIGHER_TIERS_COLAB.md).
 - `p02-b02-2026-10-02`: 99/100 saved checkpoints, executed at T0. Derived earned
   tiers are 68 T0, one T1 and 30 T2; one target is missing. These marks audit
   manifest-verified metadata, not the full bulk products or scientific conclusions.
 - TOI-3941.01 has no shipped checkpoint or sky record. Inspect the notebook's
   failure evidence before retrying; the NaN serialization repair is committed.
 - TOI-4280.01 remains T1 because the moving-object check is `not_tested` for one
-  unanswered event epoch. The 30 T2 targets need a subsequent pixel-vetting run
-  and review before any evidence promotion.
+  unanswered event epoch. Of the 30 eligible T2 targets, 19 now have follow-up
+  checkpoints and 11 remain incomplete. Scientific review is still
+  required before any evidence promotion.
 - `p02-b01`: 98 completed but unreviewed, with 41 escalations including 35
   outcome-lead repeat candidates. Retain draft markers until runbook review.
 - The legacy `tess-periodic-01` queue lacks usable periods for the current suite.
@@ -73,18 +167,26 @@ run completed on 2026-10-03 with result 0 and no export errors.
 
 ## Repository and website
 
-The offline gate, curated site build, explorer and whole-bundle leak scan are
-the checks required before deployment; fresh outcomes are recorded in
-[WORKSTACK.md](../WORKSTACK.md). Website content is selected only through
-`publish/collections/*.json`; [PUBLISHING.md](PUBLISHING.md) describes the
-existing `site` branch / Cloudflare Pages deployment route.
+The 2026-11-24 estate refresh updates published copy, the design canon and
+the publishing guide. The explorer and repository share the Sky palette, and
+repository pages offer Paper for reading. The
+[design canon](../design-system/project/README.md) records the visual direction,
+shared tokens and voice guidance.
 
-The 2026-10-03 cleanup separates current instructions from historical status,
-corrects the notebook and access descriptions, and keeps local editor/browser
-artifacts ignored. It includes the reviewed tier-sync implementation and its
-regressions. Scientific records, rejected leads and source products are preserved.
-Publishing the exported tier audit does not import the companion ledger or
-replace the canonical campaign records with the Colab copy.
+Release research items through `publish/collections/*.json`. Run the offline
+gate, build the explorer and curated site, and scan the whole bundle before
+deployment through the `site` branch and Cloudflare Pages. The exported tier
+audit uses the manifest-verified checks. The companion ledger and canonical
+campaign records remain separate. See [PUBLISHING.md](PUBLISHING.md) for
+commands and [WORKSTACK.md](../WORKSTACK.md) for current verification.
+
+On 2026-10-25 the GitHub repository moved to `mariyaholic/ad_astra` (public;
+`origin` updated). The notebook setup now clones the current URL. Whether the
+hosted Codex environment follows the transfer or needs reconfiguration remains
+unverified and should be checked before its next run.
+Colab run folders commit their small audit files; each Drive capsule mirror
+(`docs/colab_runs/*/cloud/`) and per-target `period_aliases.json` stay on Drive,
+indexed in `storage/locations.jsonl`.
 
 ## Decisions still requiring the user
 
@@ -96,6 +198,17 @@ replace the canonical campaign records with the Colab copy.
   inconclusive results may not be promoted into cleared companion checks.
 - Observer contact, catalogue submission and journal submission require explicit
   authorization. None is part of a repository or website update.
+- Tier automation (2026-10-25, [TIERS.md](TIERS.md)). Open decisions:
+  1. Whether the canonical `\Cygnus-Colab-Sync` task should also run
+     `python -m cygnus.tier colab ingest --all`. It currently runs only the tier-marks sync; changing
+     it means re-registering the task, so it is not done without approval.
+  2. The T2 notebook and its setup source now clone `mariyaholic/ad_astra` directly.
+     Verify notebook generation and pinned-history tests before the next hosted run.
+  3. Whether to delete the untracked 72 MB raw copy
+     `docs/colab_runs/t2-p02-b02-2026-10-02-10deebcecc06/cloud/` or move it to scratch. Its
+     verified review set is now in `docs/handbacks/`. It is not deleted automatically.
+  4. Whether the Codex hosted environment, created before the transfer, follows the
+     repository transfer or must be recreated; also the first hosted cycle run itself.
 
 Fleet recomputation, periodic campaign publication and survivor dossiers were
 already authorized and completed in the dated history; do not ask again or
@@ -103,6 +216,12 @@ repeat them merely because an older note lists them as open.
 
 ## Known limits
 
+- The reviewed T2 notebook is delivered as a local attachment. Its Drive kit
+  was listed under `Cygnus/batches/higher-tiers-t2-v1-c3f37cbbb62b/`, but a
+  shared rclone-client quota error (HTTP 403 `RATE_LIMIT_EXCEEDED`) blocked
+  byte read-back and LOCATION registration. Treat that cloud copy as uncertified
+  until verified; the storage index records partial staging. This does not claim
+  a Colab mount or live archive failure.
 - Evidence promotion requires scientific review; software tests and tier gating
   do not validate astrophysical interpretations.
 - Empirical null exceedances retain finite sample resolution and dependence;

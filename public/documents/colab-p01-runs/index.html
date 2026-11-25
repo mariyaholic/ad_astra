@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Run record: Colab batch colab-p01 · Project Cygnus / Astraea</title>
-<meta name="description" content="Cygnus re-examines public archive data for signals that survey pipelines may have discarded, and records every test that could show a signal is an artifact. This site publishes the parts of that work the operator has chosen to release.">
+<meta name="description" content="Cygnus re-examines public observations for signals outside standard survey selections. The published records document the measurements, artifact checks and limits of each result.">
 <link rel="stylesheet" href="/static/sky-theme.css">
 <link rel="stylesheet" href="/static/site.css">
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
@@ -33,7 +33,7 @@
         <li><a href="/about/">About</a></li>
       </ul>
     </nav>
-    <button type="button" class="theme-toggle" data-theme-toggle hidden>Theme</button>
+    <button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false" hidden>Theme: Sky</button>
   </div>
 </header>
 <main id="main" tabindex="-1">
@@ -42,51 +42,47 @@
   <p class="crumbs"><a href="/repository/">Repository</a><span aria-hidden="true">/</span><a href="/collections/colab-p01-runs/">colab-p01-runs</a><span aria-hidden="true">/</span><span class="id">colab-p01-runs.md</span></p>
   <p class="kicker">Document · colab-p01-runs.md</p>
   <h1>Run record: Colab batch colab-p01</h1>
-<p class="lede">Provenance chain, run statistics, verification results and the stated limits.</p>  <p class="badges"><span class="badge badge--quiet" title="Authored in this project">Project-authored</span> <span class="badge badge--quiet">Maintained 2026-09-26</span> </p>
+<p class="lede">Provenance chain, run statistics, verification results and the stated limits.</p>  <p class="badges"><span class="badge badge--quiet" title="Authored in this project">Project-authored</span>  </p>
 </header>
 <div class="doc">
   <aside class="toc" aria-label="On this page">
     <p class="panel-title">On this page</p>
     <ol>
-<li class="l2"><a href="#provenance-chain">Provenance chain</a></li><li class="l2"><a href="#runs">Runs</a></li><li class="l2"><a href="#products">Products</a></li><li class="l2"><a href="#what-this-page-does-not-claim">What this page does not claim</a></li>    </ol>
+<li class="l2"><a href="#provenance-chain">Provenance chain</a></li><li class="l2"><a href="#runs">Runs</a></li><li class="l2"><a href="#products">Products</a></li><li class="l2"><a href="#scope-limits">Scope limits</a></li>    </ol>
 <div class="section"><ul class="files">
   <li>
     <span class="fname">colab-p01-runs.md</span>
-    <span class="fmeta">Markdown source (public copy) · 2.7 KB · <span class="id" title="sha256 1592c984be57da027481f0e91872aebbe16030ee4bdfbafdab7b16eb641c6314">sha256 1592c984be57…</span> <button type="button" class="copy" data-copy="1592c984be57da027481f0e91872aebbe16030ee4bdfbafdab7b16eb641c6314" hidden>copy</button></span>
+    <span class="fmeta">Markdown source (public copy) · 2.3 KB · <span class="id" title="sha256 f10bedc2d8846bcb919c4810e410fc32ff80d95694cfb39b79d8ada83677b411">sha256 f10bedc2d884…</span> <button type="button" class="copy" data-copy="f10bedc2d8846bcb919c4810e410fc32ff80d95694cfb39b79d8ada83677b411" hidden>copy checksum</button></span>
     <a class="btn" href="/files/colab-p01-runs/colab-p01-runs/colab-p01-runs.md" download>Download<span class="visually-hidden"> colab-p01-runs.md</span></a>
   </li>
-</ul></div>    <p class="small muted section">Part of <a href="/collections/colab-p01-runs/">Colab batch colab-p01: provenance and run record</a>.</p>
+</ul></div>    <p class="small muted section">This document belongs to the <a href="/collections/colab-p01-runs/">Colab batch colab-p01: provenance and run record</a> collection.</p>
   </aside>
   <article class="doc-body prose">
-    <p>Maintained: 2026-09-26 (UTC). This page is the publication record of the first Colab stress batch (<code>colab-p01</code>, the first 100 of 1,000 queued periodic PC/APC TOIs). It exists so the run can be inspected through the same site mechanisms as every other dataset: a sanitized product manifest, the run journal as a downloadable CSV, and the batch summary — without merging the companion ledger into the project's local provenance ledger.</p>
+    <p>This record covers the first Colab stress batch, <code>colab-p01</code>, which ran the first 100 of 1,000 queued periodic PC/APC TOIs. Cygnus publishes a sanitized product manifest, a downloadable run journal and a batch summary. The companion ledger remains separate from the local provenance ledger. This record was last maintained on 2026-09-26 UTC.</p>
 <h2 id="provenance-chain">Provenance chain<a class="anchor" href="#provenance-chain" aria-label="Link to this section">#</a></h2>
 <ul>
-<li><strong>Code:</strong> pinned commit <code>2b65d44</code> (public repository), cloned on the Colab runtime; test gate passed there before the batch ran (Python 3.13.15, CPU High-RAM: 8 vCPU / 51 GB RAM, <code>--jobs 7</code>).</li>
-<li><strong>Run window:</strong> 2026-09-26 09:52:44Z – 10:43:14Z; batch wall time 3,088.7 s; exit 0.</li>
-<li><strong>Storage:</strong> checkpoint under Google Drive <code>Cygnus/colab_runs/colab-p01/</code> — 3,330 objects, 982.2 MiB — indexed in <code>storage/locations.jsonl</code> with the manifest SHA-256 <code>5dc41ce7…a0ffdaa</code>.</li>
-<li><strong>Verification:</strong> all 3,327 manifest-listed files hash-match (<code>rclone hashsum sha256</code>, 0 mismatches); all 100 executed specs byte-match the committed specs; all 387 product SHA-256s inside the sky records match the Drive files.</li>
+<li>The Colab runtime cloned public commit <code>2b65d44</code> and passed the test gate before execution. The batch used Python 3.13.15 on CPU High-RAM with 8 vCPUs, 51 GB RAM and <code>--jobs 7</code>.</li>
+<li>The batch ran from 2026-09-26 09:52:44Z to 10:43:14Z. Wall time was 3,088.7 s and the exit code was 0.</li>
+<li>The Drive checkpoint at <code>Cygnus/colab_runs/colab-p01/</code> holds 3,330 objects totaling 982.2 MiB. The storage index <code>storage/locations.jsonl</code> records the location and the manifest SHA-256 <code>5dc41ce7…a0ffdaa</code>.</li>
+<li>The <code>rclone hashsum sha256</code> verification found 0 mismatches across all 3,327 manifest-listed files. All 100 executed specs match the committed specs byte for byte. All 387 product SHA-256 values in the sky records match the Drive files.</li>
 </ul>
 <h2 id="runs">Runs<a class="anchor" href="#runs" aria-label="Link to this section">#</a></h2>
-<p>The journal holds <strong>1,107 runs: 1,100 completed, 7 aborted</strong>. The 7 aborts are one mid-run interrupt (2026-09-26 10:25:47Z, when the batch was cut to 100 targets); every interrupted step was re-run and completed (84 campaigns in pass 1 + 16 on resume = 100/100, 0 failed). Per-campaign step counts: 11 canonical steps × 100 campaigns, no missing steps, no step-order violations.</p>
-<p>The downloadable CSV is the companion ledger's <code>runs</code> table projected through the site's own public-run allowlist (id, script, config_hash, code_version, seed, started_utc, finished_utc, status, summary). The companion ledger itself is archived beside the batch on Drive and is <strong>never merged</strong> into the local ledger; these run ids are therefore companion-ledger ids (<code>cygnus_multi:&lt;campaign&gt;:&lt;step&gt;</code>), stated here rather than hidden.</p>
+<p>Of the 1,107 runs in the journal, 1,100 completed and 7 aborted when the batch was cut to 100 targets at 2026-09-26 10:25:47Z. Every interrupted step completed on rerun. The first pass finished 84 campaigns and the resumed pass finished 16, for 100/100 completed and 0 failed. Each campaign completed all 11 canonical steps in order.</p>
+<p>The CSV exports the site's allowlisted fields from the companion ledger's <code>runs</code> table (<code>id</code>, <code>script</code>, <code>config_hash</code>, <code>code_version</code>, <code>seed</code>, <code>started_utc</code>, <code>finished_utc</code>, <code>status</code>, <code>summary</code>). Run IDs use the companion ledger format <code>cygnus_multi:&lt;campaign&gt;:&lt;step&gt;</code>. The ledger itself stays archived with the Drive batch.</p>
 <h2 id="products">Products<a class="anchor" href="#products" aria-label="Link to this section">#</a></h2>
-<p>The 387 products are public NASA TESS SPOC 120-s light curves (MAST), held on Drive and checksum-verified. They are presented as the site's standard sanitized manifest (<code>archive_manifest</code> view): per-product state, bytes, SHA-256, and the public MAST download link. They are <strong>linked, never re-hosted</strong>.</p>
-<h2 id="what-this-page-does-not-claim">What this page does not claim<a class="anchor" href="#what-this-page-does-not-claim" aria-label="Link to this section">#</a></h2>
-<ul>
-<li>No science conclusions belong to this page; outcomes live in the campaign records and the <a href="/collections/tess-periodic-01/">tess-periodic-01 collection</a>.</li>
-<li>Compute units consumed were not read from Colab's Resources panel (user-side check); no rate is quoted.</li>
-<li>The 900 remaining queued targets have not been run.</li>
-</ul>
+<p>MAST supplied 387 public NASA TESS SPOC light curves at 120 s cadence. Cygnus verified the checksums of the Drive copies. The sanitized <code>archive_manifest</code> view lists each product's state, bytes, SHA-256 and public MAST download link. MAST serves the light curves.</p>
+<h2 id="scope-limits">Scope limits<a class="anchor" href="#scope-limits" aria-label="Link to this section">#</a></h2>
+<p>Consult the campaign records for scientific outcomes. Colab compute-unit consumption is unrecorded and the remaining 900 queued targets await execution. <a href="/collections/tess-periodic-01/">Periodic campaign collection</a>.</p>
   </article>
 </div>
   </div>
 </main>
 <footer class="site-footer">
   <div class="wrap">
-    <p><strong>Project Cygnus / Astraea</strong><br>A public, curated view of a private research worktree. External archive products are linked to their source archives, not re-hosted.</p>
-    <p>Identifiers beginning <span class="id">CYG-</span> are local working identifiers, not official designations. Evidence levels describe evidence, not importance.</p>
-    <p>Built <time datetime="2026-10-03T03:39:47Z" class="mono">2026-10-03T03:39:47Z</time> by cygnus 0.1.0 from curated publication manifests.
-      <a href="/data/catalog.json">Machine-readable catalog</a> · <a href="/methods/#publication-boundary">What is public</a></p>
+    <p><strong>Project Cygnus / Astraea</strong><br>Cygnus publishes selected research records and links to original products at their source archives.</p>
+    <p>Cygnus uses the <span class="id">CYG-</span> prefix for local working identifiers. Official designations come from the relevant catalog or naming authority. Evidence levels describe how well observations and audit checks support each candidate.</p>
+    <p>Cygnus 0.1.0 built this site from publication manifests on <time datetime="2026-11-25T01:04:57Z" class="mono">2026-11-25T01:04:57Z</time>.
+      <a href="/data/catalog.json">Machine-readable catalog</a> · <a href="/methods/#publication-boundary">Publication policy</a></p>
   </div>
 </footer>
 </body>

@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Tier-1 pack: search log · Project Cygnus / Astraea</title>
-<meta name="description" content="Cygnus re-examines public archive data for signals that survey pipelines may have discarded, and records every test that could show a signal is an artifact. This site publishes the parts of that work the operator has chosen to release.">
+<meta name="description" content="Cygnus re-examines public observations for signals outside standard survey selections. The published records document the measurements, artifact checks and limits of each result.">
 <link rel="stylesheet" href="/static/sky-theme.css">
 <link rel="stylesheet" href="/static/site.css">
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
@@ -33,7 +33,7 @@
         <li><a href="/about/">About</a></li>
       </ul>
     </nav>
-    <button type="button" class="theme-toggle" data-theme-toggle hidden>Theme</button>
+    <button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false" hidden>Theme: Sky</button>
   </div>
 </header>
 <main id="main" tabindex="-1">
@@ -52,16 +52,16 @@
 <div class="section"><ul class="files">
   <li>
     <span class="fname">SEARCH_LOG.md</span>
-    <span class="fmeta">Markdown source (public copy) · 18.9 KB · <span class="id" title="sha256 ec31f8e373b418010f0884127c914406dc42599ba715723a23d58e3301f3a505">sha256 ec31f8e373b4…</span> <button type="button" class="copy" data-copy="ec31f8e373b418010f0884127c914406dc42599ba715723a23d58e3301f3a505" hidden>copy</button></span>
+    <span class="fmeta">Markdown source (public copy) · 18.9 KB · <span class="id" title="sha256 ec31f8e373b418010f0884127c914406dc42599ba715723a23d58e3301f3a505">sha256 ec31f8e373b4…</span> <button type="button" class="copy" data-copy="ec31f8e373b418010f0884127c914406dc42599ba715723a23d58e3301f3a505" hidden>copy checksum</button></span>
     <a class="btn" href="/files/tier1-baseline-pack-2026-09/pack-search-log/SEARCH_LOG.md" download>Download<span class="visually-hidden"> SEARCH_LOG.md</span></a>
   </li>
-</ul></div>    <p class="small muted section">Part of <a href="/collections/tier1-baseline-pack-2026-09/">Tier-1 archive baseline pack, September 2026</a>. Locations of private storage in this public copy read “[private path]” or “[private Drive store]”.</p>
+</ul></div>    <p class="small muted section">This document belongs to the <a href="/collections/tier1-baseline-pack-2026-09/">Tier-1 archive baseline pack, September 2026</a> collection. The public copy replaces private storage locations with “[private path]” or “[private Drive store]”.</p>
   </aside>
   <article class="doc-body prose">
     <p>Generated: 2026-09-24 (UTC). Pack contents live on Drive at <code>[private Drive store]</code> and are hosted there only (local staging copies deleted after MD5 verification per the user retention instruction).</p>
 <p>Aggregate: 82 data products, 1112.1 MB, 132 manifest rows (including probes/exclusions), across 8 archives. Every product carries sha256+md5 checksums, the exact endpoint, and the verbatim query used to retrieve it.</p>
 <h2 id="service-summary">Service summary<a class="anchor" href="#service-summary" aria-label="Link to this section">#</a></h2>
-<div class="table-wrap" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th scope="col">Pack dir</th><th scope="col">Archive</th><th scope="col">Products (state counts)</th></tr></thead><tbody><tr><td>01_mast</td><td>MAST (STScI)</td><td></td></tr><tr><td>02_gaia</td><td>Gaia DR3 (ESA TAP+)</td><td></td></tr><tr><td>03_skyview</td><td>SkyView (NASA GSFC)</td><td></td></tr><tr><td>04_cds</td><td>CDS Strasbourg</td><td></td></tr><tr><td>05_ned</td><td>NED (IPAC)</td><td></td></tr><tr><td>06_eso</td><td>ESO Science Archive</td><td></td></tr><tr><td>07_irsa</td><td>IRSA (IPAC)</td><td></td></tr><tr><td>08_legacy_survey</td><td>Legacy Survey (LS DR9/DR10)</td><td></td></tr></tbody></table></div>
+<div class="table-wrap" data-responsive="cards" tabindex="0" role="region" aria-label="Table"><table><thead><tr><th scope="col">Pack dir</th><th scope="col">Archive</th><th scope="col">Products (state counts)</th></tr></thead><tbody><tr><td data-label="Pack dir">01_mast</td><td data-label="Archive">MAST (STScI)</td><td data-label="Products (state counts)"></td></tr><tr><td data-label="Pack dir">02_gaia</td><td data-label="Archive">Gaia DR3 (ESA TAP+)</td><td data-label="Products (state counts)"></td></tr><tr><td data-label="Pack dir">03_skyview</td><td data-label="Archive">SkyView (NASA GSFC)</td><td data-label="Products (state counts)"></td></tr><tr><td data-label="Pack dir">04_cds</td><td data-label="Archive">CDS Strasbourg</td><td data-label="Products (state counts)"></td></tr><tr><td data-label="Pack dir">05_ned</td><td data-label="Archive">NED (IPAC)</td><td data-label="Products (state counts)"></td></tr><tr><td data-label="Pack dir">06_eso</td><td data-label="Archive">ESO Science Archive</td><td data-label="Products (state counts)"></td></tr><tr><td data-label="Pack dir">07_irsa</td><td data-label="Archive">IRSA (IPAC)</td><td data-label="Products (state counts)"></td></tr><tr><td data-label="Pack dir">08_legacy_survey</td><td data-label="Archive">Legacy Survey (LS DR9/DR10)</td><td data-label="Products (state counts)"></td></tr></tbody></table></div>
 <h2 id="what-each-directory-contains">What each directory contains<a class="anchor" href="#what-each-directory-contains" aria-label="Link to this section">#</a></h2>
 <ul>
 <li><strong>01_mast</strong> — MAST (STScI): TESS SPOC 2-min light curves; TESS FFI cutouts; Kepler LCs; JWST + HST samples.</li>
@@ -254,10 +254,10 @@
 </main>
 <footer class="site-footer">
   <div class="wrap">
-    <p><strong>Project Cygnus / Astraea</strong><br>A public, curated view of a private research worktree. External archive products are linked to their source archives, not re-hosted.</p>
-    <p>Identifiers beginning <span class="id">CYG-</span> are local working identifiers, not official designations. Evidence levels describe evidence, not importance.</p>
-    <p>Built <time datetime="2026-10-03T03:39:47Z" class="mono">2026-10-03T03:39:47Z</time> by cygnus 0.1.0 from curated publication manifests.
-      <a href="/data/catalog.json">Machine-readable catalog</a> · <a href="/methods/#publication-boundary">What is public</a></p>
+    <p><strong>Project Cygnus / Astraea</strong><br>Cygnus publishes selected research records and links to original products at their source archives.</p>
+    <p>Cygnus uses the <span class="id">CYG-</span> prefix for local working identifiers. Official designations come from the relevant catalog or naming authority. Evidence levels describe how well observations and audit checks support each candidate.</p>
+    <p>Cygnus 0.1.0 built this site from publication manifests on <time datetime="2026-11-25T01:04:57Z" class="mono">2026-11-25T01:04:57Z</time>.
+      <a href="/data/catalog.json">Machine-readable catalog</a> · <a href="/methods/#publication-boundary">Publication policy</a></p>
   </div>
 </footer>
 </body>

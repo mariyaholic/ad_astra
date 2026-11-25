@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Campaign tess-mono-01: TESS single-transit search (draft) · Project Cygnus / Astraea</title>
-<meta name="description" content="Declarative plan for a search of TESS light curves for isolated (single) transits. Draft: no targets selected, thresholds unset, and most steps depend on modules not yet implemented.">
+<meta name="description" content="This draft campaign specifies a search of TESS light curves for isolated transits. Target selection and thresholds are pending, and most steps depend on planned modules.">
 <link rel="stylesheet" href="/static/sky-theme.css">
 <link rel="stylesheet" href="/static/site.css">
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
@@ -33,7 +33,7 @@
         <li><a href="/about/">About</a></li>
       </ul>
     </nav>
-    <button type="button" class="theme-toggle" data-theme-toggle hidden>Theme</button>
+    <button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false" hidden>Theme: Sky</button>
   </div>
 </header>
 <main id="main" tabindex="-1">
@@ -42,8 +42,8 @@
   <p class="crumbs"><a href="/repository/">Repository</a><span aria-hidden="true">/</span>collections<span aria-hidden="true">/</span><span class="id">tess-mono-01</span></p>
   <p class="kicker">Collection · campaign</p>
   <h1>Campaign tess-mono-01: TESS single-transit search (draft)</h1>
-  <p class="lede">Declarative plan for a search of TESS light curves for isolated (single) transits. Draft: no targets selected, thresholds unset, and most steps depend on modules not yet implemented.</p>
-  <p class="badges"><span class="badge">Published</span> <span class="badge">Draft · not executed</span></p>
+  <p class="lede">This draft campaign specifies a search of TESS light curves for isolated transits. Target selection and thresholds are pending, and most steps depend on planned modules.</p>
+  <p class="badges"><span class="badge">Published</span> <span class="badge">The campaign remains a draft and awaits execution.</span></p>
 </header>
 
 <div class="grid-2">
@@ -56,7 +56,7 @@
 <p class="prose">Search TESS SPOC light curves and cutouts for isolated transits, then audit each against detrending, blending, pointing and prior-art alternatives.</p>
       <dl class="meta">
         <dt>Campaign</dt><dd class="id">tess-mono-01</dd>
-        <dt>Status</dt><dd><span class="badge badge--draft">Draft · not executed</span></dd>
+        <dt>Status</dt><dd><span class="badge badge--draft">Draft</span></dd>
         <dt>Domain</dt><dd class="id">worlds.planetary.monotransit</dd>
         <dt>Steps</dt><dd>5</dd>
       </dl>
@@ -66,7 +66,7 @@
 <h4>Files</h4><ul class="files">
   <li>
     <span class="fname">tess-mono-01.yaml</span>
-    <span class="fmeta">Campaign specification (YAML) · 3.7 KB · <span class="id" title="sha256 93612ff4ae13206ea9b71094f64c87d56c8a3b14487c8e843b75043ef81ad172">sha256 93612ff4ae13…</span> <button type="button" class="copy" data-copy="93612ff4ae13206ea9b71094f64c87d56c8a3b14487c8e843b75043ef81ad172" hidden>copy</button></span>
+    <span class="fmeta">Campaign specification (YAML) · 3.7 KB · <span class="id" title="sha256 93612ff4ae13206ea9b71094f64c87d56c8a3b14487c8e843b75043ef81ad172">sha256 93612ff4ae13…</span> <button type="button" class="copy" data-copy="93612ff4ae13206ea9b71094f64c87d56c8a3b14487c8e843b75043ef81ad172" hidden>copy checksum</button></span>
     <a class="btn" href="/files/tess-mono-01/spec/tess-mono-01.yaml" download>Download<span class="visually-hidden"> tess-mono-01.yaml</span></a>
   </li>
 </ul>    </section>
@@ -81,12 +81,12 @@
         <dt>Updated</dt><dd class="mono"><span class="unset">not since publication</span></dd>
         <dt>License</dt><dd>Apache-2.0</dd>
         <dt>Public files</dt><dd>1</dd>
-<dt>Described volume</dt><dd>3.7 KB <span class="muted">(listed items; not all hosted here)</span></dd>        <dt>Metadata</dt><dd><a href="/collections/tess-mono-01/collection.json">collection.json</a></dd>
+<dt>Listed volume</dt><dd>3.7 KB</dd>        <dt>Metadata</dt><dd><a href="/collections/tess-mono-01/collection.json">collection.json</a></dd>
       </dl>
     </div>
     <div class="panel">
       <p class="panel-title">Cite</p>
-      <p class="small">No citation text supplied. Cite as: <span class="cite">Project Cygnus / Astraea, “Campaign tess-mono-01: TESS single-transit search (draft)”, 2026-09-24, /collections/tess-mono-01/.</span></p>
+      <p class="cite">Project Cygnus / Astraea, “Campaign tess-mono-01: TESS single-transit search (draft)”, 2026-09-24, /collections/tess-mono-01/.</p>
       <p class="small muted">Cite third-party products through their originating archive, as each archive requests.</p>
     </div>
     <div class="panel">
@@ -100,10 +100,10 @@
 </main>
 <footer class="site-footer">
   <div class="wrap">
-    <p><strong>Project Cygnus / Astraea</strong><br>A public, curated view of a private research worktree. External archive products are linked to their source archives, not re-hosted.</p>
-    <p>Identifiers beginning <span class="id">CYG-</span> are local working identifiers, not official designations. Evidence levels describe evidence, not importance.</p>
-    <p>Built <time datetime="2026-10-03T03:39:47Z" class="mono">2026-10-03T03:39:47Z</time> by cygnus 0.1.0 from curated publication manifests.
-      <a href="/data/catalog.json">Machine-readable catalog</a> · <a href="/methods/#publication-boundary">What is public</a></p>
+    <p><strong>Project Cygnus / Astraea</strong><br>Cygnus publishes selected research records and links to original products at their source archives.</p>
+    <p>Cygnus uses the <span class="id">CYG-</span> prefix for local working identifiers. Official designations come from the relevant catalog or naming authority. Evidence levels describe how well observations and audit checks support each candidate.</p>
+    <p>Cygnus 0.1.0 built this site from publication manifests on <time datetime="2026-11-25T01:04:57Z" class="mono">2026-11-25T01:04:57Z</time>.
+      <a href="/data/catalog.json">Machine-readable catalog</a> · <a href="/methods/#publication-boundary">Publication policy</a></p>
   </div>
 </footer>
 </body>

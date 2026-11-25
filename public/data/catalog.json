@@ -2,17 +2,17 @@
  "schema": "cygnus-publication-catalog/1",
  "site": "Project Cygnus / Astraea",
  "generator": "cygnus 0.1.0 (cygnus.publish)",
- "build_utc": "2026-10-03T03:39:47Z",
+ "build_utc": "2026-11-25T01:04:57Z",
  "collections": [
   {
    "id": "archive-access-probe-2026-09-23",
    "title": "Archive access probe: TESScut cutout, 2026-09-23",
    "type": "measurements",
-   "summary": "The first end-to-end check of the MAST client and provenance ledger: one small TESS full-frame-image cutout retrieved, checksummed, ledgered and checked for completeness. A data-health check, not an astrophysical measurement.",
+   "summary": "In the first end-to-end test of the MAST client and provenance ledger, Cygnus retrieved one TESS full-frame-image cutout, verified its checksum, logged the product and checked data completeness.",
    "published": "2026-09-24",
    "updated": null,
    "license": "Apache-2.0",
-   "research_status": "Data-access check · not a scientific result",
+   "research_status": "The run checked data access and completeness.",
    "citation": null,
    "url": "/collections/archive-access-probe-2026-09-23/",
    "status": "published",
@@ -36,21 +36,12 @@
      "description": "Ledger run with its measurements and input-product references.",
      "origin": "derived",
      "access": "public",
-     "access_note": null,
+     "access_note": "Ledger unavailable at build time.",
      "license": "Apache-2.0",
-     "availability": "download",
+     "availability": "restricted",
      "size": null,
      "page_url": null,
-     "files": [
-      {
-       "url": "/files/archive-access-probe-2026-09-23/run-1/run-1.json",
-       "filename": "run-1.json",
-       "bytes": 1172,
-       "sha256": "ef28ec1d64bce2459a714cfe9c9eaaf04fab167615c43fcfc40dac11a10d1d80",
-       "media": "application/json",
-       "origin": "derived"
-      }
-     ]
+     "files": []
     }
    ]
   },
@@ -58,11 +49,11 @@
    "id": "colab-p01-runs",
    "title": "Colab batch colab-p01: provenance and run record",
    "type": "dataset",
-   "summary": "Standardized publication record of the first Colab stress batch (100 of 1,000 periodic TOIs, pinned commit 2b65d44): 1,107 ledger runs as a sanitized CSV, the 387 checksum-verified MAST products as the site's standard manifest view, and the batch summary. The companion ledger is never merged; run ids are companion-ledger ids.",
+   "summary": "The first Colab stress batch ran 100 of 1,000 queued periodic TOIs at commit 2b65d44. This record includes a sanitized CSV of 1,107 runs, a manifest of 387 checksum-verified MAST products and the batch summary. The run IDs refer to the separate companion ledger.",
    "published": "2026-09-26",
    "updated": null,
    "license": "Apache-2.0",
-   "research_status": "Engineering record · provenance only · no science claims",
+   "research_status": "Cygnus verified the published run and product provenance.",
    "citation": "Project Cygnus / Astraea, Colab batch colab-p01 run record (2026).",
    "url": "/collections/colab-p01-runs/",
    "status": "published",
@@ -89,14 +80,14 @@
      "access_note": null,
      "license": "Apache-2.0",
      "availability": "download",
-     "size": 2722,
+     "size": 2316,
      "page_url": "/documents/colab-p01-runs/",
      "files": [
       {
        "url": "/files/colab-p01-runs/colab-p01-runs/colab-p01-runs.md",
        "filename": "colab-p01-runs.md",
-       "bytes": 2722,
-       "sha256": "1592c984be57da027481f0e91872aebbe16030ee4bdfbafdab7b16eb641c6314",
+       "bytes": 2316,
+       "sha256": "f10bedc2d8846bcb919c4810e410fc32ff80d95694cfb39b79d8ada83677b411",
        "media": "text/markdown",
        "origin": "project"
       }
@@ -168,11 +159,11 @@
    "id": "cygnus-candidates-2026-09",
    "title": "Candidate dossiers from the 2026-09-26 lead vetting (3 active)",
    "type": "candidates",
-   "summary": "Three unresolved event interpretations remain Unverified after2026-09-30: TOI224 has a new FFI repeat but unresolved localization and strong binary evidence; TOI2666 is a literature spectroscopic binary; calibrated PRFs do not resolve TOI3500. Two previous leads remain retracted. No planet is established.",
+   "summary": "Three event interpretations remain Unverified leads after 2026-09-30. TOI-224.01 has a new FFI repeat, unresolved localization and strong binary evidence. Published spectroscopy identifies TOI-2666.01 as a binary. Calibrated PRFs leave the TOI-3500.02 source unresolved. Two previous leads remain retracted.",
    "published": "2026-09-26",
    "updated": null,
    "license": "Apache-2.0",
-   "research_status": "3 unresolved event interpretations; binary evidence strengthened; no evidence promotion",
+   "research_status": "3 event interpretations remain Unverified leads. Follow-up strengthened the binary evidence.",
    "citation": "Project Cygnus / Astraea, candidate dossiers (2026).",
    "url": "/collections/cygnus-candidates-2026-09/",
    "status": "published",
@@ -218,7 +209,7 @@
      "id": "cyg-2026-09-toi224-01",
      "kind": "candidate",
      "title": "CYG-2026-09-TOI224.01 — TOI-224.01 (TIC given in the record)",
-     "description": "A new Sector107 FFI dip repeats near the conditional 31.57966184-day timing family, but its 0.618-arcsec displacement at a 4.71 block-bootstrap ratio leaves localization inconclusive. Gaia records a 49.801-km/s robust RV range over21 accepted transits, GOF41.54 and RUWE9.18; SOAR literature resolves a close companion and favors an eclipsing binary. S106 remains rejected. A clean single-star planet interpretation is unsupported; which component eclipses and its orbit remain unresolved. Unverified lead.",
+     "description": "A new Sector 107 FFI dip repeats near the conditional timing family at 31.57966184 days. Its displacement of 0.618 arcsec at a 4.71 block-bootstrap ratio leaves localization inconclusive. Gaia records a robust RV range of 49.801 km/s over 21 accepted transits, GOF 41.54 and RUWE 9.18. Published SOAR observations resolve a close companion and favor an eclipsing binary. S106 remains rejected. A single-star planet interpretation lacks support, and the eclipsing component and orbit remain unresolved. The event remains an Unverified lead.",
      "origin": "project",
      "access": "public",
      "access_note": null,
@@ -230,8 +221,8 @@
       {
        "url": "/files/cygnus-candidates-2026-09/cyg-2026-09-toi224-01/CYG-2026-09-TOI224.01-dossier.md",
        "filename": "CYG-2026-09-TOI224.01-dossier.md",
-       "bytes": 9504,
-       "sha256": "9f3f5fb35492f0eb2e87c27ff408a892132f6f5265f3a1dc37d1f9234454daea",
+       "bytes": 8939,
+       "sha256": "6a17fce23860ccc32316c300afc9b56d6a68b2e966529cb9b886cdbee86b251d",
        "media": "text/markdown",
        "origin": "derived"
       }
@@ -241,7 +232,7 @@
      "id": "cyg-2026-09-toi2666-01",
      "kind": "candidate",
      "title": "CYG-2026-09-TOI2666.01 — TOI-2666.01 (TIC given in the record)",
-     "description": "S35/S99 V-shaped dips persist under independent baseline choices. Zhang2024 primary Keck/HIRES evidence identifies HIP45621/TOI2666 as a spectroscopic binary with35-km/s component separation, corroborating the close-companion alternative. The later eclipse is not linked to a solved stellar orbit. Earlier S8 FFI tests robustly exclude0 of52 historical aliases across exposure integration and timing slack; noisy reductions cannot supply a clean nondetection. Unverified event interpretation; binarity independently established. Two public FEROS spectra from2006/2009 were retrieved; their relative-shift blocks disagree by53km/s, so no usable component velocities or orbit are claimed. A bounded public Keck HIRES coordinate query returns three raw observations from1998/2021; exact-name selection returns zero. Documented public access recovered all three primary header prefixes: each TARGNAME is80133, consistent with intended HD80133 targeting. Iodine is out for1998/February2021 and in forMay2021. KOA lists18/59/58 associated calibrations; suitability, acquired component identity and component velocities remain untested. No full science or calibration FITS was downloaded; no extra velocities or orbit are claimed.",
+     "description": "S35/S99 V-shaped dips persist under independent baseline choices. Zhang (2024) identifies HIP 45621 / TOI-2666 as a spectroscopic binary using primary Keck/HIRES evidence with 35 km/s component separation. This supports the close-companion explanation. The later eclipse remains unlinked to a solved stellar orbit. Earlier S8 FFI tests robustly exclude 0 of 52 historical aliases across exposure integration and timing slack. Noise in the reductions leaves nondetection inconclusive. The event interpretation remains unverified, and independent evidence establishes binarity. The two retrieved public FEROS spectra from 2006/2009 have relative-shift blocks that disagree by 53 km/s, leaving component velocities and the orbit unresolved. A bounded public Keck HIRES coordinate query returns three raw observations from 1998/2021. Exact-name selection returns zero. Documented public access recovered all three primary header prefixes. Each TARGNAME is 80133, consistent with the intended HD 80133 targeting. Iodine is out for 1998 / February 2021 and in for May 2021. KOA lists 18/59/58 associated calibrations. Calibration suitability, acquired component identity and component velocities remain untested. This retrieval covered header prefixes. Full science and calibration FITS remain unretrieved, and neither additional velocities nor an orbital solution is available from those observations.",
      "origin": "project",
      "access": "public",
      "access_note": null,
@@ -253,8 +244,8 @@
       {
        "url": "/files/cygnus-candidates-2026-09/cyg-2026-09-toi2666-01/CYG-2026-09-TOI2666.01-dossier.md",
        "filename": "CYG-2026-09-TOI2666.01-dossier.md",
-       "bytes": 9622,
-       "sha256": "54fd14efefef6e3a949c2d2927edada8d2665ef5e4e0565430983a84201877db",
+       "bytes": 9067,
+       "sha256": "c9c526a0171fb71c92b4244efc942868fd1165bb8c3e137013ca687974b75ea5",
        "media": "text/markdown",
        "origin": "derived"
       }
@@ -264,7 +255,7 @@
      "id": "cyg-2026-09-toi3500-02",
      "kind": "candidate",
      "title": "CYG-2026-09-TOI3500.02 — TOI-3500.02 (TIC given in the record)",
-     "description": "S64/S90 dips persist, but official UPDATED_2.0 TESS PRFs do not assign the deficit robustly between the0.18-pixel-separated Gaia A/B pair. Source preference reverses with allowed registration and1/3/5-percent model floors; static PRF residuals exceed nominal interpolation accuracy. S101 remains rejected and supplies no period preference. All16 baseline aliases remain open; Gaia RV summaries provide no orbit or companion-mass bound. Unverified lead. Six public HARPS epochs span111.785days with87.507m/s corrected-RV range. A conditional circular50.0446-day fit gives signedK about39m/s but six epochs, line-width correlation and unresolved source identity prevent confirmation or alias rejection. Eighteen further HARPS and six FEROS products returnHTTP401. A relative-spectrum attempt on23 FEROS and6 HARPS spectra fails the independent HARPS precision check (168m/s RMS); derived shifts are not accepted orbital velocities. A completed31-input line-mask rerun gives HARPS CCF-alignment disagreement RMS10.9458m/s (R50G2) and10.8503m/s (K0), both failing the10m/s requirement. FEROS midpoint barycentric replacement deltas are roughly-103 to+173m/s; release products also lack simultaneous-reference drift correction and usable ERR arrays. FEROS profile shifts remain unvalidated.",
+     "description": "S64/S90 dips persist. Official UPDATED_2.0 TESS PRFs leave the source unresolved between the Gaia A/B components, which are 0.18 pixels apart. Source preference reverses with the allowed registration and 1/3/5-percent model floors. Static PRF residuals exceed nominal interpolation accuracy. S101 remains rejected and supplies no period preference. All 16 baseline aliases remain open. The orbit and companion mass remain unconstrained by the Gaia RV summaries. The event remains an Unverified lead. Six public HARPS epochs span 111.785 days with 87.507 m/s corrected-RV range. A conditional circular fit at 50.0446 days gives signed K about 39 m/s. The six epochs, line-width correlation and unresolved source identity leave confirmation and alias rejection out of reach. Eighteen further HARPS and six FEROS products return HTTP 401. A relative-spectrum attempt on 23 FEROS and 6 HARPS spectra fails the independent HARPS precision check at 168 m/s RMS. The derived shifts remain unvalidated as orbital velocities. A completed 31-input line-mask rerun gives HARPS CCF-alignment disagreement RMS 10.9458 m/s (R50 G2) and 10.8503 m/s (K0), both failing the 10 m/s requirement. FEROS midpoint barycentric replacement deltas are roughly -103 to +173 m/s. The release products also lack simultaneous-reference drift correction and usable ERR arrays. FEROS profile shifts remain unvalidated.",
      "origin": "project",
      "access": "public",
      "access_note": null,
@@ -276,8 +267,8 @@
       {
        "url": "/files/cygnus-candidates-2026-09/cyg-2026-09-toi3500-02/CYG-2026-09-TOI3500.02-dossier.md",
        "filename": "CYG-2026-09-TOI3500.02-dossier.md",
-       "bytes": 10722,
-       "sha256": "c2ab5720352bc332746ccf2f35c0afb9cb4ebbaac188d827cff944ac6e8ab429",
+       "bytes": 10145,
+       "sha256": "c68179b0546895fe612178f350c58bbc2fc826eb24b44b9cd58f5af50b21c14b",
        "media": "text/markdown",
        "origin": "derived"
       }
@@ -289,11 +280,11 @@
    "id": "cygnus-software-0-1-0",
    "title": "cygnus 0.1.0: analysis toolkit build status",
    "type": "software",
-   "summary": "Which parts of the Cygnus Python toolkit exist, which are scaffolds, and which are only designed, as recorded in the project's module register.",
+   "summary": "The module register lists the toolkit modules by implementation status, from implemented code to scaffolds and planned modules.",
    "published": "2026-09-24",
    "updated": null,
    "license": "Apache-2.0",
-   "research_status": "Scaffold · most detection modules not yet built",
+   "research_status": "The module register records implementation status by module.",
    "citation": null,
    "url": "/collections/cygnus-software-0-1-0/",
    "status": "published",
@@ -331,7 +322,7 @@
      "description": null,
      "origin": "project",
      "access": "restricted",
-     "access_note": "No license has been chosen for the code yet. The source is not distributed until the operator selects one.",
+     "access_note": "The project uses the Apache-2.0 license; distribution of the packaged source archive remains restricted pending operator approval.",
      "license": "Apache-2.0",
      "availability": "restricted",
      "size": null,
@@ -344,11 +335,11 @@
    "id": "operations-2026-10",
    "title": "Current operations and Colab tier audits",
    "type": "documents",
-   "summary": "Current handoff, canonical export-sync workflow and post-run tier marks. Eligibility is not completed pixel vetting or a discovery claim.",
+   "summary": "This collection records the project handoff, the canonical export-sync workflow and the Colab tiers derived after each run. Scientific review and completion of pixel vetting require separate checks.",
    "published": "2026-10-03",
    "updated": "2026-10-03",
    "license": "Apache-2.0",
-   "research_status": "Operational audit; scientific review outstanding",
+   "research_status": "Cygnus audited tier inputs. Scientific review is pending.",
    "citation": "Project Cygnus / Astraea, operational tier audits (2026).",
    "url": "/collections/operations-2026-10/",
    "status": "published",
@@ -370,14 +361,14 @@
      "access_note": null,
      "license": "Apache-2.0",
      "availability": "download",
-     "size": 7019,
+     "size": 15599,
      "page_url": "/documents/project-status/",
      "files": [
       {
        "url": "/files/operations-2026-10/project-status/STATUS.md",
        "filename": "STATUS.md",
-       "bytes": 7019,
-       "sha256": "a9381cf95d5d3732bdfa7136095a9d39ff66e09357c508619b4b85385f630f56",
+       "bytes": 15599,
+       "sha256": "b742ee98abebd9c3b4057346537c431e0dc2d452bc16514028670b308cb47076",
        "media": "text/markdown",
        "origin": "project"
       }
@@ -393,14 +384,14 @@
      "access_note": null,
      "license": "Apache-2.0",
      "availability": "download",
-     "size": 6260,
+     "size": 6757,
      "page_url": "/documents/colab-sync/",
      "files": [
       {
        "url": "/files/operations-2026-10/colab-sync/COLAB_SYNC.md",
        "filename": "COLAB_SYNC.md",
-       "bytes": 6260,
-       "sha256": "f869d34ff661167b69db31d2940a38fd0da3beca9e2d769ec7d64be2efa67799",
+       "bytes": 6757,
+       "sha256": "d522f29b2ef4f11ed8fa6646f8fbc1c6fadf8e5dc6c119e0a786b6d6d9248629",
        "media": "text/markdown",
        "origin": "project"
       }
@@ -458,11 +449,11 @@
    "id": "project-specification",
    "title": "Project specification and data-source register",
    "type": "documents",
-   "summary": "The governing documents of the worktree: the investigation specification, the analysis-stack design and build status, the data-source register, the reanalysis-suite scope, and a working-draft test-architecture plan.",
+   "summary": "The Cygnus worktree maintains an investigation specification, the analysis-stack design and build status, a data-source register, the reanalysis-suite scope and a draft test-architecture plan.",
    "published": "2026-09-24",
    "updated": "2026-09-24",
    "license": "Apache-2.0",
-   "research_status": "Specification · not results",
+   "research_status": "These documents specify the research workflow and its implementation.",
    "citation": "Project Cygnus / Astraea, project specification documents (2026).",
    "url": "/collections/project-specification/",
    "status": "published",
@@ -494,14 +485,14 @@
      "access_note": null,
      "license": "Apache-2.0",
      "availability": "download",
-     "size": 19788,
+     "size": 22015,
      "page_url": "/documents/agents-spec/",
      "files": [
       {
        "url": "/files/project-specification/agents-spec/AGENTS.md",
        "filename": "AGENTS.md",
-       "bytes": 19788,
-       "sha256": "7e48d6687c9f9a847fe1cbd81baee756bcd046e45bec53b9f6d18e0ebd4aafd2",
+       "bytes": 22015,
+       "sha256": "350bec1d10f9a7f2bee481e5f6265dd3d9b3008c3d8456e668774ac11e147faa",
        "media": "text/markdown",
        "origin": "project"
       }
@@ -540,14 +531,14 @@
      "access_note": null,
      "license": "Apache-2.0",
      "availability": "download",
-     "size": 24432,
+     "size": 26331,
      "page_url": "/documents/data-sources/",
      "files": [
       {
        "url": "/files/project-specification/data-sources/DATA_SOURCES.md",
        "filename": "DATA_SOURCES.md",
-       "bytes": 24432,
-       "sha256": "22c19b4a2f847e6cf87ff8b98e55706a6015589412f58e97cbf0853b7112cd0f",
+       "bytes": 26331,
+       "sha256": "f18b1631d8caec58bc2c1d3b247ec9bb5ce981aaa7fc04bd76c779b5774ac187",
        "media": "text/markdown",
        "origin": "project"
       }
@@ -580,7 +571,7 @@
      "id": "test-architecture-draft",
      "kind": "document",
      "title": "Test-architecture plan (working draft)",
-     "description": "Unfinalized assessment of what the test suite does and does not guarantee, with a risk-ranked roadmap. Draft: not reviewed or adopted.",
+     "description": "Unfinalized assessment of what the bounded analysis utilities in `src/cygnus/analysis` do and do not guarantee, with a risk-ranked roadmap. The production `cygnus.multi` runner is documented separately on the public methods page. Draft: not reviewed or adopted.",
      "origin": "project",
      "access": "public",
      "access_note": null,
@@ -605,11 +596,11 @@
    "id": "tess-mono-01",
    "title": "Campaign tess-mono-01: TESS single-transit search (draft)",
    "type": "campaign",
-   "summary": "Declarative plan for a search of TESS light curves for isolated (single) transits. Draft: no targets selected, thresholds unset, and most steps depend on modules not yet implemented.",
+   "summary": "This draft campaign specifies a search of TESS light curves for isolated transits. Target selection and thresholds are pending, and most steps depend on planned modules.",
    "published": "2026-09-24",
    "updated": null,
    "license": "Apache-2.0",
-   "research_status": "Draft · not executed",
+   "research_status": "The campaign remains a draft and awaits execution.",
    "citation": null,
    "url": "/collections/tess-mono-01/",
    "status": "published",
@@ -660,11 +651,11 @@
    "id": "tess-periodic-01",
    "title": "TESS periodic-candidate screen, batch colab-p01 (100 of 1,000 targets)",
    "type": "campaign",
-   "summary": "First 100 of 1,000 queued periodic PC/APC TOIs processed end to end on a Google Colab CPU runtime (batch colab-p01, pinned commit 2b65d44). Current outcomes after follow-up: 1 unverified lead and 99 pipeline checks; 0 failed runs.",
+   "summary": "The first historical batch processed 100 of 1,000 queued periodic PC/APC TOIs on a Google Colab CPU runtime (`colab-p01`, commit `2b65d44`). The batch ended with 1 Unverified lead and 99 pipeline checks. Across campaigns, the current public candidate index has three Unverified leads.",
    "published": "2026-09-26",
    "updated": null,
    "license": "Apache-2.0",
-   "research_status": "Completed runs · 1 unverified lead · 99 pipeline checks",
+   "research_status": "The batch finished with 1 Unverified lead and 99 pipeline checks.",
    "citation": "Project Cygnus / Astraea, TESS periodic-candidate screen batch colab-p01 (2026).",
    "url": "/collections/tess-periodic-01/",
    "status": "published",
@@ -7587,11 +7578,11 @@
    "id": "tess-single-transit-01",
    "title": "TESS single-transit tests: 76 TOI targets and 2 Gaia NSS companion checks",
    "type": "campaign",
-   "summary": "The known-object test queue: 76 TOIs searched for isolated transits and period aliases, plus two Gaia DR3 NSS astrometric companion checks. Every campaign completed; all leads vetted on 2026-09-26 — 2 unverified leads survive; TOI-6695.01 was also retracted on 2026-09-27 as known TOI-6695 b.",
+   "summary": "The known-object test queue screened 76 TOIs for isolated transits and period aliases and ran two Gaia DR3 NSS astrometric companion checks. Every campaign completed through `cygnus.multi`. The current public candidate index lists three Unverified leads (TOI-224.01, TOI-2666.01 and TOI-3500.02). TOI-6695.01 and TOI-7610.01 remain retracted pipeline checks.",
    "published": "2026-09-26",
    "updated": null,
    "license": "Apache-2.0",
-   "research_status": "Completed · per-campaign outcomes · all leads vetted",
+   "research_status": "All campaigns completed and all leads underwent vetting.",
    "citation": "Project Cygnus / Astraea, TESS single-transit queue tests (2026).",
    "url": "/collections/tess-single-transit-01/",
    "status": "published",
@@ -12996,11 +12987,11 @@
    "id": "tess-wasp12-2026-09",
    "title": "WASP-12 in TESS: recovery test and residual screen, September 2026",
    "type": "campaign",
-   "summary": "Two bounded analyses of TESS SPOC 120-s light curves of WASP-12 (TIC 86396382). The known planet WASP-12 b was recovered in Sector 20 as a pipeline check; a residual screen of Sectors 20 and 43 found no excursion outside the known transit window. No candidate.",
+   "summary": "Two bounded analyses used TESS SPOC light curves of WASP-12 (TIC 86396382) at 120 s cadence. The pipeline recovered the known planet WASP-12 b in Sector 20. A residual screen in Sectors 20 and 43 found no excursion outside the known transit window.",
    "published": "2026-09-24",
    "updated": null,
    "license": "Apache-2.0",
-   "research_status": "Completed · bounded null · no candidate",
+   "research_status": "The completed screen returned a bounded null and retained no candidate.",
    "citation": "Project Cygnus / Astraea, WASP-12 TESS recovery test and residual screen (2026).",
    "url": "/collections/tess-wasp12-2026-09/",
    "status": "published",
@@ -13101,14 +13092,14 @@
      "access_note": null,
      "license": "Apache-2.0",
      "availability": "download",
-     "size": 534377,
+     "size": 518460,
      "page_url": null,
      "files": [
       {
        "url": "/files/tess-wasp12-2026-09/residual-s20-screen/screen.json",
        "filename": "screen.json",
-       "bytes": 534377,
-       "sha256": "ad04a92682a60af4f53c757562055623be124a2cad84110a944ba2757dee6dc0",
+       "bytes": 518460,
+       "sha256": "35902c2d9e972a7435dcc91fc4ca44e5505313022d5e2cad60fd83c280fa940a",
        "media": "application/octet-stream",
        "origin": "derived"
       }
@@ -13124,14 +13115,14 @@
      "access_note": null,
      "license": "Apache-2.0",
      "availability": "download",
-     "size": 297673,
+     "size": 288805,
      "page_url": null,
      "files": [
       {
        "url": "/files/tess-wasp12-2026-09/residual-s43-screen/screen.json",
        "filename": "screen.json",
-       "bytes": 297673,
-       "sha256": "9c59aebaa3f033e4910bb91a3fcbe2ba167b28e7bee0ee830716c65a0fb0e1e9",
+       "bytes": 288805,
+       "sha256": "73ed3c687a833dda10b803cf8e628619b30d7606c01b85aac99a2e5e20ee3cd1",
        "media": "application/octet-stream",
        "origin": "derived"
       }
@@ -13147,14 +13138,14 @@
      "access_note": null,
      "license": "Apache-2.0 for the derivation; underlying data are public NASA TESS light curves from MAST (acknowledge MAST and the TESS mission)",
      "availability": "download",
-     "size": 3115188,
+     "size": 3096233,
      "page_url": null,
      "files": [
       {
        "url": "/files/tess-wasp12-2026-09/residual-s20-series/normalized_series.csv",
        "filename": "normalized_series.csv",
-       "bytes": 3115188,
-       "sha256": "233505eb2a47488677aef8fe5ad51e725bec58eadf4f6601b5b15ae26dc3cd5b",
+       "bytes": 3096233,
+       "sha256": "0a2fcad2578bc4e2c50253e12b1df9b7e715cb6c4987a5f3689190ff7d2b4e70",
        "media": "application/octet-stream",
        "origin": "derived"
       }
@@ -13170,14 +13161,14 @@
      "access_note": null,
      "license": "Apache-2.0 for the derivation; underlying data are public NASA TESS light curves from MAST (acknowledge MAST and the TESS mission)",
      "availability": "download",
-     "size": 2958560,
+     "size": 2940755,
      "page_url": null,
      "files": [
       {
        "url": "/files/tess-wasp12-2026-09/residual-s43-series/normalized_series.csv",
        "filename": "normalized_series.csv",
-       "bytes": 2958560,
-       "sha256": "546c93e53a57444e19e7cf62342d70b3103d7e8c59bb3ca73a17b46f7281e4fd",
+       "bytes": 2940755,
+       "sha256": "98ee3890e1d89b0111b2fb4391b3eaad2c429890c8f2b106d9525d69c55c830d",
        "media": "application/octet-stream",
        "origin": "derived"
       }
@@ -13239,14 +13230,14 @@
      "access_note": null,
      "license": "Apache-2.0",
      "availability": "download",
-     "size": 2756,
+     "size": 2675,
      "page_url": null,
      "files": [
       {
        "url": "/files/tess-wasp12-2026-09/recovery-results/results.json",
        "filename": "results.json",
-       "bytes": 2756,
-       "sha256": "b4c4359c17ba27117c5cd9c8730acd471cbd924a6352397110595bfe5b29ab04",
+       "bytes": 2675,
+       "sha256": "6499cb15f44206c6d0495e6a7f06c79ca3897c00fd594c01729fe091be9ce4a3",
        "media": "application/octet-stream",
        "origin": "derived"
       }
@@ -13258,11 +13249,11 @@
    "id": "tier1-baseline-pack-2026-09",
    "title": "Tier-1 archive baseline pack, September 2026",
    "type": "dataset",
-   "summary": "Provenance record of a bounded test retrieval from eight anonymous-access archives (MAST, Gaia, SkyView, CDS, NED, ESO, IRSA, Legacy Surveys) around benchmark fields and well-known targets. Engineering baseline for access and provenance tooling; no scientific analysis has been run on it.",
+   "summary": "Cygnus tested retrieval around benchmark fields and well-known targets through eight anonymous-access archives (MAST, Gaia, SkyView, CDS, NED, ESO, IRSA and Legacy Surveys). The pack records access and provenance for the engineering baseline. Scientific analysis is outside its scope.",
    "published": "2026-09-24",
    "updated": "2026-09-24",
    "license": "Apache-2.0",
-   "research_status": "Engineering baseline · not a scientific result",
+   "research_status": "The pack records an engineering baseline for archive access and provenance.",
    "citation": "Project Cygnus / Astraea, Tier-1 archive baseline pack manifests (2026).",
    "url": "/collections/tier1-baseline-pack-2026-09/",
    "status": "published",
@@ -13341,8 +13332,8 @@
       {
        "url": "/files/tier1-baseline-pack-2026-09/pack-01-mast/pack-01-mast.json",
        "filename": "pack-01-mast.json",
-       "bytes": 91124,
-       "sha256": "fb177e57bc5ef576081516c6d9d86469d86ec9048ee773cd0669b05c9da1d000",
+       "bytes": 89467,
+       "sha256": "e4a860766ffc840fa0b99b50f8e824e52a7d492d1dbeca247f4504932d38819d",
        "media": "application/json",
        "origin": "derived"
       },
@@ -13372,8 +13363,8 @@
       {
        "url": "/files/tier1-baseline-pack-2026-09/pack-02-gaia/pack-02-gaia.json",
        "filename": "pack-02-gaia.json",
-       "bytes": 16705,
-       "sha256": "9d3566b225f4c508ae8bb24f54576604a6d29041f67ea2e1a16bee87b4daa9e2",
+       "bytes": 16395,
+       "sha256": "8da4495cd74ebfce3c996b86a73939f15ce7167d190183537b8495503df3a6de",
        "media": "application/json",
        "origin": "derived"
       },
@@ -13403,8 +13394,8 @@
       {
        "url": "/files/tier1-baseline-pack-2026-09/pack-03-skyview/pack-03-skyview.json",
        "filename": "pack-03-skyview.json",
-       "bytes": 14876,
-       "sha256": "0c1da79ab72692338ac17af117599b96c74f9e5c5643c937bef44d6579bf85ed",
+       "bytes": 14520,
+       "sha256": "187d03f97709c2546eec6a3af1f6132149ee82f22d32ec5d4143d6572f63c53b",
        "media": "application/json",
        "origin": "derived"
       },
@@ -13434,8 +13425,8 @@
       {
        "url": "/files/tier1-baseline-pack-2026-09/pack-04-cds/pack-04-cds.json",
        "filename": "pack-04-cds.json",
-       "bytes": 11618,
-       "sha256": "6d6d438f7f745d7f6809cdec2d91d78db63549f6af3215c0475e766339c1045b",
+       "bytes": 11358,
+       "sha256": "b7104b60b39cf4ae7f0189f7465e5a0d7c23c5bca4f0f19419b97dc406335f36",
        "media": "application/json",
        "origin": "derived"
       },
@@ -13465,8 +13456,8 @@
       {
        "url": "/files/tier1-baseline-pack-2026-09/pack-05-ned/pack-05-ned.json",
        "filename": "pack-05-ned.json",
-       "bytes": 2118,
-       "sha256": "b94c894fb02858b4471f3749bc57c473ced860b6758ebb60e883ea3322bbbb89",
+       "bytes": 2087,
+       "sha256": "6a6571585b77af348811751d81b319321bdd700d1057a1131f845753b97eb80c",
        "media": "application/json",
        "origin": "derived"
       },
@@ -13496,8 +13487,8 @@
       {
        "url": "/files/tier1-baseline-pack-2026-09/pack-06-eso/pack-06-eso.json",
        "filename": "pack-06-eso.json",
-       "bytes": 4205,
-       "sha256": "900e0413cc0b623cb2c02a3be2299933ae4a6a88d0c6651d7e4eaccb5d18e6cc",
+       "bytes": 4117,
+       "sha256": "06d4f0a2198b2f3675a5bb5e8b9a4e5bf7cd00a4ef1c4b2a0fab9be1772f144d",
        "media": "application/json",
        "origin": "derived"
       },
@@ -13527,8 +13518,8 @@
       {
        "url": "/files/tier1-baseline-pack-2026-09/pack-07-irsa/pack-07-irsa.json",
        "filename": "pack-07-irsa.json",
-       "bytes": 12231,
-       "sha256": "530c49814ec3c397c8998ad28c2527f9a947b5effb30ff8a9671de953ab7abb4",
+       "bytes": 11946,
+       "sha256": "20c20db663cc1545704ebb8a87866718bab20e31026ad5843e61d2002019e839",
        "media": "application/json",
        "origin": "derived"
       },
@@ -13558,8 +13549,8 @@
       {
        "url": "/files/tier1-baseline-pack-2026-09/pack-08-legacy-survey/pack-08-legacy-survey.json",
        "filename": "pack-08-legacy-survey.json",
-       "bytes": 20035,
-       "sha256": "f72ed747f9ef5cebf3aee5bdc53995f5fabf92f085f8a663a5cf2ab6308d6ec6",
+       "bytes": 19554,
+       "sha256": "f79c208161e67046772b3845f06fbbbd0216af5fbf2325de84dce8d93bcb01dc",
        "media": "application/json",
        "origin": "derived"
       },
@@ -13580,7 +13571,7 @@
      "description": null,
      "origin": "derived",
      "access": "restricted",
-     "access_note": "Superseded: the 2026-09-23 SPOC name probes in this early staging run returned zero during a transient MAST condition; the corrected 01_mast cone run (2026-09-24) found these targets, and a live re-check on 2026-09-25 returned 11 SPOC rows for WASP-12. Kept for provenance only.",
+     "access_note": "The early SPOC name probes returned zero rows during a transient MAST condition on 2026-09-23. The corrected 01_mast cone search found the targets on 2026-09-24, and a live recheck on 2026-09-25 returned 11 SPOC rows for WASP-12. The superseded manifest remains restricted and preserves the original query history.",
      "license": "Apache-2.0",
      "availability": "restricted",
      "size": null,
@@ -13594,21 +13585,12 @@
      "description": "Every ledger run of the Tier-1 ingest script, including runs that never recorded a close.",
      "origin": "derived",
      "access": "public",
-     "access_note": null,
+     "access_note": "Ledger unavailable at build time.",
      "license": "Apache-2.0",
-     "availability": "online",
+     "availability": "restricted",
      "size": null,
      "page_url": null,
-     "files": [
-      {
-       "url": "/files/tier1-baseline-pack-2026-09/ingest-runs/ingest-runs.json",
-       "filename": "ingest-runs.json",
-       "bytes": 12281,
-       "sha256": "d445cbedd5ace68e8e82b634dad220a631ac206413b3cd47a2bd64d958cdfd43",
-       "media": "application/json",
-       "origin": "derived"
-      }
-     ]
+     "files": []
     },
     {
      "id": "name-resolutions",
@@ -13620,14 +13602,14 @@
      "access_note": null,
      "license": "Apache-2.0",
      "availability": "download",
-     "size": 4749,
+     "size": 4586,
      "page_url": null,
      "files": [
       {
        "url": "/files/tier1-baseline-pack-2026-09/name-resolutions/NAME_RESOLUTIONS.json",
        "filename": "NAME_RESOLUTIONS.json",
-       "bytes": 4749,
-       "sha256": "07179891839b08c68f6a771a069c957b281bbeff32ca1d83050c78a6312965ee",
+       "bytes": 4586,
+       "sha256": "8ec528a7655577bda4357061661edcffac2c6320e3c24490861d350f45595497",
        "media": "application/octet-stream",
        "origin": "derived"
       }

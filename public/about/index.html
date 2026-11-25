@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Project Cygnus / Astraea</title>
-<meta name="description" content="Cygnus re-examines public archive data for signals that survey pipelines may have discarded, and records every test that could show a signal is an artifact. This site publishes the parts of that work the operator has chosen to release.">
+<meta name="description" content="Cygnus re-examines public observations for signals outside standard survey selections. The published records document the measurements, artifact checks and limits of each result.">
 <link rel="stylesheet" href="/static/sky-theme.css">
 <link rel="stylesheet" href="/static/site.css">
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
@@ -33,20 +33,20 @@
         <li><a href="/about/" aria-current="page">About</a></li>
       </ul>
     </nav>
-    <button type="button" class="theme-toggle" data-theme-toggle hidden>Theme</button>
+    <button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false" hidden>Theme: Sky</button>
   </div>
 </header>
 <main id="main" tabindex="-1">
   <div class="wrap">
-<section class="hero" aria-labelledby="hero-title">
+<section class="page-head hero" aria-labelledby="hero-title">
   <div>
     <p class="kicker">Project Cygnus / Astraea · public repository</p>
-    <h1 id="hero-title">Research records from an astronomical data-forensics project</h1>
-    <p class="lede">Cygnus re-examines public archive data for signals that survey pipelines may have discarded, and records every test that could show a signal is an artifact. This site publishes the parts of that work the operator has chosen to release.</p>
+    <h1 id="hero-title">Archival astronomy research records</h1>
+    <p class="lede">Cygnus re-examines public observations for signals outside standard survey selections. The published records document the measurements, artifact checks and limits of each result.</p>
   </div>
   <nav aria-label="Start here">
     <ul class="routes">
-      <li><a href="/repository/"><strong>Browse the repository</strong><span>587 published entries: documents, datasets, campaigns, software</span><span class="arrow" aria-hidden="true">→</span></a></li>
+      <li><a href="/repository/"><strong>Browse the repository</strong><span>587 published entries</span><span class="arrow" aria-hidden="true">→</span></a></li>
       <li><a href="/campaigns/"><strong>Campaigns</strong><span>Scope, methods and status of each search</span><span class="arrow" aria-hidden="true">→</span></a></li>
       <li><a href="/candidates/"><strong>Candidate dossiers</strong><span>3 published</span><span class="arrow" aria-hidden="true">→</span></a></li>
       <li><a href="/methods/"><strong>How Cygnus works</strong><span>Evidence levels, audits, provenance, publication</span><span class="arrow" aria-hidden="true">→</span></a></li>
@@ -55,24 +55,22 @@
 </section>
 
 <section class="section" aria-labelledby="status-title">
-  <h2 class="section-title" id="status-title">Status at build time <span class="count">read 2026-10-03T03:39:47Z</span></h2>
+  <h2 class="section-title" id="status-title">Status at build time <span class="count">read 2026-11-25T01:04:57Z</span></h2>
   <dl class="statline">
     <div><dt>Published collections</dt><dd>11</dd></div>
-    <div><dt>Campaigns</dt><dd>180<small>1 draft, not executed</small></dd></div>
-    <div><dt>Candidate dossiers</dt><dd>3<small>published</small></dd></div>
-    <div><dt>Ledger candidates</dt><dd>3<small>recorded privately</small></dd></div>
-    <div><dt>Ledger products</dt><dd>919<small>archive products logged</small></dd></div>
-    <div><dt>Ledger runs</dt><dd>5226<small>ingest and probe runs</small></dd></div>
+    <div><dt>Campaigns</dt><dd>180<small>1 awaiting execution</small></dd></div>
+    <div><dt>Published dossiers</dt><dd>3</dd></div>
+    <div><dt>Ledger</dt><dd>—<small>unavailable at build</small></dd></div>
   </dl>
-  <p class="small muted">Figures are counted when the site is built, not streamed live. Ledger figures are totals only; the ledger itself is not published.</p>
+  <p class="small muted status-note">Cygnus counts these figures at build time. The site shows totals from the private provenance ledger.</p>
 </section>
 
 <section class="section" aria-labelledby="coverage-title">
   <h2 class="section-title" id="coverage-title">Archive retrieval record <span class="count">9 manifests</span></h2>
-  <p class="prose small">Each row is one staged pack from a public archive. Counts are manifest rows: products retrieved and held in private project storage, rows excluded before retrieval, and failed attempts. Failures are kept as part of the record.</p>
+  <p class="prose small">Each row summarizes one pack from a public archive. The counts cover products held in private project storage, exclusions before retrieval, and retrieval failures.</p>
   <ul class="legend" aria-label="Legend">
   <li><svg viewBox="0 0 14 10" aria-hidden="true"><rect class="seg-held" width="14" height="10" rx="1"/></svg>Retrieved, held privately</li>
-  <li><svg viewBox="0 0 14 10" aria-hidden="true"><rect class="seg-excluded" x=".5" y=".5" width="13" height="9" rx="1"/></svg>Excluded (not retrieved)</li>
+  <li><svg viewBox="0 0 14 10" aria-hidden="true"><rect class="seg-excluded" x=".5" y=".5" width="13" height="9" rx="1"/></svg>Excluded before retrieval</li>
   <li><svg viewBox="0 0 14 10" aria-hidden="true"><rect class="seg-failed" width="14" height="10" rx="1"/></svg>Retrieval failed</li>
 </ul>
   <div class="bars">
@@ -132,8 +130,8 @@
         <div class="entry-type">documents</div>
         <div>
           <h3 class="entry-title"><a href="/collections/operations-2026-10/">Current operations and Colab tier audits</a></h3>
-          <p class="entry-summary">Current handoff, canonical export-sync workflow and post-run tier marks. Eligibility is not completed pixel vetting or a discovery claim.</p>
-<div class="badges"><span class="badge">Operational audit; scientific review outstanding</span></div>        </div>
+          <p class="entry-summary">This collection records the project handoff, the canonical export-sync workflow and the Colab tiers derived after each run. Scientific review and completion of pixel vetting require separate checks.</p>
+<div class="badges"><span class="badge">Cygnus audited tier inputs. Scientific review is pending.</span></div>        </div>
         <dl class="entry-facts">
           <div><dt>Published</dt><dd>2026-10-03</dd></div>
           <div><dt>Items</dt><dd>4</dd></div>
@@ -146,8 +144,8 @@
         <div class="entry-type">dataset</div>
         <div>
           <h3 class="entry-title"><a href="/collections/colab-p01-runs/">Colab batch colab-p01: provenance and run record</a></h3>
-          <p class="entry-summary">Standardized publication record of the first Colab stress batch (100 of 1,000 periodic TOIs, pinned commit 2b65d44): 1,107 ledger runs as a sanitized CSV, the 387 checksum-verified MAST products as the site&#39;s standard manifest view, and the batch summary. The companion ledger is never merged; run ids are companion-ledger ids.</p>
-<div class="badges"><span class="badge">Engineering record · provenance only · no science claims</span></div>        </div>
+          <p class="entry-summary">The first Colab stress batch ran 100 of 1,000 queued periodic TOIs at commit 2b65d44. This record includes a sanitized CSV of 1,107 runs, a manifest of 387 checksum-verified MAST products and the batch summary. The run IDs refer to the separate companion ledger.</p>
+<div class="badges"><span class="badge">Cygnus verified the published run and product provenance.</span></div>        </div>
         <dl class="entry-facts">
           <div><dt>Published</dt><dd>2026-09-26</dd></div>
           <div><dt>Items</dt><dd>4</dd></div>
@@ -160,8 +158,8 @@
         <div class="entry-type">candidates</div>
         <div>
           <h3 class="entry-title"><a href="/collections/cygnus-candidates-2026-09/">Candidate dossiers from the 2026-09-26 lead vetting (3 active)</a></h3>
-          <p class="entry-summary">Three unresolved event interpretations remain Unverified after2026-09-30: TOI224 has a new FFI repeat but unresolved localization and strong binary evidence; TOI2666 is a literature spectroscopic binary; calibrated PRFs do not resolve TOI3500. Two previous leads remain retracted. No planet is established.</p>
-<div class="badges"><span class="badge">3 unresolved event interpretations; binary evidence strengthened; no evidence promotion</span></div>        </div>
+          <p class="entry-summary">Three event interpretations remain Unverified leads after 2026-09-30. TOI-224.01 has a new FFI repeat, unresolved localization and strong binary evidence. Published spectroscopy identifies TOI-2666.01 as a binary. Calibrated PRFs leave the TOI-3500.02 source unresolved. Two previous leads remain retracted.</p>
+<div class="badges"><span class="badge">3 event interpretations remain Unverified leads. Follow-up strengthened the binary evidence.</span></div>        </div>
         <dl class="entry-facts">
           <div><dt>Published</dt><dd>2026-09-26</dd></div>
           <div><dt>Items</dt><dd>3</dd></div>
@@ -174,8 +172,8 @@
         <div class="entry-type">campaign</div>
         <div>
           <h3 class="entry-title"><a href="/collections/tess-periodic-01/">TESS periodic-candidate screen, batch colab-p01 (100 of 1,000 targets)</a></h3>
-          <p class="entry-summary">First 100 of 1,000 queued periodic PC/APC TOIs processed end to end on a Google Colab CPU runtime (batch colab-p01, pinned commit 2b65d44). Current outcomes after follow-up: 1 unverified lead and 99 pipeline checks; 0 failed runs.</p>
-<div class="badges"><span class="badge">Completed runs · 1 unverified lead · 99 pipeline checks</span></div>        </div>
+          <p class="entry-summary">The first historical batch processed 100 of 1,000 queued periodic PC/APC TOIs on a Google Colab CPU runtime (`colab-p01`, commit `2b65d44`). The batch ended with 1 Unverified lead and 99 pipeline checks. Across campaigns, the current public candidate index has three Unverified leads.</p>
+<div class="badges"><span class="badge">The batch finished with 1 Unverified lead and 99 pipeline checks.</span></div>        </div>
         <dl class="entry-facts">
           <div><dt>Published</dt><dd>2026-09-26</dd></div>
           <div><dt>Items</dt><dd>300</dd></div>
@@ -188,8 +186,8 @@
         <div class="entry-type">campaign</div>
         <div>
           <h3 class="entry-title"><a href="/collections/tess-single-transit-01/">TESS single-transit tests: 76 TOI targets and 2 Gaia NSS companion checks</a></h3>
-          <p class="entry-summary">The known-object test queue: 76 TOIs searched for isolated transits and period aliases, plus two Gaia DR3 NSS astrometric companion checks. Every campaign completed; all leads vetted on 2026-09-26 — 2 unverified leads survive; TOI-6695.01 was also retracted on 2026-09-27 as known TOI-6695 b.</p>
-<div class="badges"><span class="badge">Completed · per-campaign outcomes · all leads vetted</span></div>        </div>
+          <p class="entry-summary">The known-object test queue screened 76 TOIs for isolated transits and period aliases and ran two Gaia DR3 NSS astrometric companion checks. Every campaign completed through `cygnus.multi`. The current public candidate index lists three Unverified leads (TOI-224.01, TOI-2666.01 and TOI-3500.02). TOI-6695.01 and TOI-7610.01 remain retracted pipeline checks.</p>
+<div class="badges"><span class="badge">All campaigns completed and all leads underwent vetting.</span></div>        </div>
         <dl class="entry-facts">
           <div><dt>Published</dt><dd>2026-09-26</dd></div>
           <div><dt>Items</dt><dd>234</dd></div>
@@ -202,12 +200,12 @@
         <div class="entry-type">measurements</div>
         <div>
           <h3 class="entry-title"><a href="/collections/archive-access-probe-2026-09-23/">Archive access probe: TESScut cutout, 2026-09-23</a></h3>
-          <p class="entry-summary">The first end-to-end check of the MAST client and provenance ledger: one small TESS full-frame-image cutout retrieved, checksummed, ledgered and checked for completeness. A data-health check, not an astrophysical measurement.</p>
-<div class="badges"><span class="badge">Data-access check · not a scientific result</span></div>        </div>
+          <p class="entry-summary">In the first end-to-end test of the MAST client and provenance ledger, Cygnus retrieved one TESS full-frame-image cutout, verified its checksum, logged the product and checked data completeness.</p>
+<div class="badges"><span class="badge">The run checked data access and completeness.</span></div>        </div>
         <dl class="entry-facts">
           <div><dt>Published</dt><dd>2026-09-24</dd></div>
           <div><dt>Items</dt><dd>1</dd></div>
-          <div><dt>Files</dt><dd>1</dd></div>
+          <div><dt>Files</dt><dd>0</dd></div>
         </dl>
       </article>
     </li>
@@ -216,8 +214,8 @@
         <div class="entry-type">software</div>
         <div>
           <h3 class="entry-title"><a href="/collections/cygnus-software-0-1-0/">cygnus 0.1.0: analysis toolkit build status</a></h3>
-          <p class="entry-summary">Which parts of the Cygnus Python toolkit exist, which are scaffolds, and which are only designed, as recorded in the project&#39;s module register.</p>
-<div class="badges"><span class="badge">Scaffold · most detection modules not yet built</span></div>        </div>
+          <p class="entry-summary">The module register lists the toolkit modules by implementation status, from implemented code to scaffolds and planned modules.</p>
+<div class="badges"><span class="badge">The module register records implementation status by module.</span></div>        </div>
         <dl class="entry-facts">
           <div><dt>Published</dt><dd>2026-09-24</dd></div>
           <div><dt>Items</dt><dd>2</dd></div>
@@ -230,8 +228,8 @@
         <div class="entry-type">documents</div>
         <div>
           <h3 class="entry-title"><a href="/collections/project-specification/">Project specification and data-source register</a></h3>
-          <p class="entry-summary">The governing documents of the worktree: the investigation specification, the analysis-stack design and build status, the data-source register, the reanalysis-suite scope, and a working-draft test-architecture plan.</p>
-<div class="badges"><span class="badge">Specification · not results</span></div>        </div>
+          <p class="entry-summary">The Cygnus worktree maintains an investigation specification, the analysis-stack design and build status, a data-source register, the reanalysis-suite scope and a draft test-architecture plan.</p>
+<div class="badges"><span class="badge">These documents specify the research workflow and its implementation.</span></div>        </div>
         <dl class="entry-facts">
           <div><dt>Published</dt><dd>2026-09-24</dd></div>
           <div><dt>Items</dt><dd>5</dd></div>
@@ -244,8 +242,8 @@
         <div class="entry-type">campaign</div>
         <div>
           <h3 class="entry-title"><a href="/collections/tess-mono-01/">Campaign tess-mono-01: TESS single-transit search (draft)</a></h3>
-          <p class="entry-summary">Declarative plan for a search of TESS light curves for isolated (single) transits. Draft: no targets selected, thresholds unset, and most steps depend on modules not yet implemented.</p>
-<div class="badges"><span class="badge">Draft · not executed</span></div>        </div>
+          <p class="entry-summary">This draft campaign specifies a search of TESS light curves for isolated transits. Target selection and thresholds are pending, and most steps depend on planned modules.</p>
+<div class="badges"><span class="badge">The campaign remains a draft and awaits execution.</span></div>        </div>
         <dl class="entry-facts">
           <div><dt>Published</dt><dd>2026-09-24</dd></div>
           <div><dt>Items</dt><dd>1</dd></div>
@@ -258,8 +256,8 @@
         <div class="entry-type">campaign</div>
         <div>
           <h3 class="entry-title"><a href="/collections/tess-wasp12-2026-09/">WASP-12 in TESS: recovery test and residual screen, September 2026</a></h3>
-          <p class="entry-summary">Two bounded analyses of TESS SPOC 120-s light curves of WASP-12 (TIC 86396382). The known planet WASP-12 b was recovered in Sector 20 as a pipeline check; a residual screen of Sectors 20 and 43 found no excursion outside the known transit window. No candidate.</p>
-<div class="badges"><span class="badge">Completed · bounded null · no candidate</span></div>        </div>
+          <p class="entry-summary">Two bounded analyses used TESS SPOC light curves of WASP-12 (TIC 86396382) at 120 s cadence. The pipeline recovered the known planet WASP-12 b in Sector 20. A residual screen in Sectors 20 and 43 found no excursion outside the known transit window.</p>
+<div class="badges"><span class="badge">The completed screen returned a bounded null and retained no candidate.</span></div>        </div>
         <dl class="entry-facts">
           <div><dt>Published</dt><dd>2026-09-24</dd></div>
           <div><dt>Items</dt><dd>10</dd></div>
@@ -272,12 +270,12 @@
         <div class="entry-type">dataset</div>
         <div>
           <h3 class="entry-title"><a href="/collections/tier1-baseline-pack-2026-09/">Tier-1 archive baseline pack, September 2026</a></h3>
-          <p class="entry-summary">Provenance record of a bounded test retrieval from eight anonymous-access archives (MAST, Gaia, SkyView, CDS, NED, ESO, IRSA, Legacy Surveys) around benchmark fields and well-known targets. Engineering baseline for access and provenance tooling; no scientific analysis has been run on it.</p>
-<div class="badges"><span class="badge">Engineering baseline · not a scientific result</span></div>        </div>
+          <p class="entry-summary">Cygnus tested retrieval around benchmark fields and well-known targets through eight anonymous-access archives (MAST, Gaia, SkyView, CDS, NED, ESO, IRSA and Legacy Surveys). The pack records access and provenance for the engineering baseline. Scientific analysis is outside its scope.</p>
+<div class="badges"><span class="badge">The pack records an engineering baseline for archive access and provenance.</span></div>        </div>
         <dl class="entry-facts">
           <div><dt>Published</dt><dd>2026-09-24</dd></div>
           <div><dt>Items</dt><dd>13</dd></div>
-          <div><dt>Files</dt><dd>20</dd></div>
+          <div><dt>Files</dt><dd>19</dd></div>
         </dl>
       </article>
     </li>
@@ -287,10 +285,10 @@
 </main>
 <footer class="site-footer">
   <div class="wrap">
-    <p><strong>Project Cygnus / Astraea</strong><br>A public, curated view of a private research worktree. External archive products are linked to their source archives, not re-hosted.</p>
-    <p>Identifiers beginning <span class="id">CYG-</span> are local working identifiers, not official designations. Evidence levels describe evidence, not importance.</p>
-    <p>Built <time datetime="2026-10-03T03:39:47Z" class="mono">2026-10-03T03:39:47Z</time> by cygnus 0.1.0 from curated publication manifests.
-      <a href="/data/catalog.json">Machine-readable catalog</a> · <a href="/methods/#publication-boundary">What is public</a></p>
+    <p><strong>Project Cygnus / Astraea</strong><br>Cygnus publishes selected research records and links to original products at their source archives.</p>
+    <p>Cygnus uses the <span class="id">CYG-</span> prefix for local working identifiers. Official designations come from the relevant catalog or naming authority. Evidence levels describe how well observations and audit checks support each candidate.</p>
+    <p>Cygnus 0.1.0 built this site from publication manifests on <time datetime="2026-11-25T01:04:57Z" class="mono">2026-11-25T01:04:57Z</time>.
+      <a href="/data/catalog.json">Machine-readable catalog</a> · <a href="/methods/#publication-boundary">Publication policy</a></p>
   </div>
 </footer>
 </body>
