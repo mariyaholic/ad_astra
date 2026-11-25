@@ -51,26 +51,99 @@
   <p>Cygnus uses <span class="id">CYG-2026-09-TOI2666.01</span> to track this signal. The identifier is not an official catalog designation. Establishing the source and whether it is new requires separate evidence.</p>
 </div>
 
+
 <div class="grid-2">
   <div>
     <section class="section" aria-labelledby="measured">
       <h2 class="section-title" id="measured">Measured signal</h2>
-      <div class="table-wrap" tabindex="0" role="region" aria-label="Measured signal">
-        <table>
-          <thead><tr><th scope="col">Quantity</th><th scope="col" class="num">Value</th><th scope="col">Unit</th><th scope="col">Uncertainty</th><th scope="col">Method</th></tr></thead>
+      <div class="table-wrap" data-responsive="cards" tabindex="0" role="region" aria-label="Measured signal">
+        <table class="measured-table">
+          <thead><tr><th scope="col">Quantity</th><th scope="col">Value</th><th scope="col">Unit</th><th scope="col">Uncertainty</th><th scope="col">Method</th></tr></thead>
           <tbody>
-            <tr><td class="id">E1_S99</td><td class="num">BJD 2461049.1644, depth 15464 +/- 181 ppm, 1.16 h</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td></tr>
-            <tr><td class="id">alias_family</td><td class="num">52 data-allowed aliases of dT/n, all P &gt;= 12.79 d by the Gaia density limit</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td></tr>
-            <tr><td class="id">delta_T_reference_to_E1</td><td class="num">1790.006</td><td class="small">d</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td></tr>
-            <tr><td class="id">depth_ratio_E1_reference</td><td class="num">1.02</td><td class="small"><span class="unset">not recorded</span></td><td class="small">+/-0.02</td><td class="small"><span class="unset">not recorded</span></td></tr>
-            <tr><td class="id">positional_verification</td><td class="num">difference-image centroid 0.4 arcsec from the out-of-transit centroid (0.7 sigma); 97 percent of the deficit inside the optimal aperture</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td></tr>
-            <tr><td class="id">red_noise_significance</td><td class="num">local robust statistic 158.1 relative to 300 random epochs; zero exceedances, search-wide false-alarm rate not estimated</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td></tr>
-            <tr><td class="id">reference_V_shape_index</td><td class="num">1.47</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small">profile comparison (grazing geometry)</td></tr>
-            <tr><td class="id">reference_depth</td><td class="num">15215</td><td class="small">ppm</td><td class="small">+/-176</td><td class="small">PDCSAP median residual</td></tr>
-            <tr><td class="id">reference_duration</td><td class="num">1.16</td><td class="small">h</td><td class="small"><span class="unset">not recorded</span></td><td class="small">box fit</td></tr>
-            <tr><td class="id">reference_transit_S35_bjd</td><td class="num">2459259.1579</td><td class="small">BJD_TDB</td><td class="small"><span class="unset">not recorded</span></td><td class="small">box fit</td></tr>
-            <tr><td class="id">stellar_priors</td><td class="num">1.11 Rsun, 0.90 Msun host (Mamajek dwarfs from Gaia colour)</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small">Gaia DR3 colour+parallax; host spot variability 1-3.4 ppt dips, 2-61 h, every sector</td></tr>
-            <tr><td class="id">superseded_bottom_line_2026-09-27</td><td class="num">Two deep, coincidentally-equal V-shaped dips on HD 80133 measured in S35 and S99, 1790.006 d apart, survive several artifact tests, with quality/box-fit checks inconclusive (on-target difference image 0.4 arcsec/0.7 sigma, shape ratio 1.02 +/- 0.02, strong local box statistic against 300 random epochs; search-wide false-alarm rate uncalibrated, no capable neighbour). All short SPOC-DV periods (13.93/34.37/7.50 d) and the P 36.53 d alias are refuted as two-event artifacts and parity-inconsistent rows; 52 data-allowed aliases (P &gt;= 12.79 d) remain. A grazing planet (Rp ~ 1.1-1.4 Rjup) or an equal-depth grazing EB is unresolved — RV is decisive — Unverified lead.</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small">historical narrative; superseded by 2026-09-30 follow-up; original measurements retained</td></tr>
+            <tr>
+              <td class="id" data-label="Quantity">E1_S99</td>
+              <td class="measured-val" data-label="Value">BJD 2461049.1644, depth 15464 +/- 181 ppm, 1.16 h</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method"><span class="unset">not recorded</span></td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">alias_family</td>
+              <td class="measured-val" data-label="Value">52 data-allowed aliases of dT/n, all P &gt;= 12.79 d by the Gaia density limit</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method"><span class="unset">not recorded</span></td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">delta_T_reference_to_E1</td>
+              <td class="measured-val" data-label="Value">1790.006</td>
+              <td class="small" data-label="Unit">d</td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method"><span class="unset">not recorded</span></td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">depth_ratio_E1_reference</td>
+              <td class="measured-val" data-label="Value">1.02</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty">+/-0.02</td>
+              <td class="small" data-label="Method"><span class="unset">not recorded</span></td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">positional_verification</td>
+              <td class="measured-val" data-label="Value">difference-image centroid 0.4 arcsec from the out-of-transit centroid (0.7 sigma); 97 percent of the deficit inside the optimal aperture</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method"><span class="unset">not recorded</span></td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">red_noise_significance</td>
+              <td class="measured-val" data-label="Value">local robust statistic 158.1 relative to 300 random epochs; zero exceedances, search-wide false-alarm rate not estimated</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method"><span class="unset">not recorded</span></td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">reference_V_shape_index</td>
+              <td class="measured-val" data-label="Value">1.47</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method">profile comparison (grazing geometry)</td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">reference_depth</td>
+              <td class="measured-val" data-label="Value">15215</td>
+              <td class="small" data-label="Unit">ppm</td>
+              <td class="small" data-label="Uncertainty">+/-176</td>
+              <td class="small" data-label="Method">PDCSAP median residual</td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">reference_duration</td>
+              <td class="measured-val" data-label="Value">1.16</td>
+              <td class="small" data-label="Unit">h</td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method">box fit</td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">reference_transit_S35_bjd</td>
+              <td class="measured-val" data-label="Value">2459259.1579</td>
+              <td class="small" data-label="Unit">BJD_TDB</td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method">box fit</td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">stellar_priors</td>
+              <td class="measured-val" data-label="Value">1.11 Rsun, 0.90 Msun host (Mamajek dwarfs from Gaia colour)</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method">Gaia DR3 colour+parallax; host spot variability 1-3.4 ppt dips, 2-61 h, every sector</td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">superseded_bottom_line_2026-09-27</td>
+              <td class="measured-val" data-label="Value">Two deep, coincidentally-equal V-shaped dips on HD 80133 measured in S35 and S99, 1790.006 d apart, survive several artifact tests, with quality/box-fit checks inconclusive (on-target difference image 0.4 arcsec/0.7 sigma, shape ratio 1.02 +/- 0.02, strong local box statistic against 300 random epochs; search-wide false-alarm rate uncalibrated, no capable neighbour). All short SPOC-DV periods (13.93/34.37/7.50 d) and the P 36.53 d alias are refuted as two-event artifacts and parity-inconsistent rows; 52 data-allowed aliases (P &gt;= 12.79 d) remain. A grazing planet (Rp ~ 1.1-1.4 Rjup) or an equal-depth grazing EB is unresolved — RV is decisive — Unverified lead.</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method">historical narrative; superseded by 2026-09-30 follow-up; original measurements retained</td>
+            </tr>
           </tbody>
         </table>
       </div>
@@ -176,7 +249,7 @@
   <div class="wrap">
     <p><strong>Project Cygnus / Astraea</strong><br>Cygnus publishes selected research records and links to original products at their source archives.</p>
     <p>Cygnus uses the <span class="id">CYG-</span> prefix for local working identifiers. Official designations come from the relevant catalog or naming authority. Evidence levels describe how well observations and audit checks support each candidate.</p>
-    <p>Cygnus 0.1.0 built this site from publication manifests on <time datetime="2026-11-25T04:20:42Z" class="mono">2026-11-25T04:20:42Z</time>.
+    <p>Cygnus 0.1.0 built this site from publication manifests on <time datetime="2026-11-25T14:26:25Z" class="mono">2026-11-25T14:26:25Z</time>.
       <a href="/data/catalog.json">Machine-readable catalog</a> · <a href="/methods/#publication-boundary">Publication policy</a></p>
   </div>
 </footer>

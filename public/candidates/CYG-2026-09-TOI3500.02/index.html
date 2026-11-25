@@ -51,26 +51,99 @@
   <p>Cygnus uses <span class="id">CYG-2026-09-TOI3500.02</span> to track this signal. The identifier is not an official catalog designation. Establishing the source and whether it is new requires separate evidence.</p>
 </div>
 
+
 <div class="grid-2">
   <div>
     <section class="section" aria-labelledby="measured">
       <h2 class="section-title" id="measured">Measured signal</h2>
-      <div class="table-wrap" tabindex="0" role="region" aria-label="Measured signal">
-        <table>
-          <thead><tr><th scope="col">Quantity</th><th scope="col" class="num">Value</th><th scope="col">Unit</th><th scope="col">Uncertainty</th><th scope="col">Method</th></tr></thead>
+      <div class="table-wrap" data-responsive="cards" tabindex="0" role="region" aria-label="Measured signal">
+        <table class="measured-table">
+          <thead><tr><th scope="col">Quantity</th><th scope="col">Value</th><th scope="col">Unit</th><th scope="col">Uncertainty</th><th scope="col">Method</th></tr></thead>
           <tbody>
-            <tr><td class="id">E1_S90</td><td class="num">BJD 2460757.3199, depth 7553 +/- 277 ppm (box fit), shape ratio 1.08 +/- 0.06, duration ratio 1.00</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td></tr>
-            <tr><td class="id">E2_S101_rejected</td><td class="num">BJD 2461107.6407, difference-image centroid 6.74 arcsec off at 11.5 sigma, POS_CORR2 +28.9 sigma, depth 1614-7796 ppm across detrendings — an aperture-loss/pointing artifact; supports no period</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td></tr>
-            <tr><td class="id">HARPS descriptive RV range</td><td class="num">0.08750691315560033</td><td class="small">km/s</td><td class="small"><span class="unset">not recorded</span></td><td class="small">six pipeline RVC epochs; range is not orbital K or mass</td></tr>
-            <tr><td class="id">alias_family_16_aliases</td><td class="num">P = 700.62, 350.31, 233.54, 175.16, 140.12, 116.77, 100.09, 87.58, 77.85, 70.06, 63.69, 58.39, 53.89, 50.04, 36.88, 35.03 d (density limit excludes 18.44 d)</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td></tr>
-            <tr><td class="id">delta_T_reference_to_E1</td><td class="num">700.6242</td><td class="small">d</td><td class="small"><span class="unset">not recorded</span></td><td class="small">reference S64 to accepted E1 S90; allowed aliases P = ΔT/n, including 350.31 d</td></tr>
-            <tr><td class="id">no_secondary_E1</td><td class="num">with E2 excluded, phase-0.5 windows are clean at all covered aliases (e.g. P 35.03: -80 +/- 186; 50.04: +313 +/- 167 ppm)</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td></tr>
-            <tr><td class="id">red_noise_significance_E1</td><td class="num">local robust statistic 36.0 relative to 300 random epochs; zero exceedances, search-wide false-alarm rate not estimated</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td></tr>
-            <tr><td class="id">reference_depth</td><td class="num">7020</td><td class="small">ppm</td><td class="small">+/-282</td><td class="small">PDCSAP median residual (catalogue depth for TOI-3500.02: 8095 ppm)</td></tr>
-            <tr><td class="id">reference_duration</td><td class="num">7.91</td><td class="small">h</td><td class="small"><span class="unset">not recorded</span></td><td class="small">box fit</td></tr>
-            <tr><td class="id">reference_transit_S64_bjd</td><td class="num">2460056.6957</td><td class="small">BJD_TDB</td><td class="small"><span class="unset">not recorded</span></td><td class="small">box fit</td></tr>
-            <tr><td class="id">stellar_priors</td><td class="num">1.10 Rsun, 0.94 Msun host (density limit), host G 11.35 — RV-measurable; sibling TOI-3500.01 (P 7.3436 d, PC) transit is not the signal</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td></tr>
-            <tr><td class="id">superseded_bottom_line_2026-09-27</td><td class="num">Two repeat dips remain in the TIC 443666343 aperture (the S90 event E1 and the S64 reference; S101 E2 is rejected as an aperture-loss/pointing artifact). Their depth, duration and shape agree, and their difference images lie near the target. A 2026-09-27 two-source Gaussian-PSF sensitivity grid usually prefers the target over the 3.71-arcsec co-moving neighbour, but the preference reverses under plausible PSF/registration perturbations because the sources are only 0.184 TESS pixel apart. Localization therefore remains inconclusive. Sixteen aliases P = 700.6242/n over 35.03–700.62 d remain; search-wide false alarms, calibrated PRF localization, RV and phase coverage are incomplete. Unverified lead.</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small">historical narrative; superseded by 2026-09-30 follow-up; original measurements retained</td></tr>
+            <tr>
+              <td class="id" data-label="Quantity">E1_S90</td>
+              <td class="measured-val" data-label="Value">BJD 2460757.3199, depth 7553 +/- 277 ppm (box fit), shape ratio 1.08 +/- 0.06, duration ratio 1.00</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method"><span class="unset">not recorded</span></td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">E2_S101_rejected</td>
+              <td class="measured-val" data-label="Value">BJD 2461107.6407, difference-image centroid 6.74 arcsec off at 11.5 sigma, POS_CORR2 +28.9 sigma, depth 1614-7796 ppm across detrendings — an aperture-loss/pointing artifact; supports no period</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method"><span class="unset">not recorded</span></td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">HARPS descriptive RV range</td>
+              <td class="measured-val" data-label="Value">0.08750691315560033</td>
+              <td class="small" data-label="Unit">km/s</td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method">six pipeline RVC epochs; range is not orbital K or mass</td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">alias_family_16_aliases</td>
+              <td class="measured-val" data-label="Value">P = 700.62, 350.31, 233.54, 175.16, 140.12, 116.77, 100.09, 87.58, 77.85, 70.06, 63.69, 58.39, 53.89, 50.04, 36.88, 35.03 d (density limit excludes 18.44 d)</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method"><span class="unset">not recorded</span></td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">delta_T_reference_to_E1</td>
+              <td class="measured-val" data-label="Value">700.6242</td>
+              <td class="small" data-label="Unit">d</td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method">reference S64 to accepted E1 S90; allowed aliases P = ΔT/n, including 350.31 d</td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">no_secondary_E1</td>
+              <td class="measured-val" data-label="Value">with E2 excluded, phase-0.5 windows are clean at all covered aliases (e.g. P 35.03: -80 +/- 186; 50.04: +313 +/- 167 ppm)</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method"><span class="unset">not recorded</span></td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">red_noise_significance_E1</td>
+              <td class="measured-val" data-label="Value">local robust statistic 36.0 relative to 300 random epochs; zero exceedances, search-wide false-alarm rate not estimated</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method"><span class="unset">not recorded</span></td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">reference_depth</td>
+              <td class="measured-val" data-label="Value">7020</td>
+              <td class="small" data-label="Unit">ppm</td>
+              <td class="small" data-label="Uncertainty">+/-282</td>
+              <td class="small" data-label="Method">PDCSAP median residual (catalogue depth for TOI-3500.02: 8095 ppm)</td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">reference_duration</td>
+              <td class="measured-val" data-label="Value">7.91</td>
+              <td class="small" data-label="Unit">h</td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method">box fit</td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">reference_transit_S64_bjd</td>
+              <td class="measured-val" data-label="Value">2460056.6957</td>
+              <td class="small" data-label="Unit">BJD_TDB</td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method">box fit</td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">stellar_priors</td>
+              <td class="measured-val" data-label="Value">1.10 Rsun, 0.94 Msun host (density limit), host G 11.35 — RV-measurable; sibling TOI-3500.01 (P 7.3436 d, PC) transit is not the signal</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method"><span class="unset">not recorded</span></td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">superseded_bottom_line_2026-09-27</td>
+              <td class="measured-val" data-label="Value">Two repeat dips remain in the TIC 443666343 aperture (the S90 event E1 and the S64 reference; S101 E2 is rejected as an aperture-loss/pointing artifact). Their depth, duration and shape agree, and their difference images lie near the target. A 2026-09-27 two-source Gaussian-PSF sensitivity grid usually prefers the target over the 3.71-arcsec co-moving neighbour, but the preference reverses under plausible PSF/registration perturbations because the sources are only 0.184 TESS pixel apart. Localization therefore remains inconclusive. Sixteen aliases P = 700.6242/n over 35.03–700.62 d remain; search-wide false alarms, calibrated PRF localization, RV and phase coverage are incomplete. Unverified lead.</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method">historical narrative; superseded by 2026-09-30 follow-up; original measurements retained</td>
+            </tr>
           </tbody>
         </table>
       </div>
@@ -176,7 +249,7 @@
   <div class="wrap">
     <p><strong>Project Cygnus / Astraea</strong><br>Cygnus publishes selected research records and links to original products at their source archives.</p>
     <p>Cygnus uses the <span class="id">CYG-</span> prefix for local working identifiers. Official designations come from the relevant catalog or naming authority. Evidence levels describe how well observations and audit checks support each candidate.</p>
-    <p>Cygnus 0.1.0 built this site from publication manifests on <time datetime="2026-11-25T04:20:42Z" class="mono">2026-11-25T04:20:42Z</time>.
+    <p>Cygnus 0.1.0 built this site from publication manifests on <time datetime="2026-11-25T14:26:25Z" class="mono">2026-11-25T14:26:25Z</time>.
       <a href="/data/catalog.json">Machine-readable catalog</a> · <a href="/methods/#publication-boundary">Publication policy</a></p>
   </div>
 </footer>

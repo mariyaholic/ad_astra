@@ -45,31 +45,46 @@
 </header>
 
 <section aria-label="Candidate dossiers">
-    <div class="table-wrap" tabindex="0" role="region" aria-label="Ranked leads">
+    <div class="table-wrap" data-responsive="cards" tabindex="0" role="region" aria-label="Ranked leads">
       <table class="candidates-table">
         <caption>The table orders dossiers by evidence level, then by working ID.</caption>
         <thead><tr><th scope="col">Working ID</th><th scope="col">Evidence</th><th scope="col">Audit</th><th scope="col">Bottom line</th><th scope="col">Next test</th></tr></thead>
         <tbody>
           <tr>
-            <td class="id"><a href="/candidates/CYG-2026-09-TOI224.01/">CYG-2026-09-TOI224.01</a></td>
-            <td class="small">Unverified lead</td>
-            <td class="small nowrap"><span class="state state--passed">7 passed</span><br><span class="state state--failed">4 failed</span><br><span class="state state--inconclusive">8 inconclusive</span><br><span class="state state--not_tested">4 not tested</span><br></td>
-            <td class="small">A new Sector 107 FFI dip repeats near the conditional 31.57966184-day timing family, but its 0.618-arcsec displacement at a 4.71 block-bootstrap ratio leaves localization inconclusive. Gaia records a 49.801-km/s robust RV range over 21 accepted transits, GOF 41.54 and RUWE 9.18; SOAR literature resolves a close companion and favors an eclipsing binary. S106 remains rejected. A clean single-star planet interpretation is unsupported; which component eclipses and its orbit remain unresolved. Unverified lead.</td>
-            <td class="small">Resolve the S107 significant subpixel displacement with component-aware PRF/registration and same-CCD/pointing controls. Obtain or recover phase-spread component velocities; fit a binary orbit before assigning the eclipse or companion mass. New repeat timing alone is insufficient.</td>
+            <td class="id" data-label="Working ID"><a href="/candidates/CYG-2026-09-TOI224.01/">CYG-2026-09-TOI224.01</a></td>
+            <td class="small" data-label="Evidence">Unverified lead</td>
+            <td class="small nowrap" data-label="Audit"><span class="audit-badges">
+                <span class="state state--passed">7 passed</span>
+                <span class="state state--failed">4 failed</span>
+                <span class="state state--inconclusive">8 inconclusive</span>
+                <span class="state state--not_tested">4 not tested</span>
+            </span></td>
+            <td class="small" data-label="Bottom line">A new Sector 107 FFI dip repeats near the conditional 31.57966184-day timing family, but its 0.618-arcsec displacement at a 4.71 block-bootstrap ratio leaves localization inconclusive. Gaia records a 49.801-km/s robust RV range over 21 accepted transits, GOF 41.54 and RUWE 9.18; SOAR literature resolves a close companion and favors an eclipsing binary. S106 remains rejected. A clean single-star planet interpretation is unsupported; which component eclipses and its orbit remain unresolved. Unverified lead.</td>
+            <td class="small" data-label="Next test">Resolve the S107 significant subpixel displacement with component-aware PRF/registration and same-CCD/pointing controls. Obtain or recover phase-spread component velocities; fit a binary orbit before assigning the eclipse or companion mass. New repeat timing alone is insufficient.</td>
           </tr>
           <tr>
-            <td class="id"><a href="/candidates/CYG-2026-09-TOI2666.01/">CYG-2026-09-TOI2666.01</a></td>
-            <td class="small">Unverified lead</td>
-            <td class="small nowrap"><span class="state state--passed">11 passed</span><br><span class="state state--failed">4 failed</span><br><span class="state state--inconclusive">4 inconclusive</span><br><span class="state state--not_tested">7 not tested</span><br></td>
-            <td class="small">S35/S99 V-shaped dips persist under independent baseline choices. Zhang 2024 primary Keck/HIRES evidence identifies HIP 45621/TOI 2666 as a spectroscopic binary with 35 km/s component separation, corroborating the close-companion alternative. The later eclipse is not linked to a solved stellar orbit. Earlier S8 FFI tests robustly exclude 0 of 52 historical aliases across exposure integration and timing slack; noisy reductions cannot supply a clean nondetection. Unverified event interpretation; binarity independently established. Two public FEROS spectra from 2006/2009 were retrieved; their relative-shift blocks disagree by 53 km/s, so no usable component velocities or orbit are claimed. A bounded public Keck HIRES coordinate query returns three raw observations from 1998/2021; exact-name selection returns zero. Documented public access recovered all three primary header prefixes: each TARGNAME is 80133, consistent with intended HD 80133 targeting. Iodine is out for 1998/February 2021 and in for May 2021. KOA lists 18/59/58 associated calibrations; suitability, acquired component identity and component velocities remain untested. No full science or calibration FITS was downloaded; no extra velocities or orbit are claimed.</td>
-            <td class="small">Recover multi-epoch component spectra/RVs of HD 80133/HIP 45621 and fit an SB2 orbit against the observed eclipse times. No S8 alias exclusion is robust; do not restore a single-star radius or infer a planet from the light curve alone. Screen the three public KOA raw observations for exact-source identity and science-grade calibration before extracting component velocities.</td>
+            <td class="id" data-label="Working ID"><a href="/candidates/CYG-2026-09-TOI2666.01/">CYG-2026-09-TOI2666.01</a></td>
+            <td class="small" data-label="Evidence">Unverified lead</td>
+            <td class="small nowrap" data-label="Audit"><span class="audit-badges">
+                <span class="state state--passed">11 passed</span>
+                <span class="state state--failed">4 failed</span>
+                <span class="state state--inconclusive">4 inconclusive</span>
+                <span class="state state--not_tested">7 not tested</span>
+            </span></td>
+            <td class="small" data-label="Bottom line">S35/S99 V-shaped dips persist under independent baseline choices. Zhang 2024 primary Keck/HIRES evidence identifies HIP 45621/TOI 2666 as a spectroscopic binary with 35 km/s component separation, corroborating the close-companion alternative. The later eclipse is not linked to a solved stellar orbit. Earlier S8 FFI tests robustly exclude 0 of 52 historical aliases across exposure integration and timing slack; noisy reductions cannot supply a clean nondetection. Unverified event interpretation; binarity independently established. Two public FEROS spectra from 2006/2009 were retrieved; their relative-shift blocks disagree by 53 km/s, so no usable component velocities or orbit are claimed. A bounded public Keck HIRES coordinate query returns three raw observations from 1998/2021; exact-name selection returns zero. Documented public access recovered all three primary header prefixes: each TARGNAME is 80133, consistent with intended HD 80133 targeting. Iodine is out for 1998/February 2021 and in for May 2021. KOA lists 18/59/58 associated calibrations; suitability, acquired component identity and component velocities remain untested. No full science or calibration FITS was downloaded; no extra velocities or orbit are claimed.</td>
+            <td class="small" data-label="Next test">Recover multi-epoch component spectra/RVs of HD 80133/HIP 45621 and fit an SB2 orbit against the observed eclipse times. No S8 alias exclusion is robust; do not restore a single-star radius or infer a planet from the light curve alone. Screen the three public KOA raw observations for exact-source identity and science-grade calibration before extracting component velocities.</td>
           </tr>
           <tr>
-            <td class="id"><a href="/candidates/CYG-2026-09-TOI3500.02/">CYG-2026-09-TOI3500.02</a></td>
-            <td class="small">Unverified lead</td>
-            <td class="small nowrap"><span class="state state--passed">11 passed</span><br><span class="state state--failed">5 failed</span><br><span class="state state--inconclusive">8 inconclusive</span><br><span class="state state--not_tested">6 not tested</span><br></td>
-            <td class="small">S64/S90 dips persist, but official UPDATED_2.0 TESS PRFs do not assign the deficit robustly between the 0.18-pixel-separated Gaia A/B pair. Source preference reverses with allowed registration and 1/3/5-percent model floors; static PRF residuals exceed nominal interpolation accuracy. S101 remains rejected and supplies no period preference. All 16 baseline aliases remain open; Gaia RV summaries provide no orbit or companion-mass bound. Unverified lead. Six public HARPS epochs span 111.785 days with 87.507 m/s corrected-RV range. A conditional circular 50.0446-day fit gives signed K about 39 m/s but six epochs, line-width correlation and unresolved source identity prevent confirmation or alias rejection. Eighteen further HARPS and six FEROS products return HTTP 401. A relative-spectrum attempt on 23 FEROS and 6 HARPS spectra fails the independent HARPS precision check (168 m/s RMS); derived shifts are not accepted orbital velocities. A completed 31-input line-mask rerun gives HARPS CCF-alignment disagreement RMS 10.9458 m/s (R50G2) and 10.8503 m/s (K0), both failing the 10 m/s requirement. FEROS midpoint barycentric replacement deltas are roughly -103 to +173 m/s; release products also lack simultaneous-reference drift correction and usable ERR arrays. FEROS profile shifts remain unvalidated.</td>
-            <td class="small">Use validated empirical sector PRFs or resolved time-series photometry for A/B; seek another clean event or component RV series. Retain all 16 aliases, exclude S101 from period evidence, and do not treat catalog RV range as an orbital semiamplitude. Improve and validate line-mask/continuum spectral RV extraction; test the 50.0446-day hypothesis against activity and blended components using additional accessible spectra.</td>
+            <td class="id" data-label="Working ID"><a href="/candidates/CYG-2026-09-TOI3500.02/">CYG-2026-09-TOI3500.02</a></td>
+            <td class="small" data-label="Evidence">Unverified lead</td>
+            <td class="small nowrap" data-label="Audit"><span class="audit-badges">
+                <span class="state state--passed">11 passed</span>
+                <span class="state state--failed">5 failed</span>
+                <span class="state state--inconclusive">8 inconclusive</span>
+                <span class="state state--not_tested">6 not tested</span>
+            </span></td>
+            <td class="small" data-label="Bottom line">S64/S90 dips persist, but official UPDATED_2.0 TESS PRFs do not assign the deficit robustly between the 0.18-pixel-separated Gaia A/B pair. Source preference reverses with allowed registration and 1/3/5-percent model floors; static PRF residuals exceed nominal interpolation accuracy. S101 remains rejected and supplies no period preference. All 16 baseline aliases remain open; Gaia RV summaries provide no orbit or companion-mass bound. Unverified lead. Six public HARPS epochs span 111.785 days with 87.507 m/s corrected-RV range. A conditional circular 50.0446-day fit gives signed K about 39 m/s but six epochs, line-width correlation and unresolved source identity prevent confirmation or alias rejection. Eighteen further HARPS and six FEROS products return HTTP 401. A relative-spectrum attempt on 23 FEROS and 6 HARPS spectra fails the independent HARPS precision check (168 m/s RMS); derived shifts are not accepted orbital velocities. A completed 31-input line-mask rerun gives HARPS CCF-alignment disagreement RMS 10.9458 m/s (R50G2) and 10.8503 m/s (K0), both failing the 10 m/s requirement. FEROS midpoint barycentric replacement deltas are roughly -103 to +173 m/s; release products also lack simultaneous-reference drift correction and usable ERR arrays. FEROS profile shifts remain unvalidated.</td>
+            <td class="small" data-label="Next test">Use validated empirical sector PRFs or resolved time-series photometry for A/B; seek another clean event or component RV series. Retain all 16 aliases, exclude S101 from period evidence, and do not treat catalog RV range as an orbital semiamplitude. Improve and validate line-mask/continuum spectral RV extraction; test the 50.0446-day hypothesis against activity and blended components using additional accessible spectra.</td>
           </tr>
         </tbody>
       </table>
@@ -100,7 +115,7 @@
   <div class="wrap">
     <p><strong>Project Cygnus / Astraea</strong><br>Cygnus publishes selected research records and links to original products at their source archives.</p>
     <p>Cygnus uses the <span class="id">CYG-</span> prefix for local working identifiers. Official designations come from the relevant catalog or naming authority. Evidence levels describe how well observations and audit checks support each candidate.</p>
-    <p>Cygnus 0.1.0 built this site from publication manifests on <time datetime="2026-11-25T04:20:42Z" class="mono">2026-11-25T04:20:42Z</time>.
+    <p>Cygnus 0.1.0 built this site from publication manifests on <time datetime="2026-11-25T14:26:25Z" class="mono">2026-11-25T14:26:25Z</time>.
       <a href="/data/catalog.json">Machine-readable catalog</a> · <a href="/methods/#publication-boundary">Publication policy</a></p>
   </div>
 </footer>

@@ -51,30 +51,127 @@
   <p>Cygnus uses <span class="id">CYG-2026-09-TOI224.01</span> to track this signal. The identifier is not an official catalog designation. Establishing the source and whether it is new requires separate evidence.</p>
 </div>
 
+
 <div class="grid-2">
   <div>
     <section class="section" aria-labelledby="measured">
       <h2 class="section-title" id="measured">Measured signal</h2>
-      <div class="table-wrap" tabindex="0" role="region" aria-label="Measured signal">
-        <table>
-          <thead><tr><th scope="col">Quantity</th><th scope="col" class="num">Value</th><th scope="col">Unit</th><th scope="col">Uncertainty</th><th scope="col">Method</th></tr></thead>
+      <div class="table-wrap" data-responsive="cards" tabindex="0" role="region" aria-label="Measured signal">
+        <table class="measured-table">
+          <thead><tr><th scope="col">Quantity</th><th scope="col">Value</th><th scope="col">Unit</th><th scope="col">Uncertainty</th><th scope="col">Method</th></tr></thead>
           <tbody>
-            <tr><td class="id">E1_S29</td><td class="num">BJD 2459092.1803, depth 78141 +/- 927 ppm, 1.25 h</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td></tr>
-            <tr><td class="id">E2_S69</td><td class="num">BJD 2460197.4715, depth 77897 +/- 1002 ppm, 1.25 h</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td></tr>
-            <tr><td class="id">E3_S96</td><td class="num">BJD 2460923.7950, depth 74302 +/- 1223 ppm, 1.25 h</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td></tr>
-            <tr><td class="id">E4_S106</td><td class="num">BJD 2461239.5866, depth 74089 +/- 1009 ppm, 1.25 h</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td></tr>
-            <tr><td class="id">S107 descriptive depth_ppm</td><td class="num">77185.43203095568</td><td class="small">ppm</td><td class="small"><span class="unset">not recorded</span></td><td class="small">fixed 1.2473 h box; no physical radius inference</td></tr>
-            <tr><td class="id">S107 difference offset</td><td class="num">0.6177606986208493</td><td class="small">arcsec</td><td class="small"><span class="unset">not recorded</span></td><td class="small">4.71 block-bootstrap ratio; localization inconclusive</td></tr>
-            <tr><td class="id">catalogued_period</td><td class="num">705.5845 d (TOI table, APC)</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small">incommensurate: 705.58/31.58 = 22.34, not an integer; the observed 4-event train contradicts it</td></tr>
-            <tr><td class="id">common_period_data_allowed</td><td class="num">31.5798</td><td class="small">d</td><td class="small"><span class="unset">not recorded</span></td><td class="small">harmonic families P = dT/n per event (+/-0.75 h tolerance, coverage + density limits); intersection over n = 23 (E1), 58 (E2), 81 (E3), 91 (E4)</td></tr>
-            <tr><td class="id">depth_ratios_vs_reference</td><td class="num">E1 0.98 +/- 0.02; E2 0.97 +/- 0.02; E3 0.93 +/- 0.02; E4 0.93 +/- 0.02</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small">box fits</td></tr>
-            <tr><td class="id">red_noise_significance_per_event</td><td class="num">local robust statistics 126.8 / 135.2 / 99.8 / 112.2 relative to 300 random epochs; zero exceedances, search-wide false-alarm rate not estimated</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td></tr>
-            <tr><td class="id">reference_V_shape_index</td><td class="num">1.49</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small">box/width profile comparison</td></tr>
-            <tr><td class="id">reference_depth</td><td class="num">79895</td><td class="small">ppm</td><td class="small">+/-1033</td><td class="small">median PDCSAP residual in +/-duration/2 vs 2-d running median</td></tr>
-            <tr><td class="id">reference_duration</td><td class="num">1.25</td><td class="small">h</td><td class="small"><span class="unset">not recorded</span></td><td class="small">box fit</td></tr>
-            <tr><td class="id">reference_transit_S2_bjd</td><td class="num">2458365.8438</td><td class="small">BJD_TDB</td><td class="small"><span class="unset">not recorded</span></td><td class="small">box fit of the merged screen candidate</td></tr>
-            <tr><td class="id">stellar_density_limit</td><td class="num">conditional on 0.49 Rsun, 0.52 Msun Gaia-derived host priors; RUWE 9.18 makes these uncertain</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td></tr>
-            <tr><td class="id">superseded_bottom_line_2026-09-27</td><td class="num">Four deep repeat dips measured in the target aperture in four TESS sectors form a single harmonic family with P = 31.5798 d (n = 23/58/81/91 from the reference): one timing family fits the measured spacings, though E4 localization fails, and the TOI table&#39;s own P = 705.5845 d is incommensurate with the better-localized event spacing (705.58/31.58 = 22.34, non-integer). A deep eclipsing companion on the target is plausible from E1-E3, but E4 has a displaced difference image and the host has Gaia RUWE 9.18; the period and the planet-vs-EB question are unresolved (RV not tested) — Unverified lead.</td><td class="small"><span class="unset">not recorded</span></td><td class="small"><span class="unset">not recorded</span></td><td class="small">historical narrative; superseded by 2026-09-30 follow-up; original measurements retained</td></tr>
+            <tr>
+              <td class="id" data-label="Quantity">E1_S29</td>
+              <td class="measured-val" data-label="Value">BJD 2459092.1803, depth 78141 +/- 927 ppm, 1.25 h</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method"><span class="unset">not recorded</span></td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">E2_S69</td>
+              <td class="measured-val" data-label="Value">BJD 2460197.4715, depth 77897 +/- 1002 ppm, 1.25 h</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method"><span class="unset">not recorded</span></td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">E3_S96</td>
+              <td class="measured-val" data-label="Value">BJD 2460923.7950, depth 74302 +/- 1223 ppm, 1.25 h</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method"><span class="unset">not recorded</span></td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">E4_S106</td>
+              <td class="measured-val" data-label="Value">BJD 2461239.5866, depth 74089 +/- 1009 ppm, 1.25 h</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method"><span class="unset">not recorded</span></td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">S107 descriptive depth_ppm</td>
+              <td class="measured-val" data-label="Value">77185.43203095568</td>
+              <td class="small" data-label="Unit">ppm</td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method">fixed 1.2473 h box; no physical radius inference</td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">S107 difference offset</td>
+              <td class="measured-val" data-label="Value">0.6177606986208493</td>
+              <td class="small" data-label="Unit">arcsec</td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method">4.71 block-bootstrap ratio; localization inconclusive</td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">catalogued_period</td>
+              <td class="measured-val" data-label="Value">705.5845 d (TOI table, APC)</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method">incommensurate: 705.58/31.58 = 22.34, not an integer; the observed 4-event train contradicts it</td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">common_period_data_allowed</td>
+              <td class="measured-val" data-label="Value">31.5798</td>
+              <td class="small" data-label="Unit">d</td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method">harmonic families P = dT/n per event (+/-0.75 h tolerance, coverage + density limits); intersection over n = 23 (E1), 58 (E2), 81 (E3), 91 (E4)</td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">depth_ratios_vs_reference</td>
+              <td class="measured-val" data-label="Value">E1 0.98 +/- 0.02; E2 0.97 +/- 0.02; E3 0.93 +/- 0.02; E4 0.93 +/- 0.02</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method">box fits</td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">red_noise_significance_per_event</td>
+              <td class="measured-val" data-label="Value">local robust statistics 126.8 / 135.2 / 99.8 / 112.2 relative to 300 random epochs; zero exceedances, search-wide false-alarm rate not estimated</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method"><span class="unset">not recorded</span></td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">reference_V_shape_index</td>
+              <td class="measured-val" data-label="Value">1.49</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method">box/width profile comparison</td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">reference_depth</td>
+              <td class="measured-val" data-label="Value">79895</td>
+              <td class="small" data-label="Unit">ppm</td>
+              <td class="small" data-label="Uncertainty">+/-1033</td>
+              <td class="small" data-label="Method">median PDCSAP residual in +/-duration/2 vs 2-d running median</td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">reference_duration</td>
+              <td class="measured-val" data-label="Value">1.25</td>
+              <td class="small" data-label="Unit">h</td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method">box fit</td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">reference_transit_S2_bjd</td>
+              <td class="measured-val" data-label="Value">2458365.8438</td>
+              <td class="small" data-label="Unit">BJD_TDB</td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method">box fit of the merged screen candidate</td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">stellar_density_limit</td>
+              <td class="measured-val" data-label="Value">conditional on 0.49 Rsun, 0.52 Msun Gaia-derived host priors; RUWE 9.18 makes these uncertain</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method"><span class="unset">not recorded</span></td>
+            </tr>
+            <tr>
+              <td class="id" data-label="Quantity">superseded_bottom_line_2026-09-27</td>
+              <td class="measured-val" data-label="Value">Four deep repeat dips measured in the target aperture in four TESS sectors form a single harmonic family with P = 31.5798 d (n = 23/58/81/91 from the reference): one timing family fits the measured spacings, though E4 localization fails, and the TOI table&#39;s own P = 705.5845 d is incommensurate with the better-localized event spacing (705.58/31.58 = 22.34, non-integer). A deep eclipsing companion on the target is plausible from E1-E3, but E4 has a displaced difference image and the host has Gaia RUWE 9.18; the period and the planet-vs-EB question are unresolved (RV not tested) — Unverified lead.</td>
+              <td class="small" data-label="Unit"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Uncertainty"><span class="unset">not recorded</span></td>
+              <td class="small" data-label="Method">historical narrative; superseded by 2026-09-30 follow-up; original measurements retained</td>
+            </tr>
           </tbody>
         </table>
       </div>
@@ -180,7 +277,7 @@
   <div class="wrap">
     <p><strong>Project Cygnus / Astraea</strong><br>Cygnus publishes selected research records and links to original products at their source archives.</p>
     <p>Cygnus uses the <span class="id">CYG-</span> prefix for local working identifiers. Official designations come from the relevant catalog or naming authority. Evidence levels describe how well observations and audit checks support each candidate.</p>
-    <p>Cygnus 0.1.0 built this site from publication manifests on <time datetime="2026-11-25T04:20:42Z" class="mono">2026-11-25T04:20:42Z</time>.
+    <p>Cygnus 0.1.0 built this site from publication manifests on <time datetime="2026-11-25T14:26:25Z" class="mono">2026-11-25T14:26:25Z</time>.
       <a href="/data/catalog.json">Machine-readable catalog</a> · <a href="/methods/#publication-boundary">Publication policy</a></p>
   </div>
 </footer>
