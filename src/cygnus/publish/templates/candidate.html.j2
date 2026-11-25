@@ -50,6 +50,7 @@
 
     <section class="section" aria-labelledby="audit">
       <h2 class="section-title" id="audit">Artifact audit <span class="count">{{ d.audit | length }} tests</span></h2>
+      {% if d.audit %}{{ m.audit_bar(d.audit_counts, d.audit | length, d.id) }}{% endif %}
       <div class="table-wrap" tabindex="0" role="region" aria-label="Artifact audit">
         <table>
           <thead><tr><th scope="col">Test</th><th scope="col">State</th></tr></thead>
@@ -101,6 +102,7 @@
       <p class="panel-title">Evidence level</p>
       {{ m.ladder(d.evidence_rank) }}
     </div>
+    {{ m.locator_panel(locator) }}
     <div class="panel">
       <p class="panel-title">Provenance</p>
       {% if d.provenance %}<dl class="meta">{% for k, v in d.provenance.items() %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>{% else %}<p class="unset">None recorded.</p>{% endif %}

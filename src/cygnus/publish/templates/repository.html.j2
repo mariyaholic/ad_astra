@@ -12,7 +12,10 @@
 <form class="filters" data-filter hidden role="search" aria-label="Filter the repository">
   <div class="field">
     <label for="q">Search titles and descriptions</label>
-    <input id="q" type="search" name="q" autocomplete="off" placeholder="e.g. TESS, manifest, prior-art">
+    <div class="search-wrap">
+      <input id="q" type="search" name="q" autocomplete="off" placeholder="e.g. TESS, manifest, prior-art">
+      <kbd class="kbd-hint" aria-hidden="true">/</kbd>
+    </div>
   </div>
   <fieldset>
     <legend>Type</legend>

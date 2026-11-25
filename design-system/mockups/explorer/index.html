@@ -32,7 +32,8 @@
     <button type="button" class="nav-btn" data-open="sources">Sources</button>
   </nav>
   <label class="find"><span class="vh">Go to target</span>
-    <input id="find" list="target-names" placeholder="Go to target…" autocomplete="off">
+    <input id="find" list="target-names" placeholder="Go to target…" autocomplete="off" aria-keyshortcuts="/">
+    <kbd class="find-kbd" aria-hidden="true">/</kbd>
     <datalist id="target-names"></datalist>
   </label>
   <button class="mode" id="mode" type="button" aria-pressed="false" title="Red night-vision mode for use at the telescope">Night vision</button>
@@ -52,6 +53,8 @@
       <button type="button" class="ghost" id="intro-close">Explore freely</button>
     </div>
   </section>
+
+  <nav class="lead-strip" id="lead-strip" aria-label="Quick jump to active leads" hidden></nav>
 
   <nav class="rail" id="rail" aria-label="Targets">
     <button type="button" class="rail-toggle" id="rail-toggle" aria-expanded="true" aria-controls="rail-list">Targets</button>

@@ -24,6 +24,7 @@
     mw: [true, 'Milky Way · Gaia counts', 'Sky', 'soft', 'linear-gradient(90deg,rgba(200,205,225,.15),rgba(214,220,240,.55))'],
     stars: [true, 'Bright stars · BSC5', 'Sky', 'soft', 'radial-gradient(circle,#fff 30%,transparent 35%) 0 0/8px 8px'],
     consts: [true, 'Constellation names', 'Sky', '', 'transparent'],
+    lines: [true, 'Constellation lines · BSC5', 'Sky', '', 'rgba(186,200,224,.45)'],
     grid: [true, 'RA / Dec grid', 'Sky', '', 'rgba(150,170,210,.5)'],
     ref: [true, 'Ecliptic · galactic plane', 'Sky', 'dash', 'rgba(214,160,102,.8)'],
     patches: [true, 'Query footprints', 'Project', 'multi', ''],
@@ -189,12 +190,32 @@
     if (on('grid')) drawGrid(f);
     if (on('ref')) drawRef();
     drawImages(f);
+    if (on('lines')) drawConstLines(f);
     if (on('stars')) drawStars(f);
     if (on('gaia')) drawGaia(f);
     if (on('consts')) drawConsts(f);
     if (on('patches')) drawPatches(f);
     drawTargets(f);
+    if (on('grid')) drawVernier();
     updateScale();
+  }
+
+  function drawVernier() {
+    const edge = 0.5 / DPR;
+    ctx.save();
+    ctx.lineWidth = 1 / DPR;
+    ctx.strokeStyle = 'rgba(232,188,114,.14)';
+    ctx.strokeRect(edge, edge, W - 2 * edge, H - 2 * edge);
+    ctx.strokeStyle = 'rgba(232,188,114,0.22)';
+    ctx.beginPath();
+    for (let tick = 24; tick < W; tick += 24) {
+      const x = Math.round(tick * DPR) / DPR + edge;
+      const length = tick % 120 === 0 ? 8 : 4;
+      ctx.moveTo(x, edge); ctx.lineTo(x, edge + length);
+      ctx.moveTo(x, H - edge); ctx.lineTo(x, H - edge - length);
+    }
+    ctx.stroke();
+    ctx.restore();
   }
 
   function drawMW(f) {
@@ -264,6 +285,22 @@
     }
   }
   function label(p, text, col) { const s = project(p); if (!s) return; ctx.fillStyle = col; ctx.fillText(text, s[0] + 6, s[1] - 6); }
+
+  function drawConstLines(f) {
+    const alpha = 0.17 * smooth(5, 25, f);
+    if (!alpha) return;
+    const maxDistance = Math.max(W, H) * 0.75;
+    ctx.lineWidth = 0.8;
+    ctx.strokeStyle = `rgba(196,206,224,${alpha})`;
+    ctx.beginPath();
+    for (const [a, b] of SKY.const_lines || []) {
+      const p = project(SKY.stars[a].v), q = project(SKY.stars[b].v);
+      if (p && q && Math.hypot(q[0] - p[0], q[1] - p[1]) < maxDistance) {
+        ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]);
+      }
+    }
+    ctx.stroke();
+  }
 
   function drawStars(f) {
     const boost = Math.max(0.55, Math.min(2.4, Math.pow(60 / f, 0.45)));
@@ -564,6 +601,15 @@
     if (k) { e.preventDefault(); stopTour(); k(); view.ra = (view.ra + 2 * Math.PI) % (2 * Math.PI); dirty = true; }
   });
   document.addEventListener('keydown', e => {
+    const active = document.activeElement;
+    if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !lightbox &&
+        !active?.matches('input, textarea, select') && !active?.isContentEditable) {
+      e.preventDefault();
+      const f = $('#find');
+      f.focus();
+      f.select();
+      return;
+    }
     if (e.key !== 'Escape') return;
     stopTour();
     if (lightbox) closeCompare();
@@ -628,6 +674,19 @@
       lg.append(l);
     }
     lf.append(lg);
+    const leads = SKY.targets.filter(t => t.map_group === 'leads').sort((a, b) => a.name.localeCompare(b.name));
+    const shortcuts = new Set([...leads, ...SKY.targets.filter(t => t.id === 'wasp-12')]);
+    const strip = $('#lead-strip');
+    if (shortcuts.size) strip.append(h('span', { class: 'lead-strip-label' }, 'Leads'));
+    for (const t of shortcuts) {
+      const btn = h('button', { type: 'button', class: 'lead-pill', 'data-id': t.id }, t.name,
+        t.id === 'wasp-12' ? h('small', { class: 'lead-control' }, 'control') : null);
+      btn.addEventListener('click', () => {
+        if (lightbox) closeCompare();
+        select(t, { trigger: btn });
+      });
+      strip.append(btn);
+    }
     const groups = targetGroups;
     const list = $('#rail-list'), dl = $('#target-names');
     for (const [st, title] of groups) {
@@ -696,8 +755,7 @@
     document.querySelectorAll('[data-open="sources"]').forEach(b => b.addEventListener('click', () => openSources(b)));
     const nT = SKY.targets.length, nP = SKY.targets.reduce((s, t) => s + t.patches.length, 0);
     const nA = SKY.targets.filter(t => t.status === 'analysed').length;
-    const active = SKY.targets.filter(t => t.map_group === 'leads').length;
-    $('#counts').textContent = `${nT} recorded positions · ${active} active Unverified leads · ${nA} targets analysed · ${nP} query footprints`;
+    $('#counts').textContent = `${nT} recorded positions · ${leads.length} active Unverified leads · ${nA} targets analysed · ${nP} query footprints`;
   }
 
   // ------------------------------------------------------------ tour
@@ -732,9 +790,11 @@
     for (const k of kids.flat()) if (k != null) el.append(k.nodeType ? k : document.createTextNode(String(k)));
     return el;
   };
-  function hideIntro() {
+  function hideIntro({ focusMap = true } = {}) {
     $('#intro').hidden = true;
-    cv.focus();
+    const strip = $('#lead-strip');
+    strip.hidden = !strip.querySelector('.lead-pill');
+    if (focusMap) cv.focus();
   }
   function restoreFocus(trigger) {
     (trigger?.isConnected && trigger.getClientRects().length ? trigger : cv).focus({ preventScroll: true });
@@ -742,6 +802,10 @@
   function setSelected(t) {
     selected = t;
     updateTargetFilters();
+    for (const btn of $('#lead-strip').querySelectorAll('.lead-pill')) {
+      if (btn.dataset.id === selected?.id) btn.setAttribute('aria-current', 'true');
+      else btn.removeAttribute('aria-current');
+    }
     const url = new URL(location.href);
     url.hash = t?.id || '';
     if (url.href !== location.href) history.replaceState(null, '', url);
@@ -769,7 +833,7 @@
   function select(t, { fromTour = false, trigger = cv } = {}) {
     if (!fromTour) stopTour();
     setSelected(t);
-    $('#intro').hidden = true;
+    hideIntro({ focusMap: false });
     if (t.field) loadField(t, { retry: true });
     renderPanel(t);
     showPanel(trigger, !fromTour);
@@ -781,6 +845,8 @@
   const folds = t => (t.records || []).flatMap(r => (r.plots || []).filter(p => p.type === 'fold').map(p => ({ ...p, rec: r })));
   function renderPanel(t) {
     const P = $('#p-body'); P.replaceChildren();
+    const tiers = ['T0', 'T1', 'T2', 'T3', 'T4'];
+    const earned = tiers.indexOf(t.tier_audit?.tier);
     P.append(
       h('h2', { id: 'p-title' }, t.name),
       h('p', { class: 'kind' }, KIND[t.cat] + (t.system ? ` · ${t.system.planets.length} known planet${t.system.planets.length > 1 ? 's' : ''} in the NASA Exoplanet Archive` : '')),
@@ -788,6 +854,13 @@
         h('small', {}, `${t.frame} · ${t.resolver}${t.resolved ? ' · resolved ' + t.resolved.replace('T', ' ').replace('Z', ' UTC') : ''}`)),
       h('p', { class: `status ${t.status}` }, t.statusText),
       t.dossier ? h('p', { class: 'note' }, h('a', { href: t.dossier.url }, 'Read the Unverified lead dossier')) : null,
+      earned >= 0 ? h('div', { class: 'tier-gates' },
+        h('ol', { class: 'tier-strip', 'aria-label': 'Earned analysis tier gates', role: 'list' }, tiers.map((tier, i) => {
+          const state = i < earned ? 'reached' : i === earned ? 'current' : 'unreached';
+          return h('li', { class: state, 'aria-current': i === earned ? 'step' : null }, tier,
+            i === earned ? null : h('span', { class: 'vh' }, ` ${state}`));
+        })),
+        h('p', { class: 'note' }, 'The earned tier gate comes from saved sky records. Eligibility differs from confirmation.')) : null,
       t.tier_audit ? h('p', { class: 'note' }, `The ${t.tier_audit.run} audit records ${t.tier_audit.tier} eligibility. ${t.tier_audit.run_at ? 'The saved run used ' + t.tier_audit.run_at + '.' : 'The saved record lacks a checkpoint.'}`,
         t.tier_audit.blockers.length ? [h('br'), t.tier_audit.blockers.join('. ')] : null) : null,
       h('div', { class: 'zooms' },
@@ -1144,6 +1217,74 @@
   // --- sections -----------------------------------------------------------
   const OUTCOME = { not_run: 'Not run', pipeline_check: 'Pipeline check', bounded_null: 'Bounded null', lead: 'Lead', candidate: 'Candidate' };
   const STATE = { passed: 'passed', failed: 'failed', inconclusive: 'inconclusive', not_tested: 'not tested' };
+  function attachPlotCrosshair(figure, svg) {
+    const { dataset, namespaceURI: ns } = svg;
+    const [x0, x1, y0, y1, ml, mt, pw, ph] = ['x0', 'x1', 'y0', 'y1', 'ml', 'mt', 'pw', 'ph'].map(key => Number(dataset[key]));
+    if (![x0, x1, y0, y1, ml, mt, pw, ph].every(Number.isFinite) || pw <= 0 || ph <= 0) return;
+    const right = ml + pw, bottom = mt + ph;
+    const crosshair = document.createElementNS(ns, 'g');
+    const vertical = document.createElementNS(ns, 'line');
+    const horizontal = document.createElementNS(ns, 'line');
+    crosshair.setAttribute('class', 'plot-crosshair');
+    crosshair.setAttribute('hidden', '');
+    crosshair.setAttribute('aria-hidden', 'true');
+    vertical.setAttribute('y1', mt);
+    vertical.setAttribute('y2', bottom);
+    horizontal.setAttribute('x1', ml);
+    horizontal.setAttribute('x2', right);
+    crosshair.append(vertical, horizontal);
+    svg.append(crosshair);
+    svg.setAttribute('tabindex', '0');
+    svg.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight Escape');
+    const prompt = 'Move the cursor or use the arrow keys to inspect plot coordinates.';
+    const readout = h('p', { class: 'plot-readout', 'aria-live': 'polite' }, prompt);
+    figure.append(readout);
+
+    let x = ml + pw / 2, y = mt + ph / 2;
+    const showAt = (localX, localY) => {
+      x = Math.max(ml, Math.min(right, localX));
+      y = Math.max(mt, Math.min(bottom, localY));
+      const xVal = x0 + (x1 - x0) * (x - ml) / pw;
+      const yVal = y0 + (y1 - y0) * (bottom - y) / ph;
+      vertical.setAttribute('x1', x);
+      vertical.setAttribute('x2', x);
+      horizontal.setAttribute('y1', y);
+      horizontal.setAttribute('y2', y);
+      crosshair.removeAttribute('hidden');
+      const time = xVal.toFixed(2).replace('-', '−');
+      const coordinate = dataset.plotType === 'fold' ? `Δt ${time} ${dataset.xunit}` : `${dataset.xunit} ${time}`;
+      const text = `${coordinate} · flux ${yVal.toFixed(4)}`;
+      if (readout.textContent !== text) readout.textContent = text;
+    };
+    const clear = () => {
+      crosshair.setAttribute('hidden', '');
+      if (readout.textContent !== prompt) readout.textContent = prompt;
+    };
+    svg.addEventListener('pointermove', e => {
+      const rect = svg.getBoundingClientRect(), box = svg.viewBox.baseVal;
+      const css = getComputedStyle(svg);
+      const left = parseFloat(css.borderLeftWidth), top = parseFloat(css.borderTopWidth);
+      const width = rect.width - left - parseFloat(css.borderRightWidth);
+      const height = rect.height - top - parseFloat(css.borderBottomWidth);
+      const scale = Math.min(width / box.width, height / box.height);
+      const localX = (e.clientX - rect.left - left - (width - box.width * scale) / 2) / scale + box.x;
+      const localY = (e.clientY - rect.top - top - (height - box.height * scale) / 2) / scale + box.y;
+      if (localX >= ml && localX <= right && localY >= mt && localY <= bottom) showAt(localX, localY);
+      else clear();
+    });
+    svg.addEventListener('pointerleave', clear);
+    svg.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && !crosshair.hasAttribute('hidden')) {
+        e.preventDefault();
+        e.stopPropagation();
+        clear();
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        showAt(x + (e.key === 'ArrowLeft' ? -1 : 1) * pw / 100, y);
+      }
+    });
+  }
+
   function recordCard(r) {
     const card = h('article', { class: 'record' },
       h('header', {},
@@ -1156,6 +1297,7 @@
       h('p', {}, r.summary));
     for (const pl of r.plots || []) {
       const f = h('figure', { class: 'rplot' }); f.innerHTML = pl.svg; // built from the record's own CSV by cygnus.skyrecord
+      attachPlotCrosshair(f, $('.plot', f));
       const bits = [pl.label + '.', `${pl.n.toLocaleString()} good cadences from ${pl.file}.`];
       if (pl.type === 'fold') bits.push(`Grey marks individual cadences and white marks 6-minute medians.${pl.veto_phase ? ` Shading marks a ±${pl.veto_phase} phase veto window.` : ''}`);
       if (pl.depth) bits.push(`The measured depth is ${depthLabel(pl.depth.value)} (${pl.depth.method}).`);

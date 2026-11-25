@@ -35,18 +35,27 @@ scripts, styles and images and uses system font fallbacks.
 - The first Tab stop skips to the sky map. With the map focused, use arrow
   keys to pan, **+** or **−** to zoom, and **Enter** to open the nearest
   displayed target.
-- Press **Escape** to close the comparison viewer, the open panel or the
-  introduction, in that order. Focus returns to the opening control when
-  it is visible, or to the map.
+- Press **Escape** to close the comparison viewer, clear a focused plot's
+  crosshair, or close the open panel or introduction. When you close a
+  viewer or panel, focus returns to the opening control when it is
+  visible, or to the map.
 - Use **Targets shown** to toggle the active Unverified leads, known
   objects and reference fields, T2/T1/T0 audits, earlier tests and other
   targets. **Show all** enables every group. **Default view** restores
   the leads and reference groups.
-- Search includes every target. A selected target stays visible even when
-  its group is off, until you clear the selection or choose another target.
+- Press **/** to focus the target search. Search includes every target.
+  A selected target stays visible even when its group is off, until you
+  clear the selection or choose another target.
+- Dismiss the introduction to use the quick-jump strip for active leads and
+  the WASP-12 control. On narrow screens, use the target rail or search.
 - Open **Layers** to toggle catalogue sources, images, query footprints
-  and reference markings. Select a query in a target panel to centre its
-  footprint on the map.
+  and reference markings. **Constellation lines · BSC5** connects stars
+  using their catalogue positions. The RA / Dec grid also shows the map's
+  perimeter ticks. Select a query in a target panel to centre its footprint
+  on the map.
+- Move the cursor inside a light curve or phase fold to inspect its axis
+  coordinates. With the plot focused, use **Left** or **Right** to step
+  along the time axis and **Escape** to clear the crosshair.
 
 ## Inputs and provenance
 
@@ -57,7 +66,7 @@ scripts, styles and images and uses system font fallbacks.
 | Analyses, plots and check states | `sky_record.json` files collected by `cygnus.skyrecord.collect` |
 | Active leads | Candidate items in public, published collections |
 | Tier eligibility | Latest saved `docs/colab_runs/*/TIER_MARKS.json` audit for each target |
-| Bright stars | Yale Bright Star Catalogue (VizieR V/50), V ≤ 6.5 |
+| Bright stars and constellation vertices | Yale Bright Star Catalogue (VizieR V/50), V ≤ 6.5 |
 | Milky Way background | Gaia DR3 source counts with G < 11 in level-5 HEALPix cells |
 | Zoomed star fields | Gaia DR3 cone queries with positions at J2016.0 |
 | Planet and host-star parameters | NASA Exoplanet Archive composite table (`pscomppars`) |
@@ -68,7 +77,8 @@ Each plot and footprint needs a recorded input. The build uses the four
 recorded check states of passed, failed, inconclusive and not tested.
 T2 marks pixel-vetting eligibility, T1 marks follow-up gates and T0 marks
 initial screening. The audit gives the run tier separately. Targets with
-missing or incomplete audit records remain untiered.
+missing or incomplete audit records remain untiered. The target panel shows
+the earned gate on the T0–T4 scale when its audit records a tier.
 
 Rendition captions name the inputs and describe illustrative choices such as
 enlarged planets, assumed orbit phases and generic limb darkening.

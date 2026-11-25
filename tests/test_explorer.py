@@ -1,6 +1,7 @@
 """Check the Explorer build, page controls and recorded target groups."""
 import importlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -50,6 +51,23 @@ def test_archive_and_builder_use_matching_slugs(explorer, name, expected):
     assert archive.slug(name) == explorer.slug(name) == expected
 
 
+def test_constellation_segments_reference_nearby_bsc_stars(explorer):
+    stars, _, const_lines = explorer.load_bsc()
+    assert const_lines
+    for a, b in const_lines:
+        assert 0 <= a < len(stars)
+        assert 0 <= b < len(stars)
+        assert 0 < explorer.sep_deg(stars[a], stars[b]) < 30
+
+
+def test_constellation_segments_skip_missing_and_distant_vertices(explorer, monkeypatch):
+    # Vega and γ Lyr are close, Canopus is distant, and HR 0 has no row.
+    monkeypatch.setattr(explorer, 'CONSTELLATION_POLYLINES', {'Lyr': ((7001, 7178, 2326, 0, 7001),)})
+    stars, _, const_lines = explorer.load_bsc()
+    [(a, b)] = const_lines
+    assert [stars[a][4], stars[b][4]] == ['α Lyr', 'γ Lyr']
+
+
 @pytest.mark.parametrize('plot', [
     {'type': 'fold', 'window_hours': 2, 'raw': [(-1, 1.0), (1, 1.0)]},
     {'type': 'timeseries', 't_range': (0, 2), 'time_col': 'Time "BJD"'},
@@ -61,6 +79,24 @@ def test_plot_svg_renders_constant_flux_and_escapes_label(explorer, plot):
     assert parsed.attrib['aria-label'] == label
     assert 'aria-label="Flux &quot;relative&quot; &#x27;+1&#x27; &lt;1 &amp; unity"' in svg
     assert parsed.find('.//path[@class="raw"]' if plot['type'] == 'fold' else './/path[@class="pts"]') is not None
+
+
+@pytest.mark.parametrize(('plot', 'xlim', 'size', 'unit'), [
+    ({'type': 'timeseries', 't_range': (2458, 2477), 'time_col': 'TIME_stored', 'time_offset_bjd': 2457000},
+     (2457.7, 2477.3), (652, 182), 'BTJD'),
+    ({'type': 'fold', 'window_hours': 2.5, 'raw': [(-1, 1.0), (1, 1.0)]},
+     (-2.5, 2.5), (372, 202), 'h'),
+])
+def test_plot_svg_exposes_axis_bounds_and_geometry(explorer, plot, xlim, size, unit):
+    svg = ElementTree.fromstring(explorer.plot_svg({**plot, 'bins': [(0, 1.0), (1, 1.0)], 'label': 'Flux'}))
+    assert svg.attrib['data-plot-type'] == plot['type']
+    assert svg.attrib['data-xunit'] == unit
+    assert tuple(float(svg.attrib[f'data-{k}']) for k in ('x0', 'x1')) == xlim
+    assert tuple(float(svg.attrib[f'data-{k}']) for k in ('y0', 'y1')) == (0.999, 1.001)
+    frame = svg.find('./rect[@class="plot-frame"]')
+    for data, attr, value in zip(('ml', 'mt', 'pw', 'ph'), ('x', 'y', 'width', 'height'), (58, 10, *size)):
+        assert svg.attrib[f'data-{data}'] == frame.attrib[attr] == str(value)
+    assert all('style' not in el.attrib for el in svg.iter())
 
 
 def test_explorer_javascript_syntax():
@@ -76,6 +112,17 @@ def test_explorer_uses_buttons_for_sources():
     assert 'href="#sources"' not in page
     assert page.count('data-open="sources">Sources</button>') == 2
     assert '<a class="skip" href="#sky">Skip to sky map</a>' in page
+
+
+def test_explorer_atlas_controls_and_csp():
+    page = (MOCKUPS / 'explorer/index.html').read_text(encoding='utf-8')
+    assert re.search(r'<nav\b[^>]*\bid="lead-strip"[^>]*\bhidden\b', page)
+    assert '<kbd class="find-kbd" aria-hidden="true">/</kbd>' in page
+    assert 'href="explorer.css?v=13"' in page
+    assert 'src="explorer.js?v=13"' in page
+    for attrs, code in re.findall(r'<script\b([^>]*)>(.*?)</script\s*>', page, re.I | re.S):
+        assert 'src=' in attrs and not code.strip()
+    assert not re.search(r'<style\b|\sstyle\s*=', page, re.I)
 
 
 def test_map_groups_do_not_promote_completed_screens(explorer):

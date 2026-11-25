@@ -35,6 +35,7 @@
     var rows = Array.prototype.slice.call(document.querySelectorAll("[data-filter-row]"));
     if (rows.length === 0) return;
     var input = form.querySelector("input[type=search]");
+    if (!input) return;
     var chips = Array.prototype.slice.call(form.querySelectorAll("[data-type]"));
     var count = document.querySelector("[data-result-count]");
     var empty = document.querySelector("[data-filter-empty]");
@@ -74,10 +75,27 @@
       c.addEventListener("click", function () { active = c.dataset.type; apply(true); });
     });
     form.addEventListener("submit", function (e) { e.preventDefault(); apply(true); });
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+      var focused = document.activeElement;
+      if (focused && (focused.matches("input, textarea, select") || focused.isContentEditable)) return;
+      e.preventDefault();
+      input.focus();
+      input.select();
+    });
     apply(false);
   })();
 
+  function hashTarget(hash) {
+    try {
+      return document.getElementById(decodeURIComponent(hash.slice(1)));
+    } catch (e) {
+      return null;
+    }
+  }
+
   // ------------------------------------------------------ methods definition view
+  var refreshToc;
   var methodModes = document.querySelector("[data-methods-modes]");
   if (methodModes) {
     var modeButtons = Array.prototype.slice.call(methodModes.querySelectorAll("[data-methods-mode]"));
@@ -93,18 +111,11 @@
       methodTocs.forEach(function (toc) {
         toc.hidden = toc.dataset.methodsToc !== mode;
       });
-    }
-
-    function methodsHashTarget() {
-      try {
-        return document.getElementById(decodeURIComponent(window.location.hash.slice(1)));
-      } catch (e) {
-        return null;
-      }
+      if (refreshToc) refreshToc();
     }
 
     function syncMethodsHash() {
-      var target = methodsHashTarget();
+      var target = hashTarget(window.location.hash);
       var panel = target && target.closest("[data-methods-panel]");
       if (!panel) return false;
       setMethodsMode(panel.dataset.methodsPanel);
@@ -119,7 +130,7 @@
         var mode = button.dataset.methodsMode;
         setMethodsMode(mode);
         if (window.location.hash) {
-          var target = methodsHashTarget();
+          var target = hashTarget(window.location.hash);
           var panel = target && target.closest("[data-methods-panel]");
           if (!panel || panel.dataset.methodsPanel !== mode) {
             history.replaceState(null, "", window.location.pathname + window.location.search);
@@ -139,6 +150,147 @@
     }
     window.addEventListener("hashchange", syncMethodsHash);
   }
+
+  // ------------------------------------------------------ table of contents
+  refreshToc = (function () {
+    var toc = document.querySelector(".toc");
+    var docBody = document.querySelector(".doc-body");
+    if (!toc || !docBody) return;
+
+    var sections = [];
+    var activeLink;
+    var scrollSection;
+    var readingLine;
+    var observer;
+    var scrollFrame;
+    var wasAtBottom;
+    var anchorScrollTimer;
+
+    function setActive(section) {
+      var link = section && section.link;
+      if (activeLink === link) return;
+      if (activeLink) {
+        activeLink.classList.remove("is-active");
+        activeLink.removeAttribute("aria-current");
+      }
+      activeLink = link;
+      if (activeLink) {
+        activeLink.classList.add("is-active");
+        activeLink.setAttribute("aria-current", "location");
+      }
+    }
+
+    function isAtPageBottom() {
+      return window.innerHeight + window.scrollY >= root.scrollHeight - 2 && window.scrollY > 0;
+    }
+
+    function sectionAtReadingLine() {
+      if (isAtPageBottom()) return sections[sections.length - 1];
+      var current = sections[0];
+      for (var i = 1; i < sections.length; i++) {
+        if (sections[i].heading.getBoundingClientRect().top > readingLine) break;
+        current = sections[i];
+      }
+      return current;
+    }
+
+    function syncScroll() {
+      if (anchorScrollTimer !== undefined) return;
+      var section = sectionAtReadingLine();
+      if (section === scrollSection) return;
+      scrollSection = section;
+      setActive(section);
+    }
+
+    function endAnchorScroll() {
+      clearTimeout(anchorScrollTimer);
+      anchorScrollTimer = undefined;
+      document.removeEventListener("scrollend", endAnchorScroll);
+      scrollSection = null;
+      syncScroll();
+    }
+
+    function selectAnchor(section) {
+      clearTimeout(anchorScrollTimer);
+      anchorScrollTimer = setTimeout(endAnchorScroll, 600);
+      if ("onscrollend" in document) document.addEventListener("scrollend", endAnchorScroll);
+      setActive(section);
+    }
+
+    function syncHash() {
+      var target = hashTarget(window.location.hash);
+      var section = sections.find(function (section) { return section.heading === target; });
+      scrollSection = sectionAtReadingLine();
+      if (section) {
+        selectAnchor(section);
+      } else {
+        if (anchorScrollTimer !== undefined) endAnchorScroll();
+        setActive(scrollSection);
+      }
+    }
+
+    function trackScroll() {
+      if (scrollFrame !== undefined) return;
+      scrollFrame = window.requestAnimationFrame(function () {
+        scrollFrame = undefined;
+        var atBottom = isAtPageBottom();
+        if (!observer || atBottom !== wasAtBottom) syncScroll();
+        wasAtBottom = atBottom;
+      });
+    }
+
+    function observeHeadings() {
+      if (observer) observer.disconnect();
+      observer = null;
+      window.removeEventListener("scroll", trackScroll);
+      if (scrollFrame !== undefined) {
+        window.cancelAnimationFrame(scrollFrame);
+        scrollFrame = undefined;
+      }
+      var offset = parseFloat(window.getComputedStyle(root).scrollPaddingTop) || 0;
+      readingLine = Math.min(window.innerHeight, offset + 1);
+      wasAtBottom = isAtPageBottom();
+      if (sections.length === 0) return;
+      if (typeof IntersectionObserver === "function") {
+        // Include the space above the viewport so quick scroll jumps still cross the reading line.
+        observer = new IntersectionObserver(function (entries, currentObserver) {
+          if (currentObserver === observer) syncScroll();
+        }, {
+          rootMargin: root.scrollHeight + "px 0px -" + (window.innerHeight - readingLine) + "px 0px"
+        });
+        sections.forEach(function (section) { observer.observe(section.heading); });
+      }
+      // A heading can stay below the reading line even at the bottom of the page.
+      window.addEventListener("scroll", trackScroll, { passive: true });
+    }
+
+    function refresh() {
+      sections = [];
+      toc.querySelectorAll('ol:not([hidden]) a[href^="#"]').forEach(function (link) {
+        var heading = hashTarget(link.hash);
+        if (heading && docBody.contains(heading) && heading.matches("h1, h2, h3, h4, h5, h6") &&
+            !link.closest("[hidden]") && !heading.closest("[hidden]")) {
+          sections.push({ link: link, heading: heading });
+        }
+      });
+      observeHeadings();
+      syncHash();
+    }
+
+    toc.addEventListener("click", function (e) {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      var link = e.target.closest('a[href^="#"]');
+      var section = sections.find(function (section) { return section.link === link; });
+      if (section) selectAnchor(section);
+    });
+    window.addEventListener("hashchange", syncHash);
+    window.addEventListener("resize", function () {
+      observeHeadings();
+      syncScroll();
+    });
+    refresh();
+    return refresh;
+  })();
 
   // ----------------------------------------------------------------- copy
   var copyButtons = document.querySelectorAll("[data-copy]");
