@@ -1,0 +1,48 @@
+{
+  "step": "fetch_products",
+  "run_id": 1,
+  "config_hash": "e33b9f1861ddf87d",
+  "finished_utc": "2026-11-25T14:31:43Z",
+  "result": {
+    "products": {
+      "tess2022138205153-s0052-0000000427320001-0224-s_lc.fits": {
+        "path": "scratch:campaign_toi-2112-03/tess2022138205153-s0052-0000000427320001-0224-s_lc.fits",
+        "sha256": "a7978ed4da3eaa631dad462efbdd70f305de059e9dc38e50ea86014b361b8b57",
+        "bytes": 1791360,
+        "fetched_now": false,
+        "pinned": true,
+        "target": "TOI-2112.03",
+        "tic": 427320001,
+        "sector": null,
+        "covers_known_epoch": null,
+        "archive": "MAST",
+        "format": "spoc_lc",
+        "url": "https://mast.stsci.edu/api/v0.1/Download/file?uri=mast:TESS/product/tess2022138205153-s0052-0000000427320001-0224-s_lc.fits",
+        "kind": "lightcurve",
+        "description": "",
+        "screen_suitability": {
+          "usable_cadences": 16747,
+          "cadence_s": 120.0,
+          "screenable": true
+        }
+      }
+    },
+    "lightcurve_products": [
+      "tess2022138205153-s0052-0000000427320001-0224-s_lc.fits"
+    ]
+  },
+  "checks": {
+    "Light-curve suitability for the residual screen": {
+      "state": "passed",
+      "note": "1 light curve(s) screenable",
+      "step": "fetch_products"
+    },
+    "Product integrity (SHA-256)": {
+      "state": "passed",
+      "note": "1 product(s) from MAST verified; pinned checksums matched",
+      "step": "fetch_products"
+    }
+  },
+  "notes": [],
+  "outcome": null
+}

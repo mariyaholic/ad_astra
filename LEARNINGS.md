@@ -4,6 +4,24 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### Single-branch clone fetch in `push_site_branch.py`
+
+- **Area:** deploy
+- **Problem cluster:** `python tools/push_site_branch.py` built an orphan `site` commit and failed `git push` with `non-fast-forward` in a single-branch clone.
+- **Root cause:** `git fetch origin site` writes only to `FETCH_HEAD` when `remote.origin.fetch` maps only `main`, so `git rev-parse --verify origin/site` returned empty and the script created a detached orphan commit.
+- **Rationale:** Running `git fetch origin +refs/heads/site:refs/remotes/origin/site` populates `refs/remotes/origin/site` so `push_site_branch.py` commits cleanly on top of the existing `site` tip and triggers a fast-forward Cloudflare Pages deploy (`deploy-site` succeeded in 33 s).
+- **Predicted vs observed:** Predicted `tools/push_site_branch.py` would fetch and append to `origin/site` automatically; observed an orphan commit `cba678ab8c` rejected as non-fast-forward until `refs/remotes/origin/site` was fetched explicitly, after which `e6f8d0f5bd` pushed cleanly on top of `6aa368f1`.
+- **Provenance:** `chore/live-pilot-handback`, 2026-11-25, live `origin/site` deploy from `main` `7dbcd1dc` (`tools/push_site_branch.py:43`).
+
+### Live autopilot pilot archive reachability and ExoFOP-TESS fallback
+
+- **Area:** data
+- **Problem cluster:** During the live bounded pilot (`pilot-live-2026-11-25` on `TOI-2112.03`), ExoFOP-TESS, MAST, KOA, and NASA ExoArchive cone queries succeeded, while European CDS and ESA endpoints errored (VizieR `ConnectTimeout`, SIMBAD HTTP `404` on both `simbad.cds.unistra.fr` and `simbad.u-strasbg.fr`, Gaia DR1 HTML splash page), leaving `catalogue cross-match` inconclusive and capping the target at `T1`.
+- **Root cause:** PR #13's ExoFOP-TESS public TOI CSV outage fallback bypassed the ExoArchive TOI `403` block cleanly, while CDS/ESA TAP endpoints remained unreachable or returned non-TAP responses from the cloud VM IP during the run.
+- **Rationale:** Keeping `catalogue cross-match` inconclusive and capping earned tier at `T1` preserves conservative tier gating under partial archive availability while confirming full end-to-end scouting, MAST light-curve analysis, `gdrive CLI` capsule upload (`Cygnus/cloud_runs/cloud-638d7b2366414063`), and SHA-256-verified `cygnus.tier pull` round-trip integrity.
+- **Predicted vs observed:** Predicted `pilot-live-2026-11-25` would bootstrap via ExoFOP-TESS and complete full screening through Drive delivery; observed clean end-to-end exit `0` with 37/37 SHA-256 verified files and `T1` cap driven by real SIMBAD `404`, VizieR timeout, Gaia HTML page, and failed pointing/quality census on `TOI-2112.03`.
+- **Provenance:** `chore/live-pilot-handback`, 2026-11-25, live `cygnus.tier auto` + `cygnus.tier pull` (`reports/handback-cloud-638d7b2366414063/REPORT.md`, `docs/handbacks/cloud-638d7b2366414063/targets/toi-2112-03/screen/REPORT.md`).
+
 ### Firefox navigation context during local QA
 
 - **Area:** design

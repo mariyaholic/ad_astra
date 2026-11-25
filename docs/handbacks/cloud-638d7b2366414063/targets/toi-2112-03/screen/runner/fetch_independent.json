@@ -1,0 +1,62 @@
+{
+  "step": "fetch_independent",
+  "run_id": 9,
+  "config_hash": "cc8b0f2aacd5b96f",
+  "finished_utc": "2026-11-25T14:32:26Z",
+  "result": {
+    "queries": [
+      {
+        "target": "TOI-2112.03",
+        "source": "Kepler/K2",
+        "archive": "mast",
+        "options": {
+          "collection": "Kepler,K2",
+          "provenance": "",
+          "subgroup": "LLC",
+          "radius_arcsec": 4.0,
+          "limit": 40
+        },
+        "state": "answered",
+        "n_found": 0,
+        "products": []
+      },
+      {
+        "target": "TOI-2112.03",
+        "source": "ZTF",
+        "archive": "irsa",
+        "options": {
+          "mode": "ztf",
+          "radius_arcsec": 3.0
+        },
+        "state": "answered",
+        "n_found": 1,
+        "products": [
+          "ztf_TOI-2112.03.vot"
+        ]
+      }
+    ],
+    "products": {
+      "ztf_TOI-2112.03.vot": {
+        "path": "scratch:campaign_toi-2112-03/irsa__ztf_TOI-2112.03.vot",
+        "sha256": "90997617501917da97b34bf13b6ed4abe3a62259767adfb5d1500a7385600b6a",
+        "bytes": 4640,
+        "fetched_now": true,
+        "pinned": false,
+        "target": "TOI-2112.03",
+        "tic": 427320001,
+        "sector": null,
+        "covers_known_epoch": null,
+        "archive": "irsa",
+        "format": "ztf_lc",
+        "url": null,
+        "kind": "lightcurve",
+        "description": "ZTF light curves within 3\"",
+        "independent_source": "ZTF"
+      }
+    },
+    "file": "docs/handbacks/cloud-638d7b2366414063/targets/toi-2112-03/screen/independent_lightcurves.json"
+  },
+  "checks": {},
+  "notes": [],
+  "outcome": null
+}

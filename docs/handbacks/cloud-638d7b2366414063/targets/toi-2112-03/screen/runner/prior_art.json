@@ -1,0 +1,115 @@
+{
+  "step": "prior_art",
+  "run_id": 12,
+  "config_hash": "69a341a52641dda9",
+  "finished_utc": "2026-11-25T14:35:35Z",
+  "result": {
+    "targets": {
+      "TOI-2112.03": {
+        "NASA_Exoplanet_Archive": {
+          "state": "done",
+          "result": "no match in NASA_Exoplanet_Archive within 30\" as of 2026-11-25T14:34:27Z",
+          "query": "SELECT pl_name, hostname, ra, dec, pl_orbper, pl_tranmid, pl_trandur FROM pscomppars WHERE CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', 343.8543350, 70.2972900, 0.0083333)) = 1",
+          "retrieved_utc": "2026-11-25T14:34:27Z",
+          "matches": [],
+          "rows": []
+        },
+        "TESS_TOI": {
+          "state": "done",
+          "result": "3 match(es) in TESS_TOI within 30\" as of 2026-11-25T14:34:33Z: TOI-2112.01 (TIC 427320001, disposition PC); TOI-2112.02 (TIC 427320001, disposition PC); TOI-2112.03 (TIC 427320001, disposition PC)",
+          "query": "SELECT toi, tid, tfopwg_disp, ra, dec, pl_orbper, pl_tranmid, pl_trandurh FROM toi WHERE ra BETWEEN 343.8296173 AND 343.8790527 AND dec BETWEEN 70.2889567 AND 70.3056233",
+          "retrieved_utc": "2026-11-25T14:34:33Z",
+          "matches": [
+            "TOI-2112.01 (TIC 427320001, disposition PC)",
+            "TOI-2112.02 (TIC 427320001, disposition PC)",
+            "TOI-2112.03 (TIC 427320001, disposition PC)"
+          ],
+          "rows": [
+            {
+              "toi": "2112.01",
+              "tid": "427320001",
+              "tfopwg_disp": "PC",
+              "ra": "343.8543350",
+              "dec": "70.2972900",
+              "pl_orbper": "14.0108421",
+              "pl_tranmid": "2459729.8161910",
+              "pl_trandurh": "5.9904897"
+            },
+            {
+              "toi": "2112.02",
+              "tid": "427320001",
+              "tfopwg_disp": "PC",
+              "ra": "343.8543350",
+              "dec": "70.2972900",
+              "pl_orbper": "155.8237920",
+              "pl_tranmid": "2459724.9813230",
+              "pl_trandurh": "10.8094891"
+            },
+            {
+              "toi": "2112.03",
+              "tid": "427320001",
+              "tfopwg_disp": "PC",
+              "ra": "343.8543350",
+              "dec": "70.2972900",
+              "pl_orbper": "28.3716184",
+              "pl_tranmid": "2459723.1855470",
+              "pl_trandurh": "8.3253803"
+            }
+          ]
+        },
+        "VSX": {
+          "state": "error",
+          "result": "inconclusive (VSX query failed as of 2026-11-25T14:34:35Z: ConnectTimeout: HTTPSConnectionPool(host='tapvizier.cds.unistra.fr', port=443): Max retries exceeded with url: /TAPVizieR/tap/sync (Caused by ConnectTimeoutError(<HTTPSConnection(host='tapvizier.cds.unistra.fr', port)",
+          "query": "SELECT \"Name\", \"Type\", \"Period\", RAJ2000, DEJ2000 FROM \"B/vsx/vsx\" WHERE CONTAINS(POINT('ICRS', RAJ2000, DEJ2000), CIRCLE('ICRS', 343.8543350, 70.2972900, 0.0083333)) = 1",
+          "retrieved_utc": "2026-11-25T14:34:35Z",
+          "matches": [],
+          "rows": []
+        },
+        "SIMBAD": {
+          "state": "error",
+          "result": "inconclusive (SIMBAD query failed as of 2026-11-25T14:35:35Z: HTTPError: 404 Client Error: Not Found for url: https://simbad.cds.unistra.fr/simbad/sim-tap/sync)",
+          "query": "SELECT main_id, otype, ra, dec FROM basic WHERE CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', 343.8543350, 70.2972900, 0.0083333)) = 1",
+          "retrieved_utc": "2026-11-25T14:35:35Z",
+          "matches": [],
+          "rows": []
+        }
+      }
+    },
+    "event_time_screen": [
+      {
+        "name": "TOI-2112.01",
+        "event_bjd": 2459729.794923556,
+        "cycle": 0,
+        "predicted_bjd": 2459729.816191,
+        "residual_days": -0.021267443895339966,
+        "screen_tolerance_days": 1.0,
+        "period_days": 14.0108421,
+        "reference_epoch_bjd": 2459729.816191
+      },
+      {
+        "name": "TOI-2112.01",
+        "event_bjd": 2459729.8907586606,
+        "cycle": 0,
+        "predicted_bjd": 2459729.816191,
+        "residual_days": 0.07456766068935394,
+        "screen_tolerance_days": 1.0,
+        "period_days": 14.0108421,
+        "reference_epoch_bjd": 2459729.816191
+      }
+    ]
+  },
+  "checks": {
+    "Event-time prior art": {
+      "state": "inconclusive",
+      "note": "2 possible published-ephemeris overlap(s) within 1 d (TOI-2112.01); inspect individual published mid-times/TTVs before candidate promotion; the screening tolerance does not prove identity",
+      "step": "prior_art"
+    },
+    "Catalogue cross-match": {
+      "state": "inconclusive",
+      "note": "1 target(s) \u00d7 4 services, radius 30\u2033; 2 answered, 2 errored; results in the ledger prior_art table",
+      "step": "prior_art"
+    }
+  },
+  "notes": [],
+  "outcome": null
+}

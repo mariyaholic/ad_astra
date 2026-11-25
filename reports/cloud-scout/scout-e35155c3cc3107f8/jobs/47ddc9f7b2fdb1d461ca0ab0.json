@@ -1,0 +1,32 @@
+{
+  "state": "unavailable",
+  "products": [],
+  "targets": [],
+  "queries": [
+    {
+      "operation": "tap_csv",
+      "endpoint": "https://gea.esac.esa.int/tap-server/tap/sync",
+      "query": "SELECT TOP 5 source_id, ra, dec, parallax, parallax_error, pmra, pmdec, phot_g_mean_mag, bp_rp, ruwe, radial_velocity, non_single_star, DISTANCE(POINT('ICRS', ra, dec), POINT('ICRS', 343.8543333, 70.2972889)) AS sep_deg FROM gaiadr3.gaia_source WHERE 1=CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', 343.8543333, 70.2972889, 0.0166667)) ORDER BY sep_deg, source_id",
+      "retrieved_utc": "2026-11-25T14:31:20Z"
+    },
+    {
+      "operation": "http_post",
+      "endpoint": "https://gea.esac.esa.int/tap-server/tap/sync",
+      "query": {
+        "REQUEST": "doQuery",
+        "LANG": "ADQL",
+        "FORMAT": "csv",
+        "QUERY": "SELECT TOP 5 source_id, ra, dec, parallax, parallax_error, pmra, pmdec, phot_g_mean_mag, bp_rp, ruwe, radial_velocity, non_single_star, DISTANCE(POINT('ICRS', ra, dec), POINT('ICRS', 343.8543333, 70.2972889)) AS sep_deg FROM gaiadr3.gaia_source WHERE 1=CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', 343.8543333, 70.2972889, 0.0166667)) ORDER BY sep_deg, source_id"
+      },
+      "retrieved_utc": "2026-11-25T14:31:20Z"
+    }
+  ],
+  "error": "AdapterUnavailable: Gaia TAP failed: AdapterError: TAP error from https://gea.esac.esa.int/tap-server/tap/sync: <!doctype html>\n<html lang=\"en\">\n\n<head>\n    <meta charset=\"utf-8\">\n    <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n    <meta name=\"theme-color\" content=\"#060b1a\">\n    <title>Gaia Science Archive — DR1 Release</title>\n    <link rel=\"icon\"\n      type=\"image/svg+xml\"\n      href",
+  "resource": {
+    "state": "ok",
+    "returncode": 0,
+    "seconds": 2.761,
+    "scratch_bytes_peak": 0,
+    "reason": null
+  }
+}

@@ -1,0 +1,113 @@
+{
+  "campaign_id": "toi-2112-03",
+  "steps_run": [
+    "fetch_products",
+    "calibrate_screen",
+    "known_signal_recovery",
+    "stellar_context",
+    "residual_screen",
+    "event_census",
+    "period_aliases",
+    "moving_objects",
+    "fetch_independent",
+    "alias_cross_instrument",
+    "variability_guard",
+    "prior_art"
+  ],
+  "complete": true,
+  "checks": {
+    "Light-curve suitability for the residual screen": {
+      "state": "passed",
+      "note": "1 light curve(s) screenable",
+      "step": "fetch_products"
+    },
+    "Product integrity (SHA-256)": {
+      "state": "passed",
+      "note": "1 product(s) from MAST verified; pinned checksums matched",
+      "step": "fetch_products"
+    },
+    "Calibrated false-alarm threshold (sign-flip null)": {
+      "state": "passed",
+      "note": "screen run at each light curve's own k* (\u22642.5; \u2264 0 persistent null events outside the veto)",
+      "step": "residual_screen"
+    },
+    "Synthetic signal injection\u2013recovery": {
+      "state": "passed",
+      "note": "completeness for the reference box (2000ppm_4h) at each light curve's k*: 100% (pass mark 90%); 90%-completeness depths are in calibration.json",
+      "step": "residual_screen"
+    },
+    "Known-signal recovery (positive control)": {
+      "state": "passed",
+      "note": "BJD 2459723.1855: recovered, depth 356 \u00b1 21 ppm (catalogue 497 ppm)",
+      "step": "known_signal_recovery"
+    },
+    "Target-to-Gaia identification (proper motion propagated)": {
+      "state": "not_tested",
+      "note": "TOI-2112.03: gaia unavailable: Gaia TAP failed: AdapterError: TAP error from https://gea.esac.esa.int/tap-server/tap/sync: <!doctype html>\n<html lang=\"en\">\n\n<head>\n    <meta charset=\"utf-8\">\n    <meta name=\"viewport\" content=\"width",
+      "step": "stellar_context"
+    },
+    "Stellar priors (Gaia colour and parallax)": {
+      "state": "not_tested",
+      "note": "TOI-2112.03: gaia unavailable: Gaia TAP failed: AdapterError: TAP error from https://gea.esac.esa.int/tap-server/tap/sync: <!doctype html>\n<html lang=\"en\">\n\n<head>\n    <meta charset=\"utf-8\">\n    <meta name=\"viewport\" content=\"width",
+      "step": "stellar_context"
+    },
+    "Blend and dilution census (Gaia DR3 cone)": {
+      "state": "not_tested",
+      "note": "TOI-2112.03: gaia unavailable: Gaia TAP failed: AdapterError: TAP error from https://gea.esac.esa.int/tap-server/tap/sync: <!doctype html>\n<html lang=\"en\">\n\n<head>\n    <meta charset=\"utf-8\">\n    <meta name=\"viewport\" content=\"width",
+      "step": "stellar_context"
+    },
+    "Pointing and quality census per event": {
+      "state": "failed",
+      "note": "6 persistent event(s), 5 clean; BJD 2459718.8948 suspect: earth point (within \u00b10.25 d), manual exclude (within \u00b10.25 d), momentum dump (within \u00b10.25 d), POS_CORR1 z=+7.4, SAP_BKG z=+5.5",
+      "step": "event_census"
+    },
+    "Period aliases (repeat events)": {
+      "state": "inconclusive",
+      "note": "3 repeat-candidate event(s); first at BJD 2459718.8948, \u0394T = 4.294 d, 0 of 4 aliases P = \u0394T/n \u2265 1 d allowed by the retrieved data ( d)",
+      "step": "period_aliases"
+    },
+    "Moving objects at screen-event epochs": {
+      "state": "passed",
+      "note": "6 event epoch(s) queried in SkyBoT (observer C57, r=600\"); no known object bright enough within 63\" plus its motion at any queried epoch (supports, does not prove, a non-asteroid origin)",
+      "step": "moving_objects"
+    },
+    "Independent repetition (other MAST collections)": {
+      "state": "not_tested",
+      "note": "no usable light curve from this instrument (Kepler/K2 answered, 0 light curve(s) within 4.0\")",
+      "step": "alias_cross_instrument"
+    },
+    "Independent-epoch confirmation (ZTF)": {
+      "state": "not_tested",
+      "note": "no usable light curve from this instrument (ZTF answered, 1 light curve(s) within 3.0\")",
+      "step": "alias_cross_instrument"
+    },
+    "Variable-catalogue collision (VSX)": {
+      "state": "not_tested",
+      "note": "TOI-2112.03: vizier unavailable: VizieR TAP failed: ConnectTimeout: HTTPSConnectionPool(host='tapvizier.cds.unistra.fr', port=443): Max retries exceeded with url: /TAPVizieR/tap/sync (Caused by ConnectTimeoutError(<HTTPSConnection(ho",
+      "step": "variability_guard"
+    },
+    "Object-class guard (SIMBAD)": {
+      "state": "not_tested",
+      "note": "TOI-2112.03: simbad unavailable: SIMBAD TAP failed: HTTPError: 404 Client Error: Not Found for url: https://simbad.cds.unistra.fr/simbad/sim-tap/sync",
+      "step": "variability_guard"
+    },
+    "Event-time prior art": {
+      "state": "inconclusive",
+      "note": "2 possible published-ephemeris overlap(s) within 1 d (TOI-2112.01); inspect individual published mid-times/TTVs before candidate promotion; the screening tolerance does not prove identity",
+      "step": "prior_art"
+    },
+    "Catalogue cross-match": {
+      "state": "inconclusive",
+      "note": "1 target(s) \u00d7 4 services, radius 30\u2033; 2 answered, 2 errored; results in the ledger prior_art table",
+      "step": "prior_art"
+    }
+  },
+  "notes": [
+    "Calibration on each light curve (sign-flip null, injection\u2013recovery): k* \u22642.5; at the declared k = 5 the screen recovers \u226590% of 4-h dips only from depth 0.2% (completeness for 2000 ppm: 90%). The null result excludes only dips deeper than that.",
+    "Positive control: catalogued transit recovered (1 covered epoch).",
+    "Residual screen: 94 threshold entries outside the known-signal veto across 1 light curve(s), forming 15 distinct event(s), 6 persistent in SAP and PDCSAP at two or more baselines.",
+    "Repeat candidate: a persistent event matching the catalogued depth at BJD 2459718.8948 (\u0394T 4.29 d); 0 period aliases remain. Unverified lead until vetted."
+  ],
+  "record": "docs/handbacks/cloud-638d7b2366414063/targets/toi-2112-03/screen/sky_record.json",
+  "finished_utc": "2026-11-25T14:35:35Z"
+}

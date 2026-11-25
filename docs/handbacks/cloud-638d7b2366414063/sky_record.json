@@ -1,0 +1,32 @@
+{
+  "schema": "cygnus.sky_record/1",
+  "id": "cloud-638d7b2366414063",
+  "title": "Cloud campaign execution audit",
+  "kind": "workflow audit",
+  "status": "completed",
+  "outcome": "pipeline_check",
+  "evidence": null,
+  "date": "2026-11-25",
+  "summary": "Operational audit only. Read per-target scientific records; no discovery or evidence promotion is claimed.",
+  "report": "docs/handbacks/cloud-638d7b2366414063/REPORT.md",
+  "search_log": "docs/handbacks/cloud-638d7b2366414063/SEARCH_LOG.md",
+  "targets": [
+    {
+      "name": "TOI-2112.03",
+      "ra_deg": 343.854335,
+      "dec_deg": 70.29729,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive exact TOI row"
+    }
+  ],
+  "products": [],
+  "checks": [
+    {
+      "name": "Dated follow-up cloud execution",
+      "state": "passed",
+      "note": "Execution state only; scientific checks are in per-target records.",
+      "source": "verified stage checkpoints"
+    }
+  ]
+}
