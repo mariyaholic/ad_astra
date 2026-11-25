@@ -762,6 +762,8 @@
   async function startTour() {
     stopTour();
     hideIntro();
+    const tf = $('#target-filters');
+    if (tf) tf.open = false;
     const order = SKY.targets.filter(targetShown).sort((a, b) => (a.status === 'analysed' ? -1 : 0) - (b.status === 'analysed' ? -1 : 0) || a.ra - b.ra);
     const my = tour = { wake: null };
     for (const t of order) {
@@ -836,6 +838,8 @@
     hideIntro({ focusMap: false });
     if (t.field) loadField(t, { retry: true });
     renderPanel(t);
+    const tf = $('#target-filters');
+    if (tf && !fromTour) tf.open = false;
     showPanel(trigger, !fromTour);
     if (t.image && !images[t.id]) { const im = images[t.id] = new Image(); im.onload = () => { dirty = true; }; im.src = t.image.file; }
     return flyTo(t.ra * D, t.dec * D, fitFov(t) * D, fromTour ? 2600 : 1800);

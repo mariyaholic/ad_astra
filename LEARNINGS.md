@@ -4,6 +4,24 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### Firefox navigation context during local QA
+
+- **Area:** design
+- **Problem cluster:** The first browser probe tried to evaluate the candidate table in an expired execution context.
+- **Root cause:** The initial blank page's context event arrived after the local file navigation had been requested.
+- **Rationale:** Wait for the local file navigation to commit and load before evaluating CSS and focus through the Firefox automation pipe.
+- **Predicted vs observed:** The first context event was expected to belong to the dossier, but Firefox reported that the context had expired. Waiting for the file to load let Firefox verify all three dossiers, mobile cards, portrait print layout, and the Explorer tour.
+- **Provenance:** `feat/site-qa-polish`, 2026-11-25, Firefox 159 headless and the publication dry build.
+
+### Local site QA under socket restrictions
+
+- **Area:** design
+- **Problem cluster:** The publication server test stopped at socket creation, and Chromium failed at startup.
+- **Root cause:** The workspace sandbox denied an IPv4 stream socket in the server test and a socket shutdown operation during Chromium startup.
+- **Rationale:** Firefox headless accepted local HTML with a writable profile and cache directory. The local preview embedded the rendered site styles and saved Explorer data to check layout and drawer behavior without a server.
+- **Predicted vs observed:** The requested test run returned 162 passes and one loopback failure. Firefox confirmed the measured tables fit at seven viewport widths and the drawer closed on selection and reopened from its summary.
+- **Provenance:** `feat/site-qa-polish`, 2026-11-25, `test_server_serves_only_built_files` and Firefox checks of the publication dry build and test fixture pages.
+
 ### Codex worktree commit lock and timeout under workspace-write sandbox
 - **Area:** delegation
 - **Problem cluster:** `codex exec --worktree -s workspace-write` fails `git commit` with read-only `index.lock` errors and can hit the 600 s timeout when workers attempt fallback git-bundle workarounds.

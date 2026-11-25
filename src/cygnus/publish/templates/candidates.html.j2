@@ -10,7 +10,7 @@
 
 <section aria-label="Candidate dossiers">
   {% if candidates %}
-    <div class="table-wrap" tabindex="0" role="region" aria-label="Ranked leads">
+    <div class="table-wrap" data-responsive="cards" tabindex="0" role="region" aria-label="Ranked leads">
       <table class="candidates-table">
         <caption>The table orders dossiers by evidence level, then by working ID.</caption>
         <thead><tr><th scope="col">Working ID</th><th scope="col">Evidence</th><th scope="col">Audit</th><th scope="col">Bottom line</th><th scope="col">Next test</th></tr></thead>
@@ -18,11 +18,15 @@
         {% for coll, v in candidates %}
           {% set d = v.data %}
           <tr>
-            <td class="id"><a href="{{ v.page_url }}">{{ d.id }}</a></td>
-            <td class="small">{{ d.evidence_label }}</td>
-            <td class="small nowrap">{% for s in ['passed', 'failed', 'inconclusive', 'not_tested'] if d.audit_counts[s] %}{{ m.state(s, d.audit_counts[s] ~ ' ' ~ s | replace('_', ' ')) }}<br>{% endfor %}</td>
-            <td class="small">{{ m.val(d.bottom_line) }}</td>
-            <td class="small">{{ m.val(d.next_test) }}</td>
+            <td class="id" data-label="Working ID"><a href="{{ v.page_url }}">{{ d.id }}</a></td>
+            <td class="small" data-label="Evidence">{{ d.evidence_label }}</td>
+            <td class="small nowrap" data-label="Audit"><span class="audit-badges">
+              {% for s in ['passed', 'failed', 'inconclusive', 'not_tested'] if d.audit_counts[s] %}
+                {{ m.state(s, d.audit_counts[s] ~ ' ' ~ s | replace('_', ' ')) }}
+              {% endfor %}
+            </span></td>
+            <td class="small" data-label="Bottom line">{{ m.val(d.bottom_line) }}</td>
+            <td class="small" data-label="Next test">{{ m.val(d.next_test) }}</td>
           </tr>
         {% endfor %}
         </tbody>

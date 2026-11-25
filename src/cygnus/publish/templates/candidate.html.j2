@@ -44,12 +44,18 @@
     <section class="section" aria-labelledby="measured">
       <h2 class="section-title" id="measured">Measured signal</h2>
       {% if d.measured %}
-      <div class="table-wrap" tabindex="0" role="region" aria-label="Measured signal">
-        <table>
-          <thead><tr><th scope="col">Quantity</th><th scope="col" class="num">Value</th><th scope="col">Unit</th><th scope="col">Uncertainty</th><th scope="col">Method</th></tr></thead>
+      <div class="table-wrap" data-responsive="cards" tabindex="0" role="region" aria-label="Measured signal">
+        <table class="measured-table">
+          <thead><tr><th scope="col">Quantity</th><th scope="col">Value</th><th scope="col">Unit</th><th scope="col">Uncertainty</th><th scope="col">Method</th></tr></thead>
           <tbody>
           {% for q in d.measured %}
-            <tr><td class="id">{{ q.name }}</td><td class="num">{{ m.val(q.value) }}</td><td class="small">{{ m.val(q.unit) }}</td><td class="small">{{ m.val(q.uncertainty) }}</td><td class="small">{{ m.val(q.method) }}</td></tr>
+            <tr>
+              <td class="id" data-label="Quantity">{{ q.name }}</td>
+              <td class="measured-val" data-label="Value">{{ m.val(q.value) }}</td>
+              <td class="small" data-label="Unit">{{ m.val(q.unit) }}</td>
+              <td class="small" data-label="Uncertainty">{{ m.val(q.uncertainty) }}</td>
+              <td class="small" data-label="Method">{{ m.val(q.method) }}</td>
+            </tr>
           {% endfor %}
           </tbody>
         </table>

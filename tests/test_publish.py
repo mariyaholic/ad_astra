@@ -257,7 +257,8 @@ def test_markdown_tables_lists_and_toc():
                         demote_h1=True)
     assert r.title == "Title" and "<h1" not in r.html
     assert r.toc == [(2, "a", "A")]
-    assert r.html.count("<ul>") == 2 and '<td data-label="h"><code>a|b</code></td>' in r.html
+    assert r.html.count("<ul>") == 2
+    assert '<td data-label="h"><span class="cell-val"><code>a|b</code></span></td>' in r.html
 
 
 def test_markdown_tables_expose_cell_labels_for_narrow_layouts():
@@ -265,6 +266,11 @@ def test_markdown_tables_expose_cell_labels_for_narrow_layouts():
     assert 'data-responsive="cards"' in r.html
     assert 'data-label="Target"' in r.html
     assert 'data-label="Blocker"' in r.html
+
+
+def test_markdown_tables_wrap_mixed_inline_content_in_one_cell_child():
+    r = markdown.render("| Status |\n| --- |\n| **bold** trailing text |")
+    assert '<td data-label="Status"><span class="cell-val"><strong>bold</strong> trailing text</span></td>' in r.html
 
 
 # ---------------------------------------------------------------- snapshot mapping
@@ -423,6 +429,64 @@ def test_document_table_css_fits_wide_and_narrow_views(built):
     assert ".doc-body table { font-size: var(--fs-sm); table-layout: fixed;" in css
     assert ".doc-body td { min-width: 0;" in css
     assert ".doc-body thead th { white-space: normal;" in css
+
+
+def test_card_table_css_supports_site_tables(built):
+    _, out, _ = built
+    css = (out / "static" / "site.css").read_text(encoding="utf-8")
+    mobile = re.search(r'@media screen and \(max-width: 759px\) \{(.*?)^\}', css, re.DOTALL | re.MULTILINE)
+    assert mobile
+    cards = mobile[1]
+    wrapper = '.table-wrap[data-responsive="cards"]'
+    assert re.search(rf"(?m)^\s*{re.escape(wrapper)}\s*\{{", cards)
+    cells = re.search(
+        rf"{re.escape(wrapper)} td,\s*{re.escape(wrapper)} \.measured-table td\s*\{{([^}}]*)\}}",
+        cards,
+    )
+    assert cells
+    for rule in ("display: grid;", "grid-template-columns: minmax(7.5rem, 34%) minmax(0, 1fr);",
+                 "min-width: 0;", "max-width: none;", "white-space: normal;", "text-align: left;",
+                 "overflow-wrap: anywhere;", "border-bottom: 1px solid var(--grid);"):
+        assert rule in cells[1]
+    assert f"{wrapper} caption," in cards
+    assert f"{wrapper} td:last-child {{ border-bottom: 0; }}" in cards
+
+
+def test_measured_table_css_preserves_desktop_column_widths(built):
+    _, out, _ = built
+    css = (out / "static" / "site.css").read_text(encoding="utf-8")
+    for rule in (
+        ".measured-table th { white-space: nowrap; }",
+        ".measured-table td.id { min-width: 14ch; max-width: 22ch; }",
+        ".measured-table td.small { white-space: normal; overflow-wrap: break-word; }",
+        ".measured-table td:nth-child(3) { min-width: 8ch; }",
+        ".measured-table td:nth-child(4) { min-width: 11ch; }",
+        ".measured-table td:nth-child(5) { min-width: 16ch; }",
+    ):
+        assert rule in css
+    value = re.search(r"\.measured-table td\.measured-val\s*\{([^}]*)\}", css)
+    assert value
+    for rule in ("min-width: 24ch;", "text-align: left;", "font-family: var(--font-mono);", "font-size: var(--fs-sm);",
+                 "white-space: normal;", "overflow-wrap: anywhere;"):
+        assert rule in value[1]
+
+
+def test_print_table_css_resets_measured_column_widths(built):
+    _, out, _ = built
+    css = (out / "static" / "site.css").read_text(encoding="utf-8")
+    printed = re.search(r"@media print \{(.*?)^\}", css, re.DOTALL | re.MULTILINE)
+    assert printed
+    assert "table { table-layout: fixed; }" in printed[1]
+    reset = re.search(r"^\s*(th, td,[^{}]+)\{([^{}]+)\}", printed[1], re.MULTILINE)
+    assert reset
+    selectors = {selector.strip() for selector in reset[1].split(",")}
+    assert {
+        ".measured-table th", ".measured-table td", ".measured-table td.id", ".measured-table td.measured-val",
+        ".measured-table td:nth-child(3)", ".measured-table td:nth-child(4)", ".measured-table td:nth-child(5)",
+        "td.id", "td.wrap-any", ".candidates-table td.id", ".nowrap", ".state",
+    } <= selectors
+    for rule in ("min-width: 0;", "max-width: none;", "white-space: normal;", "overflow-wrap: anywhere;"):
+        assert rule in reset[2]
 
 
 def test_atlas_all_sky_plate_draws_concentric_markers_for_active_leads():
@@ -749,6 +813,99 @@ def test_run_measurements_and_unresolved_products(built):
 
 
 # ---------------------------------------------------------------- built UI: structure
+def _card_tables(out, page):
+    html = (out / page).read_text(encoding="utf-8")
+    tables = re.findall(r'<div\b[^>]*\bdata-responsive="cards"[^>]*>\s*(<table\b.*?</table>)',
+                        html, re.DOTALL)
+    return [ElementTree.fromstring(table) for table in tables]
+
+
+def _assert_card_rows(table, labels):
+    headers = table.findall("./thead/tr/th")
+    assert [header.text for header in headers] == labels
+    assert all(header.get("scope") == "col" for header in headers)
+    rows = table.findall("./tbody/tr")
+    assert rows
+    for row in rows:
+        cells = row.findall("td")
+        assert [cell.get("data-label") for cell in cells] == labels
+        for cell in cells:
+            assert len(cell) <= 1
+            if len(cell):
+                assert not (cell.text or "").strip()
+                assert not (cell[0].tail or "").strip()
+
+
+def test_candidate_measured_signal_uses_wrapping_card_cells(worktree):
+    record = worktree / "publish/candidates/CYG-FX-0001.json"
+    data = json.loads(record.read_text(encoding="utf-8"))
+    historical_value = ("The original event was recorded before the localization review. " * 11).strip()
+    data["measured"]["superseded_bottom_line_2026-09-27"] = {"value": historical_value}
+    record.write_text(json.dumps(data), encoding="utf-8")
+    out, _ = do_build(worktree)
+
+    page = "candidates/CYG-FX-0001/index.html"
+    measured, = _card_tables(out, page)
+    assert measured.get("class") == "measured-table"
+    _assert_card_rows(measured, ["Quantity", "Value", "Unit", "Uncertainty", "Method"])
+    assert measured.find("./thead/tr/th[2]").attrib == {"scope": "col"}
+    values = measured.findall("./tbody/tr/td[@data-label='Value']")
+    assert [value.text for value in values] == ["1200", historical_value]
+    assert all(value.get("class") == "measured-val" for value in values)
+    assert '<td class="num">1200' in (out / page).read_text(encoding="utf-8")
+
+
+def test_ranked_leads_cards_keep_audit_badges_in_one_cell(built):
+    _, out, _ = built
+    ranked, = _card_tables(out, "candidates/index.html")
+    assert ranked.get("class") == "candidates-table"
+    assert ranked.find("caption") is not None
+    _assert_card_rows(ranked, ["Working ID", "Evidence", "Audit", "Bottom line", "Next test"])
+    audit = ranked.find("./tbody/tr/td[@data-label='Audit']")
+    badges, = audit
+    assert badges.get("class") == "audit-badges"
+    assert [badge.text for badge in badges] == ["1 passed", "1 inconclusive", "1 not tested"]
+
+
+def test_search_log_tables_use_labeled_cards(worktree):
+    manifest = worktree / "publish/data/tier1-pack/early.json"
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["rows"] = [{
+        "product_id": "prod-B", "state": "excluded", "note": "Outside the fixture footprint.",
+        "retrieved_utc": None, "bytes": None, "sha256": None, "endpoint": None, "query": None,
+    }]
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    collection = worktree / "publish/collections/soft.json"
+    data = json.loads(collection.read_text(encoding="utf-8"))
+    item = next(item for item in data["items"] if item["id"] == "early")
+    del item["access"], item["access_note"]
+    collection.write_text(json.dumps(data), encoding="utf-8")
+    out, _ = do_build(worktree)
+
+    runs, exclusions = _card_tables(out, "log/index.html")
+    _assert_card_rows(runs, ["Run", "Script", "Status", "Started (UTC)", "Finished (UTC)", "Recorded summary"])
+    _assert_card_rows(exclusions, ["Pack", "Product / probe", "State", "When (UTC)", "Recorded reason"])
+    assert exclusions.find("./tbody/tr/td[@data-label='Product / probe']").text == "prod-B"
+
+
+def test_explorer_closes_target_filters_at_tour_start_and_on_manual_selection():
+    path = Path(__file__).resolve().parents[1] / "design-system/mockups/explorer/explorer.js"
+    source = path.read_text(encoding="utf-8")
+    tour = re.search(r"^  async function startTour\(\) \{\n(.*?)^  \}", source, re.DOTALL | re.MULTILINE)
+    assert tour
+    before_loop, _, loop = tour[1].partition("for (const t of order)")
+    assert "const tf = $('#target-filters');" in before_loop
+    assert "if (tf) tf.open = false;" in before_loop
+    assert tour[1].count("tf.open = false;") == 1
+    assert "await select(t, { fromTour: true });" in loop
+    select = re.search(r"^  function select\(t, [^\n]+\n(.*?)^  \}", source, re.DOTALL | re.MULTILINE)
+    assert select
+    assert "const tf = $('#target-filters');" in select[1]
+    assert "if (tf && !fromTour) tf.open = false;" in select[1]
+    assert select[1].count("tf.open = false;") == 1
+    assert "showPanel(trigger, !fromTour);" in select[1]
+
+
 class _PageAudit(HTMLParser):
     def __init__(self):
         super().__init__()
