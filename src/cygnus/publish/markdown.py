@@ -207,7 +207,7 @@ def _render(md: str, *, demote_h1: bool = False) -> Rendered:
             body = "".join(
                 "<tr>" + "".join(
                     f'<td data-label="{html.escape(labels[n] if n < len(labels) else f"Column {n + 1}", quote=True)}">'
-                    f"{inline(c)}</td>"
+                    f'<span class="cell-val">{inline(c)}</span></td>'
                     for n, c in enumerate(r)
                 ) + "</tr>"
                 for r in rows
