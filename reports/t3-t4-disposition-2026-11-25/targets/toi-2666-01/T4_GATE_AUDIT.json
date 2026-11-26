@@ -1,0 +1,619 @@
+{
+  "schema": "cygnus.t4_gate_audit/1",
+  "target": "TOI-2666.01",
+  "tic": 170889511,
+  "utc": "2026-11-25T16:43:30+00:00",
+  "t3_verdict": "archival_ceiling",
+  "disposition": "hold",
+  "gates": {
+    "localization": {
+      "passed": true,
+      "state": "passed",
+      "native_state": "passed",
+      "checks": [
+        {
+          "name": "Difference-image centroids / blend audit",
+          "state": "not_tested"
+        },
+        {
+          "name": "Vetting difference-image localization (E1)",
+          "state": "passed",
+          "note": "difference-image centroid 0.4\u2033 from the out-of-transit centroid (0.7\u03c3 bootstrap); 5.5\u2033 from the catalogue position; 97% of the deficit in the optimal aperture",
+          "source": "2026-09-27 stored vetting reclassification; vetting/vetting.json"
+        },
+        {
+          "name": "Independent cached TPF localization (2026-09-27)",
+          "state": "passed",
+          "note": "Separate reduction: S35 reference 0.50\u2033/0.16\u03c3 and E1 S99 0.37\u2033/0.74\u03c3 local-peak offsets; source localization survives this same-epoch check.",
+          "source": "reports/lead-followup-2026-09-27/independent_tpf_results.json"
+        }
+      ]
+    },
+    "blend": {
+      "passed": true,
+      "state": "passed",
+      "native_state": "passed",
+      "checks": [
+        {
+          "name": "Blend and dilution census (Gaia DR3 cone)",
+          "state": "passed",
+          "note": "TOI-2666.01: 3 Gaia neighbour(s) within 52.5\", contamination 0.38%; depth 12466 ppm (measured depth of the recovered catalogued transit); none bright enough to produce it alone",
+          "source": "campaign runner, step stellar_context"
+        }
+      ]
+    },
+    "calibrated_null": {
+      "passed": true,
+      "state": "passed",
+      "native_state": "passed",
+      "checks": [
+        {
+          "name": "Calibrated false-alarm threshold (sign-flip null)",
+          "state": "passed",
+          "note": "screen run at each light curve's own k* (10, 3.5, 5; \u2264 0 persistent null events outside the veto)",
+          "source": "campaign runner, step residual_screen"
+        }
+      ]
+    },
+    "event_null": {
+      "passed": false,
+      "state": "not_tested",
+      "native_state": "not_tested",
+      "checks": []
+    },
+    "injection_recovery": {
+      "passed": false,
+      "state": "not_tested",
+      "native_state": "not_tested",
+      "checks": []
+    },
+    "independent_sky": {
+      "passed": false,
+      "state": "not_tested",
+      "native_state": "not_tested",
+      "checks": [
+        {
+          "name": "Independent repetition (other MAST collections)",
+          "state": "not_tested",
+          "note": "no light curve from this instrument was fetched (add Kepler/K2/HLSP collections to fetch_products)",
+          "source": "campaign runner, step alias_cross_instrument"
+        },
+        {
+          "name": "Independent-epoch confirmation (ZTF)",
+          "state": "not_tested",
+          "note": "no light curve from this instrument was fetched",
+          "source": "campaign runner, step alias_cross_instrument"
+        }
+      ]
+    },
+    "review_sign_off": {
+      "passed": false,
+      "state": "not_tested",
+      "native_state": "not_tested",
+      "checks": [
+        {
+          "name": "Human promotion verified by cygnus.t4",
+          "state": "not_tested",
+          "note": "T4 requires a checksum-bound human promotion."
+        }
+      ]
+    },
+    "evidence_level": {
+      "passed": false,
+      "state": "failed",
+      "native_state": "failed",
+      "checks": [
+        {
+          "name": "Evidence threshold",
+          "state": "failed",
+          "note": "Recorded evidence is Unverified lead. T4 requires at least Vetted candidate."
+        }
+      ]
+    }
+  },
+  "position": {
+    "name": "TOI-2666.01",
+    "ra_deg": 139.480865,
+    "dec_deg": -3.387525,
+    "frame": "ICRS",
+    "epoch": "J2015.5",
+    "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+  },
+  "upstream_source_record": "campaigns/toi-2666-01/sky_record.json",
+  "native_tier_decision": {
+    "tier": "T2",
+    "allowed": [
+      "target_queue",
+      "fetch_products",
+      "calibrate_screen",
+      "known_signal_recovery",
+      "residual_screen",
+      "prior_art (event-time gate)",
+      "period_aliases",
+      "event_census",
+      "analysis.events.box_measure/null_exceedance",
+      "stellar_context",
+      "multi.nss + archives.spectroscopy.gaia_exact_source",
+      "moving_objects",
+      "alias_cross_instrument",
+      "campaign vet (TPF difference image)",
+      "analysis.pixels",
+      "analysis.localize.block_bootstrap_offset",
+      "FFI/TESScut cutout",
+      "analysis.events.injection_recovery/classify_aliases"
+    ],
+    "next_tier": "T3",
+    "blockers": [
+      "event-epoch null exceedance (k/N) not passed: run the event_null step at T2"
+    ],
+    "reason": "outcome=lead, evidence=Unverified lead",
+    "cost": "medium",
+    "needs_approval": null,
+    "localization": "passed",
+    "defining_events": [
+      "E1"
+    ]
+  },
+  "native_disposition": {
+    "tier": "T2",
+    "allowed": [
+      "target_queue",
+      "fetch_products",
+      "calibrate_screen",
+      "known_signal_recovery",
+      "residual_screen",
+      "prior_art (event-time gate)",
+      "period_aliases",
+      "event_census",
+      "analysis.events.box_measure/null_exceedance",
+      "stellar_context",
+      "multi.nss + archives.spectroscopy.gaia_exact_source",
+      "moving_objects",
+      "alias_cross_instrument",
+      "campaign vet (TPF difference image)",
+      "analysis.pixels",
+      "analysis.localize.block_bootstrap_offset",
+      "FFI/TESScut cutout",
+      "analysis.events.injection_recovery/classify_aliases"
+    ],
+    "next_tier": "T3",
+    "blockers": [
+      "event-epoch null exceedance (k/N) not passed: run the event_null step at T2"
+    ],
+    "reason": "outcome=lead, evidence=Unverified lead",
+    "cost": "medium",
+    "needs_approval": null,
+    "localization": "passed",
+    "defining_events": [
+      "E1"
+    ]
+  },
+  "t4_gates_passed": [
+    "localization",
+    "blend",
+    "calibrated_null"
+  ],
+  "t4_gates_failed": [
+    "evidence_level"
+  ],
+  "t4_gates_untested": [
+    "event_null",
+    "injection_recovery",
+    "independent_sky",
+    "review_sign_off"
+  ],
+  "t4_gates_inconclusive": [],
+  "blockers": {
+    "event_null": {
+      "passed": false,
+      "state": "not_tested",
+      "native_state": "not_tested",
+      "checks": []
+    },
+    "injection_recovery": {
+      "passed": false,
+      "state": "not_tested",
+      "native_state": "not_tested",
+      "checks": []
+    },
+    "independent_sky": {
+      "passed": false,
+      "state": "not_tested",
+      "native_state": "not_tested",
+      "checks": [
+        {
+          "name": "Independent repetition (other MAST collections)",
+          "state": "not_tested",
+          "note": "no light curve from this instrument was fetched (add Kepler/K2/HLSP collections to fetch_products)",
+          "source": "campaign runner, step alias_cross_instrument"
+        },
+        {
+          "name": "Independent-epoch confirmation (ZTF)",
+          "state": "not_tested",
+          "note": "no light curve from this instrument was fetched",
+          "source": "campaign runner, step alias_cross_instrument"
+        }
+      ]
+    },
+    "review_sign_off": {
+      "passed": false,
+      "state": "not_tested",
+      "native_state": "not_tested",
+      "checks": [
+        {
+          "name": "Human promotion verified by cygnus.t4",
+          "state": "not_tested",
+          "note": "T4 requires a checksum-bound human promotion."
+        }
+      ]
+    },
+    "evidence_level": {
+      "passed": false,
+      "state": "failed",
+      "native_state": "failed",
+      "checks": [
+        {
+          "name": "Evidence threshold",
+          "state": "failed",
+          "note": "Recorded evidence is Unverified lead. T4 requires at least Vetted candidate."
+        }
+      ]
+    }
+  },
+  "measured_events": [
+    {
+      "label": "E1",
+      "role": "fitted repeat",
+      "sector": 99,
+      "product_id": "tess2026005125623-s0099-0000000170889511-0300-s_lc.fits",
+      "mid_bjd_tdb": 2461049.164423826,
+      "duration_h": 1.1560000000000001,
+      "depth_ppm": 15463.565615699223,
+      "depth_error_ppm": 181.25752282562024,
+      "snr": 85.31268316281707,
+      "significant_dip": true,
+      "pixel_state": "passed",
+      "offset_target_arcsec": 5.53194180685149,
+      "offset_out_of_transit_arcsec": 0.3726511210213587,
+      "offset_out_of_transit_bootstrap_sigma": 0.7468156621751314,
+      "fraction_positive_difference_in_aperture": 0.969719226505872,
+      "artifact_checks": {
+        "Error-weighted box fit": [
+          "inconclusive",
+          "weighted depth 15473 \u00b1 181 ppm (\u03c7\u00b2\u03bd 21.81) vs unweighted 15464 \u00b1 181 ppm; residual scatter / quoted error 1.54; the pipeline errors do not describe the scatter"
+        ],
+        "Sibling TOI ephemerides": [
+          "passed",
+          "no periodic TOI on this TIC"
+        ],
+        "Shape matches reference transit": [
+          "passed",
+          "depth ratio 1.02 \u00b1 0.02, duration ratio 1.00 (box fits; duration grid step ~25%)"
+        ],
+        "Detrending alternatives": [
+          "passed",
+          "PDCSAP depth 15478\u201315772 ppm across 6 detrendings (box fit 15464); SAP poly2 15444 ppm"
+        ],
+        "Red-noise significance": [
+          "passed",
+          "box statistic at the event is 158.1 robust \u03c3 below 300 random epochs of the same light curve; 0.0 of 300 local null epochs as extreme; finite local null, not Gaussian or search-wide FAP"
+        ],
+        "Background / centroid / pointing": [
+          "passed",
+          "SAP_BKG -1.9\u03c3; MOM_CENTR1 +0.5\u03c3; MOM_CENTR2 -0.7\u03c3; POS_CORR1 -0.2\u03c3; POS_CORR2 +1.2\u03c3 (shift at the event vs random epochs)"
+        ],
+        "Quality flags and coverage": [
+          "inconclusive",
+          "34/35 usable in-transit cadences; flags within \u00b10.5 d: {'argabrightening': 6}; nearest momentum dump 73.1 h"
+        ],
+        "Gaia neighbours able to mimic the depth": [
+          "passed",
+          "2 Gaia source(s) G<17 within 52\u2033; 0 bright enough (\u0394G \u2264 4.53)"
+        ],
+        "Common mode (same camera/CCD)": [
+          "passed",
+          "5 neighbour light curve(s) in S99 cam 1 CCD 3; 0 dip \u2265 4\u03c3 at the event"
+        ],
+        "Stellar-density duration limit": [
+          "passed",
+          "52 of 52 allowed aliases compatible with a 1.2-h transit on a 1.11 R\u2609, 0.90 M\u2609 star (circular, central); shortest compatible 12.79 d"
+        ],
+        "Secondary eclipse (circular aliases)": [
+          "failed",
+          "phase 0.5 covered for 26 of 52 allowed aliases (red-noise errors, sibling transits masked); 1 with a \u22654\u03c3 dip: P 36.53 d 316\u00b162 ppm"
+        ],
+        "Difference-image centroid": [
+          "passed",
+          "difference-image centroid 0.4\u2033 from the out-of-transit centroid (0.7\u03c3 bootstrap); 5.5\u2033 from the catalogue position; 97% of the deficit in the optimal aperture"
+        ]
+      },
+      "quality": {
+        "flags_within_pad": {
+          "argabrightening": 6
+        },
+        "pad_days": 0.5,
+        "nearest_momentum_dump_h": 73.12072593346238,
+        "usable_in_box": 34,
+        "expected_in_box": 35
+      }
+    }
+  ],
+  "selected_measurement": {
+    "label": "E1",
+    "role": "fitted repeat",
+    "sector": 99,
+    "product_id": "tess2026005125623-s0099-0000000170889511-0300-s_lc.fits",
+    "mid_bjd_tdb": 2461049.164423826,
+    "duration_h": 1.1560000000000001,
+    "depth_ppm": 15463.565615699223,
+    "depth_error_ppm": 181.25752282562024,
+    "snr": 85.31268316281707,
+    "significant_dip": true,
+    "pixel_state": "passed",
+    "offset_target_arcsec": 5.53194180685149,
+    "offset_out_of_transit_arcsec": 0.3726511210213587,
+    "offset_out_of_transit_bootstrap_sigma": 0.7468156621751314,
+    "fraction_positive_difference_in_aperture": 0.969719226505872,
+    "artifact_checks": {
+      "Error-weighted box fit": [
+        "inconclusive",
+        "weighted depth 15473 \u00b1 181 ppm (\u03c7\u00b2\u03bd 21.81) vs unweighted 15464 \u00b1 181 ppm; residual scatter / quoted error 1.54; the pipeline errors do not describe the scatter"
+      ],
+      "Sibling TOI ephemerides": [
+        "passed",
+        "no periodic TOI on this TIC"
+      ],
+      "Shape matches reference transit": [
+        "passed",
+        "depth ratio 1.02 \u00b1 0.02, duration ratio 1.00 (box fits; duration grid step ~25%)"
+      ],
+      "Detrending alternatives": [
+        "passed",
+        "PDCSAP depth 15478\u201315772 ppm across 6 detrendings (box fit 15464); SAP poly2 15444 ppm"
+      ],
+      "Red-noise significance": [
+        "passed",
+        "box statistic at the event is 158.1 robust \u03c3 below 300 random epochs of the same light curve; 0.0 of 300 local null epochs as extreme; finite local null, not Gaussian or search-wide FAP"
+      ],
+      "Background / centroid / pointing": [
+        "passed",
+        "SAP_BKG -1.9\u03c3; MOM_CENTR1 +0.5\u03c3; MOM_CENTR2 -0.7\u03c3; POS_CORR1 -0.2\u03c3; POS_CORR2 +1.2\u03c3 (shift at the event vs random epochs)"
+      ],
+      "Quality flags and coverage": [
+        "inconclusive",
+        "34/35 usable in-transit cadences; flags within \u00b10.5 d: {'argabrightening': 6}; nearest momentum dump 73.1 h"
+      ],
+      "Gaia neighbours able to mimic the depth": [
+        "passed",
+        "2 Gaia source(s) G<17 within 52\u2033; 0 bright enough (\u0394G \u2264 4.53)"
+      ],
+      "Common mode (same camera/CCD)": [
+        "passed",
+        "5 neighbour light curve(s) in S99 cam 1 CCD 3; 0 dip \u2265 4\u03c3 at the event"
+      ],
+      "Stellar-density duration limit": [
+        "passed",
+        "52 of 52 allowed aliases compatible with a 1.2-h transit on a 1.11 R\u2609, 0.90 M\u2609 star (circular, central); shortest compatible 12.79 d"
+      ],
+      "Secondary eclipse (circular aliases)": [
+        "failed",
+        "phase 0.5 covered for 26 of 52 allowed aliases (red-noise errors, sibling transits masked); 1 with a \u22654\u03c3 dip: P 36.53 d 316\u00b162 ppm"
+      ],
+      "Difference-image centroid": [
+        "passed",
+        "difference-image centroid 0.4\u2033 from the out-of-transit centroid (0.7\u03c3 bootstrap); 5.5\u2033 from the catalogue position; 97% of the deficit in the optimal aperture"
+      ]
+    },
+    "quality": {
+      "flags_within_pad": {
+        "argabrightening": 6
+      },
+      "pad_days": 0.5,
+      "nearest_momentum_dump_h": 73.12072593346238,
+      "usable_in_box": 34,
+      "expected_in_box": 35
+    }
+  },
+  "source_sha256": {
+    "campaigns/toi-2666-01/sky_record.json": "aca26f5ea0d29da56ef952925ccccfc3b4755e8da34415f13ad6808a5cffdbfe",
+    "campaigns/toi-2666-01/vetting/vetting.json": "eb3b683a43120f4b7b2c9e8f436ec283fbdafbd297d2e13401fd6b6100c6c3c9",
+    "reports/lead-advancement-2026-10-11/toi-2666-01/event_null.json": "b066c387e12391f79a1af5f8f5ef2368762abea83a3573844dd785e1319e236e",
+    "reports/t2-t3-triage-2026-11-25/targets/toi-2666-01/diagnostics.json": "b8619f3267cec9c5082b2eb5ed993ee0a11e36785e4434ab2fb9dd60c7fbf274",
+    "reports/t2-t3-triage-2026-11-25/targets/toi-2666-01/T3_VERDICT.json": "4a1ce4a2f6d018068d57b141bffbf770dcff6e235e07da5c9e6ebb4fd041ed2e",
+    "campaigns/toi-2666-01/REPORT.md": "4c1321ea62ed1b3a51d1a9ae6967e19279a14eddb8234c0a676228f281af7e62",
+    "campaigns/toi-2666-01/period_aliases.json": "5a80a158c6c2f2c348a43be16c1f727e6522e0177b72262c64b8836ea41ff14d"
+  },
+  "independent_epoch": {
+    "baseline_sectors": [
+      8,
+      35,
+      61,
+      99
+    ],
+    "additional_product_ids": [],
+    "selected_products": [],
+    "downloads": [],
+    "tested_epochs": [],
+    "transfer_errors": [],
+    "ran": false,
+    "state": "not_tested",
+    "note": "The MAST selection contains no additional two-minute SPOC light curve outside the reviewed sectors."
+  },
+  "catalog_census": {
+    "state": "not_tested",
+    "note": "This packet did not meet the new catalog query selection."
+  },
+  "source_row": {
+    "toi": "2666.01",
+    "tid": "170889511",
+    "tfopwg_disp": "APC",
+    "ra": 139.480875,
+    "dec": -3.387525,
+    "st_tmag": "6.9887",
+    "pl_trandep": "22040",
+    "pl_trandurh": "1.445",
+    "pl_tranmid": "2459259.141383",
+    "pl_orbper": ".0",
+    "sectors": "35",
+    "toi_created": "2021-05-06",
+    "rowupdate": "2022-12-14 12:09:24",
+    "pl_tranmiderr1": "0.0017871",
+    "pl_orbpererr1": ".0"
+  },
+  "event_null": [
+    {
+      "event_bjd": 2459259.1579404767,
+      "product": "tess2021039152502-s0035-0000000170889511-0205-s_lc.fits",
+      "observed": {
+        "state": "measured",
+        "depth_ppm": 15201.855494883286,
+        "coverage": 1.0092119335045453,
+        "n_event": 35,
+        "n_flank": 1044,
+        "residual_rms_ppm": 918.7929444822665
+      },
+      "null": {
+        "n_drawn": 1000,
+        "n_covered": 718,
+        "n_exceed": 0,
+        "resolution": 0.001392757660167131,
+        "note": "0/718 event-free windows at least as deep; resolution 1/718, not a probability of zero",
+        "state": "passed",
+        "k": 0,
+        "n": 718,
+        "fraction": 0.0,
+        "min_n": 100,
+        "max_frac": 0.05
+      },
+      "injection": {
+        "n_covered": 143,
+        "n_recovered": 143,
+        "note": "uncovered epochs excluded, not counted as misses",
+        "recovery_fraction": 1.0,
+        "state": "passed"
+      }
+    },
+    {
+      "event_bjd": 2461049.164423826,
+      "product": "tess2026005125623-s0099-0000000170889511-0300-s_lc.fits",
+      "observed": {
+        "state": "measured",
+        "depth_ppm": 15483.757826314108,
+        "coverage": 0.9804229964228237,
+        "n_event": 34,
+        "n_flank": 1040,
+        "residual_rms_ppm": 926.5478604760902
+      },
+      "null": {
+        "n_drawn": 1000,
+        "n_covered": 620,
+        "n_exceed": 0,
+        "resolution": 0.0016129032258064516,
+        "note": "0/620 event-free windows at least as deep; resolution 1/620, not a probability of zero",
+        "state": "passed",
+        "k": 0,
+        "n": 620,
+        "fraction": 0.0,
+        "min_n": 100,
+        "max_frac": 0.05
+      },
+      "injection": {
+        "n_covered": 121,
+        "n_recovered": 121,
+        "note": "uncovered epochs excluded, not counted as misses",
+        "recovery_fraction": 1.0,
+        "state": "passed"
+      }
+    }
+  ],
+  "event_ephemeris_comparisons": [
+    {
+      "mid_bjd_tdb": 2461049.164423826,
+      "role": "fitted repeat",
+      "object": "TOI-2666.01",
+      "relation": "exact TOI",
+      "catalogue_clock": "BJD (scale unspecified)",
+      "fractional_cycle": null,
+      "nearest_cycle": 0,
+      "predicted_bjd": 2459259.141383,
+      "residual_hours": 42960.5529798232,
+      "catalog_sigma_hours": 0.0428904,
+      "tolerance_hours": 1.4291712,
+      "timing_overlap": false,
+      "state": "reference epoch only"
+    },
+    {
+      "mid_bjd_tdb": 2459259.1579404767,
+      "role": "reference",
+      "object": "TOI-2666.01",
+      "relation": "exact TOI",
+      "catalogue_clock": "BJD (scale unspecified)",
+      "fractional_cycle": null,
+      "nearest_cycle": 0,
+      "predicted_bjd": 2459259.141383,
+      "residual_hours": 0.39737943559885025,
+      "catalog_sigma_hours": 0.0428904,
+      "tolerance_hours": 1.4291712,
+      "timing_overlap": true,
+      "state": "reference epoch only"
+    },
+    {
+      "mid_bjd_tdb": 2461049.1644238285,
+      "role": "screen trial",
+      "object": "TOI-2666.01",
+      "relation": "exact TOI",
+      "catalogue_clock": "BJD (scale unspecified)",
+      "fractional_cycle": null,
+      "nearest_cycle": 0,
+      "predicted_bjd": 2459259.141383,
+      "residual_hours": 42960.55297987908,
+      "catalog_sigma_hours": 0.0428904,
+      "tolerance_hours": 1.5736712000000002,
+      "timing_overlap": false,
+      "state": "reference epoch only"
+    },
+    {
+      "mid_bjd_tdb": 2459259.1591210356,
+      "role": "screen reference",
+      "object": "TOI-2666.01",
+      "relation": "exact TOI",
+      "catalogue_clock": "BJD (scale unspecified)",
+      "fractional_cycle": null,
+      "nearest_cycle": 0,
+      "predicted_bjd": 2459259.141383,
+      "residual_hours": 0.42571284994482994,
+      "catalog_sigma_hours": 0.0428904,
+      "tolerance_hours": 1.5736712000000002,
+      "timing_overlap": true,
+      "state": "reference epoch only"
+    }
+  ],
+  "individual_transit_and_ttv_review": {
+    "ran": false,
+    "state": "not_tested",
+    "note": "The cached catalogue comparison uses linear ephemerides. This review has no updated table of individual published midtimes or timing variations for these windows."
+  },
+  "rejected_events_in_source_record": [],
+  "period_preference": null,
+  "rationale": "E1 in S99 measures 15,464 \u00b1 181 ppm (depth / fit error 85.31). Measure both SB2 component velocities at eclipse and quadrature and compare their orbital phase with the two eclipses.",
+  "native_products": [
+    {
+      "id": "tess2021039152502-s0035-0000000170889511-0205-s_lc.fits",
+      "archive": "MAST",
+      "sha256": "37a2ecd845582f310a1196c95285d0b4e6c7ff5746a5505c12a975daf4428359",
+      "format": "spoc_lc"
+    },
+    {
+      "id": "tess2023018032328-s0061-0000000170889511-0250-s_lc.fits",
+      "archive": "MAST",
+      "sha256": "c66e7a0a967d5e3e6c4ed43eed9f40e058af26a737ffde87c320ccfc5d0f4015",
+      "format": "spoc_lc"
+    },
+    {
+      "id": "tess2026005125623-s0099-0000000170889511-0300-s_lc.fits",
+      "archive": "MAST",
+      "sha256": "90366f3815e4520800bfe27e704cc81e425f50b124c0679146d8d73d171bd0c8",
+      "format": "spoc_lc"
+    }
+  ]
+}

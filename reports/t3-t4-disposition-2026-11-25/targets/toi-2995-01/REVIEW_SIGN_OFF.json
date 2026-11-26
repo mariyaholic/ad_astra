@@ -1,0 +1,57 @@
+{
+  "schema": "cygnus.human_review/1",
+  "decision": "hold",
+  "reviewer": "cygnus-t3-t4-triage",
+  "review_authority": "automated packet disposition",
+  "utc": "2026-11-25T16:43:30+00:00",
+  "rationale": "E1 in S90 measures 5,413 \u00b1 1,657 ppm (depth / fit error 3.27). Use resolved photometry to check whether the S90 dip occurs on the target or near the displaced difference centroid.",
+  "target_id": "toi-2995-01",
+  "candidate_id": "CYG-TOI-2995-01",
+  "source_record": "docs/handbacks/t2-p02-b02-2026-10-02-10deebcecc06/campaigns/toi-2995-01/sky_record.json",
+  "source_record_sha256": "3363f6021ad0810ce8f9ae04f5d32b5d21e7cd99d478d729e2331b12c99be063",
+  "bound_artifacts": {
+    "period_aliases.json": "24f455a6faa666ccb495c5c578a1c8554803996a410b629b40e66f76ecace613"
+  },
+  "gate_audit_sha256": "5dae60fda3e5cd95c09621068d8c83b3d47373d9ec9ff29cbf8ea9313131a168",
+  "git_commit": null,
+  "tier_decision": {
+    "tier": "T2",
+    "allowed": [
+      "target_queue",
+      "fetch_products",
+      "calibrate_screen",
+      "known_signal_recovery",
+      "residual_screen",
+      "prior_art (event-time gate)",
+      "period_aliases",
+      "event_census",
+      "analysis.events.box_measure/null_exceedance",
+      "stellar_context",
+      "multi.nss + archives.spectroscopy.gaia_exact_source",
+      "moving_objects",
+      "alias_cross_instrument",
+      "campaign vet (TPF difference image)",
+      "analysis.pixels",
+      "analysis.localize.block_bootstrap_offset",
+      "FFI/TESScut cutout",
+      "analysis.events.injection_recovery/classify_aliases"
+    ],
+    "next_tier": "T3",
+    "blockers": [
+      "localization inconclusive on defining events ['E1', 'E2'] (T2 vet must pass first)",
+      "blend census not passed",
+      "event-epoch null exceedance (k/N) not passed: run the event_null step at T2"
+    ],
+    "reason": "outcome=lead, evidence=Unverified lead",
+    "cost": "medium",
+    "needs_approval": null,
+    "localization": "inconclusive",
+    "defining_events": [
+      "E1",
+      "E2"
+    ]
+  },
+  "prior_evidence": "Unverified lead",
+  "reviewed_evidence": "Unverified lead",
+  "evidence_unchanged": true
+}

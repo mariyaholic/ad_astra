@@ -1,0 +1,58 @@
+{
+  "schema": "cygnus.human_review/1",
+  "decision": "hold",
+  "reviewer": "cygnus-t3-t4-triage",
+  "review_authority": "automated packet disposition",
+  "utc": "2026-11-25T16:43:30+00:00",
+  "rationale": "E1 in S29 measures 78,141 \u00b1 927 ppm (depth / fit error 84.27). Obtain a repeat eclipse with resolved component photometry and simultaneous comparison-star and pointing controls.",
+  "target_id": "toi-224-01",
+  "candidate_id": "CYG-TOI-224-01",
+  "source_record": "campaigns/toi-224-01/sky_record.json",
+  "source_record_sha256": "baa5dcba8542b68c448fbecbb62ace58206046add82ac67f44378c1bd60f4870",
+  "bound_artifacts": {
+    "SPEC.yaml": "444e5b56f9362abfbf8c32fdaaef1a3cb4308bf264ea7ac22c2844efe635acca"
+  },
+  "gate_audit_sha256": "c7a02676be7f7d77d7c3e6c84eb243553113182a3240f03ed0fa09abc7089f1f",
+  "git_commit": null,
+  "tier_decision": {
+    "tier": "T2",
+    "allowed": [
+      "target_queue",
+      "fetch_products",
+      "calibrate_screen",
+      "known_signal_recovery",
+      "residual_screen",
+      "prior_art (event-time gate)",
+      "period_aliases",
+      "event_census",
+      "analysis.events.box_measure/null_exceedance",
+      "stellar_context",
+      "multi.nss + archives.spectroscopy.gaia_exact_source",
+      "moving_objects",
+      "alias_cross_instrument",
+      "campaign vet (TPF difference image)",
+      "analysis.pixels",
+      "analysis.localize.block_bootstrap_offset",
+      "FFI/TESScut cutout",
+      "analysis.events.injection_recovery/classify_aliases"
+    ],
+    "next_tier": "T3",
+    "blockers": [
+      "localization failed on defining events ['E1', 'E2', 'E3'] (T2 vet must pass first)",
+      "calibrated null inconclusive: needs a passed result before heavy tools",
+      "event-epoch null exceedance (k/N) not passed: run the event_null step at T2"
+    ],
+    "reason": "outcome=lead, evidence=Unverified lead",
+    "cost": "medium",
+    "needs_approval": null,
+    "localization": "failed",
+    "defining_events": [
+      "E1",
+      "E2",
+      "E3"
+    ]
+  },
+  "prior_evidence": "Unverified lead",
+  "reviewed_evidence": "Unverified lead",
+  "evidence_unchanged": true
+}

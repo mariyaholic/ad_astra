@@ -1,0 +1,96 @@
+{
+  "target": "toi-2629-01",
+  "catalog": "Tic",
+  "utc": "2026-11-25T16:42:37+00:00",
+  "endpoint": "https://mast.stsci.edu/api/v0/invoke",
+  "astroquery": "0.4.11",
+  "ra_deg": 41.51867,
+  "dec_deg": -68.957624,
+  "frame": "ICRS",
+  "radius_arcsec": 60,
+  "call": "Catalogs.query_region",
+  "transfers": [
+    {
+      "endpoint": "https://mast.stsci.edu/api/v0/invoke",
+      "status_code": 200,
+      "request": {
+        "service": "Mast.Catalogs.Tic.Cone",
+        "params": {
+          "ra": 41.51867,
+          "dec": -68.957624,
+          "radius": 0.016666666666666666
+        },
+        "format": "json",
+        "pagesize": 50000,
+        "page": 1,
+        "use_json": false,
+        "cacheBreaker": "ff84ee67-5db0-413d-8ffd-6734db116e9c"
+      },
+      "response_sha256": "a188e3ca35385855486ca1ef9086079721dcab9fc9cafa80a0f3c18344c6e8d4"
+    }
+  ],
+  "state": "done",
+  "row_count": 5,
+  "rows": [
+    {
+      "ra": 41.5185987255109,
+      "dec": -68.9575847090668,
+      "ID": "259901731",
+      "GAIA": "4647036180550103424",
+      "Tmag": 13.1508,
+      "GAIAmag": 13.5866,
+      "POSflag": "tmgaia2",
+      "disposition": null,
+      "version": "20190415",
+      "dstArcSec": 0.16880559506670684
+    },
+    {
+      "ra": 41.5337209431819,
+      "dec": -68.9539667141211,
+      "ID": "650312732",
+      "GAIA": "4647036180549405952",
+      "Tmag": 20.2089,
+      "GAIAmag": 20.955,
+      "POSflag": "gaia2",
+      "disposition": null,
+      "version": "20190415",
+      "dstArcSec": 23.49275185208639
+    },
+    {
+      "ra": 41.5323845574158,
+      "dec": -68.9645998306374,
+      "ID": "650312731",
+      "GAIA": "4647036176254062848",
+      "Tmag": 18.4636,
+      "GAIAmag": 19.0798,
+      "POSflag": "gaia2",
+      "disposition": null,
+      "version": "20190415",
+      "dstArcSec": 30.738082159993287
+    },
+    {
+      "ra": 41.5113313824994,
+      "dec": -68.9446850865928,
+      "ID": "259901732",
+      "GAIA": "4647036244973555840",
+      "Tmag": 16.9052,
+      "GAIAmag": 18.1018,
+      "POSflag": "tmgaia2",
+      "disposition": null,
+      "version": "20190415",
+      "dstArcSec": 47.53673393186312
+    },
+    {
+      "ra": 41.5064082996981,
+      "dec": -68.9451369576892,
+      "ID": "650312733",
+      "GAIA": "4647036249268882944",
+      "Tmag": 19.5426,
+      "GAIAmag": 20.4815,
+      "POSflag": "gaia2",
+      "disposition": null,
+      "version": "20190415",
+      "dstArcSec": 47.66713637354033
+    }
+  ]
+}

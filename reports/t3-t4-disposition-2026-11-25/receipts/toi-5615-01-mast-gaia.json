@@ -1,0 +1,106 @@
+{
+  "target": "toi-5615-01",
+  "catalog": "Gaia",
+  "utc": "2026-11-25T16:42:41+00:00",
+  "endpoint": "https://mast.stsci.edu/api/v0/invoke",
+  "astroquery": "0.4.11",
+  "ra_deg": 252.934906,
+  "dec_deg": 80.123028,
+  "frame": "ICRS",
+  "radius_arcsec": 60,
+  "call": "Catalogs.query_region",
+  "transfers": [
+    {
+      "endpoint": "https://mast.stsci.edu/api/v0/invoke",
+      "status_code": 200,
+      "request": {
+        "service": "Mast.Catalogs.GaiaDR2.Cone",
+        "params": {
+          "ra": 252.934906,
+          "dec": 80.123028,
+          "radius": 0.016666666666666666
+        },
+        "format": "json",
+        "pagesize": 50000,
+        "page": 1,
+        "use_json": false,
+        "cacheBreaker": "f2b77154-61a9-46ac-9654-82ebc3046768"
+      },
+      "response_sha256": "97fb3d2ad067f54d02d4a4b83e34b3e4597f675228c3cfc789987d4810096ac3"
+    }
+  ],
+  "state": "done",
+  "row_count": 7,
+  "rows": [
+    {
+      "source_id": "1709550919731994240",
+      "designation": "Gaia DR2 1709550919731994240",
+      "ra": 252.93490629455582,
+      "dec": 80.12302770915299,
+      "ref_epoch": 2015.5,
+      "pmra": 4.344077930134124,
+      "pmdec": -18.235916628703123,
+      "phot_g_mean_mag": 13.4606438
+    },
+    {
+      "source_id": "1709550159523516160",
+      "designation": "Gaia DR2 1709550159523516160",
+      "ra": 252.93560511843643,
+      "dec": 80.1216830316538,
+      "ref_epoch": 2015.5,
+      "pmra": 4.698597784423543,
+      "pmdec": -18.116566479457127,
+      "phot_g_mean_mag": 18.4306641
+    },
+    {
+      "source_id": "1709550159522280192",
+      "designation": "Gaia DR2 1709550159522280192",
+      "ra": 252.94598574492252,
+      "dec": 80.11995077611712,
+      "ref_epoch": 2015.5,
+      "pmra": null,
+      "pmdec": null,
+      "phot_g_mean_mag": 20.9047813
+    },
+    {
+      "source_id": "1709550541774872064",
+      "designation": "Gaia DR2 1709550541774872064",
+      "ra": 252.88917792604337,
+      "dec": 80.12622516861563,
+      "ref_epoch": 2015.5,
+      "pmra": 4.368660566771478,
+      "pmdec": -1.8398874574801745,
+      "phot_g_mean_mag": 16.0058613
+    },
+    {
+      "source_id": "1709550159523516672",
+      "designation": "Gaia DR2 1709550159523516672",
+      "ra": 252.9474872881114,
+      "dec": 80.11304259018166,
+      "ref_epoch": 2015.5,
+      "pmra": -12.499478964483583,
+      "pmdec": 24.347900674972113,
+      "phot_g_mean_mag": 20.4578781
+    },
+    {
+      "source_id": "1709550159522276480",
+      "designation": "Gaia DR2 1709550159522276480",
+      "ra": 252.95693156199857,
+      "dec": 80.1132802968813,
+      "ref_epoch": 2015.5,
+      "pmra": 2.4681291076627394,
+      "pmdec": -5.8353645522335995,
+      "phot_g_mean_mag": 17.4853477
+    },
+    {
+      "source_id": "1709550984156011648",
+      "designation": "Gaia DR2 1709550984156011648",
+      "ra": 252.92270588551978,
+      "dec": 80.13678614136829,
+      "ref_epoch": 2015.5,
+      "pmra": 0.01889758060557367,
+      "pmdec": -1.986174589553279,
+      "phot_g_mean_mag": 17.7554741
+    }
+  ]
+}

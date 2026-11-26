@@ -1,0 +1,86 @@
+{
+  "target": "toi-2629-01",
+  "catalog": "Gaia",
+  "utc": "2026-11-25T16:42:37+00:00",
+  "endpoint": "https://mast.stsci.edu/api/v0/invoke",
+  "astroquery": "0.4.11",
+  "ra_deg": 41.51867,
+  "dec_deg": -68.957624,
+  "frame": "ICRS",
+  "radius_arcsec": 60,
+  "call": "Catalogs.query_region",
+  "transfers": [
+    {
+      "endpoint": "https://mast.stsci.edu/api/v0/invoke",
+      "status_code": 200,
+      "request": {
+        "service": "Mast.Catalogs.GaiaDR2.Cone",
+        "params": {
+          "ra": 41.51867,
+          "dec": -68.957624,
+          "radius": 0.016666666666666666
+        },
+        "format": "json",
+        "pagesize": 50000,
+        "page": 1,
+        "use_json": false,
+        "cacheBreaker": "992a8ba2-bbdf-45d3-9cf5-6817dee58b5b"
+      },
+      "response_sha256": "648e6764036fb10a7fa8221ae3b718bf5425204482fe0e36698eee3f602be129"
+    }
+  ],
+  "state": "done",
+  "row_count": 5,
+  "rows": [
+    {
+      "source_id": "4647036180550103424",
+      "designation": "Gaia DR2 4647036180550103424",
+      "ra": 41.51866965346565,
+      "dec": -68.95762372796385,
+      "ref_epoch": 2015.5,
+      "pmra": 5.914985855772728,
+      "pmdec": -9.062450215775735,
+      "phot_g_mean_mag": 13.5865536
+    },
+    {
+      "source_id": "4647036180549405952",
+      "designation": "Gaia DR2 4647036180549405952",
+      "ra": 41.5338688150385,
+      "dec": -68.95393173154595,
+      "ref_epoch": 2015.5,
+      "pmra": 12.333669561934935,
+      "pmdec": 8.124999008216044,
+      "phot_g_mean_mag": 20.95501
+    },
+    {
+      "source_id": "4647036176254062848",
+      "designation": "Gaia DR2 4647036176254062848",
+      "ra": 41.53251870033584,
+      "dec": -68.96457593055091,
+      "ref_epoch": 2015.5,
+      "pmra": 11.183212612690784,
+      "pmdec": 5.551003947516594,
+      "phot_g_mean_mag": 19.079834
+    },
+    {
+      "source_id": "4647036249268882944",
+      "designation": "Gaia DR2 4647036249268882944",
+      "ra": 41.50671238962832,
+      "dec": -68.94510076438387,
+      "ref_epoch": 2015.5,
+      "pmra": 25.373717181170104,
+      "pmdec": 8.40625178916382,
+      "phot_g_mean_mag": 20.4814854
+    },
+    {
+      "source_id": "4647036244973555840",
+      "designation": "Gaia DR2 4647036244973555840",
+      "ra": 41.51132644115858,
+      "dec": -68.94457673728641,
+      "ref_epoch": 2015.5,
+      "pmra": -0.4123211318601605,
+      "pmdec": 25.165029194916475,
+      "phot_g_mean_mag": 18.1018219
+    }
+  ]
+}
