@@ -20,9 +20,10 @@ adapter module so importing the package registers them.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping
+from typing import Any
 
 
 def _throttle(url: str) -> None:
@@ -125,7 +126,7 @@ class Target:
     extra: Mapping[str, Any] = field(default_factory=dict)
 
     @classmethod
-    def from_mapping(cls, m: Mapping[str, Any]) -> "Target":
+    def from_mapping(cls, m: Mapping[str, Any]) -> Target:
         return cls(
             name=str(m["name"]),
             ra_deg=float(m["ra_deg"]),
@@ -194,7 +195,7 @@ class ArchiveAdapter(ABC):
             return Path(self._fetch_fn(ref, dest))
         if not ref.url:
             raise AdapterError(f"{self.name}:{ref.product_id}: no URL to fetch")
-        from cygnus.ingest.netio import fetch_to_file  # shared resumable downloader (stdlib+requests)
+        from ...ingest.netio import fetch_to_file
 
         options = {"max_bytes": max_bytes} if max_bytes is not None else {}
         download = fetch_to_file(ref.url, dest, timeout_s=timeout_s, **options)
@@ -255,17 +256,23 @@ class ArchiveAdapter(ABC):
         self._session.headers.update({"User-Agent": "cygnus-multi/0.1 (archive adapters)"})
         return self._session
 
+    @staticmethod
+    def _live_timeout(timeout: float | tuple[float, float]) -> float | tuple[float, float]:
+        if isinstance(timeout, (int, float)):
+            return (min(8.0, float(timeout)), float(timeout))
+        return timeout
+
     def http_post(self, url: str, data: dict, *, timeout: float = 120.0, headers: dict | None = None):
         if self._http is not None:
             return self._http(url, data=data, timeout=timeout, headers=headers)
         _throttle(url)
-        return self._session_or_new().post(url, data=data, timeout=timeout, headers=headers)
+        return self._session_or_new().post(url, data=data, timeout=self._live_timeout(timeout), headers=headers)
 
     def http_get(self, url: str, *, params: dict | None = None, timeout: float = 120.0, headers: dict | None = None):
         if self._http is not None:
             return self._http(url, params=params, timeout=timeout, headers=headers)
         _throttle(url)
-        return self._session_or_new().get(url, params=params, timeout=timeout, headers=headers)
+        return self._session_or_new().get(url, params=params, timeout=self._live_timeout(timeout), headers=headers)
 
     def http_get_body(self, url: str, body: Mapping[str, Any], *, timeout: float = 120.0):
         """GET with a JSON body (MPC's data API requires this method/body combination)."""
@@ -275,25 +282,38 @@ class ArchiveAdapter(ABC):
         if self._http is not None:
             return self._http(url, data=json.dumps(body), headers=headers, timeout=timeout)
         _throttle(url)
-        return self._session_or_new().get(url, data=json.dumps(body), headers=headers, timeout=timeout)
+        return self._session_or_new().get(url, data=json.dumps(body), headers=headers, timeout=self._live_timeout(timeout))
 
     def tap_csv(self, url: str, adql: str, *, timeout: float = 120.0) -> list[dict]:
         """Run an ADQL query against a TAP ``/sync`` CSV endpoint and return rows as dicts.
 
-        Raises :class:`AdapterError` on a TAP XML error body (which would otherwise
-        parse as zero rows and be misread as 'no match').
+        Raises :class:`AdapterError` for a TAP error body or malformed CSV.
         """
-        import csv
-        import io
-
         r = self.http_post(url, data={"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv", "QUERY": adql},
                            timeout=timeout)
         r.raise_for_status()
-        body = r.text.lstrip()
+        _, rows = self._parse_tap_csv(url, r.text)
+        return rows
+
+    @staticmethod
+    def _parse_tap_csv(url: str, text: str) -> tuple[list[str], list[dict]]:
+        import csv
+        import io
+
+        body = text.lstrip("\ufeff").lstrip()
         # a TAP service reports errors in a VOTable or as plain text with HTTP 200; a CSV answer always has a header
         if not body or body.startswith("<") or body[:6].upper().startswith(("ERROR", "FATAL")):
             raise AdapterError(f"TAP error from {url}: {body[:300] or 'empty response body'}")
-        return list(csv.DictReader(io.StringIO(r.text)))
+        try:
+            reader = csv.DictReader(io.StringIO(body, newline=""), strict=True)
+            if not reader.fieldnames or not all(field.strip() for field in reader.fieldnames):
+                raise AdapterError(f"TAP CSV from {url} is missing a header")
+            rows = list(reader)
+        except csv.Error as exc:
+            raise AdapterError(f"TAP response from {url} contains malformed CSV") from exc
+        if any(None in row or None in row.values() for row in rows):
+            raise AdapterError(f"TAP CSV from {url} contains a malformed row")
+        return reader.fieldnames, rows
 
 
 # ---------------------------------------------------------------------- registry

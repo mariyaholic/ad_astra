@@ -37,6 +37,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..spoc_index import fetch_spoc_product, spoc_urls_for_product
 from .lightcurve import robust_sigma
 from .steps import resolve
 
@@ -300,6 +301,11 @@ def _mast_file(uri: str, dest: Path) -> Path:
 
     if dest.is_file() and dest.stat().st_size > 0:
         return dest
+    prefix = "mast:TESS/product/"
+    routes = spoc_urls_for_product(uri[len(prefix):]) if uri.startswith(prefix) else []
+    if routes:
+        fetch_spoc_product(routes, dest, timeout_s=300)
+        return dest
     dest.parent.mkdir(parents=True, exist_ok=True)
     url = "https://mast.stsci.edu/api/v0.1/Download/file?uri=" + uri
     with requests.get(url, stream=True, timeout=300) as r:
@@ -416,10 +422,11 @@ def difference_image(tpf: Path, ra: float, dec: float, events: list[tuple[str, f
 
 # ------------------------------------------------------------------ neighbours (common mode)
 def neighbour_lcs(ra, dec, sector, camera, ccd, tic, scratch: Path, n_max=5, radius_deg=1.5):
-    from astroquery.mast import Observations
+    from ..multi.steps import SPOC_CAOM_FILTERS, query_mast_caom_get
 
-    obs = Observations.query_criteria(coordinates=f"{ra} {dec}", radius=f"{radius_deg} deg", obs_collection="TESS",
-                                      provenance_name="SPOC", dataproduct_type="timeseries", sequence_number=int(sector))
+    sector = int(sector)
+    obs = query_mast_caom_get({**SPOC_CAOM_FILTERS, "sequence_number": sector},
+                             columns="target_name,s_ra,s_dec,dataURL", position=(ra, dec, radius_deg))
     obs = [o for o in obs if str(o["target_name"]) != str(tic) and str(o["target_name"]).isdigit()]
     obs.sort(key=lambda o: (float(o["s_ra"]) - ra) ** 2 * math.cos(math.radians(dec)) ** 2 + (float(o["s_dec"]) - dec) ** 2)
     out = []
@@ -435,10 +442,11 @@ def neighbour_lcs(ra, dec, sector, camera, ccd, tic, scratch: Path, n_max=5, rad
         except Exception as exc:   # record, never substitute
             out.append({"product": fn, "error": repr(exc)[:200]})
             continue
-        if (lc.camera, lc.ccd) != (camera, ccd):
+        if (lc.sector, lc.camera, lc.ccd) != (sector, camera, ccd):
             continue
-        sep = math.degrees(math.acos(min(1, math.sin(math.radians(dec)) * math.sin(math.radians(lc.dec)) +
-                                         math.cos(math.radians(dec)) * math.cos(math.radians(lc.dec)) * math.cos(math.radians(ra - lc.ra)))))
+        cos_sep = (math.sin(math.radians(dec)) * math.sin(math.radians(lc.dec)) +
+                   math.cos(math.radians(dec)) * math.cos(math.radians(lc.dec)) * math.cos(math.radians(ra - lc.ra)))
+        sep = math.degrees(math.acos(max(-1.0, min(1.0, cos_sep))))
         out.append({"product": fn, "tic": str(o["target_name"]), "tmag": lc.tmag, "sep_deg": round(sep, 3), "lc": lc})
     return out
 

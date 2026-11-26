@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import re
 from contextlib import nullcontext
@@ -10,6 +11,8 @@ from dataclasses import asdict
 from datetime import datetime
 from math import isfinite
 from pathlib import Path
+from xml.etree.ElementTree import ParseError
+from xml.parsers.expat import ExpatError
 
 import yaml
 
@@ -23,9 +26,10 @@ from .analysis.nss import (
 from .fileio import atomic_write_json, atomic_write_text
 from .ledger import now_utc
 from .multi.archives.astronomy import GAIA_TAP, GaiaAdapter
-from .multi.archives.base import AdapterError
+from .multi.archives.base import AdapterError, AdapterUnavailable
 
 GAIA_NSS_TAP = f"{GAIA_TAP}/sync"
+GAIA_AIP_NSS_TAP = "https://gaia.aip.de/tap/sync"
 DEFAULT_NSS_CONFIG = {
     "solution_types": ["SB1", "AstroSpectroSB1"],
     "top": 25,
@@ -123,7 +127,7 @@ def _coordinates(ra, dec) -> tuple[float, float]:
     return ra % 360.0, dec
 
 
-def _candidate(raw: dict, adql: str, retrieved: str) -> dict:
+def _candidate(raw: dict, endpoint: str, adql: str, retrieved: str) -> dict:
     sid = _source_id(raw.get("source_id"))
     row = {key: _finite_float(raw.get(column.split(".")[1])) for key, column in _NUMERIC_FIELDS.items()}
     row["ra_deg"], row["dec_deg"] = _coordinates(row["ra_deg"], row["dec_deg"])
@@ -136,13 +140,60 @@ def _candidate(raw: dict, adql: str, retrieved: str) -> dict:
         row, name=f"Gaia DR3 {sid}", gaia_dr3_id=sid,
         nss_solution_type=(raw.get("nss_solution_type") or "").strip(),
         primary_mass_msun=mass, primary_mass_error_msun=error,
-        catalogue_endpoint=GAIA_NSS_TAP, catalogue_query=adql, catalogue_retrieved_utc=retrieved,
+        catalogue_endpoint=endpoint, catalogue_query=adql, catalogue_retrieved_utc=retrieved,
         position_source=_POSITION_SOURCE, epoch="J2016.0",
     )
 
 
-def _fetch_rows(adql: str, fetch) -> list[dict]:
-    return fetch(adql) if fetch is not None else GaiaAdapter().tap_csv(GAIA_NSS_TAP, adql)
+def _aip_rows(adapter, adql):
+    from astropy.io.votable import parse
+    from numpy.ma import is_masked
+
+    from .ingest.tap import normalize_votable_bytes
+
+    payload = {"REQUEST": "doQuery", "LANG": "ADQL", "QUERY": adql, "FORMAT": "votable"}
+    response = adapter.http_get(GAIA_AIP_NSS_TAP, params=payload, timeout=12.0)
+    response.raise_for_status()
+    try:
+        votable = parse(io.BytesIO(normalize_votable_bytes(response.content)))
+    except (ExpatError, ParseError, ValueError) as exc:
+        raise AdapterError(f"Gaia@AIP returned an invalid VOTable ({exc})") from exc
+    statuses = [str(info.value).upper() for info in votable.iter_info() if info.name == "QUERY_STATUS"]
+    if any(status != "OK" for status in statuses):
+        raise AdapterError(f"Gaia@AIP VOTable query status {', '.join(statuses)}")
+    table = votable.get_first_table().to_table(use_names_over_ids=True)
+    projection = re.sub(r"^SELECT TOP \d+ ", "", adql.split(" FROM ", 1)[0])
+    required = {column.strip().rsplit(".", 1)[-1] for column in projection.split(",")}
+    if not required <= set(table.colnames):
+        raise AdapterError("Gaia@AIP VOTable is missing requested source or orbit fields")
+    rows = []
+    for item in table:
+        raw = {}
+        for key in table.colnames:
+            value = item[key]
+            raw[key] = None if is_masked(value) else value.item() if hasattr(value, "item") else value
+        raw["source_id"] = _source_id(raw["source_id"])
+        rows.append(raw)
+    return rows
+
+
+def _fetch_rows(adql: str, fetch, *, adapter=None) -> tuple[list[dict], str, str, str]:
+    from requests import RequestException
+
+    endpoint = GAIA_NSS_TAP
+    if fetch is not None:
+        return fetch(adql), endpoint, adql, now_utc()
+    adapter = adapter or GaiaAdapter()
+    try:
+        rows = adapter.tap_csv(endpoint, adql)
+    except (RequestException, OSError, AdapterError) as esa_error:
+        endpoint = GAIA_AIP_NSS_TAP
+        adql = adql.replace("LEFT OUTER JOIN", "LEFT JOIN")
+        try:
+            rows = _aip_rows(adapter, adql)
+        except (OSError, RuntimeError, ValueError, LookupError) as aip_error:
+            raise AdapterUnavailable(f"Gaia NSS query failed at ESA ({esa_error}) and {endpoint} ({aip_error})") from aip_error
+    return rows, endpoint, adql, now_utc()
 
 
 def fetch_nss_candidates(config: dict, *, fetch=None) -> list[dict]:
@@ -160,12 +211,11 @@ def fetch_nss_candidates(config: dict, *, fetch=None) -> list[dict]:
         "AND g.ra BETWEEN 0 AND 360 AND g.dec BETWEEN -90 AND 90 "
         "ORDER BY n.significance DESC, n.source_id ASC"
     )
-    raw_rows = _fetch_rows(adql, fetch)
-    retrieved = now_utc()
+    raw_rows, endpoint, adql, retrieved = _fetch_rows(adql, fetch)
     candidates = []
     for raw in raw_rows[:config["top"]]:
         try:
-            row = _candidate(raw, adql, retrieved)
+            row = _candidate(raw, endpoint, adql, retrieved)
         except ValueError:
             continue
         if row["nss_solution_type"] in config["solution_types"] and all(row[f] is not None for f in _ORBIT_FIELDS):
@@ -181,10 +231,10 @@ def refresh_nss_target(row: dict, *, fetch=None) -> dict:
         sid = match[1] if match else None
     sid = _source_id(sid)
     adql = f"SELECT TOP 2 {_COLUMNS} {_JOIN} WHERE n.source_id = {sid}"
-    rows = _fetch_rows(adql, fetch)
+    rows, endpoint, adql, retrieved = _fetch_rows(adql, fetch)
     if len(rows) != 1 or _source_id(rows[0].get("source_id")) != sid:
         raise ValueError(f"expected exactly one Gaia DR3 NSS row for source {sid}")
-    return validate_nss_target_row(_candidate(rows[0], adql, now_utc()))
+    return validate_nss_target_row(_candidate(rows[0], endpoint, adql, retrieved))
 
 
 def validate_nss_target_row(row: dict) -> dict:

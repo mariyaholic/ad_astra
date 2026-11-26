@@ -1,4 +1,10 @@
 # Supply a verified acquisition receipt with --acquisition or set a coordinate queue.
+# Public pool controls verified 2026-11-26 are listed in DATA_SOURCES.md.
+# In a scout recipe, set bootstrap_source to exofop_ctoi for unpromoted CTOIs
+# or kepler_koi for cumulative KOIs. Enable mast and select TESS or Kepler in
+# mast_collections. These pools seed a blind search from positions and IDs.
+# For SPOC holdings, use cygnus.cloud_scout.fetch_spoc_pool with selected sectors
+# and join the returned TICs to verified positions before planning.
 schema: cygnus.cloud/1
 mode: blind_transit
 limit: 3

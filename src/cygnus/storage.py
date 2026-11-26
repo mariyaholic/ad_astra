@@ -24,12 +24,14 @@ import tempfile
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
 from .config import WORKTREE, scratch_dir
-from .fileio import sha256_file
+from .fileio import atomic_write_text, sha256_file
+from .throttle import file_lock
 
 DRIVE_FOLDER = "Cygnus"
 INDEX = WORKTREE / "storage" / "locations.jsonl"
@@ -596,11 +598,14 @@ def read_index(index: Path = INDEX) -> list[dict]:
 
 
 def write_index(entries: list[dict], index: Path = INDEX) -> Path:
-    index.parent.mkdir(parents=True, exist_ok=True)
     body = "".join(json.dumps(e, sort_keys=True, ensure_ascii=False) + "\n"
                    for e in sorted(entries, key=lambda e: e["id"]))
-    index.write_text(body, encoding="utf-8", newline="\n")
-    return index
+    return atomic_write_text(index, body)
+
+
+def _index_lock(index: Path):
+    key = hashlib.sha256(os.fsencode(os.path.normcase(index.resolve()))).hexdigest()
+    return file_lock(Path(tempfile.gettempdir()) / "cygnus-locks" / f"storage-index-{key}.lock")
 
 
 def validate(entry: dict) -> dict:
@@ -637,28 +642,30 @@ def make_entry(path: str, *, kind: str, writer: str, producer: str, commit: str 
 def upsert(entry: dict, index: Path = INDEX) -> dict:
     """Add or update an entry; visibility observations already recorded are kept and merged."""
     validate(entry)
-    entries = read_index(index)
-    old = next((e for e in entries if e["id"] == entry["id"]), None)
-    if old:
-        merged = {**old, **{k: v for k, v in entry.items() if v not in (None, {}, "")}}
-        merged["visible_via"] = {**old.get("visible_via", {}), **entry.get("visible_via", {})}
-        if merged.get("drive_folder_id"):
-            merged["links"] = {"folder": folder_url(merged["drive_folder_id"]), "search": search_url(merged["id"])}
-        entry = merged
-    write_index([e for e in entries if e["id"] != entry["id"]] + [entry], index)
+    with _index_lock(index):
+        entries = read_index(index)
+        old = next((e for e in entries if e["id"] == entry["id"]), None)
+        if old:
+            merged = {**old, **{k: v for k, v in entry.items() if v not in (None, {}, "")}}
+            merged["visible_via"] = {**old.get("visible_via", {}), **entry.get("visible_via", {})}
+            if merged.get("drive_folder_id"):
+                merged["links"] = {"folder": folder_url(merged["drive_folder_id"]), "search": search_url(merged["id"])}
+            entry = merged
+        write_index([e for e in entries if e["id"] != entry["id"]] + [entry], index)
     return entry
 
 
 def record_visibility(entry_id: str, label: str, seen: bool, index: Path = INDEX, note: str | None = None) -> dict:
-    entries = read_index(index)
-    entry = next((e for e in entries if e["id"] == logical(entry_id)), None)
-    if entry is None:
-        raise StorageError(f"no location {entry_id!r} in {index.name}")
     obs = {"state": "visible" if seen else "not_visible", "utc": utc_now()}
     if note:
         obs["note"] = note
-    entry.setdefault("visible_via", {})[label] = obs
-    write_index(entries, index)
+    with _index_lock(index):
+        entries = read_index(index)
+        entry = next((e for e in entries if e["id"] == logical(entry_id)), None)
+        if entry is None:
+            raise StorageError(f"no location {entry_id!r} in {index.name}")
+        entry.setdefault("visible_via", {})[label] = obs
+        write_index(entries, index)
     return entry
 
 
@@ -726,8 +733,18 @@ def _upload_drive_files(route: Route, rel: str, folders: list[str], paths: dict[
             pending.append((file, folder))
         elif _drive_hash(existing, run) != hashes[name]:
             raise StorageError(f"gdrive immutable upload refused: remote file differs at Cygnus/{rel}/{name}")
-    for file, parent in pending:
+    try:
+        workers = max(1, min(4, int(os.environ.get("CYGNUS_UPLOAD_WORKERS", "2"))))
+    except ValueError:
+        workers = 2
+
+    def transfer(item):
+        file, parent = item
         _gdrive_checked(["mutate", "upload", str(file), "--parent", parent, "--json"], run, timeout=3600)
+
+    if pending:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(transfer, pending))
     return dest_folder
 
 
@@ -797,43 +814,53 @@ def upload(local: Path, path: str, *, kind: str, producer: str, route: Route | N
     manifest_sha256 = sha256_file(man_path)
     paths[MANIFEST_NAME] = man_path
     hashes[MANIFEST_NAME] = manifest_sha256
-    drive_folder = None
-    if route.kind == "path":
-        _upload_path_files(route, rel, folders, paths, hashes)
-    elif route.kind == "gdrive":
-        drive_folder = _upload_drive_files(route, rel, folders, paths, hashes, run)
-    else:
-        out = _rclone(["copy", str(local), route.join(rel), "--checksum", "--immutable",
-                       "--exclude", f"/{LOCATION_FILE}"], run, timeout=3600)
-        if out.returncode != 0:
-            raise StorageError(f"rclone copy failed: {out.stderr.strip()[-400:]}")
-    seen = remote_hashes(route, rel, run)
-    bad = sorted(f for f, h in hashes.items() if seen.get(f) != h)
-    if bad:
-        raise StorageError(f"{len(bad)} file(s) not read back identically from {route.label} Cygnus/{rel}: {bad[:5]}")
-    entry = make_entry(rel, kind=kind, writer=route.label, producer=producer, commit=commit,
-                       manifest_sha256=manifest_sha256, files=len(manifest),
-                       drive_folder_id=drive_folder or folder_id(route, rel, run),
-                       local_copy=scratch_relative(local) if record_local else None, notes=notes,
-                       created_utc=utc_now(timespec="microseconds"))
-    entry["visible_via"] = {route.label: {"state": "visible", "utc": utc_now(),
-                                          "note": f"{len(manifest)} file(s) read back, SHA-256 identical"}}
-    loc.write_text(json.dumps(entry, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-    if route.kind == "path":
-        dest_loc = Path(route.join(rel)) / LOCATION_FILE
-        tmp_loc = dest_loc.parent / f".{LOCATION_FILE}.writing.{os.getpid()}.{threading.get_ident()}"
-        try:
-            shutil.copyfile(loc, tmp_loc)
-            os.replace(tmp_loc, dest_loc)
-        finally:
-            tmp_loc.unlink(missing_ok=True)
-    elif route.kind == "gdrive":
-        _write_drive_location(loc, drive_folder, run)
-    else:
-        out = _rclone(["copyto", str(loc), route.join(f"{rel}/{LOCATION_FILE}")], run, timeout=300)
-        if out.returncode != 0:
-            raise StorageError(f"could not write {LOCATION_FILE}: {out.stderr.strip()[-300:]}")
-    return upsert(entry, INDEX if index is None else index)
+    writer = nullcontext()
+    if route.kind == "gdrive":
+        key = hashlib.sha256(f"{route.base}/{area}".encode()).hexdigest()
+        writer = file_lock(scratch_dir("drive_writers") / f"{key}.lock")
+    with writer:
+        drive_folder = None
+        if route.kind == "path":
+            _upload_path_files(route, rel, folders, paths, hashes)
+        elif route.kind == "gdrive":
+            drive_folder = _upload_drive_files(route, rel, folders, paths, hashes, run)
+        else:
+            out = _rclone(["copy", str(local), route.join(rel), "--checksum", "--immutable",
+                           "--exclude", f"/{LOCATION_FILE}"], run, timeout=3600)
+            if out.returncode != 0:
+                raise StorageError(f"rclone copy failed: {out.stderr.strip()[-400:]}")
+        seen = remote_hashes(route, rel, run)
+        bad = sorted(f for f, h in hashes.items() if seen.get(f) != h)
+        if bad:
+            raise StorageError(f"{len(bad)} file(s) not read back identically from {route.label} Cygnus/{rel}: {bad[:5]}")
+        entry = make_entry(rel, kind=kind, writer=route.label, producer=producer, commit=commit,
+                           manifest_sha256=manifest_sha256, files=len(manifest),
+                           drive_folder_id=drive_folder or folder_id(route, rel, run),
+                           local_copy=scratch_relative(local) if record_local else None, notes=notes,
+                           created_utc=utc_now(timespec="microseconds"))
+        entry["visible_via"] = {route.label: {"state": "visible", "utc": utc_now(),
+                                              "note": f"{len(manifest)} file(s) read back, SHA-256 identical"}}
+        location_text = json.dumps(entry, indent=1, sort_keys=True) + "\n"
+        with tempfile.TemporaryDirectory(prefix="cygnus-location-") as staging:
+            staged_loc = Path(staging) / LOCATION_FILE
+            staged_loc.write_bytes(location_text.encode("utf-8"))
+            if route.kind == "path":
+                dest_loc = Path(route.join(rel)) / LOCATION_FILE
+                tmp_loc = dest_loc.parent / f".{LOCATION_FILE}.writing.{os.getpid()}.{threading.get_ident()}"
+                try:
+                    shutil.copyfile(staged_loc, tmp_loc)
+                    os.replace(tmp_loc, dest_loc)
+                finally:
+                    tmp_loc.unlink(missing_ok=True)
+            elif route.kind == "gdrive":
+                _write_drive_location(staged_loc, drive_folder, run)
+            else:
+                out = _rclone(["copyto", str(staged_loc), route.join(f"{rel}/{LOCATION_FILE}")], run, timeout=300)
+                if out.returncode != 0:
+                    raise StorageError(f"could not write {LOCATION_FILE}: {out.stderr.strip()[-300:]}")
+        registered = upsert(entry, INDEX if index is None else index)
+        atomic_write_text(loc, location_text)
+        return registered
 
 
 # --------------------------------------------------------------------------- CLI

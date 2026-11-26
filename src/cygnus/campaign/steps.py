@@ -18,6 +18,7 @@ from typing import Any, Callable
 
 import numpy as np
 
+from ..spoc_index import fetch_spoc_product, spoc_urls_for_product
 from .lightcurve import (contiguous_runs, in_veto, local_resid, phase_of, read_spoc, robust_sigma,
                          screen_events)
 
@@ -79,37 +80,12 @@ def _excluded(ctx) -> dict | None:
 # ------------------------------------------------------------------ products
 MAST_TIMEOUT_S = 120   # per MAST request; a hung service fails the step (retryable) instead of stalling it
 
+
 def _discover_spoc_lcs(tic: int, max_products: int, t0_bjd: float | None = None) -> list[dict]:
-    """SPOC 120-s light curves for a TIC id, via the MAST Observations API (astroquery).
+    """Use the same index and CAOM epoch selection as the multi-archive runner."""
+    from ..multi.steps import _discover_spoc_lcs as discover
 
-    With ``t0_bjd`` (a catalogued transit), sectors whose observation window covers that epoch come
-    first, so a known-signal check has the light curve it needs. Coverage uses MAST's ``t_min``/
-    ``t_max`` (MJD); BJD - 2400000.5 differs from MJD by minutes, well inside a 27-d sector.
-
-    Each SPOC 120-s timeseries observation's ``dataURL`` is its ``-s_lc.fits`` light curve, so the
-    list comes from the one observation query; MAST's separate product-list service
-    (``get_product_list``) is not needed and has hung for minutes at a time (2026-09-26).
-    """
-    from astroquery.mast import Observations, conf
-
-    conf.timeout = MAST_TIMEOUT_S   # astroquery's default is 600 s per request
-    obs = Observations.query_criteria(target_name=str(tic), obs_collection="TESS", provenance_name="SPOC",
-                                      dataproduct_type="timeseries")
-    if len(obs) == 0:
-        return []
-    out, seen = [], set()
-    for o in obs:
-        uri = str(o["dataURL"])
-        fn = uri.rsplit("/", 1)[-1]
-        if not fn.endswith("-s_lc.fits") or "fast" in fn or fn in seen:
-            continue
-        seen.add(fn)
-        lo, hi = float(o["t_min"]), float(o["t_max"])
-        covers = None if t0_bjd is None else bool(lo <= t0_bjd - 2400000.5 <= hi)
-        out.append({"product_id": fn, "tic": tic, "sector": int(fn.split("-s")[1][:4]) if "-s0" in fn else None,
-                    "data_uri": uri, "covers_known_epoch": covers})
-    out.sort(key=lambda d: (not d["covers_known_epoch"], d["product_id"]))
-    return out[:max_products]
+    return discover(tic, max_products, t0_bjd)
 
 
 def step_fetch_products(ctx, params: dict) -> dict:
@@ -150,9 +126,11 @@ def step_fetch_products(ctx, params: dict) -> dict:
             ctx.note(f"{pid} skipped because its archive size of {p['size_bytes']} bytes exceeds the {max_bytes}-byte cap.")
             continue
         url = MAST_DOWNLOAD.format(pid=pid)
+        source_url = url
         path = None if p.get("inline") else next((d / pid for d in dirs if (d / pid).is_file()), None)
         expected_sha256, expected_bytes = p.get("expected_sha256"), p.get("expected_bytes")
         fetched = False
+        digest = size = None
         if path is None:
             path = ctx.scratch / pid
             hit = None
@@ -163,14 +141,22 @@ def step_fetch_products(ctx, params: dict) -> dict:
                 except Exception:  # noqa: BLE001, S110 - Archive retrieval remains available after a cache error.
                     pass
             if hit is None:
-                fetch_kwargs = {"timeout_s": 120, **({"max_bytes": max_bytes} if max_bytes is not None else {})}
-                download = fetch_to_file(url, path, **fetch_kwargs)
+                spoc_urls = spoc_urls_for_product(pid)
+                if spoc_urls:
+                    source_url, download = fetch_spoc_product(spoc_urls, path, timeout_s=MAST_TIMEOUT_S,
+                                                              max_bytes=max_bytes, expected_sha256=expected_sha256,
+                                                              expected_bytes=expected_bytes)
+                    digest, size = download.get("sha256"), download.get("bytes")
+                else:
+                    fetch_kwargs = {"timeout_s": MAST_TIMEOUT_S, **({"max_bytes": max_bytes} if max_bytes is not None else {})}
+                    download = fetch_to_file(url, path, **fetch_kwargs)
                 if download and download.get("truncated"):
                     path.unlink(missing_ok=True)
                     raise RuntimeError(f"{pid} exceeded the {max_bytes}-byte download cap. The partial product was removed.")
                 fetched = True
-        digest, size = _sha256(path), path.stat().st_size
-        if ((expected_sha256 and digest != expected_sha256) or
+        if digest is None:
+            digest, size = _sha256(path), path.stat().st_size
+        if ((expected_sha256 and digest != expected_sha256.lower()) or
                 (expected_bytes not in (None, "") and size != int(expected_bytes))):
             raise RuntimeError(f"{pid}: checksum/size mismatch (sha256 {digest}, {size} bytes); refusing to analyse")
         if fetched and cache is not None and not (p.get("inline") or p.get("truncated")):
@@ -179,7 +165,7 @@ def step_fetch_products(ctx, params: dict) -> dict:
             except Exception:  # noqa: BLE001, S110 - The download already passed its integrity checks.
                 pass
         if not ctx.ledger_has_product("MAST", pid):
-            ctx.ledger.add_product("MAST", pid, url=url, local_path=path, checksum=digest,
+            ctx.ledger.add_product("MAST", pid, url=source_url, local_path=path, checksum=digest,
                                    license_="public MAST", extra={"campaign": ctx.campaign_id, "tic": p.get("tic"),
                                                                   "sector": p.get("sector")})
         out[pid] = {"path": portable(path), "sha256": digest, "bytes": size, "fetched_now": fetched,

@@ -15,6 +15,7 @@ import importlib.metadata
 import json
 import math
 import os
+import re
 import runpy
 import shutil
 import signal
@@ -151,7 +152,7 @@ def code_identity():
             versions[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
             versions[name] = None
-    git = subprocess.run(["git", "rev-parse", "HEAD"], cwd=CODE_ROOT, capture_output=True, text=True)
+    git = subprocess.run(["git", "rev-parse", "HEAD"], cwd=CODE_ROOT, capture_output=True, text=True, check=False)
     return {"source_sha256": digest(source), "files": source, "git_commit": git.stdout.strip() or None,
             "python": sys.version.split()[0], "platform": sys.platform, "packages": versions}
 
@@ -229,7 +230,13 @@ def make_plan(root, config, *, refresh=None):
     """Select a finite queue batch and refresh its exact catalogue identities."""
     from .batch import LedgerLock
     from .multi.scaffold import read_queue, slug_for, target_from_row
-    from .targets import EXO_TAP, TOI_COLUMNS, _tic_id, bulk_refresh_rows, refresh_queue_target
+    from .targets import (
+        EXO_TAP,
+        TOI_COLUMNS,
+        _tic_id,
+        bulk_refresh_rows,
+        refresh_queue_target,
+    )
 
     root = Path(root).resolve()
     config = normalize_config(config)
@@ -331,7 +338,7 @@ def make_plan(root, config, *, refresh=None):
                                 request_utc=current.get("catalogue_retrieved_utc"))
                     selected[cid] = current
                     state = "selected"
-                except (Exception, SystemExit) as exc:
+                except (Exception, SystemExit) as exc:  # noqa: BLE001 - Keep other target lookups running.
                     state, reason = "lookup_failed", f"{type(exc).__name__}: {exc}"
             else:
                 queries += 1
@@ -349,7 +356,8 @@ def make_plan(root, config, *, refresh=None):
                     else:
                         current = refresh_queue_target(deepcopy(row))
                     item["endpoint"] = current.get("catalogue_endpoint", EXO_TAP)
-                    if query := current.get("catalogue_query"):
+                    query = current.get("catalogue_query")
+                    if query is not None:
                         item["query"] = query
                     if retrieved_utc := current.get("catalogue_retrieved_utc"):
                         item["request_utc"] = retrieved_utc
@@ -365,7 +373,7 @@ def make_plan(root, config, *, refresh=None):
                         raise ValueError("source coordinates/epoch are unusable")
                     selected[cid] = current
                     state, reason = "selected", "exact TOI/TIC row refreshed; queue rank is a dated heuristic"
-                except (Exception, SystemExit) as exc:
+                except (Exception, SystemExit) as exc:  # noqa: BLE001 - Keep other target lookups running.
                     state, reason = "lookup_failed", f"{type(exc).__name__}: {exc}"
             seen.add(cid)
             selection.append({**item, "state": state, "reason": reason})
@@ -638,13 +646,30 @@ def _target_board_row(root, plan, cid):
             "completed_stages": list(completed), "next_stage": nxt, "reason": reason}
 
 
+_PRIVATE_PATH_RE = re.compile(r"(/home/[^/\s\"']+/|/Users/[^/\s\"']+/|[A-Za-z]:\\Users\\[^\\\s\"']+\\)")
+
+
+def _sanitize_error_text(text, root):
+    if not isinstance(text, str) or not text:
+        return text
+    out = text.replace(str(Path(root).resolve()), "<repo>")
+    try:
+        out = out.replace(str(Path.home().resolve()), "<home>")
+    except RuntimeError:
+        pass
+    return _PRIVATE_PATH_RE.sub("<home>/", out)
+
+
 def board(root, plan):
     rows = {cid: _target_board_row(root, plan, cid) for cid in plan["targets"]}
     journal = plan_path(root, plan).parent / "ATTEMPTS.jsonl"
     attempts, interrupted = read_attempts(journal)
     for attempt in attempts:
         if attempt.get("target") in rows:
-            rows[attempt["target"]]["last_attempt"] = attempt
+            clean = dict(attempt)
+            if clean.get("error"):
+                clean["error"] = _sanitize_error_text(clean["error"], root)
+            rows[attempt["target"]]["last_attempt"] = clean
     if interrupted:
         for row in rows.values():
             row["journal_warning"] = "interrupted final attempt-log append; verified checkpoints retained"
@@ -683,8 +708,8 @@ def write_report(root, plan):
         if row["run_at"]:
             leaf = stage_dir(root, plan, cid, row["run_at"])
             rec = json.loads((leaf / "sky_record.json").read_text())
-            lines += [f"Evidence: {rec.get('evidence') or 'no candidate evidence level'}. "
-                      f"[Stage report](targets/{cid}/{row['run_at']}/REPORT.md).",
+            lines += [(f"Evidence: {rec.get('evidence') or 'no candidate evidence level'}. "
+                       f"[Stage report](targets/{cid}/{row['run_at']}/REPORT.md)."),
                       "Product IDs: " + ", ".join(p["id"] for p in rec.get("products", [])) + "."]
             null_path = leaf / "event_null.json"
             if null_path.exists():
@@ -749,7 +774,7 @@ def _stop_child(process):
         return
     if os.name == "nt":
         subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True,
-                       creationflags=subprocess.CREATE_NO_WINDOW, timeout=30)
+                       creationflags=subprocess.CREATE_NO_WINDOW, timeout=30, check=False)
     else:
         os.killpg(process.pid, signal.SIGTERM)
     try:
@@ -860,8 +885,8 @@ def _record_paths(record, spec):
 
 
 def _draft_files(out, spec, root, source=None):
-    from .multi.runner import Context, write_record
     from .ledger import Ledger
+    from .multi.runner import Context, write_record
 
     for name in ("REPORT.md", "SEARCH_LOG.md"):
         atomic_write_text(out / name, "<!-- cygnus:generated-draft -->\n\n# Incomplete cloud attempt\n\nNo completed stage is claimed.\n")
@@ -969,13 +994,15 @@ def _blind_blend_check(out, record, report, aliases, target):
 def run_stage(root, plan, cid, stage):
     """One in-process worker body. CLI run supervises it in a bounded child process."""
     import yaml
-    from .ledger import Ledger
-    from .multi import scaffold as multi_scaffold
-    from .multi import runner as multi_runner
+
+    from .campaign import steps
+    from .campaign import vet as vet_module
     from .campaign.runner import Context
-    from .campaign import steps, vet as vet_module
     from .campaign.tiers import require_tier, unmapped_checks
     from .cloud_diagnostics import render_t3_dossier, synthesize_t3_verdict
+    from .ledger import Ledger
+    from .multi import runner as multi_runner
+    from .multi import scaffold as multi_scaffold
 
     root = Path(root).resolve()
     if cid in FROZEN:
@@ -1252,7 +1279,8 @@ def run_plan(root, plan, *, max_workers: int = 1):
                     result.update(state="blocked", reason="requested diagnostics lack usable inputs or archive access")
                 tail = " / ".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-4:])
                 result.update(target=cid, stage=stage, attempt=attempt + 1, utc=now_utc(),
-                              log=log.relative_to(root).as_posix(), error=tail if result["returncode"] else None)
+                              log=log.relative_to(root).as_posix(),
+                              error=_sanitize_error_text(tail, root) if result["returncode"] else None)
                 with guard:
                     if result["state"] == "ok":
                         try:
@@ -1260,7 +1288,7 @@ def run_plan(root, plan, *, max_workers: int = 1):
                         except Exception as exc:  # noqa: BLE001 - Journal the checkpoint failure for this target.
                             archive_forbidden_stage(cid, stage)
                             result.update(state="failed", reason="could not save stage checkpoint",
-                                          error=f"{type(exc).__name__}: {exc}")
+                                          error=_sanitize_error_text(f"{type(exc).__name__}: {exc}", root))
                             return failed_target(cid, result)
                     else:
                         forbidden = archive_forbidden_stage(cid, stage)

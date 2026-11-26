@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import requests
 
 from cygnus.multi import nss, systematics
 from cygnus.multi.archives import base
@@ -126,8 +127,8 @@ def test_parametric_pass_needs_empirical_agreement():
 def test_mast_discovery_uses_the_filtered_service_with_column_filters():
     calls = []
 
-    def http(url, data=None, timeout=None, headers=None, params=None):
-        req = json.loads(data["request"])
+    def http(url, *, params, timeout, headers=None):
+        req = json.loads(params["request"])
         calls.append(req)
         if req["service"] == "Mast.Caom.Filtered":
             return _Resp(payload={"status": "COMPLETE", "data": [{"obsid": 42}]})
@@ -154,6 +155,8 @@ def test_ned_uses_the_live_tap_path_and_columns():
 
 
 def test_skybot_empty_field_is_no_match_not_unavailable(monkeypatch):
+    monkeypatch.setenv("CYGNUS_RATE_S", "0")
+
     class _Skybot:
         @staticmethod
         def cone_search(coo, rad, epoch, **kw):
@@ -319,7 +322,8 @@ def test_inline_query_results_are_rewritten_not_reused_from_scratch(tmp_path, mo
     assert "111" in stale.read_text(encoding="utf-8") and "999" not in stale.read_text(encoding="utf-8")
 
 
-def test_spoc_discovery_uses_the_observation_query_only(monkeypatch):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_spoc_discovery_uses_the_observation_query_only(monkeypatch, tmp_path, legacy):
     """SPOC light curves come from each observation's dataURL; MAST's product-list service, which
     hung for minutes on 2026-09-26, is never called (both runners)."""
     import astroquery.mast as am
@@ -337,7 +341,25 @@ def test_spoc_discovery_uses_the_observation_query_only(monkeypatch):
         {"dataURL": "mast:TESS/product/tess2020212050318-s0028-0000000052368076-0190-s_lc.fits",
          "t_min": 59061.3, "t_max": 59086.9},
     ]
-    monkeypatch.setattr(am.Observations, "query_criteria", lambda **kw: rows)
+    monkeypatch.setenv("CYGNUS_RATE_S", "0")
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path))
+
+    def get(url, *, params, timeout):
+        assert url == multi_steps.MAST_INVOKE and timeout == (6.0, 20.0)
+        query = json.loads(params["request"])
+        assert query["service"] == "Mast.Caom.Filtered"
+        assert query["params"]["columns"] == "dataURL,t_min,t_max"
+        if legacy:
+            raise requests.Timeout("synthetic CAOM timeout")
+        return _Resp(payload={"status": "COMPLETE", "data": rows})
+
+    def legacy_query(**criteria):
+        assert legacy, "the legacy query requires a direct GET failure"
+        assert criteria == {**multi_steps.SPOC_CAOM_FILTERS, "target_name": "52368076"}
+        return rows
+
+    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(am.Observations, "query_criteria", legacy_query)
 
     def _hang(*a, **k):
         raise AssertionError("get_product_list must not be called")
@@ -350,7 +372,8 @@ def test_spoc_discovery_uses_the_observation_query_only(monkeypatch):
             "tess2018206045859-s0001-0000000052368076-0120-s_lc.fits"]
         assert out[0]["covers_known_epoch"] is True and out[1]["covers_known_epoch"] is False
         assert out[0]["sector"] == 28 and out[0]["data_uri"].startswith("mast:TESS/product/")
-        assert am.conf.timeout == mod.MAST_TIMEOUT_S
+        if legacy:
+            assert am.conf.timeout == mod.MAST_TIMEOUT_S
 
 
 @pytest.mark.parametrize("name,col,tiebreak", [("gaia", "sep_deg", "source_id"), ("simbad", "sep_deg", "main_id"),

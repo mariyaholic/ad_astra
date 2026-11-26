@@ -13,14 +13,18 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import ExitStack
+from functools import partial
 from pathlib import Path
 
 from . import handback
 from .config import WORKTREE, scratch_dir
-from .fileio import atomic_write_json, sha256_file
+from .fileio import atomic_write_json, atomic_write_text, sha256_file
 from .ledger import now_utc
+from .throttle import file_lock
 
 STEPS = ("preflight", "plan", "run", "report", "pack", "deliver", "cleanup")
+DELIVERY_SPOOL = Path("state/delivery_spool")
 EXIT_RETRY = 75   # EX_TEMPFAIL: rerun the same command later
 # Checks that may fail on a shared workstation interpreter without making the run unverifiable:
 # the 2026-10-17 preflight failed only `pip check` (an unrelated Gradio pin). Cloud agents get none.
@@ -253,8 +257,9 @@ def _cache_transfer(state, step, logical_path):
 
 
 def cycle(root, recipe, *, env, name=None, deliver="auto", run_attempts=2, cleanup=None, acquisition=None,
-          sleep=time.sleep, harness=None, scout_config=None, workers=1, pull_cache=None, push_cache=None):
-    """Run every unfinished step. Returns 0 when the handback was verified and delivered."""
+          sleep=time.sleep, harness=None, scout_config=None, workers=1, pull_cache=None, push_cache=None,
+          spool_deliver=False):
+    """Run every unfinished step and deliver or enqueue the verified handback."""
     import yaml
 
     from . import cloud, storage
@@ -280,6 +285,7 @@ def cycle(root, recipe, *, env, name=None, deliver="auto", run_attempts=2, clean
     cycle_dir.mkdir(parents=True, exist_ok=True)
     lock = LedgerLock(cycle_dir / "cycle")
     lock.acquire()
+    spool_locks = ExitStack()
     try:
         acquisition_sha256 = None
         if acquisition is not None:
@@ -326,6 +332,8 @@ def cycle(root, recipe, *, env, name=None, deliver="auto", run_attempts=2, clean
             state.log("run", "blocked", action="no target selected; read SELECTION.json")
             return 1
         capsule = cloud.report_dir(root, plan)
+        if spool_deliver:
+            spool_locks.enter_context(_spool_capsule_lock(root, capsule.name))
         run = state.step("run")
         ran_now = run["state"] != "done"
         if ran_now:
@@ -389,11 +397,22 @@ def cycle(root, recipe, *, env, name=None, deliver="auto", run_attempts=2, clean
             result = {k: v for k, v in deliver_row.items() if k not in ("state", "attempts", "utc")}
         else:
             delivery_options = {"partial_attempts": run["attempts"]} if partial else {}
-            result = deliver_handback(root, capsule, env=env, mode=deliver, **delivery_options)
+            delivery_step = "done"
+            if spool_deliver:
+                try:
+                    queued = spool_capsule(root, capsule, env=env, mode=deliver, **delivery_options)
+                except (OSError, ValueError) as exc:
+                    result = {"ok": False, "mode": "spool", "error": str(exc)}
+                else:
+                    result = queued.get("delivery") or {k: v for k, v in queued.items() if k != "state"}
+                    delivery_step = "done" if "delivery" in queued else "spooled"
+            else:
+                result = deliver_handback(root, capsule, env=env, mode=deliver, **delivery_options)
             if result["ok"]:
                 result["handback_sha256"] = handback_sha256
             state.state["steps"].pop("deliver", None)
-            state.log("deliver", "done" if result["ok"] else "blocked", **result)
+            state.log("deliver", delivery_step if result["ok"] else "blocked", **result)
+        spool_locks.close()
         if not result["ok"]:
             print(json.dumps(result, indent=2))
             return 1
@@ -413,10 +432,17 @@ def cycle(root, recipe, *, env, name=None, deliver="auto", run_attempts=2, clean
                           "counts": claims["counts"], "delivery": result, "incomplete": incomplete}, indent=2))
         return EXIT_RETRY if retryable else 0
     finally:
+        spool_locks.close()
         lock.release()
 
 
-def deliver_handback(root, capsule, *, env, mode="auto", partial_attempts=None):
+def _ingest_handback(capsule, root, *, origin):
+    receipt = handback.ingest(capsule, root, origin=origin)
+    return {"id": receipt["id"], "imported": len(receipt["imported"]),
+            "report": f"reports/{handback.report_slug(receipt['id'])}/REPORT.md"}
+
+
+def deliver_handback(root, capsule, *, env, mode="auto", partial_attempts=None, _ingest=_ingest_handback):
     """Upload through the configured Drive writer when requested, and ingest in the checkout."""
     from . import storage
     root, capsule = Path(root), Path(capsule)
@@ -458,10 +484,137 @@ def deliver_handback(root, capsule, *, env, mode="auto", partial_attempts=None):
             if large:
                 out["warning"] = ("files over the git import limit; a person must transfer them or configure a "
                                   "Drive route (CYGNUS_DRIVE)")
-    receipt = handback.ingest(capsule, root, origin=f"{env} cycle ({out['mode']})")
-    out["ingest"] = {"id": receipt["id"], "imported": len(receipt["imported"]),
-                     "report": f"reports/{handback.report_slug(receipt['id'])}/REPORT.md"}
+    out["ingest"] = _ingest(capsule, root, origin=f"{env} cycle ({out['mode']})")
     return out
+
+
+def _spool_capsule_lock(root, capsule_id):
+    return file_lock(root / DELIVERY_SPOOL / "locks" / f"{handback.safe_id(capsule_id)}.lock")
+
+
+def _verify_spool_capsule(capsule, root):
+    if capsule.is_symlink():
+        raise handback.HandbackError("spool capsule must be a regular directory")
+    found = handback.verify(capsule, repo=root)
+    if not found["ok"]:
+        raise handback.HandbackError("spool verification failed: " + "; ".join(found["problems"][:8]))
+    if found["format"] != handback.CAPSULE:
+        raise handback.HandbackError("the delivery spool accepts packed cloud capsules")
+    return found
+
+
+def _capsule_hashes(capsule):
+    return {"manifest_sha256": sha256_file(capsule / "MANIFEST.sha256"),
+            "handback_sha256": sha256_file(capsule / handback.HANDBACK_FILE)}
+
+
+def _spool_id(job):
+    return _digest(json.dumps(job, sort_keys=True).encode("utf-8"))
+
+
+def spool_capsule(root, capsule, *, env=None, mode="auto", partial_attempts=None):
+    """Verify a capsule and atomically enqueue a local copy for later delivery."""
+    from .cloud import HANDBACK_BASE
+
+    root, capsule = Path(root).resolve(), Path(capsule).absolute()
+    spool = root / DELIVERY_SPOOL
+    found = _verify_spool_capsule(capsule, root)
+    job = {"capsule": found["id"], "env": env or found["handback"]["environment"], "mode": mode,
+           "partial_attempts": partial_attempts, **_capsule_hashes(capsule)}
+    if job["env"] not in handback.ENVIRONMENTS or mode not in ("auto", "git", "drive"):
+        raise ValueError("invalid spool environment or delivery mode")
+    job_id = _spool_id(job)
+    pending = spool / "jobs" / job_id
+    receipt = spool / "delivered" / f"{job_id}.json"
+    result = {"ok": True, "mode": "spool", "state": "spooled", "id": job["capsule"], "spool_id": job_id,
+              "manifest_sha256": job["manifest_sha256"], "handback_sha256": job["handback_sha256"]}
+    if receipt.is_file():
+        return {**result, "state": "delivered", "delivery": json.loads(receipt.read_text(encoding="utf-8"))}
+    if pending.is_dir():
+        return result
+    pending.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".staging-", dir=spool) as temp:
+        staging = Path(temp) / "job"
+        saved = staging / HANDBACK_BASE / job["capsule"]
+        for name in [*found["manifest"], "MANIFEST.sha256", handback.HANDBACK_FILE]:
+            dest = saved / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(capsule / name, dest)
+        _verify_spool_capsule(saved, root)
+        if any(job[k] != v for k, v in _capsule_hashes(saved).items()):
+            raise handback.HandbackError("capsule changed while it was being spooled")
+        atomic_write_json(staging / "JOB.json", job)
+        with file_lock(spool / "enqueue.lock"):
+            if receipt.is_file():
+                return {**result, "state": "delivered", "delivery": json.loads(receipt.read_text(encoding="utf-8"))}
+            if not pending.exists():
+                staging.rename(pending)
+    return result
+
+
+def _ingest_spooled(capsule, root, *, origin, job, found):
+    from .cloud import HANDBACK_BASE
+    from .storage import LOCATION_FILE
+
+    current = root / HANDBACK_BASE / capsule.name
+    with _spool_capsule_lock(root, capsule.name):
+        if current.is_symlink():
+            raise handback.HandbackError("checkout capsule must be a regular directory")
+        if not current.exists():
+            return _ingest_handback(capsule, root, origin=origin)
+        if all(job[k] == v for k, v in _capsule_hashes(current).items()):
+            result = _ingest_handback(current, root, origin=origin)
+            location = capsule / LOCATION_FILE
+            if location.is_file():
+                atomic_write_text(current / LOCATION_FILE, location.read_text(encoding="utf-8"))
+            return result
+        if job["partial_attempts"] is not None:
+            newer = _verify_spool_capsule(current, root)["handback"]["targets"]
+            previous = found["handback"]["targets"]
+            if all(row["status"] != "completed" or (newer.get(cid, {}).get("status") == "completed"
+                   and newer[cid]["stages"][:len(row["stages"])] == row["stages"])
+                   for cid, row in previous.items()):
+                return {"id": capsule.name, "state": "superseded"}
+        raise handback.HandbackError("the queued capsule differs from the current checkout capsule")
+
+
+def drain_spool(root):
+    """Deliver queued capsules serially and keep entries that fail for a later retry."""
+    from . import storage
+    from .cloud import HANDBACK_BASE
+
+    root = Path(root).resolve()
+    spool = root / DELIVERY_SPOOL
+    results = []
+    with file_lock(spool / "drain.lock"):
+        jobs = sorted((spool / "jobs").glob("*"), key=lambda path: path.stat().st_mtime_ns)
+        for pending in jobs:
+            receipt = spool / "delivered" / f"{pending.name}.json"
+            if receipt.is_file():
+                continue
+            try:
+                job = json.loads((pending / "JOB.json").read_text(encoding="utf-8"))
+                if _spool_id(job) != pending.name:
+                    raise handback.HandbackError("queued delivery metadata has changed")
+                capsule = pending / HANDBACK_BASE / handback.safe_id(job["capsule"])
+                if any(job[k] != v for k, v in _capsule_hashes(capsule).items()):
+                    raise handback.HandbackError("queued manifest or handback checksum has changed")
+                found = _verify_spool_capsule(capsule, root)
+
+                result = deliver_handback(root, capsule, env=job["env"], mode=job["mode"],
+                                          partial_attempts=job["partial_attempts"],
+                                          _ingest=partial(_ingest_spooled, job=job, found=found))
+                if result["ok"]:
+                    if result["mode"] != "drive" and result["large_files"]:
+                        result["retained_capsule"] = capsule.relative_to(root).as_posix()
+                    with file_lock(spool / "enqueue.lock"):
+                        atomic_write_json(receipt, result)
+                    if "retained_capsule" not in result:
+                        shutil.rmtree(pending, ignore_errors=True)
+            except (OSError, ValueError, KeyError, TypeError, storage.StorageError, subprocess.SubprocessError) as exc:
+                result = {"ok": False, "error": str(exc)}
+            results.append({"spool_id": pending.name, **result})
+    return {"ok": all(row["ok"] for row in results), "entries": results}
 
 
 # --------------------------------------------------------------------------- Colab
@@ -703,6 +856,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("contracts", help="print the tier contracts (inputs, outputs, gates, evidence)")
     sub.add_parser("env", help="show the runtime, worker count, scratch and Drive route")
+    sub.add_parser("spool-drain", help="deliver queued capsules and retry incomplete deliveries")
     from . import t4
 
     review = sub.add_parser("review", help="record a human decision on a target")
@@ -730,6 +884,7 @@ def main(argv=None):
                        choices=("auto", "local", "cloud-agent", "colab"))
         c.add_argument("--name", help="cycle name (default: recipe name + digest)")
         c.add_argument("--deliver", default="auto", choices=("auto", "drive", "git"))
+        c.add_argument("--spool-deliver", action="store_true", help="queue the verified handback for spool-drain")
         c.add_argument("--acquisition", help="verified scout ACQUISITION.json for plan --acquisition")
         c.add_argument("--scout", help="scout recipe to run before planning")
         c.add_argument("--workers", type=lambda value: value if value == "auto" else int(value),
@@ -765,6 +920,13 @@ def main(argv=None):
     if args.command == "env":
         print(json.dumps(env_summary(root), indent=2, default=str))
         return 0
+    if args.command == "spool-drain":
+        try:
+            result = drain_spool(root)
+        except OSError as exc:
+            result = {"ok": False, "error": str(exc)}
+        print(json.dumps(result, indent=2))
+        return 0 if result["ok"] else 1
     if args.command in ("review", "t4"):
         try:
             directory = t4.confined_path(root, args.directory)
@@ -796,7 +958,8 @@ def main(argv=None):
         return cycle(root, args.recipe, env=args.env, name=args.name, deliver=args.deliver,
                      run_attempts=max(1, args.run_attempts), cleanup=args.cleanup,
                      acquisition=args.acquisition, harness=args.harness, scout_config=args.scout,
-                     workers=args.workers, pull_cache=args.pull_cache, push_cache=args.push_cache)
+                     workers=args.workers, pull_cache=args.pull_cache, push_cache=args.push_cache,
+                     **({"spool_deliver": True} if args.spool_deliver else {}))
     if args.command == "verify":
         found = handback.verify(Path(args.directory), repo=root)
         print(json.dumps({k: found.get(k) for k in ("id", "format", "ok", "problems", "warnings")}, indent=2))

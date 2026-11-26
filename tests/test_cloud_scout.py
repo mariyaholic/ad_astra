@@ -41,6 +41,8 @@ EXOFOP_CSV = (
     '2.01,2,PC,12:30:00.0,-00:30:00.0,9.8,1200,2.4,2459002,20,"1,2",2026-09-01,2026-10-01\n'
     "3.01,3,APC,10.5,+20.75,10.5,1000,2.1,2459003,21,1,2026-09-02,2026-10-02\n"
 )
+SPOC_FILENAME = "tess2018206045859-s0001-0000000000000002-0120-s_lc.fits"
+SPOC_S3 = f"https://stpubdata.s3.amazonaws.com/tess/public/tid/s0001/0000/0000/0000/0002/{SPOC_FILENAME}"
 
 
 def test_exofop_csv_normalizes_columns_and_coordinates():
@@ -150,7 +152,7 @@ def test_exact_toi_refresh_falls_back_on_tap_http_failure(bulk, monkeypatch):
     assert calls[0].endswith("WHERE tid IN (2)" if bulk else "WHERE tid = 2")
     assert calls.count(targets.EXOFOP_TOI_URL) == 1
     assert refreshed["catalogue_endpoint"] == targets.EXOFOP_TOI_URL
-    assert refreshed["catalogue_query"] == "sort=toi&output=csv"
+    assert refreshed["catalogue_query"] == "static CSV"
     assert datetime.fromisoformat(refreshed["catalogue_retrieved_utc"]).utcoffset() is not None
     assert (refreshed["ra_deg"], refreshed["dec_deg"], refreshed["period_days"]) == (187.5, -0.5, 20)
 
@@ -187,7 +189,7 @@ def test_exact_toi_refresh_uses_healthy_tap_answer_without_mirror(bulk, matches)
     assert len(calls) == 1
 
 
-def test_exact_toi_refresh_does_not_fallback_on_http_400_or_bad_csv():
+def test_exact_toi_refresh_does_not_fallback_on_http_400_or_local_validation_error():
     from requests import HTTPError, Response
 
     from cygnus import targets
@@ -199,16 +201,16 @@ def test_exact_toi_refresh_does_not_fallback_on_http_400_or_bad_csv():
         resp.status_code = 400
         raise HTTPError("Invalid ADQL", response=resp)
 
-    def wrong_columns(query):
-        raise ValueError("TOI TAP CSV is missing identity columns")
+    def invalid_query(query):
+        raise ValueError("invalid local TAP query")
 
     def mirror():
-        pytest.fail("client errors and bad CSV schemas must not fall back to the mirror")
+        pytest.fail("client errors and local validation errors must propagate")
 
     with pytest.raises(HTTPError):
         targets.refresh_queue_target(queue_row, fetch=bad_request, exofop_fetch=mirror)
-    with pytest.raises(ValueError, match="identity columns"):
-        targets.refresh_queue_target(queue_row, fetch=wrong_columns, exofop_fetch=mirror)
+    with pytest.raises(ValueError, match="invalid local TAP query"):
+        targets.refresh_queue_target(queue_row, fetch=invalid_query, exofop_fetch=mirror)
 
 
 @pytest.mark.parametrize("bulk", [False, True])
@@ -257,11 +259,13 @@ def test_cloud_plan_tries_individual_tap_before_exofop_after_bulk_failure(tmp_pa
 
     assert calls == ["tid IN (2, 3)", "tid = 2", "tid = 3", targets.EXOFOP_TOI_URL]
     assert [row["endpoint"] for row in plan["selection"]] == [targets.EXO_TAP, targets.EXOFOP_TOI_URL]
+    assert plan["selection"][1]["query"] == "static CSV"
     assert list(plan["targets"]) == ["toi-2-01", "toi-3-01"]
 
 
 def adapters(monkeypatch, calls, *, outage=False):
     from cygnus.multi.archives import base
+    from cygnus.multi.archives.astronomy import MAST_DL, MastAdapter
     from cygnus.multi.archives.base import ArchiveAdapter, ProductRef
 
     class Adapter(ArchiveAdapter):
@@ -274,7 +278,7 @@ def adapters(monkeypatch, calls, *, outage=False):
                 return [ProductRef("gaia", "cone.csv", format="csv", kind="table",
                                    extra={"inline": True, "rows": rows})]
             if self.name == "mast":
-                return [ProductRef("mast", "synthetic-spoc.fits", "https://example.invalid/lc.fits",
+                return [ProductRef("mast", SPOC_FILENAME, f"{MAST_DL}?uri=mast:TESS/product/{SPOC_FILENAME}",
                                    format="spoc_lc", kind="lightcurve")]
             if self.name == "koa":
                 return [ProductRef("koa", "metadata.csv", format="table", kind="table",
@@ -284,8 +288,11 @@ def adapters(monkeypatch, calls, *, outage=False):
         def tap_csv(self, endpoint, adql, **kwargs):
             return [{"source_id": "1234567890123456789", "ra": "10", "dec": "20", "ref_epoch": "2016.0"}]
 
+    class MastFixture(Adapter, MastAdapter):
+        pass
+
     def get(name):
-        obj = Adapter()
+        obj = MastFixture() if name == "mast" else Adapter()
         obj.name = name
         return obj
     monkeypatch.setattr(base, "get", get)
@@ -774,7 +781,8 @@ def test_acquisition_resume_and_transit_bridge_are_bound_to_downloaded_bytes(tmp
                          executor=module.direct_executor)
     out = module.capsule(tmp_path, found)
     acquired = module.acquire(tmp_path, (out / "SCOUT.json").relative_to(tmp_path).as_posix(), executor=module.direct_executor)
-    assert len(downloads) == 1 and acquired["products"][0]["eligible"]
+    assert downloads == [SPOC_S3] and acquired["products"][0]["eligible"]
+    assert acquired["products"][0]["download_endpoint"] == SPOC_S3
     assert module.acquire(tmp_path, out / "SCOUT.json", executor=module.direct_executor) == acquired
     assert len(downloads) == 1
     cfg = module.bridge_config(tmp_path, {"schema": "cygnus.cloud/1", "queue": "unused.csv", "limit": 1,
@@ -783,8 +791,9 @@ def test_acquisition_resume_and_transit_bridge_are_bound_to_downloaded_bytes(tmp
         "catalogue_query": "synthetic exact-source recheck", "catalogue_retrieved_utc": found["targets"][0]["catalogue_retrieved_utc"]})
     worker_scratch = tmp_path / "scratch/worker"
     pins = module.seed_products(tmp_path, plan, "toi-2-01", worker_scratch)
-    path = worker_scratch / "campaign_toi-2-01/synthetic-spoc.fits"
+    path = worker_scratch / "campaign_toi-2-01" / SPOC_FILENAME
     assert len(pins) == 1 and pins[0]["expected_sha256"] == sha256_file(path)
+    assert pins[0]["url"] == SPOC_S3
     from cygnus.multi import runner, scaffold, steps
     from cygnus.fileio import atomic_write_json
     def native_run(spec_path, *, ledger, root):
@@ -794,8 +803,8 @@ def test_acquisition_resume_and_transit_bridge_are_bound_to_downloaded_bytes(tmp
         ctx = runner.Context(spec, ledger, root)
         ctx.step = "fetch_products"
         got = steps.step_fetch_products(ctx, params)
-        assert got["products"]["synthetic-spoc.fits"]["pinned"]
-        assert not got["products"]["synthetic-spoc.fits"]["fetched_now"]
+        assert got["products"][SPOC_FILENAME]["pinned"]
+        assert not got["products"][SPOC_FILENAME]["fetched_now"]
         runner.write_record(ctx, True)
         (ctx.outdir / "runner").mkdir()
         atomic_write_json(ctx.outdir / "runner/RUN_SUMMARY.json", {"complete": True})
@@ -1139,6 +1148,8 @@ def test_direct_product_cache_hit_miss_and_disable(tmp_path, monkeypatch):
 
     def store(path, archive, pid, **kwargs):
         assert sha256_file(path) == checksum
+        assert (archive, pid) == ("mast", "table")
+        assert kwargs == {"url": product["ref"]["url"], "expected_sha256": checksum}
         calls.append("store")
         return {"sha256": checksum}
 

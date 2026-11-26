@@ -14,11 +14,13 @@ import io
 import json
 import math
 import os
+import sqlite3
 from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
 
+from ..spoc_index import fetch_spoc_product, lookup_spoc_lcs, spoc_urls_for_product
 from .lightcurve import (contiguous_runs, in_veto, local_resid, phase_of, read_campaign_lc, read_spoc, robust_sigma,
                          screen_events)
 from . import systematics
@@ -84,41 +86,136 @@ def _excluded(ctx) -> dict | None:
 UNAVAILABLE_NOTE, DISCOVERY_FAILED_NOTE, NOT_FETCHED_NOTE = "archive unavailable", "discovery failed", "not fetched"
 NOT_REGISTERED_NOTE = "is not registered"
 MAST_TIMEOUT_S = 120   # per MAST request; a hung service fails the step (retryable) instead of stalling it
+MAST_CONNECT_TIMEOUT_S = 6.0   # cap per-IP TCP connect so dropped SYNs fail fast instead of 540s OS retries
+MAST_INVOKE = "https://mast.stsci.edu/api/v0/invoke"
+SPOC_CAOM_FILTERS = {"obs_collection": "TESS", "provenance_name": "SPOC", "dataproduct_type": "timeseries"}
 
-def _discover_spoc_lcs(tic: int, max_products: int, t0_bjd: float | None = None) -> list[dict]:
-    """SPOC 120-s light curves for a TIC id, via the MAST Observations API (astroquery).
 
-    With ``t0_bjd`` (a catalogued transit), sectors whose observation window covers that epoch come
-    first, so a known-signal check has the light curve it needs. Coverage uses MAST's ``t_min``/
-    ``t_max`` (MJD); BJD - 2400000.5 differs from MJD by minutes, well inside a 27-d sector.
+def query_mast_caom_get(filters, columns="*", timeout=(6.0, 20.0), *, position=None) -> list[dict]:
+    """Read CAOM rows directly, with an optional (RA, Dec, radius) cone in degrees."""
+    import requests
 
-    Each SPOC 120-s timeseries observation's ``dataURL`` is its ``-s_lc.fits`` light curve, so the
-    list comes from the one observation query; MAST's separate product-list service
-    (``get_product_list``) is not needed and has hung for minutes at a time (2026-09-26).
-    """
-    from astroquery.mast import Observations, conf
-
-    conf.timeout = MAST_TIMEOUT_S   # astroquery's default is 600 s per request
     from ..throttle import wait
 
-    wait("mast.stsci.edu")
-    obs = Observations.query_criteria(target_name=str(tic), obs_collection="TESS", provenance_name="SPOC",
-                                      dataproduct_type="timeseries")
-    if len(obs) == 0:
+    service = "Mast.Caom.Filtered"
+    params = {"columns": columns, "filters": [
+        {"paramName": name, "values": list(values) if isinstance(values, (list, tuple)) else [values]}
+        for name, values in filters.items()
+    ]}
+    if position is not None:
+        service = "Mast.Caom.Filtered.Position"
+        params["position"] = ", ".join(str(float(value)) for value in position)
+    request = {"service": service, "params": params, "format": "json", "pagesize": 1000, "page": 1}
+    required = {column.strip() for column in columns.split(",")} if columns != "*" else set()
+    rows = []
+    while True:
+        wait(MAST_INVOKE)
+        response = requests.get(MAST_INVOKE, params={"request": json.dumps(request)}, timeout=timeout)
+        response.raise_for_status()
+        body = response.json()
+        if not isinstance(body, dict) or body.get("status") not in (None, "COMPLETE"):
+            raise ValueError(f"{service} returned an invalid or incomplete response")
+        data = body.get("data")
+        if not isinstance(data, list) or any(not isinstance(row, dict) or not required <= row.keys() for row in data):
+            raise ValueError(f"{service} returned invalid rows")
+        rows.extend(data)
+        paging = body.get("paging") or {}
+        page = request["page"]
+        if not isinstance(paging, dict) or paging.get("page", page) != page:
+            raise ValueError(f"{service} returned invalid pagination")
+        pages = paging.get("pagesFiltered", page)
+        if type(pages) is not int or pages < 0:
+            raise ValueError(f"{service} returned an invalid page count")
+        if page >= pages:
+            return rows
+        request["page"] += 1
+
+
+def _query_mast_observations(**criteria):
+    """Query MAST Observations with a bounded per-request connect/read timeout and short retries.
+
+    astroquery.mast's PortalAPI._request omits ``timeout=`` when delegating to
+    ``BaseQuery._request``, which leaves ``requests`` at ``connect timeout=None``.
+    On a 4-IP DNS cluster where a node drops SYN packets, an unbounded connect
+    stalls for ~540 s before failing. Wrapping the session's default timeout to
+    ``(MAST_CONNECT_TIMEOUT_S, MAST_TIMEOUT_S)`` caps each dropped connect and
+    lets a short retry hit a healthy node in seconds.
+    """
+    import time
+    import requests
+    from astroquery.mast import Observations, conf
+    from ..throttle import wait
+
+    conf.timeout = MAST_TIMEOUT_S
+    portal = getattr(Observations, "_portal_api_connection", None)
+    session = getattr(portal, "_session", None)
+    if session is not None and not getattr(session, "_cygnus_timeout_wrapped", False):
+        orig_request = session.request
+
+        def _bounded_request(method, url, *args, **kwargs):
+            if kwargs.get("timeout") is None:
+                kwargs["timeout"] = (MAST_CONNECT_TIMEOUT_S, MAST_TIMEOUT_S)
+            return orig_request(method, url, *args, **kwargs)
+
+        session.request = _bounded_request
+        session._cygnus_timeout_wrapped = True
+
+    last_exc = None
+    for attempt in range(3):
+        wait("mast.stsci.edu")
+        try:
+            return Observations.query_criteria(**criteria)
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError, TimeoutError) as exc:
+            last_exc = exc
+            if attempt < 2:
+                time.sleep(2 * (attempt + 1))
+    raise last_exc
+
+
+def _discover_spoc_lcs(tic: int, max_products: int, t0_bjd: float | None = None) -> list[dict]:
+    """Find exact SPOC 120-second products in the local index or CAOM.
+
+    An epoch search joins the manifest holdings with the CAOM observation windows.
+    CAOM bounds in MJD give an approximate sector-level preference for a BJD epoch.
+    """
+    import requests
+
+    if max_products <= 0:
         return []
-    out, seen = [], set()
+    try:
+        indexed = lookup_spoc_lcs(tic, max_products, t0_bjd)
+    except (OSError, sqlite3.Error):
+        indexed = []
+    if t0_bjd is None and len(indexed) >= max_products:
+        return indexed
+    criteria = {**SPOC_CAOM_FILTERS, "target_name": str(tic)}
+    try:
+        obs = query_mast_caom_get(criteria, columns="dataURL,t_min,t_max")
+    except (requests.RequestException, ValueError):
+        try:
+            obs = _query_mast_observations(**criteria)
+        except Exception:
+            if indexed and t0_bjd is None:
+                return indexed[:max_products]
+            raise
+    products = {row["product_id"]: row for row in indexed}
+    seen = set()
+    epoch_mjd = None if t0_bjd is None else t0_bjd - 2400000.5
     for o in obs:
         uri = str(o["dataURL"])
         fn = uri.rsplit("/", 1)[-1]
-        if not fn.endswith("-s_lc.fits") or "fast" in fn or fn in seen:
+        if not fn.endswith("-s_lc.fits") or not spoc_urls_for_product(fn) or fn in seen:
+            continue
+        _, sector, product_tic, *_ = fn.split("-")
+        if int(product_tic) != int(tic):
             continue
         seen.add(fn)
-        lo, hi = float(o["t_min"]), float(o["t_max"])
-        covers = None if t0_bjd is None else bool(lo <= t0_bjd - 2400000.5 <= hi)
-        out.append({"product_id": fn, "tic": tic, "sector": int(fn.split("-s")[1][:4]) if "-s0" in fn else None,
-                    "data_uri": uri, "covers_known_epoch": covers})
-    out.sort(key=lambda d: (not d["covers_known_epoch"], d["product_id"]))
-    return out[:max_products]
+        lo, hi = jnum(o["t_min"]), jnum(o["t_max"])
+        covers = None if epoch_mjd is None or lo is None or hi is None or lo > hi else lo <= epoch_mjd <= hi
+        products[fn] = {**products.get(fn, {}), "product_id": fn, "tic": tic, "sector": int(sector[1:]),
+                        "data_uri": uri, "covers_known_epoch": covers}
+    return sorted(products.values(), key=lambda row: (row["covers_known_epoch"] is not True,
+                                                       row["covers_known_epoch"] is False, row["product_id"]))[:max_products]
 
 
 def _read_lc(path, prod: dict):
@@ -215,9 +312,12 @@ def _fetch_product(ctx, p: dict, dirs: list[Path], max_bytes=None) -> tuple[str,
     # earlier (different or truncated) query is never reused under the same name
     path = None if p.get("inline") else next((d / fname for d in dirs if (d / fname).is_file()), None)
     url = p.get("url") or (MAST_DOWNLOAD.format(pid=pid) if archive.upper() == "MAST" else None)
+    source_url = url
+    spoc_urls = spoc_urls_for_product(pid) if archive.upper() == "MAST" else []
     expected_sha256, expected_bytes = p.get("expected_sha256"), p.get("expected_bytes")
     cache = None
     fetched = False
+    digest = size = None
     if path is None:
         if not p.get("inline") and os.environ.get("CYGNUS_CACHE_DISABLE") != "1":
             cache = _cache()
@@ -235,8 +335,14 @@ def _fetch_product(ctx, p: dict, dirs: list[Path], max_bytes=None) -> tuple[str,
             adapter = _base.get(archive.lower() if archive.lower() in _base.available() else archive)
         except KeyError:
             adapter = None
-        # a bare MAST product with no explicit URL keeps the original downloader
-        if url and (archive.upper() == "MAST" or adapter is None):
+        if spoc_urls:
+            source_url, download = fetch_spoc_product(spoc_urls, path, timeout_s=120, max_bytes=max_bytes,
+                                                      expected_sha256=expected_sha256, expected_bytes=expected_bytes)
+            if download.get("truncated"):
+                ctx.note(f"{pid} exceeded the {max_bytes}-byte download cap. The partial product was removed.")
+                return None
+            digest, size = download["sha256"], download["bytes"]
+        elif url and (archive.upper() == "MAST" or adapter is None):
             fetch_kwargs = {"timeout_s": 120, **({"max_bytes": max_bytes} if max_bytes is not None else {})}
             download = fetch_to_file(url, path, **fetch_kwargs)
             if download and download.get("truncated"):
@@ -270,8 +376,9 @@ def _fetch_product(ctx, p: dict, dirs: list[Path], max_bytes=None) -> tuple[str,
         else:
             raise RuntimeError(f"{pid}: no URL and no adapter for archive {archive!r}")
         fetched = True
-    digest, size = _sha256(path), path.stat().st_size
-    if ((expected_sha256 and digest != expected_sha256) or
+    if digest is None:
+        digest, size = _sha256(path), path.stat().st_size
+    if ((expected_sha256 and digest != expected_sha256.lower()) or
             (expected_bytes not in (None, "") and size != int(expected_bytes))):
         raise RuntimeError(f"{pid}: checksum/size mismatch (sha256 {digest}, {size} bytes); refusing to analyse")
     if fetched and cache is not None and not p.get("truncated"):
@@ -280,7 +387,7 @@ def _fetch_product(ctx, p: dict, dirs: list[Path], max_bytes=None) -> tuple[str,
         except Exception:  # noqa: BLE001, S110 - The download already passed its integrity checks.
             pass
     if not ctx.ledger_has_product(archive, pid):
-        ctx.ledger.add_product(archive, pid, url=url, local_path=path,
+        ctx.ledger.add_product(archive, pid, url=source_url, local_path=path,
                                checksum=digest, license_=p.get("license", "see DATA_SOURCES.md"),
                                extra={"campaign": ctx.campaign_id, "tic": p.get("tic"),
                                       "sector": p.get("sector"), "format": fmt})

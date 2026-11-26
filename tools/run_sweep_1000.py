@@ -1,0 +1,149 @@
+"""Resumable multi-batch driver for automated T0 -> T1 -> T2 target sweeps (>= 1,000 targets)."""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PROGRESS_PATH = ROOT / "state" / "sweep_1000_progress.json"
+
+
+def _utc() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _load_progress() -> dict:
+    if PROGRESS_PATH.is_file():
+        return json.loads(PROGRESS_PATH.read_text(encoding="utf-8"))
+    return {
+        "schema": "cygnus.sweep_progress/1",
+        "started_utc": _utc(),
+        "updated_utc": _utc(),
+        "target_goal": 1000,
+        "processed_targets": 0,
+        "tier_totals": {},
+        "incomplete_total": 0,
+        "batches": [],
+    }
+
+
+def _save_progress(data: dict) -> None:
+    PROGRESS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    data["updated_utc"] = _utc()
+    tmp = PROGRESS_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(PROGRESS_PATH)
+
+
+def _extract_json(stdout: str) -> dict | None:
+    idx = stdout.rfind("{")
+    while idx != -1:
+        try:
+            obj = json.loads(stdout[idx:])
+            if isinstance(obj, dict) and "cycle" in obj:
+                return obj
+        except json.JSONDecodeError:
+            pass
+        idx = stdout.rfind("{", 0, idx)
+    return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--recipe", default="cloud/sweep_1000_batch.yaml")
+    ap.add_argument("--target-goal", type=int, default=1000)
+    ap.add_argument("--max-batches", type=int, default=30)
+    ap.add_argument("--workers", type=int, default=2)
+    ap.add_argument("--deliver", default="drive", choices=("drive", "git", "auto"))
+    ap.add_argument("--prefix", default="sweep-1000-b")
+    args = ap.parse_args(argv)
+
+    progress = _load_progress()
+    progress["target_goal"] = args.target_goal
+    done_cycles = {b["cycle"] for b in progress["batches"] if b.get("exit_code") == 0}
+
+    py = str(ROOT / ".venv" / "bin" / "python")
+    if not Path(py).is_file():
+        py = sys.executable
+
+    batch_num = 1
+    while progress["processed_targets"] < args.target_goal and batch_num <= args.max_batches:
+        cycle = f"{args.prefix}{batch_num:02d}"
+        batch_num += 1
+        if cycle in done_cycles:
+            continue
+
+        started = time.monotonic()
+        print(
+            f"[{_utc()}] Starting {cycle} (processed so far: {progress['processed_targets']}/{args.target_goal})",
+            flush=True,
+        )
+        cmd = [
+            py, "-m", "cygnus.tier", "auto", args.recipe,
+            "--name", cycle,
+            "--workers", str(args.workers),
+            "--deliver", args.deliver,
+            "--harness", "cloud-agent",
+            "--cleanup",
+        ]
+        proc = subprocess.run(cmd, check=False, cwd=ROOT, capture_output=True, text=True)
+        elapsed_s = round(time.monotonic() - started, 1)
+        payload = _extract_json(proc.stdout)
+
+        entry = {
+            "cycle": cycle,
+            "finished_utc": _utc(),
+            "elapsed_s": elapsed_s,
+            "exit_code": proc.returncode,
+            "counts": (payload or {}).get("counts", {}),
+            "incomplete": (payload or {}).get("incomplete", []),
+            "handback": (payload or {}).get("handback"),
+            "location": ((payload or {}).get("delivery") or {}).get("location"),
+            "stderr_tail": proc.stderr[-500:] if proc.returncode != 0 else "",
+        }
+        progress["batches"].append(entry)
+
+        if proc.returncode == 0 and payload:
+            batch_done = sum(int(v) for v in entry["counts"].values())
+            progress["processed_targets"] += batch_done
+            for k, v in entry["counts"].items():
+                progress["tier_totals"][k] = progress["tier_totals"].get(k, 0) + int(v)
+            progress["incomplete_total"] += len(entry["incomplete"])
+            done_cycles.add(cycle)
+            _save_progress(progress)
+            print(
+                f"[{_utc()}] Finished {cycle} in {elapsed_s}s: counts={entry['counts']}, "
+                f"incomplete={len(entry['incomplete'])}, cumulative={progress['processed_targets']}/{args.target_goal}",
+                flush=True,
+            )
+            if batch_done == 0 and not entry["incomplete"]:
+                print(f"[{_utc()}] Queue exhausted after {cycle}.", flush=True)
+                break
+        else:
+            _save_progress(progress)
+            print(
+                f"[{_utc()}] {cycle} exited {proc.returncode} after {elapsed_s}s: {proc.stderr[-300:]}",
+                flush=True,
+            )
+            if proc.returncode == 1 and "no targets" in (proc.stdout + proc.stderr).lower():
+                break
+            if proc.returncode != 75:
+                return proc.returncode
+            time.sleep(15)
+
+    _save_progress(progress)
+    print(
+        f"[{_utc()}] Sweep finished: processed={progress['processed_targets']}/{args.target_goal}, "
+        f"tier_totals={progress['tier_totals']}, incomplete={progress['incomplete_total']}",
+        flush=True,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

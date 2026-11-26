@@ -14,11 +14,41 @@ from __future__ import annotations
 import os
 import re
 import time
+from contextlib import contextmanager
+from errno import EACCES, EAGAIN, EDEADLK
 from pathlib import Path
 from urllib.parse import urlparse
 
 DEFAULT_INTERVAL_S = 0.5          # at most ~2 request starts per second per host, whatever --jobs is
 STALE_LOCK_S = 30.0
+
+
+@contextmanager
+def file_lock(path: Path):
+    """Take an exclusive local file lock that the OS releases on process exit."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+
+            lock.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as exc:
+                    if exc.errno not in (EACCES, EAGAIN, EDEADLK):
+                        raise
+                    time.sleep(0.02)
+            try:
+                yield
+            finally:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            yield
 
 
 def host_key(url_or_host: str) -> str:
