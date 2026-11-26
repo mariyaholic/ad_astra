@@ -60,6 +60,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-batches", type=int, default=30)
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--deliver", default="drive", choices=("drive", "git", "auto"))
+    ap.add_argument("--spool-deliver", action="store_true",
+                    help="spool verified capsules locally so a separate spool-drain worker uploads to Drive")
     ap.add_argument("--prefix", default="sweep-1000-b")
     args = ap.parse_args(argv)
 
@@ -91,9 +93,12 @@ def main(argv: list[str] | None = None) -> int:
             "--harness", "cloud-agent",
             "--cleanup",
         ]
+        if args.spool_deliver:
+            cmd.append("--spool-deliver")
         proc = subprocess.run(cmd, check=False, cwd=ROOT, capture_output=True, text=True)
         elapsed_s = round(time.monotonic() - started, 1)
         payload = _extract_json(proc.stdout)
+        delivery = (payload or {}).get("delivery") or {}
 
         entry = {
             "cycle": cycle,
@@ -103,7 +108,8 @@ def main(argv: list[str] | None = None) -> int:
             "counts": (payload or {}).get("counts", {}),
             "incomplete": (payload or {}).get("incomplete", []),
             "handback": (payload or {}).get("handback"),
-            "location": ((payload or {}).get("delivery") or {}).get("location"),
+            "location": delivery.get("location") or delivery.get("spool_id"),
+            "spooled": bool(args.spool_deliver),
             "stderr_tail": proc.stderr[-500:] if proc.returncode != 0 else "",
         }
         progress["batches"].append(entry)

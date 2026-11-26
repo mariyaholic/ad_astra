@@ -4,6 +4,15 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### Synchronous Drive delivery dominating `v6` sweep wall-clock time (`4.4 min` science vs `17.8 min` upload)
+
+- **Area:** deploy
+- **Problem cluster:** After PR #18 eliminated MAST `columnsconfig` stalls (`0` failures across `48` attempts in `v6-b01` and `v6-b02`), science throughput jumped to `4.4–6.0 min` per 20-target batch (`200–272` targets/hr including T2 pixel vetting), while synchronous `gdrive` upload + remote SHA-256 verification took `17.8 min` (`1,071 s` for `875` files in `v6-b01`, `1,049 s` in `v6-b02`), leaving all 8 science workers idle for 75–80% of each batch.
+- **Root cause:** `tools/run_sweep_1000.py` invoked `cygnus.tier auto` with synchronous `--deliver drive` at `CYGNUS_UPLOAD_WORKERS=2`, blocking the start of batch `N+1` until every file in batch `N` finished uploading and remote hash verification.
+- **Rationale:** Forwarding `--spool-deliver` in `tools/run_sweep_1000.py` queues each verified capsule locally in seconds and lets a separate background `cygnus.tier spool-drain` daemon upload with `CYGNUS_UPLOAD_WORKERS=4` concurrently while the 8 science workers immediately advance to the next batch.
+- **Predicted vs observed:** Predicted `CYGNUS_UPLOAD_WORKERS=2` would keep Drive delivery proportional to batch science time; observed `20/20` science + `4/4` T2 finishing in `264 s` (`v6-b02`) while synchronous Drive delivery took `1,049 s`, motivating decoupled `--spool-deliver` + `spool-drain`.
+- **Provenance:** `feat/sweep-spool-deliver`, 2026-11-26, `state/cloud_runs/cloud-61375f3440709521`, `state/cloud_runs/cloud-cd022caffef969bd`, `tools/run_sweep_1000.py`.
+
 ### MAST `columnsconfig` POST stalls, 512 MiB handback cap, and CfA VizieR zero-match VSX format
 
 - **Area:** data
