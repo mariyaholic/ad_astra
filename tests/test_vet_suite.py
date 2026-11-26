@@ -6,7 +6,7 @@ neighbours, on-target difference image) and one *planted contamination* per arti
 
 Every fixture is synthetic and seeded (numpy ``default_rng``); FITS files are written into
 ``tmp_path`` only. There is no network: socket connects raise, and every archive seam
-(``requests``, ``astroquery.mast``, ``vet._mast_file``, ``vet.siblings``) is an in-memory fake.
+(``requests``, ``netio.session``, ``vet._mast_file``, ``vet.siblings``) is an in-memory fake.
 """
 
 from __future__ import annotations
@@ -16,15 +16,17 @@ import json
 import math
 import shutil
 import socket
-import sys
-import types
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import requests
 from astropy.io import fits
 
 from cygnus.campaign import vet
+from cygnus.ingest import netio
+from cygnus.spoc_index import spoc_urls_for_product
 
 # ------------------------------------------------------------------ synthetic geometry
 BJDREFI = 2457000
@@ -73,7 +75,10 @@ def _guard(mp):
 
     mp.setattr(socket.socket, "connect", refuse)
     mp.setattr(socket, "create_connection", refuse)
-    mp.setitem(sys.modules, "requests", _fake_requests(get=refuse, post=refuse))
+    mp.setattr(requests, "get", refuse)
+    mp.setattr(requests, "post", refuse)
+    mp.setattr(netio, "session", refuse)
+    mp.setenv("CYGNUS_RATE_S", "0")
 
 
 @pytest.fixture(autouse=True)
@@ -81,15 +86,10 @@ def _no_network(monkeypatch):
     _guard(monkeypatch)
 
 
-def _fake_requests(get=None, post=None):
-    mod = types.ModuleType("requests")
-    mod.get, mod.post = get, post
-    return mod
-
-
 class FakeResp:
     def __init__(self, content=b"", text="", status=200):
-        self.content, self.text, self.status = content, text, status
+        self.content, self.text, self.status_code = content, text, status
+        self.headers = {}
 
     def __enter__(self):
         return self
@@ -98,12 +98,15 @@ class FakeResp:
         return False
 
     def raise_for_status(self):
-        if self.status >= 400:
-            raise RuntimeError(f"HTTP {self.status}")
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"HTTP {self.status_code}", response=self)
 
-    def iter_content(self, n):
+    def iter_content(self, chunk_size):
         yield self.content[:5]
         yield self.content[5:]
+
+    def json(self):
+        return json.loads(self.text)
 
 
 # ------------------------------------------------------------------ synthetic products
@@ -297,14 +300,14 @@ def test_tap_and_siblings_post_adql_and_parse_csv(monkeypatch):
         seen.update(url=url, data=data, timeout=timeout)
         return FakeResp(text="toi,tid,pl_orbper\n1234.01,99,3.5\n1234.02,99,\n")
 
-    monkeypatch.setitem(sys.modules, "requests", _fake_requests(post=post))
+    monkeypatch.setattr(requests, "post", post)
     rows, q = vet.siblings(99)
     assert rows == [{"toi": "1234.01", "tid": "99", "pl_orbper": "3.5"}, {"toi": "1234.02", "tid": "99", "pl_orbper": ""}]
     assert seen["url"] == vet.EXO_TAP and seen["data"]["QUERY"] == q
     assert seen["data"]["LANG"] == "ADQL" and seen["data"]["FORMAT"] == "csv" and seen["data"]["REQUEST"] == "doQuery"
     assert "FROM toi WHERE tid = 99" in q and "st_logg" in q
-    monkeypatch.setitem(sys.modules, "requests", _fake_requests(post=lambda url, data, timeout: FakeResp(status=503)))
-    with pytest.raises(RuntimeError, match="503"):
+    monkeypatch.setattr(requests, "post", lambda url, data, timeout: FakeResp(status=503))
+    with pytest.raises(requests.HTTPError, match="503"):
         vet.tap("SELECT 1")
 
 
@@ -332,18 +335,19 @@ def test_gaia_neighbours_depth_cap_and_radius(tmp_path):
 def test_mast_file_and_tpf_for_stream_to_scratch_and_cache(monkeypatch, tmp_path):
     got = []
 
-    def get(url, stream, timeout):
+    def request(method, url, *, stream, timeout, **kwargs):
+        assert method == "GET" and stream and timeout == 300
         got.append(url)
         return FakeResp(content=b"SIMPLE-synthetic-bytes")
 
-    monkeypatch.setitem(sys.modules, "requests", _fake_requests(get=get))
+    monkeypatch.setattr(netio, "session", lambda: SimpleNamespace(request=request))
     p = vet.tpf_for(LC_NAME, tmp_path)
     assert p == tmp_path / "tpf" / TP_NAME and p.read_bytes() == b"SIMPLE-synthetic-bytes"
-    assert got == ["https://mast.stsci.edu/api/v0.1/Download/file?uri=mast:TESS/product/" + TP_NAME]
+    assert got == spoc_urls_for_product(TP_NAME)[:1]
     assert not list((tmp_path / "tpf").glob("*.part"))
     assert vet.tpf_for(LC_NAME, tmp_path) == p and len(got) == 1     # cached: no second request
-    monkeypatch.setitem(sys.modules, "requests", _fake_requests(get=lambda url, stream, timeout: FakeResp(status=404)))
-    with pytest.raises(RuntimeError, match="404"):
+    monkeypatch.setattr(requests, "get", lambda url, stream, timeout: FakeResp(status=404))
+    with pytest.raises(requests.HTTPError, match="404"):
         vet._mast_file("mast:TESS/product/x_tp.fits", tmp_path / "tpf" / "x_tp.fits")
     assert not (tmp_path / "tpf" / "x_tp.fits").exists()
 
@@ -425,13 +429,13 @@ def install_fakes(mp, registry, obs_rows, sibling_rows, *, outage=False):
         shutil.copyfile(registry[name], dest)
         return dest
 
-    class Observations:
-        @staticmethod
-        def query_criteria(**kw):
-            calls["obs"].append(kw)
-            if outage:
-                raise ConnectionError("synthetic MAST outage")
-            return [dict(r) for r in obs_rows]
+    def get(url, *, params, timeout):
+        assert url == "https://mast.stsci.edu/api/v0/invoke"
+        assert timeout == (6.0, 20.0)
+        calls["obs"].append(json.loads(params["request"]))
+        if outage:
+            raise requests.ConnectionError("synthetic MAST outage")
+        return FakeResp(text=json.dumps({"status": "COMPLETE", "data": obs_rows}))
 
     def fake_siblings(tic):
         calls["siblings"].append(tic)
@@ -439,9 +443,7 @@ def install_fakes(mp, registry, obs_rows, sibling_rows, *, outage=False):
             raise ConnectionError("synthetic TAP outage")
         return [dict(r) for r in sibling_rows], f"SELECT ... FROM toi WHERE tid = {int(tic)} ORDER BY toi"
 
-    mod = types.ModuleType("astroquery.mast")
-    mod.Observations = Observations
-    mp.setitem(sys.modules, "astroquery.mast", mod)
+    mp.setattr(requests, "get", get)
     mp.setattr(vet, "_mast_file", fake_mast_file)
     mp.setattr(vet, "siblings", fake_siblings)
     return calls
@@ -451,9 +453,14 @@ def test_neighbour_lcs_filters_and_orders_same_ccd_products(monkeypatch, tmp_pat
     registry, rows = build_neighbours(tmp_path)
     calls = install_fakes(monkeypatch, registry, rows, [])
     out = vet.neighbour_lcs(RA, DEC, SECTOR, CAMERA, CCD, TIC, tmp_path / "scratch")
-    kw = calls["obs"][0]
-    assert kw == {"coordinates": f"{RA} {DEC}", "radius": "1.5 deg", "obs_collection": "TESS", "provenance_name": "SPOC",
-                  "dataproduct_type": "timeseries", "sequence_number": SECTOR}
+    request = calls["obs"][0]
+    assert request["service"] == "Mast.Caom.Filtered.Position"
+    assert request["params"]["position"] == f"{RA}, {DEC}, 1.5"
+    assert request["params"]["columns"] == "target_name,s_ra,s_dec,dataURL"
+    assert {row["paramName"]: row["values"] for row in request["params"]["filters"]} == {
+        "obs_collection": ["TESS"], "provenance_name": ["SPOC"], "dataproduct_type": ["timeseries"],
+        "sequence_number": [SECTOR],
+    }
     # nearest first: 333 (download error, recorded), 444, 555, 666; 222 is on another CCD; the target,
     # the non-TIC name, the fast-cadence product and the row without a product are never downloaded
     assert [r.get("tic") or r["product"] for r in out] == [nb_name(333), "444", "555", "666"]

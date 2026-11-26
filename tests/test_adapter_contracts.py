@@ -453,6 +453,7 @@ def test_solar_system_outages_are_unavailable(name, failure):
 # ---------------------------------------------------------------------------- SkyBoT
 def _fake_skybot(monkeypatch, behaviour):
     seen = {}
+    monkeypatch.setattr(base, "_throttle", lambda url: None)
 
     class _Skybot:
         @staticmethod
@@ -616,7 +617,7 @@ def _mast_http(products, *, obs=({"obsid": 11}, {"obsid": 12}), status="COMPLETE
     calls = []
 
     def respond(url, data=None, params=None):
-        req = json.loads(data["request"])
+        req = json.loads((params if params is not None else data)["request"])
         calls.append(req)
         if req["service"].startswith("Mast.Caom.Filtered"):
             return _Resp(payload={"status": status, "data": list(obs)})
@@ -708,7 +709,7 @@ def test_mast_empty_observations_is_no_products_and_outages_are_unavailable():
         base.get("mast", http=Http(ConnectionError("reset"))).discover(T)
 
     def second_fails(url, data=None, params=None):
-        if json.loads(data["request"])["service"] == "Mast.Caom.Products":
+        if json.loads((params if params is not None else data)["request"])["service"] == "Mast.Caom.Products":
             raise TimeoutError("product list hung")
         return _Resp(payload={"status": "COMPLETE", "data": [{"obsid": 1}]})
 
@@ -716,12 +717,12 @@ def test_mast_empty_observations_is_no_products_and_outages_are_unavailable():
         base.get("mast", http=Http(second_fails)).discover(T)
 
 
-def test_mast_fetch_uses_the_download_url(tmp_path, monkeypatch):
-    import cygnus.ingest.netio as netio
+def test_mast_fetch_uses_s3_first_for_spoc(tmp_path, monkeypatch):
+    from cygnus.ingest import netio
 
     seen = {}
 
-    def fake_fetch(url, dest, *, timeout_s):
+    def fake_fetch(url, dest, *, max_bytes, timeout_s, max_retries):
         seen["url"] = url
         _write_spoc(Path(dest))
         return {}
@@ -732,7 +733,8 @@ def test_mast_fetch_uses_the_download_url(tmp_path, monkeypatch):
     a = base.get("mast", http=http)
     ref = a.discover(T)[0]
     out = a.fetch(ref, tmp_path / fn)
-    assert seen["url"] == ref.url and out.exists()
+    assert seen["url"] == f"https://stpubdata.s3.amazonaws.com/tess/public/tid/s0001/0000/0000/5236/8076/{fn}"
+    assert out == tmp_path / fn and out.is_file()
 
 
 @pytest.mark.parametrize("n_flagged,state", [(20, "passed"), (160, "inconclusive")])

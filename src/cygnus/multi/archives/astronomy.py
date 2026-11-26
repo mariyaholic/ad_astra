@@ -8,11 +8,27 @@ Endpoints and quirks follow the verified notes in ``DATA_SOURCES.md``.
 from __future__ import annotations
 
 import csv
+import io
+import json
 import math
+import re
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import parse_qs, urlencode, urlsplit
 
-from .base import (AdapterError, AdapterTruncated, AdapterUnavailable, ArchiveAdapter, ProductRef, SourceCheck, Target,
-                   as_products, register)
+from ...fileio import sha256_file
+from ...ledger import now_utc
+from .base import (
+    AdapterError,
+    AdapterTruncated,
+    AdapterUnavailable,
+    ArchiveAdapter,
+    ProductRef,
+    SourceCheck,
+    Target,
+    as_products,
+    register,
+)
 
 # --------------------------------------------------------------------------- helpers
 
@@ -27,6 +43,47 @@ def _sep_arcsec(ra1, dec1, ra2, dec2) -> float:
 MAST_API = "https://mast.stsci.edu/api/v0/invoke"
 MAST_DL = "https://mast.stsci.edu/api/v0.1/Download/file"
 _TESS_NO_AUTH = "https://mast.stsci.edu/api/v0.1/Download/file?uri=mast:TESS/product/"
+_MAST_S3 = "https://stpubdata.s3.amazonaws.com"
+_STSCI_DIRECT = "https://archive.stsci.edu"
+_MAST_GET_LIMIT = 2000
+
+
+def _mast_invoke(adapter, service: str, params: dict, pagesize: int) -> dict:
+    payload = {"service": service, "params": params, "format": "json", "pagesize": pagesize, "page": 1}
+    request = {"request": json.dumps(payload, separators=(",", ":"))}
+    reply = None
+    if len(MAST_API) + 1 + len(urlencode(request)) <= _MAST_GET_LIMIT:
+        reply = adapter.http_get(MAST_API, params=request, timeout=12.0)
+    if reply is None or reply.status_code in (405, 413, 414, 431, 501):
+        reply = adapter.http_post(MAST_API, data=request, timeout=12.0)
+    reply.raise_for_status()
+    body = reply.json()
+    if not isinstance(body, dict):
+        raise AdapterUnavailable(f"MAST {service}: response is missing the data table")
+    status = body.get("status")
+    if status not in (None, "COMPLETE"):
+        raise AdapterUnavailable(f"MAST {service}: query did not complete (status {status})")
+    if not isinstance(body.get("data"), list) or not all(isinstance(row, dict) for row in body["data"]):
+        raise AdapterUnavailable(f"MAST {service}: response is missing the data table")
+    return body
+
+
+class MastIntegrityError(AdapterError):
+    """The returned bytes disagree with an exact archive pin."""
+
+
+def _mast_lightcurve_paths(filename):
+    if match := re.fullmatch(r"kplr(\d{9})-\d+_[ls]lc\.fits", filename):
+        kic = match[1]
+        return "kepler", f"lightcurves/{kic[:4]}/{kic}/{filename}"
+    if match := re.fullmatch(r"ktwo(\d{9})-c(\d{2,3})_[ls]lc\.fits", filename):
+        epic, campaign = map(int, match.groups())
+        base, offset = divmod(epic, 100000)
+        return "k2", f"lightcurves/c{campaign}/{base * 100000}/{offset // 1000 * 1000:05d}/{filename}"
+    if match := re.fullmatch(r"hlsp_qlp_tess_ffi_(s\d{4})-(\d{16})_tess_v\d+_llc\.fits", filename):
+        sector, tic = match.groups()
+        return "qlp", f"{sector}/{'/'.join(tic[i:i + 4] for i in range(0, 16, 4))}/{filename}"
+    return None
 
 
 def _nearest(frame: str, target) -> str:
@@ -69,15 +126,120 @@ class MastAdapter(ArchiveAdapter):
         return checks
 
     def _mashup(self, service: str, params: dict, *, pagesize: int = 200) -> dict:
-        import json as _json
+        return _mast_invoke(self, service, params, pagesize)
 
-        payload = {"service": service, "params": params, "format": "json", "pagesize": pagesize}
-        r = self.http_post(MAST_API, data={"request": _json.dumps(payload)}, timeout=120.0)
-        r.raise_for_status()
-        body = r.json()
-        if body.get("status") not in (None, "COMPLETE"):
-            raise AdapterUnavailable(f"MAST {service}: status {body.get('status')} {body.get('msg')}")
-        return body
+    @staticmethod
+    def transport_urls(ref: ProductRef) -> tuple[str, ...]:
+        """Resolve supported FITS products using their exact filenames."""
+        from urllib.parse import quote
+
+        from ...spoc_index import spoc_urls_for_product
+
+        if not ref.url:
+            return ()
+        parsed = urlsplit(ref.url)
+        if (parsed.scheme != "https" or parsed.netloc not in
+                {"mast.stsci.edu", "archive.stsci.edu", "stpubdata.s3.amazonaws.com"}):
+            return ()
+        uri = parse_qs(parsed.query).get("uri", [parsed.path])[0]
+        filename = uri.rsplit("/", 1)[-1]
+        if filename != ref.product_id.rsplit("/", 1)[-1]:
+            return ()
+        spoc_urls = spoc_urls_for_product(filename)
+        paths = _mast_lightcurve_paths(filename)
+        if not spoc_urls and paths is None:
+            return ()
+        if ref.expected_sha256:
+            return (ref.url,)
+        if spoc_urls:
+            s3, direct, mast = spoc_urls
+            if parsed.hostname == "archive.stsci.edu":
+                direct = ref.url
+            if ref.url.startswith(f"{MAST_DL}?") and uri == f"mast:TESS/product/{filename}":
+                mast = ref.url
+            return tuple(dict.fromkeys((s3, direct, mast)))
+        mission, path = paths
+        if mission == "qlp":
+            s3 = f"{_MAST_S3}/mast/hlsp/qlp/{path}"
+            direct = f"{_STSCI_DIRECT}/hlsps/qlp/{path}"
+            mast = f"{MAST_DL}?uri={quote(f'mast:HLSP/qlp/{path}', safe='')}"
+        else:
+            s3 = f"{_MAST_S3}/{mission}/public/{path}"
+            direct = f"{_STSCI_DIRECT}/missions/{mission}/{path}"
+            coll = "Kepler" if mission == "kepler" else "K2"
+            mast = f"{MAST_DL}?uri={quote(f'mast:{coll}/url/missions/{mission}/{path}', safe='')}"
+        # An exact STScI path supplied by archive metadata takes precedence over a derived path.
+        if parsed.hostname == "archive.stsci.edu":
+            direct = ref.url
+        elif re.match(r"mast:(?:Kepler|K2)/url/missions/", uri):
+            direct = _STSCI_DIRECT + uri.split("/url", 1)[1]
+        return tuple(dict.fromkeys((s3, direct, mast)))
+
+    def download_product(self, ref: ProductRef, dest: Path, *, timeout_s: float = 120.0,
+                         max_bytes: int | None = None, cache=None, records=None) -> dict:
+        """Return the receipt for the exact origin and bytes written to dest."""
+        from requests import RequestException
+
+        from ...ingest.netio import fetch_to_file
+
+        urls = self.transport_urls(ref)
+        if not urls:
+            raise AdapterError(f"MAST {ref.product_id}: unsupported download route")
+        dest = Path(dest)
+        last_error = None
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=dest.parent, prefix=".mast-") as scratch:
+            candidate = Path(scratch) / dest.name
+            for url in urls:
+                receipt = {"operation": "download", "endpoint": url, "retrieved_utc": now_utc()}
+                if records is not None:
+                    records.append(receipt)
+                partial = candidate.with_name(candidate.name + ".part")
+                try:
+                    hit = False
+                    if cache is not None:
+                        try:
+                            hit = cache.materialize(candidate, self.name, ref.product_id, url=url,
+                                                    expected_sha256=ref.expected_sha256, expected_bytes=ref.size_bytes,
+                                                    max_bytes=max_bytes) is not None
+                        except (OSError, ValueError, RuntimeError):
+                            pass  # The archive route is still available after a cache error.
+                    if hit:
+                        receipt["operation"] = "cache_materialize"
+                    else:
+                        result = fetch_to_file(url, candidate, max_bytes=max_bytes, timeout_s=timeout_s, max_retries=1)
+                        if result.get("truncated"):
+                            raise AdapterTruncated(f"MAST {ref.product_id}: truncated at max_bytes={max_bytes}")
+                    size = candidate.stat().st_size
+                    digest = sha256_file(candidate)
+                    receipt.update(bytes=size, sha256=digest)
+                    if ref.expected_sha256 and digest != ref.expected_sha256.lower():
+                        raise MastIntegrityError(f"MAST {ref.product_id}: pinned SHA-256 mismatch at {url}")
+                    if max_bytes is not None and size > max_bytes:
+                        raise AdapterTruncated(f"MAST {ref.product_id}: exceeds max_bytes={max_bytes}")
+                    if ref.size_bytes is not None and size != ref.size_bytes:
+                        error = MastIntegrityError if ref.expected_sha256 or url == urls[-1] else AdapterError
+                        raise error(f"MAST {ref.product_id}: metadata size mismatch at {url}")
+                    with candidate.open("rb") as stream:
+                        if not stream.read(80).startswith(b"SIMPLE  ="):
+                            raise AdapterError(f"MAST {ref.product_id}: non-FITS response from {url}")
+                    candidate.replace(dest)
+                    return receipt
+                except (RequestException, AdapterError) as exc:
+                    receipt["error"] = f"{type(exc).__name__}: {exc}"
+                    if isinstance(exc, (AdapterTruncated, MastIntegrityError)):
+                        raise
+                    last_error = exc
+                finally:
+                    candidate.unlink(missing_ok=True)
+                    partial.unlink(missing_ok=True)
+        raise AdapterUnavailable(f"MAST {ref.product_id}: download routes failed: {last_error}") from last_error
+
+    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 120.0, max_bytes: int | None = None) -> Path:
+        if self._fetch_fn is None and self.transport_urls(ref):
+            self.download_product(ref, dest, timeout_s=timeout_s, max_bytes=max_bytes)
+            return Path(dest)
+        return super().fetch(ref, dest, timeout_s=timeout_s, max_bytes=max_bytes)
 
     def discover(self, target: Target, *, limit: int = 5, collection: str = "TESS",
                  provenance: str = "SPOC", subgroup: str = "LC", radius_arcsec: float | None = None,
@@ -110,7 +272,7 @@ class MastAdapter(ArchiveAdapter):
             obs = self._mashup(service, params)
         except AdapterUnavailable:
             raise
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise AdapterUnavailable(f"MAST query failed: {type(exc).__name__}: {exc}") from exc
         data = obs.get("data", [])
         if not data:
@@ -118,7 +280,7 @@ class MastAdapter(ArchiveAdapter):
         obsids = [d.get("obsid") for d in data if d.get("obsid")]
         try:
             prods = self._mashup("Mast.Caom.Products", {"obsid": ",".join(str(o) for o in obsids)}, pagesize=1000)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise AdapterUnavailable(f"MAST product list failed: {exc}") from exc
         rows, seen = [], set()
         for p in prods.get("data", []):
@@ -163,13 +325,16 @@ def _sector_of(fn: str) -> int | None:
 
 # --------------------------------------------------------------------------- Gaia
 GAIA_TAP = "https://gea.esac.esa.int/tap-server/tap"
-_GAIA_COLS = ("source_id, ra, dec, parallax, parallax_error, pmra, pmdec, phot_g_mean_mag, bp_rp, ruwe, "
-              "radial_velocity, non_single_star")
+GAIA_GAVO_TAP = "https://dc.g-vo.org/tap/sync"
+_GAIA_MAST_SERVICE = "Mast.Catalogs.GaiaDR3.Cone"
+_GAIA_COLS = ("source_id", "ra", "dec", "parallax", "parallax_error", "pmra", "pmdec", "phot_g_mean_mag",
+              "bp_rp", "ruwe", "radial_velocity", "non_single_star")
+_GAVO_COLS = tuple(col for col in _GAIA_COLS if col not in {"bp_rp", "non_single_star"})
 
 
 @register
 class GaiaAdapter(ArchiveAdapter):
-    """Gaia DR3 (ESA): astrometry, photometry, RV, NSS. CSV-formatted TAP (byte-safe)."""
+    """Gaia DR3 astrometry and photometry from ESA, GAVO or MAST."""
     row_limited = True   # ``limit`` is the ADQL TOP row cap, not a product count
 
     name = "gaia"
@@ -184,22 +349,67 @@ class GaiaAdapter(ArchiveAdapter):
 
         return gaia_checks(path, target)
 
-    def _tap(self, adql: str) -> list[dict]:
-        return self.tap_csv(f"{GAIA_TAP}/sync", adql)
+    def tap_csv(self, url: str, adql: str, *, timeout: float = 12.0) -> list[dict]:
+        data = {"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv", "QUERY": adql}
+        reply = (self.http_get(url, params=data, timeout=timeout) if url == GAIA_GAVO_TAP
+                 else self.http_post(url, data=data, timeout=timeout))
+        reply.raise_for_status()
+        columns, rows = self._parse_tap_csv(url, reply.text)
+        if not {"source_id", "ra", "dec"} <= set(columns):
+            raise AdapterError(f"Gaia TAP at {url} did not return a CSV with source ID and coordinates")
+        return rows
 
     def discover(self, target: Target, *, limit: int = 200, radius_arcsec: float = 30.0, **opts) -> list[ProductRef]:
+        from requests import RequestException
+
         r = radius_arcsec / 3600
-        adql = (f"SELECT TOP {int(limit)} {_GAIA_COLS}, {_nearest('ICRS', target)} AS sep_deg FROM gaiadr3.gaia_source "
-                f"WHERE 1=CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', {target.ra_deg:.7f}, {target.dec_deg:.7f}, {r:.7f})) "
-                f"ORDER BY sep_deg, source_id")
-        try:
-            rows = self._tap(adql)
-        except Exception as exc:  # noqa: BLE001
-            raise AdapterUnavailable(f"Gaia TAP failed: {type(exc).__name__}: {exc}") from exc
+        service_params = {"ra": target.ra_deg, "dec": target.dec_deg, "radius": r}
+        mast_query = {"service": _GAIA_MAST_SERVICE, "params": service_params,
+                      "format": "json", "pagesize": limit, "page": 1}
+        routes = []
+        for url, table, columns in ((f"{GAIA_TAP}/sync", "gaiadr3.gaia_source", _GAIA_COLS),
+                                    (GAIA_GAVO_TAP, "gaia.dr3lite", _GAVO_COLS)):
+            adql = (f"SELECT TOP {int(limit)} {', '.join(columns)}, {_nearest('ICRS', target)} AS sep_deg FROM {table} "
+                    f"WHERE 1=CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', {target.ra_deg:.7f}, {target.dec_deg:.7f}, {r:.7f})) "
+                    "ORDER BY sep_deg, source_id")
+            routes.append((url, adql, table))
+        routes.append((MAST_API, mast_query, "MAST Gaia DR3"))
+        attempts = []
+        for endpoint, query, table in routes:
+            attempt = {"endpoint": endpoint, "query": query, "table": table}
+            attempts.append(attempt)
+            try:
+                raw = (_mast_invoke(self, _GAIA_MAST_SERVICE, service_params, limit)["data"]
+                       if endpoint == MAST_API else self.tap_csv(endpoint, query))
+                rows = []
+                for row in raw:
+                    sid = row.get("source_id")
+                    if type(sid) not in (str, int) or not re.fullmatch(r"[0-9]+", str(sid)):
+                        raise ValueError("invalid Gaia source_id")
+                    ra, dec = float(row["ra"]), float(row["dec"])
+                    if not (0 <= ra < 360 and -90 <= dec <= 90):
+                        raise ValueError("invalid Gaia coordinates")
+                    sep_deg = _sep_arcsec(ra, dec, target.ra_deg, target.dec_deg) / 3600
+                    if sep_deg <= r:
+                        rows.append({**{col: row.get(col) for col in _GAIA_COLS}, "source_id": str(sid),
+                                     "sep_deg": row.get("sep_deg", sep_deg)})
+                rows.sort(key=lambda row: (float(row["sep_deg"]), int(row["source_id"])))
+                rows = rows[:limit]
+                break
+            except (RequestException, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+                attempt["error"] = f"{type(exc).__name__}: {exc}"
+            finally:
+                attempt["retrieved_utc"] = now_utc()
+        else:
+            details = " | ".join(f"{a['endpoint']} {a['error']}" for a in attempts)
+            raise AdapterUnavailable(f"Gaia DR3 cone failed: {details}")
         # Persist the cone as one CSV product so the runner has a real file to checksum.
         out = [{"product_id": f"gaia_cone_{target.name.replace(' ', '_')}_r{radius_arcsec:g}as.csv",
                 "format": "csv", "url": None, "description": f"Gaia DR3 cone r={radius_arcsec:g}\" ({len(rows)} rows)",
-                "rows": rows, "inline": True}]
+                "rows": rows, "inline": True, "column_names": [*_GAIA_COLS, "sep_deg"],
+                "catalogue_endpoint": endpoint, "catalogue_query": query, "catalogue_table": table,
+                "catalogue_retrieved_utc": attempt["retrieved_utc"], "catalogue_attempts": attempts,
+                "row_limit_reached": len(raw) >= limit}]
         return as_products(out, self.name, "csv")
 
     def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 120.0, max_bytes: int | None = None) -> Path:
@@ -209,10 +419,8 @@ class GaiaAdapter(ArchiveAdapter):
 
 
 def _write_inline_csv(adapter: ArchiveAdapter, ref: ProductRef, dest: Path, max_bytes: int | None) -> Path:
-    import io
-
     rows = ref.extra.get("rows", [])
-    columns = list(rows[0].keys()) if rows else []
+    columns = list(rows[0].keys()) if rows else ref.extra.get("column_names", [])
     buf = io.StringIO(newline="")
     w = csv.DictWriter(buf, fieldnames=columns)
     w.writeheader()
@@ -307,12 +515,12 @@ class VizierAdapter(ArchiveAdapter):
     def discover(self, target: Target, *, limit: int = 500, radius_arcsec: float = 30.0,
                  table: str = "B/vsx/vsx", **opts) -> list[ProductRef]:
         r = radius_arcsec / 3600
-        racol, deccol = ("RAJ2000", "DEJ2000") if table == "B/vsx/vsx" else ("RAJ2000", "DEJ2000")
+        racol, deccol = "RAJ2000", "DEJ2000"
         adql = (f'SELECT TOP {int(limit)} * FROM "{table}" WHERE '
                 f'1=CONTAINS(POINT(\'ICRS\', {racol}, {deccol}), CIRCLE(\'ICRS\', {target.ra_deg:.7f}, {target.dec_deg:.7f}, {r:.7f}))')
         try:
             rows = self.tap_csv(VIZIER_TAP, adql)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise AdapterUnavailable(f"VizieR TAP failed: {type(exc).__name__}: {exc}") from exc
         return as_products([{"product_id": f"vizier_{table.replace('/', '_')}_{target.name.replace(' ', '_')}.csv",
                              "format": "csv", "description": f"VizieR {table} cone r={radius_arcsec:g}\" ({len(rows)} rows)",
@@ -341,7 +549,7 @@ class SimbadAdapter(ArchiveAdapter):
                 f"ORDER BY sep_deg, main_id")
         try:
             rows = self.tap_csv(SIMBAD_TAP, adql)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise AdapterUnavailable(f"SIMBAD TAP failed: {type(exc).__name__}: {exc}") from exc
         return as_products([{"product_id": f"simbad_{target.name.replace(' ', '_')}.csv", "format": "csv",
                              "description": f"SIMBAD cone r={radius_arcsec:g}\" ({len(rows)} rows)",
@@ -372,7 +580,7 @@ class NedAdapter(ArchiveAdapter):
                 f"ORDER BY sep_deg, prefname")
         try:
             rows = self.tap_csv(NED_TAP, adql)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise AdapterUnavailable(f"NED TAP failed: {type(exc).__name__}: {exc}") from exc
         return as_products([{"product_id": f"ned_{target.name.replace(' ', '_')}.csv", "format": "csv",
                              "description": f"NED cone r={radius_arcsec:g}\" ({len(rows)} rows)",
@@ -409,7 +617,7 @@ class EsoAdapter(ArchiveAdapter):
                            f"CIRCLE('ICRS', {target.ra_deg:.7f}, {target.dec_deg:.7f}, {r:.7f}))")
         try:
             rows = self.tap_csv(ESO_OBS_TAP, adql)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise AdapterUnavailable(f"ESO TAP failed: {type(exc).__name__}: {exc}") from exc
         # ObsCore dataproduct_type decides the reader: spectra carry pipeline RVs and are never light curves
         fk = {"image": ("fits_image", "image"), "cube": ("fits_cube", "image"), "spectrum": ("eso_spectrum", "spectrum")}
@@ -455,7 +663,7 @@ class IrsaAdapter(ArchiveAdapter):
                 f"ORDER BY sep_arcsec, designation")
         try:
             rows = self.tap_csv(IRSA_TAP, adql)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise AdapterUnavailable(f"IRSA TAP failed: {type(exc).__name__}: {exc}") from exc
         return as_products([{"product_id": f"irsa_allwise_{target.name.replace(' ', '_')}.csv", "format": "csv",
                              "description": f"AllWISE cone r={radius_arcsec:g}\" ({len(rows)} rows)",
@@ -499,7 +707,7 @@ class LegacySurveyAdapter(ArchiveAdapter):
         # 2026-09-26); convert the requested width at an explicit pixel scale
         pixscale = float(ref.extra.get("pixscale", 0.262))
         params = {"ra": ref.extra["ra"], "dec": ref.extra["dec"],
-                  "size": max(1, int(round(float(ref.extra["size_arcsec"]) / pixscale))), "pixscale": pixscale,
+                  "size": max(1, round(float(ref.extra["size_arcsec"]) / pixscale)), "pixscale": pixscale,
                   "layer": ref.extra["layer"], "fits": "1"}
         return _fetch_bounded(self, f"{LS_VIEWER}/cutout.fits", dest, params=params, timeout_s=timeout_s,
                               max_bytes=max_bytes, product_id=ref.product_id, fits_header=True)
@@ -535,7 +743,7 @@ class ExoArchiveAdapter(ArchiveAdapter):
                     f"dec BETWEEN {target.dec_deg - r:.7f} AND {target.dec_deg + r:.7f}")
         try:
             rows = self.tap_csv(EXO_TAP, adql)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise AdapterUnavailable(f"Exoplanet Archive TAP failed: {type(exc).__name__}: {exc}") from exc
         return as_products([{"product_id": f"exoarchive_{mode}_{target.name.replace(' ', '_')}.csv", "format": "csv",
                              "description": f"Exoplanet Archive {mode} rows ({len(rows)})",

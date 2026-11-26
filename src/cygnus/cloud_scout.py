@@ -31,6 +31,7 @@ CATALOGUES = {"gaia", "vizier", "simbad", "ned", "irsa", "exoarchive"}
 PRODUCT_SOURCES = {"mast", "skyview", "legacysurvey", "eso"}
 DEFAULT_SOURCES = sorted(CATALOGUES | PRODUCT_SOURCES | {"koa", "skybot", "horizons", "sbdb", "mpc"})
 BOOTSTRAP_SOURCES = ("exoarchive", "gaia", "mast")
+_BOOTSTRAP_ARCHIVES = {"gaia_nss": "gaia", "exofop_ctoi": "mast", "kepler_koi": "mast"}
 MAST_TRANSIT_FORMATS = ("spoc_lc", "kepler_lc", "k2_lc")
 _ATTEMPTS_LOCK = threading.Lock()
 
@@ -110,12 +111,12 @@ def normalize_config(value):
         if not f.get("name") or not f.get("position_source") or not coordinates(f.get("ra_deg"), f.get("dec_deg")):
             raise ValueError("fields need valid degrees and declared source provenance")
     bootstrap_source = c["bootstrap_source"]
-    if bootstrap_source not in ("auto", *BOOTSTRAP_SOURCES, "gaia_nss"):
+    if bootstrap_source not in ("auto", *BOOTSTRAP_SOURCES, *_BOOTSTRAP_ARCHIVES):
         raise ValueError("unsupported bootstrap_source")
     if not c["fields"]:
         if not set(BOOTSTRAP_SOURCES).intersection(c["sources"]):
             raise ValueError("empty fields require an enabled ExoArchive, Gaia or MAST bootstrap source")
-        archive = "gaia" if bootstrap_source == "gaia_nss" else bootstrap_source
+        archive = _BOOTSTRAP_ARCHIVES.get(bootstrap_source, bootstrap_source)
         if archive != "auto" and archive not in c["sources"]:
             raise ValueError(f"bootstrap_source {bootstrap_source} requires {archive} in sources")
     if not isinstance(c["solar_objects"], list) or len(c["solar_objects"]) > 10 or any(
@@ -167,12 +168,16 @@ def _bootstrap_exoarchive(config, fetch):
         except (RequestException, OSError, RuntimeError, ValueError) as mirror_exc:
             queries[-1]["error"] = f"{type(mirror_exc).__name__}: {mirror_exc}"
             return _bootstrap_unavailable(queries, mirror_exc)
+        endpoint, query, stamp = toi.exofop_receipt(mirror_rows)
+        queries[-1].update(endpoint=endpoint, query=query, retrieved_utc=stamp)
         rows = sorted(
             (row for row in mirror_rows if row.get("tfopwg_disp") in ("PC", "APC")
              and toi._f(row.get("pl_tranmid")) is not None and toi._f(row.get("st_tmag")) is not None),
             key=lambda row: (float(row["st_tmag"]), toi._f(row.get("toi")) or math.inf),
         )[:config["bootstrap_top"]]
-    stamp = queries[-1]["retrieved_utc"] = now_utc()
+    if len(queries) == 1:
+        queries[-1]["retrieved_utc"] = now_utc()
+    stamp = queries[-1]["retrieved_utc"]
     valid, excluded = [], []
     for row in rows:
         try:
@@ -208,6 +213,122 @@ def _bootstrap_unavailable(queries, exc):
             "error": f"{type(exc).__name__}: {exc}"}
 
 
+def fetch_kepler_kois(top: int = 100, *, fetch=None) -> dict:
+    """Read a bounded selection from the NASA Exoplanet Archive's cumulative KOI table."""
+    from .targets import EXO_TAP
+
+    if type(top) is not int or not 1 <= top <= 1000:
+        raise ValueError("KOI pool size must be an integer from 1 to 1000")
+    columns = ("kepid", "kepoi_name", "koi_disposition", "koi_period", "koi_time0bk", "ra", "dec")
+    query = f"SELECT TOP {top} {', '.join(columns)} FROM cumulative ORDER BY kepid, kepoi_name"
+    if fetch is None:
+        response = _job_adapter("exoarchive").http_get(EXO_TAP, params={"query": query, "format": "csv"}, timeout=12.0)
+        response.raise_for_status()
+        stamp = now_utc()
+        reader = csv.DictReader(io.StringIO(response.text.lstrip("\ufeff")))
+        if not set(columns) <= set(reader.fieldnames or ()):
+            raise ValueError("Kepler cumulative KOI response is missing requested columns")
+        rows = list(reader)
+        if any(None in row or any(row[key] is None for key in columns) for row in rows):
+            raise ValueError("Kepler cumulative KOI response contains an incomplete row")
+    else:
+        rows = fetch(query)
+        stamp = now_utc()
+    return {"endpoint": EXO_TAP, "query": query, "retrieved_utc": stamp, "rows": rows[:top]}
+
+
+def fetch_spoc_pool(sectors, *, db_path=None, toi_tics=(), min_sectors: int = 1) -> dict:
+    """Index the official SPOC sector manifests and select TICs with repeat coverage as requested."""
+    from .multi.archives.base import AdapterUnavailable
+
+    try:
+        from . import spoc_index
+    except ImportError as exc:
+        # Missing dependencies inside an installed index should surface as their original error.
+        if exc.name not in (__package__, f"{__package__}.spoc_index"):
+            raise
+        raise AdapterUnavailable("TESS SPOC manifest pools require cygnus.spoc_index") from exc
+    if type(min_sectors) is not int or min_sectors < 1:
+        raise ValueError("min_sectors must be a positive integer")
+    counts = spoc_index.fetch_and_index_sectors(sectors, db_path=db_path)
+    if not counts:
+        raise ValueError("select at least one TESS sector manifest")
+    # Existing indexes can hold other sectors. Count only holdings requested for this pool.
+    import sqlite3
+    from contextlib import closing
+
+    path = Path(db_path) if db_path is not None else scratch_dir("indexes") / "spoc_lc.sqlite"
+    excluded = {int(tic) for tic in toi_tics}
+    placeholders = ",".join("?" for _ in counts)
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=30.0)) as db:
+        db.execute("PRAGMA busy_timeout=30000")
+        db.execute("BEGIN DEFERRED")
+        try:
+            tics = [tic for (tic,) in db.execute(
+                f"SELECT tic FROM products WHERE sector IN ({placeholders}) GROUP BY tic "
+                "HAVING COUNT(DISTINCT sector) >= ? ORDER BY tic", (*counts, min_sectors),
+            ) if tic not in excluded]
+            manifests = [dict(zip(("sector", "endpoint", "retrieved_utc", "sha256"), row)) for row in db.execute(
+                f"SELECT sector, url, retrieved_utc, sha256 FROM manifests WHERE sector IN ({placeholders}) ORDER BY sector",
+                tuple(counts),
+            )]
+        finally:
+            db.rollback()
+    return {"tics": tics, "sector_counts": counts, "manifests": manifests}
+
+
+def _bootstrap_public_pool(config, fetch):
+    from .targets import (
+        EXO_TAP,
+        EXOFOP_CTOI_URL,
+        _tic_id,
+        exofop_receipt,
+        fetch_exofop_ctois,
+    )
+
+    source = config["bootstrap_source"]
+    ctoi = source == "exofop_ctoi"
+    top = config["bootstrap_top"]
+    endpoint = EXOFOP_CTOI_URL if ctoi else EXO_TAP
+    try:
+        if ctoi:
+            rows = fetch_exofop_ctois(fetch=fetch, unpromoted_only=True)
+            endpoint, query, stamp = exofop_receipt(rows, endpoint)
+        else:
+            receipt = fetch_kepler_kois(top, fetch=fetch)
+            rows = receipt.pop("rows")
+            query, stamp = receipt["query"], receipt["retrieved_utc"]
+    except (OSError, RuntimeError, ValueError) as exc:
+        return _bootstrap_unavailable([{"endpoint": endpoint, "retrieved_utc": now_utc()}], exc)
+    query_receipt = {"endpoint": endpoint, "query": query, "retrieved_utc": stamp}
+    if ctoi:
+        query_receipt["selection"] = "Blank Promoted to TOI in ExoFOP CSV order"
+    targets, excluded, raw_rows = [], [], []
+    seen = set()
+    id_key, name_key = ("tid", "ctoi") if ctoi else ("kepid", "kepoi_name")
+    for row in rows:
+        raw_rows.append(row)
+        sid = _tic_id(row.get(id_key))
+        name = row.get(name_key)
+        if not sid or not name or not coordinates(row.get("ra"), row.get("dec")):
+            excluded.append({"name": name, "reason": "Source row has an invalid identifier or coordinates."})
+            continue
+        if sid in seen:
+            continue
+        seen.add(sid)
+        targets.append({"name": f"TIC {sid}" if ctoi else f"kplr{sid:09d}", "source": source,
+                        "source_id": str(sid), "tic" if ctoi else "kic": sid,
+                        "ra_deg": float(row["ra"]), "dec_deg": float(row["dec"]), "frame": "ICRS",
+                        "position_epoch": "unverified", "source_row": row.get("source_row", row),
+                        "position_source": "ExoFOP-TESS CTOI CSV" if ctoi else "NASA Exoplanet Archive cumulative KOI table",
+                        "route": "blind_transit", "catalogue_endpoint": endpoint, "catalogue_query": query,
+                        "catalogue_retrieved_utc": stamp})
+        if len(targets) == top:
+            break
+    return {"state": "answered" if rows else "answered_empty", "targets": targets, "products": [],
+            "excluded": excluded, "queries": [query_receipt], "raw_rows": raw_rows}
+
+
 def _gaia_bootstrap_rows(config, fetch, query, *, source, route, required, optional):
     from requests import RequestException
 
@@ -216,11 +337,16 @@ def _gaia_bootstrap_rows(config, fetch, query, *, source, route, required, optio
 
     endpoint = f"{GAIA_TAP}/sync"
     try:
-        rows = fetch(query) if fetch is not None else _job_adapter("gaia").tap_csv(endpoint, query)
+        if source == "gaia_nss":
+            from .nss_cloud import _fetch_rows
+
+            rows, endpoint, query, stamp = _fetch_rows(query, fetch, adapter=_job_adapter("gaia"))
+        else:
+            rows = fetch(query) if fetch is not None else _job_adapter("gaia").tap_csv(endpoint, query)
+            stamp = now_utc()
         rows = rows[:config["bootstrap_top"]]
     except (RequestException, OSError, RuntimeError, ValueError) as exc:
         return _bootstrap_unavailable([{"endpoint": endpoint, "query": query, "retrieved_utc": now_utc()}], exc)
-    stamp = now_utc()
     queries = [{"endpoint": endpoint, "query": query, "retrieved_utc": stamp}]
     targets, excluded = [], []
     for row in rows:
@@ -322,9 +448,9 @@ def _bootstrap_mast(config, fetch):
                       "catalogue_retrieved_utc": stamp}
             if tic is not None:
                 target["tic"] = tic
-            elif collection == "Kepler" and (match := re.fullmatch(r"kplr([0-9]+)", name, re.I)):
+            elif collection == "Kepler" and (match := re.fullmatch(r"kplr([0-9]+)", name, re.IGNORECASE)):
                 target["kic"] = int(match[1])
-            elif collection == "K2" and (match := re.fullmatch(r"ktwo([0-9]+)", name, re.I)):
+            elif collection == "K2" and (match := re.fullmatch(r"ktwo([0-9]+)", name, re.IGNORECASE)):
                 target["epic"] = int(match[1])
             targets.append(target)
     failed = sum("error" in q for q in queries)
@@ -342,7 +468,8 @@ def bootstrap(config, fetch=None):
     if source == "auto":
         source = next(s for s in BOOTSTRAP_SOURCES if s in config["sources"])
     generator = {"exoarchive": _bootstrap_exoarchive, "gaia": _bootstrap_gaia,
-                 "gaia_nss": _bootstrap_gaia_nss, "mast": _bootstrap_mast}
+                 "gaia_nss": _bootstrap_gaia_nss, "mast": _bootstrap_mast,
+                 "exofop_ctoi": _bootstrap_public_pool, "kepler_koi": _bootstrap_public_pool}
     return generator[source](config, fetch)
 
 
@@ -437,7 +564,7 @@ def discover(job):
         return {"state": "answered_empty" if not refs or empty_inline else "planned" if not records else "answered", "products": products,
                 "targets": targets, "queries": records,
                 "note": "selection-specific response; empty is not archive-wide absence; spatial association is not identity"}
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - Record archive-specific failures at the job boundary.
         return {"state": "unavailable", "products": [], "targets": [], "queries": records,
                 "error": f"{type(exc).__name__}: {exc}"}
 
@@ -757,7 +884,9 @@ def scout(root, value, *, executor=None, max_workers: int = 1):
                     options = [{"collection": name, "provenance": "SPOC" if name == "TESS" else "",
                                 "subgroup": "LC" if name == "TESS" else "LLC" if name in ("Kepler", "K2") else "I2D" if name == "JWST" else "DRZ,DRC",
                                 "dataproduct_type": "image" if name in ("HST", "JWST") else "timeseries",
-                                **({} if name == "TESS" and target.get("tic") else {"radius_arcsec": c["cone_arcsec"]})}
+                                **({} if (name == "TESS" and target.get("tic")) or
+                                        (name == "Kepler" and target.get("source") == "kepler_koi")
+                                    else {"radius_arcsec": c["cone_arcsec"]})}
                                for name in c["mast_collections"]]
                 elif source == "skyview":
                     options = [{"size_deg": c["cone_arcsec"] / 1800, "pixels": 128, "surveys": ["DSS2 Blue"]}]
@@ -940,7 +1069,7 @@ def pinned_inputs(root, plan, cid):
     if not rows:
         raise ValueError("selected target has no acquired transit input")
     return [{"archive": "MAST", "product_id": r["product"]["ref"]["product_id"],
-             "url": r["product"]["ref"]["url"],
+             "url": r.get("download_endpoint") or r["product"]["ref"]["url"],
              "format": {"k2_lc": "kepler_lc"}.get(r["product"]["ref"]["format"], r["product"]["ref"]["format"]),
              "kind": "lightcurve", "target": target["name"],
              **({"tic": int(target["tic"])} if target.get("tic") else {}),
@@ -982,7 +1111,7 @@ def _inline_bytes(extra):
         return str(extra.get("text", "")).replace("\n", os.linesep).encode("utf-8")
     rows = extra.get("rows") or []
     stream = io.StringIO(newline="")
-    writer = csv.DictWriter(stream, fieldnames=list(rows[0]) if rows else [])
+    writer = csv.DictWriter(stream, fieldnames=list(rows[0]) if rows else extra.get("column_names", []))
     writer.writeheader()
     writer.writerows(rows)
     return stream.getvalue().encode("utf-8")
@@ -1011,7 +1140,8 @@ def _blind_fits_identity(header, target, cone_arcsec, *, fmt=None):
 
 def fetch_product(product, path, cap):
     from .ingest.netio import ByteCapReached, fetch_to_file
-    from .multi.archives.base import Target
+    from .multi.archives.astronomy import MastIntegrityError
+    from .multi.archives.base import AdapterTruncated, Target
 
     target, ref = product["target"], _ref(product["ref"])
     adapter = _job_adapter(ref.archive)
@@ -1023,11 +1153,12 @@ def fetch_product(product, path, cap):
     direct = ref.url and ref.archive not in ("skyview", "eso") and not inline
     cache = _cache() if direct and os.environ.get("CYGNUS_CACHE_DISABLE") != "1" else None
     body_cap = cap if not ref.url and ref.archive != "skyview" and not inline else None
+    cache_url = ref.url
     try:
         with trace(adapter, records, max_body_bytes=body_cap):
             if ref.archive == "skyview":
-                from astroquery.skyview import SkyView
                 import astropy.units as u
+                from astroquery.skyview import SkyView
                 parameters = {"position": ref.extra["position"], "survey": [ref.extra["survey"]],
                               "coordinates": "J2000", "projection": "Tan", "pixels": str(ref.extra["pixels"]),
                               "width": ref.extra["size_deg"] * u.deg, "height": ref.extra["size_deg"] * u.deg,
@@ -1037,11 +1168,15 @@ def fetch_product(product, path, cap):
                 urls = SkyView.get_image_list(**parameters)
                 if not urls:
                     return {**base, "state": "not_tested", "note": "SkyView returned no cutout for this selection"}
-                url = sorted(urls)[0]
+                url = min(urls)
                 records.append({"operation": "download", "endpoint": url, "retrieved_utc": now_utc()})
                 download = fetch_to_file(_public_url(url), path, max_bytes=cap, max_retries=1, timeout_s=60)
                 if download.get("truncated"):
                     raise ByteCapReached("SkyView cutout exceeded the byte cap")
+            elif direct and ref.archive == "mast" and adapter.transport_urls(ref):
+                receipt = adapter.download_product(ref, path, max_bytes=cap, timeout_s=60, cache=cache, records=records)
+                cache_url = receipt["endpoint"]
+                base.update(download_endpoint=cache_url, cache_hit=receipt["operation"] == "cache_materialize")
             elif direct:
                 url = _public_url(ref.url)
                 if cache is not None:
@@ -1073,7 +1208,7 @@ def fetch_product(product, path, cap):
                             choices.append(url)
                 if not choices:
                     return {**base, "state": "not_tested", "note": "no science #this Datalink URL; metadata is not public bytes"}
-                url = sorted(choices)[0]
+                url = min(choices)
                 download = fetch_to_file(_public_url(url), path, max_bytes=cap, max_retries=1, timeout_s=60)
                 records.append({"operation": "download", "endpoint": url, "retrieved_utc": now_utc()})
                 if download.get("truncated"):
@@ -1091,7 +1226,7 @@ def fetch_product(product, path, cap):
         checksum = sha256_file(path)
         if ref.size_bytes and path.stat().st_size != ref.size_bytes:
             return {**base, "state": "integrity_failed", "note": "downloaded bytes differ from archive metadata size"}
-        if ref.expected_sha256 and checksum != ref.expected_sha256:
+        if ref.expected_sha256 and checksum != ref.expected_sha256.lower():
             raise ValueError("archive expected checksum mismatch")
         position = Target(target["name"], None, None) if target.get("source") == "solar_designation" else Target.from_mapping(target)
         checks = [c.as_dict() for c in adapter.source_checks(position, ref, path,
@@ -1125,18 +1260,20 @@ def fetch_product(product, path, cap):
                 route = "transit" if known_transit else "blind_transit"
         if cache is not None and not base["cache_hit"] and state == "downloaded":
             try:
-                cache.store(path, ref.archive, ref.product_id, url=ref.url, expected_sha256=ref.expected_sha256)
+                cache.store(path, ref.archive, ref.product_id, url=cache_url, expected_sha256=ref.expected_sha256)
             except Exception:  # noqa: BLE001, S110 - The download already passed its integrity checks.
                 pass
         return {**base, "state": state, "route": route, "eligible": eligible, "checks": checks,
                 "path": "scratch:" + path.resolve().relative_to(scratch_dir().resolve()).as_posix(),
                 "sha256": checksum, "bytes": path.stat().st_size, "retrieved_utc": now_utc(),
                 "note": "integrity/access only; no scientific tier, source-assignment or discovery claim"}
-    except ByteCapReached as exc:
+    except (ByteCapReached, AdapterTruncated) as exc:
         for file in _product_files(path):
             file.unlink(missing_ok=True)
         return {**base, "state": "budget_stopped", "note": str(exc)}
-    except Exception as exc:
+    except MastIntegrityError as exc:
+        return {**base, "state": "integrity_failed", "note": str(exc)}
+    except Exception as exc:  # noqa: BLE001 - Record download and validation failures at the job boundary.
         return {**base, "state": "unavailable", "error": f"{type(exc).__name__}: {exc}"}
 
 

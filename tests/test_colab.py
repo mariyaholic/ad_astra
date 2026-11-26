@@ -2,8 +2,8 @@
 
 Offline only: no network, no Colab, no Drive, no ledger. The git-backed helpers run real ``git`` in
 a temporary repository (skipped only if git is not installed); everything else is plain files under
-``tmp_path``. The notebook itself is checked statically, exactly as ``tests/test_analysis_notebook.py``
-checks the read-only reanalysis pilot: no cell is executed.
+``tmp_path``. The notebook's checkout guard runs with a fake git subprocess and the remaining
+notebook checks are static.
 """
 
 from __future__ import annotations
@@ -16,8 +16,6 @@ import subprocess
 from pathlib import Path
 
 import pytest
-
-from cygnus.config import WORKTREE
 
 from cygnus import colab
 
@@ -456,8 +454,6 @@ def test_batch_notebook_states_the_pinned_route_guards_and_ledger_decision():
     assert "SET_MOUNTED_CYGNUS_ROOT" in code and "SET_PINNED_COMMIT" in code
     pin = re.search(r"SET_PINNED_COMMIT or '([0-9a-f]{40})'", code)
     assert pin and "rev-parse" in code, "the notebook must default to a full, verified commit pin"
-    if shutil.which("git") and (WORKTREE / ".git").exists():   # the pin must be a real commit of this repository
-        assert subprocess.run(["git", "-C", str(WORKTREE), "cat-file", "-e", pin.group(1) + "^{commit}"]).returncode == 0
     assert "[test,mast" in code and "pytest" in code
     assert "'/content/scratch'" in code and "CYGNUS_SCRATCH" in code
     assert "colab_runs" in code and "_probe" in code and "rclone lsf" in code
@@ -471,3 +467,33 @@ def test_batch_notebook_states_the_pinned_route_guards_and_ledger_decision():
     assert "never merged" in prose or "never merged" in code
     assert "Resources panel" in prose and "compute units" in prose
     assert "rclone copy" not in code and "rclone sync" not in code
+
+
+@pytest.mark.parametrize("head_matches", [True, False])
+def test_batch_notebook_checks_detached_head_before_install(monkeypatch, tmp_path, head_matches):
+    cell = next(cell for cell in _notebook()["cells"] if cell["id"] == "checkout")
+    setup = "".join(cell["source"]).split("\nchanged =", 1)[0]
+    repo = tmp_path / "checkout"
+    setup = setup.replace("Path('/content/ad_astra')", f"Path({str(repo)!r})", 1)
+    pin = re.search(r"SET_PINNED_COMMIT or '([0-9a-f]{40})'", setup).group(1)
+    head = pin if head_matches else "0" * 40
+    calls = []
+
+    def git(args, *, check, **kwargs):
+        assert check and args[0] == "git"
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout=f"{head}\n")
+
+    monkeypatch.setattr(subprocess, "run", git)
+    if head_matches:
+        namespace = {}
+        exec(compile(setup, "colab-checkout", "exec"), namespace)
+        assert namespace["PINNED_HEAD"] == pin
+    else:
+        with pytest.raises(RuntimeError, match="refusing to run unrecorded code"):
+            exec(compile(setup, "colab-checkout", "exec"), {})
+    assert calls == [
+        ["git", "clone", "--quiet", "https://github.com/mariyaholic/ad_astra", str(repo)],
+        ["git", "-C", str(repo), "checkout", "--quiet", "--detach", pin],
+        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+    ]

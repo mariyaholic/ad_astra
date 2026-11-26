@@ -4,6 +4,15 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### MAST `columnsconfig` POST stalls, 512 MiB handback cap, and CfA VizieR zero-match VSX format
+
+- **Area:** data
+- **Problem cluster:** During the 1,000-target sweep on the cloud VM, all 45 explicit screen failures died in `astroquery`'s pre-query `Mashup.asmx/columnsconfig` POST (`79.4–82.1 s` each), the 100-target `v4-b01` capsule hit the `512 MiB` handback cap (`930 MiB` for 64 targets), and CfA VizieR (`vizier.cfa.harvard.edu/viz-bin/asu-tsv`) returned comment-only `#Table B_vsx_vsx:` + `#Column` headers on valid zero-match cones, triggering `_InvalidCatalogueResponse`.
+- **Root cause:** `astroquery.mast`'s `PortalAPI._request` omitted per-request connect timeouts on `POST /columnsconfig` (while direct `GET mast.stsci.edu/api/v0/invoke` answered in `0.27–0.44 s`), 64 targets with `normalized_series.csv` exceeded `512 MiB`, and `_vizier_cfa_vsx` expected at least one non-comment TSV header line even when CfA VizieR had zero cone matches.
+- **Rationale:** Replacing `astroquery` SPOC discovery with a versioned SQLite sector manifest index (`spoc_index.py`, `WAL` + `file_lock`), direct `GET api/v0/invoke` (`Mast.Caom.Filtered`), and anonymous S3-first (`stpubdata.s3.amazonaws.com`, `0.45–0.51 s`) -> STScI-direct -> MAST fallback eliminates `columnsconfig` stalls; sizing batches to `20` targets with bounded parallel `gdrive` uploads and optional `--spool-deliver` stays under `512 MiB`; and validating `#Table B_vsx_vsx:` + `#Column` declarations accepts genuine CfA zero-match responses while rejecting proxy error pages.
+- **Predicted vs observed:** Predicted `2`-to-`8` parallel workers on `astroquery.mast` would sustain high throughput across `100`-target batches; observed `13.2` screens/hr with 45 `columnsconfig` failures and a `930 MiB` handback block, whereas the upgraded routing passed `1,624` offline tests and completed live ExoFOP TOI+CTOI (`0.87 s`), direct SPOC CAOM GET (`0.27 s`), S3-first SPOC LC fetch (`0.51 s`), `4/4` prior-art services (`6.96 s`), and Gaia DR3 GAVO/MAST cone (`4.26 s`).
+- **Provenance:** `feat/optimal-data-routing`, 2026-11-26, `docs/DATA_ROUTING_RESEARCH_2026-11-26.md`, `src/cygnus/spoc_index.py`, `src/cygnus/ingest/netio.py`, `src/cygnus/multi/steps.py`, `src/cygnus/priorart.py`.
+
 ### Codex workspace-write sandbox scratch isolation and 600 s campaign timeout
 
 - **Area:** delegation

@@ -1,5 +1,22 @@
 # CYGNUS DATA SOURCES — Data-Gathering Reference
 
+## Public routing controls verified on 2026-11-26
+
+The cloud VM used anonymous access for these bounded requests. The research
+record includes the exact probes and distinguishes full downloads from prefix
+and metadata checks. [Routing research](docs/DATA_ROUTING_RESEARCH_2026-11-26.md)
+
+| Source | Verified interface and scope |
+| --- | --- |
+| ExoFOP-TESS | GET `https://exofop.ipac.caltech.edu/tess/json/tois.csv` returned 8,175 TOIs. GET `https://exofop.ipac.caltech.edu/tess/json/ctois.csv` returned 5,139 CTOIs, including 4,317 with a blank `Promoted to TOI` field. The dynamic TOI export timed out in both 14-second controls. |
+| NASA Exoplanet Archive | GET `https://exoplanetarchive.ipac.caltech.edu/TAP/sync` with `query` and `format=csv` returned 9,564 rows in a count of `cumulative`. `kepler_koi` uses KIC coordinates and identifiers to seed blind screens. KOI dispositions and ephemerides remain in the source rows. |
+| TESS SPOC 120-second light curves | GET `https://archive.stsci.edu/missions/tess/download_scripts/sector/tesscurl_sector_{sector}_lc.sh` returned 31,883 products across sectors 1 and 2. `cygnus.cloud_scout.fetch_spoc_pool` delegates manifest ingestion to the optional `cygnus.spoc_index` module. Join returned TICs to verified positions. |
+| MAST | Short GET requests to `https://mast.stsci.edu/api/v0/invoke` returned TIC, Gaia DR3 cone and exact SPOC CAOM rows. Five POST pool controls timed out. The adapter uses POST for oversized requests or when the server rejects the GET method or request length. |
+| Kepler, K2 and QLP | Complete light curves answered at `https://stpubdata.s3.amazonaws.com/` under `kepler/public/lightcurves/`, `k2/public/lightcurves/` and `mast/hlsp/qlp/`. Kepler and K2 controls also answered under `https://archive.stsci.edu/missions/`. The verified QLP STScI file API route is `https://mast.stsci.edu/api/v0.1/Download/file` with the full `mast:HLSP/qlp/…` URI. The same K2 control filename had different SHA-256 hashes on S3 and STScI. Keep pins tied to the recorded route. QLP requires separate timing, flux and quality validation before blind screening. |
+| Gaia DR3 cone | ESA `https://gea.esac.esa.int/tap-server/tap/sync` returned HTML with HTTP 200. GAVO GET `https://dc.g-vo.org/tap/sync` returned `gaia.dr3lite` CSV and MAST GET invoke returned `Mast.Catalogs.GaiaDR3.Cone` JSON. GAVO omits the official NSS flag and recomputes RUWE. [GAVO column and RUWE notes](https://dc.g-vo.org/tableinfo/gaia.dr3lite) |
+| Gaia DR3 NSS and FLAME | GET `https://gaia.aip.de/tap/sync` with `FORMAT=votable` returned a joined exact-source DR3 row. `LEFT JOIN` worked on AIP. The `LEFT OUTER JOIN` control returned HTTP 400 there. |
+| Prior art | Harvard CfA answered at `https://simbad.cfa.harvard.edu/simbad/sim-tap/sync` for SIMBAD and `https://vizier.cfa.harvard.edu/viz-bin/asu-tsv` for VSX. The catalogue audit starts with CDS and uses short timeouts before failover. Set `CYGNUS_MIRROR_FIRST=1` to start with CfA. |
+
 On 2026-11-25, the fleet receipts recorded anonymous responses from ExoFOP-TESS,
 NASA Exoplanet Archive TOI and pscomppars, MAST CAOM and TESScut, Exo.MAST DV,
 and KOA HIRES. The ESA Gaia DR3 cone at TOI-5699.01 returned HTTP 200 with
@@ -17,7 +34,7 @@ designated disposable scratch `cloud_scout_validation/reports/cloud-scout/scout-
 This is not hosted-cloud or all-source access verification. Software coverage
 and explicit manual/metadata/account limits: `docs/CLOUD_SCOUTING.md`.
 
-Maintained: 2026-10-17 (Asia/Manila; bounded Gaia control and cloud software coverage).
+Maintained 2026-11-26 for the public routing controls above.
 Other source verification dates remain as stated below; exact query timestamps are in report JSON.
 
 ESO targeted spectra verification2026-09-30 [V, bounded]: exact-name `ivoa.ObsCore` selections answer after spatial-query timeouts. TOI3500:24HARPS/29FEROS metadata rows;6HARPS/23FEROS science products public,18HARPS/6FEROS productsHTTP401. TOI2666:2publicFEROS spectra.31unique science products total108,622,080bytes. DATALINK VOTable `#this` supplies science URL; `#auxiliary` supplies pipeline bundles. Six public HARPS bundles supplyG2 target-fibre CCFs with correctedRVC,NOISE,BJD andFWHM; later ancillary productsHTTP401. Some FEROS bundles are gzip-compressed even when served asTAR; sparse HTTP Range cannot parse compressed members directly. Anonymous metadata visibility is not public-data eligibility. Exact queries/header/hash/access history: `reports/lead-resolution-2026-09-30/{rv_name_archive.json,spectra_manifest.json,harps_rv.json}`. No credentials required for verified public products; restricted products were not bypassed.

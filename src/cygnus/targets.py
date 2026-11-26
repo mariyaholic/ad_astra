@@ -25,8 +25,10 @@ from . import throttle
 from .ledger import now_utc
 
 EXO_TAP = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync"
-EXOFOP_TOI_URL = "https://exofop.ipac.caltech.edu/tess/download_toi.php?sort=toi&output=csv"
-EXOFOP_TOI_QUERY = urlsplit(EXOFOP_TOI_URL).query
+EXOFOP_TOI_URL = "https://exofop.ipac.caltech.edu/tess/json/tois.csv"
+EXOFOP_TOI_QUERY = urlsplit(EXOFOP_TOI_URL).query or "static CSV"
+_EXOFOP_TOI_DYNAMIC = "https://exofop.ipac.caltech.edu/tess/download_toi.php?sort=toi&output=csv"
+EXOFOP_CTOI_URL = "https://exofop.ipac.caltech.edu/tess/json/ctois.csv"
 TOI_COLUMNS = ("toi", "tid", "tfopwg_disp", "ra", "dec", "st_tmag", "pl_trandep", "pl_trandurh", "pl_tranmid",
                "pl_orbper", "sectors", "toi_created", "rowupdate")
 _EXOFOP_COLUMNS = ("TOI", "TIC ID", "TFOPWG Disposition", "RA", "Dec", "TESS Mag", "Depth (ppm)",
@@ -34,6 +36,10 @@ _EXOFOP_COLUMNS = ("TOI", "TIC ID", "TFOPWG Disposition", "RA", "Dec", "TESS Mag
                    "Date Modified")
 _EXOFOP_MAX_BYTES = 64 * 1024**2
 DEFAULT_FORMULA = "depth_ppm * sqrt(duration_h) * 10**(-0.2*(tmag-10))"
+
+
+class _InvalidTapResponse(RuntimeError):
+    """The TOI TAP response did not contain a usable CSV table."""
 
 
 def _fetch(adql: str) -> list[dict]:
@@ -54,19 +60,27 @@ def _fetch(adql: str) -> list[dict]:
         else:
             if response.status_code not in _RETRY_STATUS or attempt == 3:
                 response.raise_for_status()
-                body = response.text.lstrip()
+                body = response.text.lstrip("\ufeff").lstrip()
                 if not body or body.startswith("<") or body.upper().startswith(("ERROR", "FATAL")):
-                    raise RuntimeError(f"TAP error: {response.text[:300]}")
+                    raise _InvalidTapResponse(f"TAP error: {body[:300] or 'empty response body'}")
                 reader = csv.DictReader(io.StringIO(body))
-                if not {"toi", "tid"} <= set(reader.fieldnames or ()):
-                    raise ValueError("TOI TAP CSV is missing identity columns")
+                fields = set(reader.fieldnames or ())
+                required = {"toi", "tid"}
+                m = re.match(r"\s*select\s+(?:top\s+\d+\s+)?(.+?)\s+from\b", adql, flags=re.IGNORECASE | re.DOTALL)
+                if m and "*" not in m.group(1):
+                    for col in m.group(1).split(","):
+                        name = col.strip().split()[-1].strip('"').split(".")[-1]
+                        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+                            required.add(name)
+                if not required <= fields:
+                    raise _InvalidTapResponse(f"TOI TAP CSV is missing requested columns: {sorted(required - fields)}")
                 return list(reader)
             retry_after = response.headers.get("Retry-After")
         time.sleep(retry_delay(attempt, retry_after))
 
 
 def _is_outage_error(exc: Exception) -> bool:
-    """Return True only for transport outages, service blocks, or 5xx/429/408/403 HTTP errors."""
+    """Identify transport outages, service blocks and unusable TAP responses."""
     import requests
 
     if isinstance(exc, requests.HTTPError):
@@ -76,13 +90,7 @@ def _is_outage_error(exc: Exception) -> bool:
         return True
     if isinstance(exc, requests.RequestException):
         return False
-    if isinstance(exc, OSError):
-        return True
-    if isinstance(exc, RuntimeError):
-        text = str(exc)
-        low = text.lower()
-        return text.startswith("TAP error:") and ("<!doctype html" in low or "<html" in low)
-    return False
+    return isinstance(exc, (OSError, _InvalidTapResponse))
 
 
 def _f(v):
@@ -127,30 +135,81 @@ def exofop_toi_row(row: dict) -> dict:
     return normalized
 
 
-def fetch_exofop_tois(fetch=None) -> list[dict]:
-    """Read the public CSV within a byte cap. A test fetch accepts the URL and returns CSV bytes or text."""
+class _ExofopRows(list):
+    def __init__(self, rows, endpoint, retrieved_utc):
+        super().__init__(rows)
+        self.receipt = (endpoint, urlsplit(endpoint).query or "static CSV", retrieved_utc)
+
+
+class _InvalidExofopCsv(RuntimeError):
+    pass
+
+
+def _fetch_exofop_csv(url, required, fetch):
     if fetch is None:
         from .ingest.netio import default_session
 
         http = default_session()
-        throttle.wait(EXOFOP_TOI_URL)
+        throttle.wait(url)
         payload = bytearray()
-        with http.get(EXOFOP_TOI_URL, stream=True, timeout=120) as response:
+        with http.get(url, stream=True, timeout=12) as response:
             response.raise_for_status()
             for chunk in response.iter_content(chunk_size=64 * 1024):
                 if len(payload) + len(chunk) > _EXOFOP_MAX_BYTES:
-                    raise RuntimeError("ExoFOP TOI CSV exceeds the byte cap")
+                    raise RuntimeError("ExoFOP CSV exceeds the byte cap")
                 payload.extend(chunk)
     else:
-        payload = fetch(EXOFOP_TOI_URL)
+        payload = fetch(url)
         if isinstance(payload, str):
             payload = payload.encode("utf-8")
         if len(payload) > _EXOFOP_MAX_BYTES:
-            raise RuntimeError("ExoFOP TOI CSV exceeds the byte cap")
-    reader = csv.DictReader(io.StringIO(payload.decode("utf-8-sig"), newline=""))
-    if not {"TOI", "TIC ID", "RA", "Dec"} <= set(reader.fieldnames or ()):
-        raise RuntimeError("ExoFOP TOI CSV is missing identity or coordinate columns")
-    return [exofop_toi_row(row) for row in reader]
+            raise RuntimeError("ExoFOP CSV exceeds the byte cap")
+    stamp = now_utc()
+    try:
+        reader = csv.DictReader(io.StringIO(payload.decode("utf-8-sig"), newline=""), strict=True)
+        if not required <= set(reader.fieldnames or ()):
+            raise _InvalidExofopCsv("ExoFOP CSV is missing identity or coordinate columns")
+        rows = list(reader)
+    except (csv.Error, UnicodeError) as exc:
+        raise _InvalidExofopCsv("ExoFOP returned invalid CSV") from exc
+    if any(None in row or any(row[key] is None for key in required) for row in rows):
+        raise _InvalidExofopCsv("ExoFOP CSV contains an incomplete row")
+    return rows, stamp
+
+
+def fetch_exofop_tois(fetch=None) -> list[dict]:
+    """Read the static TOI CSV, with the dynamic export available during an outage."""
+    from requests import HTTPError
+
+    required = {"TOI", "TIC ID", "RA", "Dec"}
+    endpoint = EXOFOP_TOI_URL
+    try:
+        rows, stamp = _fetch_exofop_csv(endpoint, required, fetch)
+    except (OSError, _InvalidExofopCsv) as exc:
+        if not (isinstance(exc, _InvalidExofopCsv) or _is_outage_error(exc) or
+                isinstance(exc, HTTPError) and exc.response is not None and exc.response.status_code == 404):
+            raise
+        endpoint = _EXOFOP_TOI_DYNAMIC
+        rows, stamp = _fetch_exofop_csv(endpoint, required, fetch)
+    return _ExofopRows(map(exofop_toi_row, rows), endpoint, stamp)
+
+
+def exofop_receipt(rows, endpoint=EXOFOP_TOI_URL) -> tuple[str, str, str]:
+    if isinstance(rows, _ExofopRows):
+        return rows.receipt
+    return endpoint, urlsplit(endpoint).query or "static CSV", now_utc()
+
+
+def fetch_exofop_ctois(fetch=None, *, unpromoted_only: bool = False) -> list[dict]:
+    """Read CTOIs with their source rows and UTC retrieval time. A blank promoted TOI marks an unpromoted row."""
+    endpoint = EXOFOP_CTOI_URL
+    rows, stamp = _fetch_exofop_csv(endpoint, {"CTOI", "TIC ID", "Promoted to TOI", "RA", "Dec"}, fetch)
+    return _ExofopRows(({
+        "ctoi": row["CTOI"].strip(), "tid": row["TIC ID"].strip(),
+        "promoted_to_toi": row["Promoted to TOI"].strip(),
+        "ra": _coordinate_degrees(row["RA"], ra=True), "dec": _coordinate_degrees(row["Dec"], ra=False),
+        "source_row": row, "catalogue_endpoint": endpoint, "catalogue_query": "static CSV", "catalogue_retrieved_utc": stamp,
+    } for row in rows if not unpromoted_only or not row["Promoted to TOI"].strip()), endpoint, stamp)
 
 
 def score_toi(row: dict) -> tuple[float | None, str]:
@@ -241,10 +300,11 @@ def bulk_refresh_rows(rows: list[dict], *, fetch=None, chunk_size: int = 100,
             if mirror_fetch is None or not _is_outage_error(exc):
                 raise
             if mirror_lookup is None:
-                mirror_lookup = bulk_fetcher(mirror_fetch())
-                mirror_stamp = now_utc()
+                mirror_rows = mirror_fetch()
+                mirror_lookup = bulk_fetcher(mirror_rows)
+                mirror_receipt = exofop_receipt(mirror_rows)
             fetched = [r for tid in chunk for r in mirror_lookup(f"tid = {tid}")]
-            endpoint, query, retrieved_utc = EXOFOP_TOI_URL, EXOFOP_TOI_QUERY, mirror_stamp
+            endpoint, query, retrieved_utc = mirror_receipt
         else:
             endpoint, retrieved_utc = EXO_TAP, now_utc()
         # Each chunk can contribute rows only for the TICs it queried.
@@ -281,7 +341,7 @@ def refresh_queue_target(row: dict, fetch=None, *, fallback_exofop: bool = True,
         if mirror_fetch is None or not _is_outage_error(exc):
             raise
         rows = mirror_fetch()
-        endpoint, catalogue_query, retrieved_utc = EXOFOP_TOI_URL, EXOFOP_TOI_QUERY, now_utc()
+        endpoint, catalogue_query, retrieved_utc = exofop_receipt(rows)
     else:
         endpoints = getattr(fetch, "_catalogue_endpoints", None)
         provenance = getattr(fetch, "_provenance", None)
