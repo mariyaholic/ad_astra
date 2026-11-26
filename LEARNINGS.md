@@ -96,3 +96,12 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Rationale:** Classifying `requests.HTTPError` (403/408/429/5xx), `ConnectionError`, and `Timeout` before rejecting all other `RequestException` subclasses, and requiring HTML markers (`<!doctype html` / `<html`) for TAP `RuntimeError` blocks, keeps ExoFOP-TESS fallback strictly outage-only while keeping `GaiaAdapter.tap_csv` failing closed on HTML splash pages.
 - **Predicted vs observed:** Predicted `isinstance(exc, (ConnectionError, Timeout, OSError))` excluded client URL errors and `<` distinguished HTML blocks from CSV; observed `gpt-6.2-astra` triggering fallback with `InvalidURL` and `<VOTABLE>` `Invalid ADQL` until `RequestException` precedence and HTML markers were added, and observed `gea.esac.esa.int` returning an HTML splash page during a live 3-row NSS probe.
 - **Provenance:** `feat/multi-source-discovery`, 2026-11-25, `/squad code codex` multi-source discovery audit and live Gaia probe (`src/cygnus/targets.py:68`, `src/cygnus/cloud_scout.py:159`, `src/cygnus/nss_cloud.py:145`).
+
+### Sector 79 calibration in the managed worktree
+
+- **Area:** data
+- **Problem cluster:** The calibration fetch succeeded, while attempting to cache the FITS inputs in managed scratch raised a read-only filesystem error inside the sandbox.
+- **Root cause:** The host cache was readable while the sandbox mount returned `EROFS` on writes outside the workspace.
+- **Rationale:** Supporting verified in-memory FITS bytes when scratch is read-only lets calibrated PRF analysis complete without blocking on cache writes, while host runs with writable scratch save the same verified bytes.
+- **Predicted vs observed:** Predicted caching four official UPDATED_2.0 PRF FITS files to scratch before fitting; observed `EROFS` in the sandbox and completed the fit from verified in-memory bytes, while astroquery 0.4.11's default Gaia cone queried `Mast.Catalogs.GaiaDR2.Cone`.
+- **Provenance:** `feat/t3-t4-disposition`, 2026-11-25, Stage 1 archive receipts and gate audits (`reports/t3-t4-disposition-2026-11-25/`).

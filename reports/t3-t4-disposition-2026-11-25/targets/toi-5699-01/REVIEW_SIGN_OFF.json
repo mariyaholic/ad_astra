@@ -1,0 +1,32 @@
+{
+  "schema": "cygnus.human_review/1",
+  "decision": "reject",
+  "reviewer": "cygnus-t3-t4-triage",
+  "review_authority": "automated packet disposition",
+  "utc": "2026-11-25T16:43:30+00:00",
+  "rationale": "E1 in S79 measures 810 \u00b1 161 ppm (depth / fit error 5.03). The same epoch has SAP_BKG \u221215.6\u03c3 and MOM_CENTR1 +5.0\u03c3 in the saved vetting. The TPF aperture background is 353.3 e\u207b/s below the linear prediction. The planar-background plus PRF fit favors TIC 224328459 over the target (\u03c7\u00b2 439.7 vs 446.6 at the 3% floor) and leaves structured residuals. The background excursion and unresolved localization invalidate the Sector 79 event for an on-target period inference.",
+  "target_id": "toi-5699-01",
+  "candidate_id": "CYG-TOI-5699-01",
+  "source_record": "docs/handbacks/t2-p02-b02-2026-10-02-10deebcecc06/campaigns/toi-5699-01/sky_record.json",
+  "source_record_sha256": "fba2f7bc235c263d2d2650826198a2146c7378c3dfcdd220b997649b79c0ef0e",
+  "bound_artifacts": {
+    "period_aliases.json": "6df9e58a37981a4e5f22754fd4dfeef28242bacda684b8033faa70b5973b57ce"
+  },
+  "gate_audit_sha256": "84be085cd98207fc38e446e6db332ec823159e312e47f9990f64d12d1e930149",
+  "git_commit": null,
+  "tier_decision": {
+    "tier": "closed",
+    "allowed": [],
+    "next_tier": null,
+    "blockers": [],
+    "reason": "abandoned or REJECTION.md present; only the rejection note remains",
+    "cost": "light",
+    "needs_approval": null,
+    "localization": null,
+    "defining_events": []
+  },
+  "prior_evidence": "Unverified lead",
+  "reviewed_evidence": "Unverified lead",
+  "evidence_unchanged": true,
+  "outcome_note": "closed"
+}

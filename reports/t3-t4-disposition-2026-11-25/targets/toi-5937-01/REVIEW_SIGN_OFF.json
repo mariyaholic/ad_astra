@@ -1,0 +1,32 @@
+{
+  "schema": "cygnus.human_review/1",
+  "decision": "reject",
+  "reviewer": "cygnus-t3-t4-triage",
+  "review_authority": "automated packet disposition",
+  "utc": "2026-11-25T16:43:30+00:00",
+  "rationale": "E1 in S74 measures 647,026 \u00b1 103,467 ppm (depth / fit error 6.25) (64.7%). The same-epoch SAP poly2 fit gives 4,015 ppm. The saved vetting has SAP_BKG \u221215.9\u03c3, a momentum dump 0.087 h away, 10/32 usable cadences and 2/5 comparison light curves dipping at least 4\u03c3. E2 in S81 measures 5,429 \u00b1 1,641 ppm (depth / fit error 3.31). Its background and centroid check fails, the difference centroid lies 16.0 arcsec from the comparison centroid, and event-depth recovery is 75/89. These windows do not establish a usable repeat.",
+  "target_id": "toi-5937-01",
+  "candidate_id": "CYG-TOI-5937-01",
+  "source_record": "docs/handbacks/t2-p02-b02-2026-10-02-10deebcecc06/campaigns/toi-5937-01/sky_record.json",
+  "source_record_sha256": "b1893a5d3dedf8f1412036b525a3acaf7de0a5708ed88714cc151a6b8a80a22d",
+  "bound_artifacts": {
+    "period_aliases.json": "2a1179a2fcaaf415f2bb51e442043190024a0f4d0b5764da679db1abfbdd6373"
+  },
+  "gate_audit_sha256": "21033961f7e8ef268db85a2e330f3983d0e2825fd5a12303f8b6cc4cad81994f",
+  "git_commit": null,
+  "tier_decision": {
+    "tier": "closed",
+    "allowed": [],
+    "next_tier": null,
+    "blockers": [],
+    "reason": "abandoned or REJECTION.md present; only the rejection note remains",
+    "cost": "light",
+    "needs_approval": null,
+    "localization": null,
+    "defining_events": []
+  },
+  "prior_evidence": "Unverified lead",
+  "reviewed_evidence": "Unverified lead",
+  "evidence_unchanged": true,
+  "outcome_note": "closed"
+}
