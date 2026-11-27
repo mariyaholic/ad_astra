@@ -1,0 +1,2284 @@
+{
+  "schema": "cygnus.v6_t3_independent_checks/1",
+  "generated_utc": "2026-11-27T09:18:58Z",
+  "n_targets": 14,
+  "targets": [
+    {
+      "slug": "toi-5633-01",
+      "name": "TOI-5633.01",
+      "tic": 119131709,
+      "bucket": "T3_PRIORITY_1",
+      "exofop_disp": "PC",
+      "exofop_comments": "period could be half (~8.64 d)",
+      "n_sibling_tois": 0,
+      "sibling_tois": [],
+      "r_star_rsun": 1.21153998374939,
+      "rp_rearth_undiluted": 7.14,
+      "best_event": {
+        "label": "E2",
+        "sector": 91,
+        "product": "tess2025099153000-s0091-0000000119131709-0288-s_lc.fits",
+        "mid_bjd": 2460791.442061658,
+        "duration_h": 3.0483867200000003,
+        "depth_ppm": 2921.0531029966323,
+        "depth_err_ppm": 226.44835364510098,
+        "snr": 12.9,
+        "vshape_index": 1.0952941870601787,
+        "delta_chi2": 166.39511392374538,
+        "diff_img_state": "passed",
+        "offset_arcsec": null,
+        "offset_px": null,
+        "bootstrap_ratio": null,
+        "null_exceed": 0,
+        "null_covered": 136,
+        "toi_phase": 0.6795,
+        "near_primary": false,
+        "near_secondary": false,
+        "bg": "passed",
+        "common_mode": "passed",
+        "detrending": "passed",
+        "red_noise": "passed",
+        "siblings": "passed",
+        "secondary_check": "inconclusive",
+        "gaia_neighbours": "not_tested"
+      },
+      "vet_events": [
+        {
+          "label": "E1",
+          "sector": 91,
+          "mid_bjd": 2460780.98513,
+          "depth_ppm": 927.0,
+          "err_ppm": 363.3,
+          "duration_h": 7.62,
+          "toi_phase": 0.0745,
+          "sib_hit": null
+        },
+        {
+          "label": "E2",
+          "sector": 91,
+          "mid_bjd": 2460791.44206,
+          "depth_ppm": 2921.1,
+          "err_ppm": 226.4,
+          "duration_h": 3.05,
+          "toi_phase": 0.6795,
+          "sib_hit": null
+        },
+        {
+          "label": "E3",
+          "sector": 91,
+          "mid_bjd": 2460798.88706,
+          "depth_ppm": 1167.6,
+          "err_ppm": 396.2,
+          "duration_h": 3.05,
+          "toi_phase": 0.1103,
+          "sib_hit": null
+        }
+      ],
+      "phase_spread": 0.395,
+      "held_out_sectors": [
+        {
+          "sector": 50,
+          "product_id": "tess2022085151738-s0050-0000000119131709-0222-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 11142,
+          "n_unmasked": 10593,
+          "baseline_d": 26.24,
+          "scatter_ppm": 2005.1,
+          "dips": []
+        }
+      ],
+      "diagnostic_flags": []
+    },
+    {
+      "slug": "toi-4836-01",
+      "name": "TOI-4836.01",
+      "tic": 231559817,
+      "bucket": "T3_PRIORITY_1",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search; stellar parameters and planet radius from qlp-s08-ffi since spoc-s61-b0A is assuming solar radius; variable host; multiple stars in pixel",
+      "n_sibling_tois": 0,
+      "sibling_tois": [],
+      "r_star_rsun": 2.07,
+      "rp_rearth_undiluted": 9.68,
+      "best_event": {
+        "label": "E1",
+        "sector": 61,
+        "product": "tess2023018032328-s0061-0000000231559817-0250-s_lc.fits",
+        "mid_bjd": 2459973.8613426927,
+        "duration_h": 7.438179200000002,
+        "depth_ppm": 1837.1902311613671,
+        "depth_err_ppm": 192.6897075393354,
+        "snr": 9.53,
+        "vshape_index": 1.4654882081692344,
+        "delta_chi2": 90.90572187046587,
+        "diff_img_state": "passed",
+        "offset_arcsec": null,
+        "offset_px": null,
+        "bootstrap_ratio": null,
+        "null_exceed": 0,
+        "null_covered": 245,
+        "toi_phase": 0.5903,
+        "near_primary": false,
+        "near_secondary": false,
+        "bg": "passed",
+        "common_mode": "inconclusive",
+        "detrending": "passed",
+        "red_noise": "failed",
+        "siblings": "passed",
+        "secondary_check": "",
+        "gaia_neighbours": "not_tested"
+      },
+      "vet_events": [
+        {
+          "label": "E1",
+          "sector": 61,
+          "mid_bjd": 2459973.86134,
+          "depth_ppm": 1837.2,
+          "err_ppm": 192.7,
+          "duration_h": 7.44,
+          "toi_phase": 0.5903,
+          "sib_hit": null
+        },
+        {
+          "label": "E2",
+          "sector": 61,
+          "mid_bjd": 2459976.8947,
+          "depth_ppm": -759.6,
+          "err_ppm": 402.8,
+          "duration_h": 8.93,
+          "toi_phase": 0.1847,
+          "sib_hit": null
+        },
+        {
+          "label": "E3",
+          "sector": 61,
+          "mid_bjd": 2459977.13429,
+          "depth_ppm": 1050.5,
+          "err_ppm": 200.2,
+          "duration_h": 8.93,
+          "toi_phase": 0.2316,
+          "sib_hit": null
+        }
+      ],
+      "phase_spread": 0.4056,
+      "held_out_sectors": [
+        {
+          "sector": 88,
+          "product_id": "tess2025014115807-s0088-0000000231559817-0285-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 15474,
+          "n_unmasked": 14340,
+          "baseline_d": 27.77,
+          "scatter_ppm": 2217.6,
+          "dips": [
+            {
+              "mid_bjd": 2460695.99313,
+              "depth_ppm": 2003.9,
+              "err_ppm": 148.2,
+              "snr": 13.52,
+              "n_in": 224,
+              "n_flank": 1809,
+              "toi_phase": 0.0874
+            },
+            {
+              "mid_bjd": 2460698.05929,
+              "depth_ppm": 1835.1,
+              "err_ppm": 148.5,
+              "snr": 12.36,
+              "n_in": 223,
+              "n_flank": 2077,
+              "toi_phase": 0.4923
+            },
+            {
+              "mid_bjd": 2460702.91476,
+              "depth_ppm": 1960.6,
+              "err_ppm": 148.5,
+              "snr": 13.2,
+              "n_in": 223,
+              "n_flank": 2076,
+              "toi_phase": 0.4437
+            },
+            {
+              "mid_bjd": 2460709.62979,
+              "depth_ppm": 1978.0,
+              "err_ppm": 152.5,
+              "snr": 12.97,
+              "n_in": 223,
+              "n_flank": 1954,
+              "toi_phase": 0.7594
+            },
+            {
+              "mid_bjd": 2460714.48527,
+              "depth_ppm": 2394.0,
+              "err_ppm": 148.5,
+              "snr": 16.12,
+              "n_in": 223,
+              "n_flank": 1964,
+              "toi_phase": 0.7108
+            }
+          ]
+        }
+      ],
+      "diagnostic_flags": [
+        "HELD_OUT_DIPS(5)"
+      ]
+    },
+    {
+      "slug": "toi-3346-01",
+      "name": "TOI-3346.01",
+      "tic": 6404965,
+      "bucket": "T3_PRIORITY_1",
+      "exofop_disp": "PC",
+      "exofop_comments": "V-shaped; found in faint-star QLP search",
+      "n_sibling_tois": 0,
+      "sibling_tois": [],
+      "r_star_rsun": 0.7,
+      "rp_rearth_undiluted": 4.86,
+      "best_event": {
+        "label": "E1",
+        "sector": 67,
+        "product": "tess2023181235917-s0067-0000000006404965-0261-s_lc.fits",
+        "mid_bjd": 2460150.5106129474,
+        "duration_h": 1.7765999999999997,
+        "depth_ppm": 4050.8668476334983,
+        "depth_err_ppm": 519.8590592059927,
+        "snr": 7.79,
+        "vshape_index": 1.0270394405127632,
+        "delta_chi2": 60.71901297504439,
+        "diff_img_state": "passed",
+        "offset_arcsec": null,
+        "offset_px": null,
+        "bootstrap_ratio": null,
+        "null_exceed": 0,
+        "null_covered": 215,
+        "toi_phase": 0.7151,
+        "near_primary": false,
+        "near_secondary": false,
+        "bg": "failed",
+        "common_mode": "inconclusive",
+        "detrending": "passed",
+        "red_noise": "passed",
+        "siblings": "passed",
+        "secondary_check": "",
+        "gaia_neighbours": "not_tested"
+      },
+      "vet_events": [
+        {
+          "label": "E1",
+          "sector": 67,
+          "mid_bjd": 2460150.51061,
+          "depth_ppm": 4050.9,
+          "err_ppm": 519.9,
+          "duration_h": 1.78,
+          "toi_phase": 0.7151,
+          "sib_hit": null
+        },
+        {
+          "label": "E2",
+          "sector": 104,
+          "mid_bjd": 2461186.69069,
+          "depth_ppm": 5065.6,
+          "err_ppm": 494.9,
+          "duration_h": 1.78,
+          "toi_phase": 0.5154,
+          "sib_hit": null
+        },
+        {
+          "label": "E3",
+          "sector": 104,
+          "mid_bjd": 2461196.4196,
+          "depth_ppm": 5631.9,
+          "err_ppm": 496.3,
+          "duration_h": 1.78,
+          "toi_phase": 0.5134,
+          "sib_hit": null
+        }
+      ],
+      "phase_spread": 0.2017,
+      "held_out_sectors": [
+        {
+          "sector": 94,
+          "product_id": "tess2025180145000-s0094-0000000006404965-0291-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 15237,
+          "n_unmasked": 14325,
+          "baseline_d": 24.1,
+          "scatter_ppm": 3308.0,
+          "dips": [
+            {
+              "mid_bjd": 2460860.745,
+              "depth_ppm": 4443.7,
+              "err_ppm": 454.4,
+              "snr": 9.78,
+              "n_in": 53,
+              "n_flank": 864,
+              "toi_phase": 0.5759
+            },
+            {
+              "mid_bjd": 2460870.46695,
+              "depth_ppm": 4178.2,
+              "err_ppm": 454.4,
+              "snr": 9.2,
+              "n_in": 53,
+              "n_flank": 711,
+              "toi_phase": 0.5725
+            },
+            {
+              "mid_bjd": 2460875.3526,
+              "depth_ppm": 4386.3,
+              "err_ppm": 498.7,
+              "snr": 8.79,
+              "n_in": 46,
+              "n_flank": 534,
+              "toi_phase": 0.5759
+            },
+            {
+              "mid_bjd": 2460880.21358,
+              "depth_ppm": 4462.4,
+              "err_ppm": 450.2,
+              "snr": 9.91,
+              "n_in": 54,
+              "n_flank": 864,
+              "toi_phase": 0.5742
+            },
+            {
+              "mid_bjd": 2460881.05253,
+              "depth_ppm": 4576.3,
+              "err_ppm": 498.7,
+              "snr": 9.18,
+              "n_in": 44,
+              "n_flank": 444,
+              "toi_phase": 0.7465
+            }
+          ]
+        }
+      ],
+      "diagnostic_flags": [
+        "HELD_OUT_DIPS(5)"
+      ]
+    },
+    {
+      "slug": "toi-1239-01",
+      "name": "TOI-1239.01",
+      "tic": 154716798,
+      "bucket": "T3_PRIORITY_1",
+      "exofop_disp": "PC",
+      "exofop_comments": "TOI 1239 b (Giacalone+2021)",
+      "n_sibling_tois": 0,
+      "sibling_tois": [],
+      "r_star_rsun": 0.789425015449524,
+      "rp_rearth_undiluted": 2.63,
+      "best_event": {
+        "label": "E3",
+        "sector": 40,
+        "product": "tess2021175071901-s0040-0000000154716798-0211-s_lc.fits",
+        "mid_bjd": 2459409.737024676,
+        "duration_h": 8.11936848,
+        "depth_ppm": 929.8428578263702,
+        "depth_err_ppm": 150.36215959303334,
+        "snr": 6.18,
+        "vshape_index": 1.1192814527976578,
+        "delta_chi2": 38.38385797784622,
+        "diff_img_state": "passed",
+        "offset_arcsec": null,
+        "offset_px": null,
+        "bootstrap_ratio": null,
+        "null_exceed": 30,
+        "null_covered": 281,
+        "toi_phase": 0.6231,
+        "near_primary": false,
+        "near_secondary": false,
+        "bg": "passed",
+        "common_mode": "inconclusive",
+        "detrending": "passed",
+        "red_noise": "failed",
+        "siblings": "passed",
+        "secondary_check": "inconclusive",
+        "gaia_neighbours": "not_tested"
+      },
+      "vet_events": [
+        {
+          "label": "E1",
+          "sector": 14,
+          "mid_bjd": 2458694.38961,
+          "depth_ppm": -405.1,
+          "err_ppm": 173.4,
+          "duration_h": 6.77,
+          "toi_phase": 0.0279,
+          "sib_hit": null
+        },
+        {
+          "label": "E2",
+          "sector": 20,
+          "mid_bjd": 2458848.56526,
+          "depth_ppm": 1363.4,
+          "err_ppm": 166.0,
+          "duration_h": 4.06,
+          "toi_phase": 0.2256,
+          "sib_hit": null
+        },
+        {
+          "label": "E3",
+          "sector": 40,
+          "mid_bjd": 2459409.73702,
+          "depth_ppm": 929.8,
+          "err_ppm": 150.4,
+          "duration_h": 8.12,
+          "toi_phase": 0.6231,
+          "sib_hit": null
+        },
+        {
+          "label": "E4",
+          "sector": 40,
+          "mid_bjd": 2459410.2412,
+          "depth_ppm": 792.0,
+          "err_ppm": 212.7,
+          "duration_h": 2.17,
+          "toi_phase": 0.663,
+          "sib_hit": null
+        }
+      ],
+      "phase_spread": 0.4048,
+      "held_out_sectors": [
+        {
+          "sector": 26,
+          "product_id": "tess2020160202036-s0026-0000000154716798-0188-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 16942,
+          "n_unmasked": 16942,
+          "baseline_d": 24.87,
+          "scatter_ppm": 2403.8,
+          "dips": [
+            {
+              "mid_bjd": 2459010.66,
+              "depth_ppm": 3487.6,
+              "err_ppm": 154.2,
+              "snr": 22.62,
+              "n_in": 243,
+              "n_flank": 1310,
+              "toi_phase": 0.0498
+            },
+            {
+              "mid_bjd": 2459016.52398,
+              "depth_ppm": 2975.5,
+              "err_ppm": 153.9,
+              "snr": 19.34,
+              "n_in": 244,
+              "n_flank": 2407,
+              "toi_phase": 0.5138
+            },
+            {
+              "mid_bjd": 2459023.62843,
+              "depth_ppm": 2979.5,
+              "err_ppm": 154.8,
+              "snr": 19.24,
+              "n_in": 241,
+              "n_flank": 1745,
+              "toi_phase": 0.0759
+            },
+            {
+              "mid_bjd": 2459029.37965,
+              "depth_ppm": 3098.3,
+              "err_ppm": 172.2,
+              "snr": 17.99,
+              "n_in": 244,
+              "n_flank": 2401,
+              "toi_phase": 0.5309
+            },
+            {
+              "mid_bjd": 2459033.5521,
+              "depth_ppm": 3695.3,
+              "err_ppm": 156.1,
+              "snr": 23.67,
+              "n_in": 237,
+              "n_flank": 2120,
+              "toi_phase": 0.861
+            }
+          ]
+        },
+        {
+          "sector": 47,
+          "product_id": "tess2021364111932-s0047-0000000154716798-0218-s_lc.fits",
+          "source": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0047/0000/0001/5471/6798/tess2021364111932-s0047-0000000154716798-0218-s_lc.fits",
+          "sha256": "d331cbc2dc4a13670c97a908cb6a700a4646601e252e56bd72d6ff5d066cdf05",
+          "n_good": 16915,
+          "n_unmasked": 16428,
+          "baseline_d": 26.02,
+          "scatter_ppm": 2349.0,
+          "dips": [
+            {
+              "mid_bjd": 2459583.90552,
+              "depth_ppm": 1596.9,
+              "err_ppm": 150.4,
+              "snr": 10.62,
+              "n_in": 244,
+              "n_flank": 2435,
+              "toi_phase": 0.4026
+            },
+            {
+              "mid_bjd": 2459589.54397,
+              "depth_ppm": 2103.9,
+              "err_ppm": 150.4,
+              "snr": 13.99,
+              "n_in": 244,
+              "n_flank": 2290,
+              "toi_phase": 0.8487
+            },
+            {
+              "mid_bjd": 2459590.10781,
+              "depth_ppm": 1543.6,
+              "err_ppm": 150.4,
+              "snr": 10.26,
+              "n_in": 244,
+              "n_flank": 2193,
+              "toi_phase": 0.8933
+            },
+            {
+              "mid_bjd": 2459602.06133,
+              "depth_ppm": 1807.2,
+              "err_ppm": 150.7,
+              "snr": 11.99,
+              "n_in": 243,
+              "n_flank": 2371,
+              "toi_phase": 0.839
+            },
+            {
+              "mid_bjd": 2459606.34655,
+              "depth_ppm": 1504.4,
+              "err_ppm": 150.4,
+              "snr": 10.0,
+              "n_in": 244,
+              "n_flank": 1463,
+              "toi_phase": 0.1781
+            }
+          ]
+        },
+        {
+          "sector": 53,
+          "product_id": "tess2022164095748-s0053-0000000154716798-0226-s_lc.fits",
+          "source": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0053/0000/0001/5471/6798/tess2022164095748-s0053-0000000154716798-0226-s_lc.fits",
+          "sha256": "458b544849b8b18eb2505763c2bce6d8d5c38ed1ad9a404f5ae22c3a0b21e63b",
+          "n_good": 17304,
+          "n_unmasked": 16817,
+          "baseline_d": 24.98,
+          "scatter_ppm": 2555.9,
+          "dips": [
+            {
+              "mid_bjd": 2459750.4783,
+              "depth_ppm": 1618.2,
+              "err_ppm": 163.6,
+              "snr": 9.89,
+              "n_in": 244,
+              "n_flank": 2428,
+              "toi_phase": 0.5812
+            },
+            {
+              "mid_bjd": 2459751.04214,
+              "depth_ppm": 1611.8,
+              "err_ppm": 163.6,
+              "snr": 9.85,
+              "n_in": 244,
+              "n_flank": 2427,
+              "toi_phase": 0.6258
+            },
+            {
+              "mid_bjd": 2459755.44013,
+              "depth_ppm": 2211.3,
+              "err_ppm": 165.3,
+              "snr": 13.38,
+              "n_in": 239,
+              "n_flank": 1596,
+              "toi_phase": 0.9737
+            },
+            {
+              "mid_bjd": 2459764.23612,
+              "depth_ppm": 1678.6,
+              "err_ppm": 163.6,
+              "snr": 10.26,
+              "n_in": 244,
+              "n_flank": 2427,
+              "toi_phase": 0.6696
+            },
+            {
+              "mid_bjd": 2459768.63411,
+              "depth_ppm": 3192.2,
+              "err_ppm": 202.1,
+              "snr": 15.8,
+              "n_in": 160,
+              "n_flank": 1182,
+              "toi_phase": 0.0176
+            }
+          ]
+        },
+        {
+          "sector": 59,
+          "product_id": "tess2022330142927-s0059-0000000154716798-0248-s_lc.fits",
+          "source": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0059/0000/0001/5471/6798/tess2022330142927-s0059-0000000154716798-0248-s_lc.fits",
+          "sha256": "11c82bb3a850c3f07b357581477be6a200b81657e970295a50337817bb372315",
+          "n_good": 16055,
+          "n_unmasked": 15568,
+          "baseline_d": 24.81,
+          "scatter_ppm": 6658.5,
+          "dips": [
+            {
+              "mid_bjd": 2459912.15813,
+              "depth_ppm": 11903.2,
+              "err_ppm": 427.1,
+              "snr": 27.87,
+              "n_in": 243,
+              "n_flank": 1239,
+              "toi_phase": 0.3726
+            },
+            {
+              "mid_bjd": 2459912.72198,
+              "depth_ppm": 5243.2,
+              "err_ppm": 427.1,
+              "snr": 12.28,
+              "n_in": 243,
+              "n_flank": 1645,
+              "toi_phase": 0.4172
+            },
+            {
+              "mid_bjd": 2459918.58597,
+              "depth_ppm": 3238.0,
+              "err_ppm": 428.0,
+              "snr": 7.57,
+              "n_in": 242,
+              "n_flank": 2034,
+              "toi_phase": 0.8811
+            },
+            {
+              "mid_bjd": 2459922.98396,
+              "depth_ppm": 4146.2,
+              "err_ppm": 426.3,
+              "snr": 9.73,
+              "n_in": 244,
+              "n_flank": 1298,
+              "toi_phase": 0.2291
+            },
+            {
+              "mid_bjd": 2459925.80318,
+              "depth_ppm": 4530.1,
+              "err_ppm": 427.1,
+              "snr": 10.61,
+              "n_in": 243,
+              "n_flank": 1306,
+              "toi_phase": 0.4521
+            }
+          ]
+        }
+      ],
+      "diagnostic_flags": [
+        "HELD_OUT_DIPS(20)"
+      ]
+    },
+    {
+      "slug": "toi-2627-01",
+      "name": "TOI-2627.01",
+      "tic": 262829328,
+      "bucket": "T3_PRIORITY_1",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_sibling_tois": 0,
+      "sibling_tois": [],
+      "r_star_rsun": 0.97,
+      "rp_rearth_undiluted": 13.94,
+      "best_event": {
+        "label": "E3",
+        "sector": 103,
+        "product": "tess2026111101500-s0103-0000000262829328-0305-s_lc.fits",
+        "mid_bjd": 2461157.8296067654,
+        "duration_h": 1.20779952,
+        "depth_ppm": 17360.323558074997,
+        "depth_err_ppm": 1493.5310664520482,
+        "snr": 11.62,
+        "vshape_index": 1.3650391478435575,
+        "delta_chi2": 135.1098802646793,
+        "diff_img_state": "passed",
+        "offset_arcsec": null,
+        "offset_px": null,
+        "bootstrap_ratio": null,
+        "null_exceed": 0,
+        "null_covered": 0,
+        "toi_phase": 0.6226,
+        "near_primary": false,
+        "near_secondary": false,
+        "bg": "passed",
+        "common_mode": "inconclusive",
+        "detrending": "passed",
+        "red_noise": "passed",
+        "siblings": "passed",
+        "secondary_check": "inconclusive",
+        "gaia_neighbours": "not_tested"
+      },
+      "vet_events": [
+        {
+          "label": "E1",
+          "sector": 103,
+          "mid_bjd": 2461155.70516,
+          "depth_ppm": 18707.8,
+          "err_ppm": 1397.9,
+          "duration_h": 1.21,
+          "toi_phase": 0.6277,
+          "sib_hit": null
+        },
+        {
+          "label": "E2",
+          "sector": 103,
+          "mid_bjd": 2461156.76981,
+          "depth_ppm": 16909.7,
+          "err_ppm": 1734.5,
+          "duration_h": 0.97,
+          "toi_phase": 0.6274,
+          "sib_hit": null
+        },
+        {
+          "label": "E3",
+          "sector": 103,
+          "mid_bjd": 2461157.82961,
+          "depth_ppm": 17360.3,
+          "err_ppm": 1493.5,
+          "duration_h": 1.21,
+          "toi_phase": 0.6226,
+          "sib_hit": null
+        },
+        {
+          "label": "E4",
+          "sector": 103,
+          "mid_bjd": 2461159.95683,
+          "depth_ppm": 16639.3,
+          "err_ppm": 1430.4,
+          "duration_h": 1.21,
+          "toi_phase": 0.62,
+          "sib_hit": null
+        },
+        {
+          "label": "E5",
+          "sector": 103,
+          "mid_bjd": 2461161.02149,
+          "depth_ppm": 16407.9,
+          "err_ppm": 1563.1,
+          "duration_h": 0.97,
+          "toi_phase": 0.6197,
+          "sib_hit": null
+        },
+        {
+          "label": "E6",
+          "sector": 103,
+          "mid_bjd": 2461162.08059,
+          "depth_ppm": 12517.1,
+          "err_ppm": 1312.3,
+          "duration_h": 1.51,
+          "toi_phase": 0.6142,
+          "sib_hit": null
+        },
+        {
+          "label": "E7",
+          "sector": 103,
+          "mid_bjd": 2461163.14594,
+          "depth_ppm": 16453.8,
+          "err_ppm": 1446.3,
+          "duration_h": 1.21,
+          "toi_phase": 0.6145,
+          "sib_hit": null
+        },
+        {
+          "label": "E8",
+          "sector": 103,
+          "mid_bjd": 2461167.40247,
+          "depth_ppm": 15554.7,
+          "err_ppm": 1514.5,
+          "duration_h": 0.97,
+          "toi_phase": 0.6114,
+          "sib_hit": null
+        },
+        {
+          "label": "E9",
+          "sector": 103,
+          "mid_bjd": 2461168.46365,
+          "depth_ppm": 16856.7,
+          "err_ppm": 1490.6,
+          "duration_h": 1.21,
+          "toi_phase": 0.6078,
+          "sib_hit": null
+        },
+        {
+          "label": "E10",
+          "sector": 103,
+          "mid_bjd": 2461169.52901,
+          "depth_ppm": 15788.3,
+          "err_ppm": 1348.9,
+          "duration_h": 1.21,
+          "toi_phase": 0.6082,
+          "sib_hit": null
+        },
+        {
+          "label": "E11",
+          "sector": 103,
+          "mid_bjd": 2461170.59541,
+          "depth_ppm": 15616.0,
+          "err_ppm": 1507.3,
+          "duration_h": 0.97,
+          "toi_phase": 0.6095,
+          "sib_hit": null
+        },
+        {
+          "label": "E12",
+          "sector": 103,
+          "mid_bjd": 2461172.72507,
+          "depth_ppm": 16171.1,
+          "err_ppm": 1415.4,
+          "duration_h": 1.21,
+          "toi_phase": 0.6092,
+          "sib_hit": null
+        },
+        {
+          "label": "E13",
+          "sector": 103,
+          "mid_bjd": 2461173.78487,
+          "depth_ppm": 16609.6,
+          "err_ppm": 1396.1,
+          "duration_h": 1.21,
+          "toi_phase": 0.6044,
+          "sib_hit": null
+        },
+        {
+          "label": "E14",
+          "sector": 103,
+          "mid_bjd": 2461174.84744,
+          "depth_ppm": 15074.7,
+          "err_ppm": 1361.1,
+          "duration_h": 1.21,
+          "toi_phase": 0.6021,
+          "sib_hit": null
+        },
+        {
+          "label": "E15",
+          "sector": 103,
+          "mid_bjd": 2461175.91349,
+          "depth_ppm": 17541.2,
+          "err_ppm": 1376.8,
+          "duration_h": 1.21,
+          "toi_phase": 0.6031,
+          "sib_hit": null
+        },
+        {
+          "label": "E16",
+          "sector": 105,
+          "mid_bjd": 2461214.19097,
+          "depth_ppm": 16248.6,
+          "err_ppm": 1510.4,
+          "duration_h": 1.21,
+          "toi_phase": 0.5452,
+          "sib_hit": null
+        }
+      ],
+      "phase_spread": 0.0825,
+      "held_out_sectors": [
+        {
+          "sector": 68,
+          "product_id": "tess2023209231226-s0068-0000000262829328-0262-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 14452,
+          "n_unmasked": 12296,
+          "baseline_d": 23.99,
+          "scatter_ppm": 10657.3,
+          "dips": [
+            {
+              "mid_bjd": 2460162.02723,
+              "depth_ppm": 18080.2,
+              "err_ppm": 1776.2,
+              "snr": 10.18,
+              "n_in": 36,
+              "n_flank": 529,
+              "toi_phase": 0.5768
+            }
+          ]
+        },
+        {
+          "sector": 95,
+          "product_id": "tess2025206162959-s0095-0000000262829328-0292-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 15012,
+          "n_unmasked": 12833,
+          "baseline_d": 23.7,
+          "scatter_ppm": 9207.2,
+          "dips": []
+        },
+        {
+          "sector": 104,
+          "product_id": "tess2026137223500-s0104-0000000262829328-0306-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 16104,
+          "n_unmasked": 13906,
+          "baseline_d": 24.87,
+          "scatter_ppm": 9650.9,
+          "dips": [
+            {
+              "mid_bjd": 2461181.22663,
+              "depth_ppm": 17398.3,
+              "err_ppm": 1608.5,
+              "snr": 10.82,
+              "n_in": 36,
+              "n_flank": 696,
+              "toi_phase": 0.5921
+            },
+            {
+              "mid_bjd": 2461183.35706,
+              "depth_ppm": 18089.1,
+              "err_ppm": 1586.6,
+              "snr": 11.4,
+              "n_in": 37,
+              "n_flank": 695,
+              "toi_phase": 0.5925
+            },
+            {
+              "mid_bjd": 2461188.67473,
+              "depth_ppm": 19808.3,
+              "err_ppm": 1608.5,
+              "snr": 12.31,
+              "n_in": 36,
+              "n_flank": 691,
+              "toi_phase": 0.5858
+            },
+            {
+              "mid_bjd": 2461193.9924,
+              "depth_ppm": 18814.0,
+              "err_ppm": 1586.6,
+              "snr": 11.86,
+              "n_in": 37,
+              "n_flank": 685,
+              "toi_phase": 0.579
+            },
+            {
+              "mid_bjd": 2461199.31008,
+              "depth_ppm": 17735.7,
+              "err_ppm": 1608.5,
+              "snr": 11.03,
+              "n_in": 36,
+              "n_flank": 681,
+              "toi_phase": 0.5722
+            }
+          ]
+        }
+      ],
+      "diagnostic_flags": [
+        "HELD_OUT_DIPS(6)"
+      ]
+    },
+    {
+      "slug": "toi-145-01",
+      "name": "TOI-145.01",
+      "tic": 265612438,
+      "bucket": "T3_PRIORITY_1",
+      "exofop_disp": "PC",
+      "exofop_comments": "Some confusion about whether source is this star or the close pair of equal brightness stars to the NE (260985864)- but difference image seems to indicate source is more likely to be this star.",
+      "n_sibling_tois": 0,
+      "sibling_tois": [],
+      "r_star_rsun": 1.58,
+      "rp_rearth_undiluted": 9.81,
+      "best_event": {
+        "label": "E1",
+        "sector": 104,
+        "product": "tess2026137223500-s0104-0000000265612438-0306-s_lc.fits",
+        "mid_bjd": 2461193.7526220586,
+        "duration_h": 1.3384,
+        "depth_ppm": 3240.76181900569,
+        "depth_err_ppm": 727.7795743711807,
+        "snr": 4.45,
+        "vshape_index": 0.5175414683989376,
+        "delta_chi2": 19.82871185779129,
+        "diff_img_state": "passed",
+        "offset_arcsec": null,
+        "offset_px": null,
+        "bootstrap_ratio": null,
+        "null_exceed": null,
+        "null_covered": null,
+        "toi_phase": 0.8093,
+        "near_primary": false,
+        "near_secondary": false,
+        "bg": "failed",
+        "common_mode": "inconclusive",
+        "detrending": "passed",
+        "red_noise": "passed",
+        "siblings": "passed",
+        "secondary_check": "inconclusive",
+        "gaia_neighbours": "not_tested"
+      },
+      "vet_events": [
+        {
+          "label": "E1",
+          "sector": 104,
+          "mid_bjd": 2461193.75262,
+          "depth_ppm": 3240.8,
+          "err_ppm": 727.8,
+          "duration_h": 1.34,
+          "toi_phase": 0.8093,
+          "sib_hit": null
+        },
+        {
+          "label": "E2",
+          "sector": 104,
+          "mid_bjd": 2461204.52896,
+          "depth_ppm": -3048.2,
+          "err_ppm": 993.8,
+          "duration_h": 1.91,
+          "toi_phase": 0.91,
+          "sib_hit": null
+        }
+      ],
+      "phase_spread": 0.1007,
+      "held_out_sectors": [
+        {
+          "sector": 68,
+          "product_id": "tess2023209231226-s0068-0000000265612438-0262-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 14684,
+          "n_unmasked": 13138,
+          "baseline_d": 24.1,
+          "scatter_ppm": 2488.2,
+          "dips": [
+            {
+              "mid_bjd": 2460157.39491,
+              "depth_ppm": 2146.0,
+              "err_ppm": 393.4,
+              "snr": 5.45,
+              "n_in": 40,
+              "n_flank": 864,
+              "toi_phase": 0.7911
+            },
+            {
+              "mid_bjd": 2460165.22083,
+              "depth_ppm": 3066.9,
+              "err_ppm": 432.1,
+              "snr": 7.1,
+              "n_in": 40,
+              "n_flank": 469,
+              "toi_phase": 0.3166
+            }
+          ]
+        },
+        {
+          "sector": 95,
+          "product_id": "tess2025206162959-s0095-0000000265612438-0292-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 15168,
+          "n_unmasked": 13792,
+          "baseline_d": 23.81,
+          "scatter_ppm": 2454.8,
+          "dips": []
+        },
+        {
+          "sector": 102,
+          "product_id": "tess2026086090000-s0102-0000000265612438-0304-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 15008,
+          "n_unmasked": 13539,
+          "baseline_d": 23.45,
+          "scatter_ppm": 2382.1,
+          "dips": []
+        },
+        {
+          "sector": 103,
+          "product_id": "tess2026111101500-s0103-0000000265612438-0305-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 15087,
+          "n_unmasked": 13481,
+          "baseline_d": 24.05,
+          "scatter_ppm": 2432.2,
+          "dips": []
+        }
+      ],
+      "diagnostic_flags": [
+        "HELD_OUT_DIPS(2)"
+      ]
+    },
+    {
+      "slug": "toi-5348-01",
+      "name": "TOI-5348.01",
+      "tic": 366527844,
+      "bucket": "T3_PRIORITY_1",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_sibling_tois": 0,
+      "sibling_tois": [],
+      "r_star_rsun": 1.49277997016907,
+      "rp_rearth_undiluted": 10.12,
+      "best_event": {
+        "label": "E2",
+        "sector": 59,
+        "product": "tess2022330142927-s0059-0000000366527844-0248-s_lc.fits",
+        "mid_bjd": 2459929.841041774,
+        "duration_h": 6.1749447,
+        "depth_ppm": 3865.4506110546395,
+        "depth_err_ppm": 492.4462572702674,
+        "snr": 7.85,
+        "vshape_index": 1.4101991539933223,
+        "delta_chi2": 65.9866759732048,
+        "diff_img_state": "passed",
+        "offset_arcsec": null,
+        "offset_px": null,
+        "bootstrap_ratio": null,
+        "null_exceed": 0,
+        "null_covered": 18,
+        "toi_phase": 0.198,
+        "near_primary": false,
+        "near_secondary": false,
+        "bg": "inconclusive",
+        "common_mode": "inconclusive",
+        "detrending": "passed",
+        "red_noise": "failed",
+        "siblings": "passed",
+        "secondary_check": "",
+        "gaia_neighbours": "not_tested"
+      },
+      "vet_events": [
+        {
+          "label": "E1",
+          "sector": 59,
+          "mid_bjd": 2459923.31745,
+          "depth_ppm": 4117.3,
+          "err_ppm": 1159.3,
+          "duration_h": 1.65,
+          "toi_phase": 0.0862,
+          "sib_hit": null
+        },
+        {
+          "label": "E2",
+          "sector": 59,
+          "mid_bjd": 2459929.84104,
+          "depth_ppm": 3865.5,
+          "err_ppm": 492.4,
+          "duration_h": 6.17,
+          "toi_phase": 0.198,
+          "sib_hit": null
+        }
+      ],
+      "phase_spread": 0.1118,
+      "held_out_sectors": [
+        {
+          "sector": 71,
+          "product_id": "tess2023289093419-s0071-0000000366527844-0266-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 15114,
+          "n_unmasked": 14311,
+          "baseline_d": 24.15,
+          "scatter_ppm": 4909.2,
+          "dips": [
+            {
+              "mid_bjd": 2460236.41879,
+              "depth_ppm": 3574.7,
+              "err_ppm": 360.9,
+              "snr": 9.9,
+              "n_in": 185,
+              "n_flank": 1559,
+              "toi_phase": 0.446
+            },
+            {
+              "mid_bjd": 2460242.76526,
+              "depth_ppm": 3908.7,
+              "err_ppm": 360.9,
+              "snr": 10.83,
+              "n_in": 185,
+              "n_flank": 1798,
+              "toi_phase": 0.5006
+            },
+            {
+              "mid_bjd": 2460249.79783,
+              "depth_ppm": 4120.6,
+              "err_ppm": 360.9,
+              "snr": 11.42,
+              "n_in": 185,
+              "n_flank": 1055,
+              "toi_phase": 0.7772
+            },
+            {
+              "mid_bjd": 2460254.34328,
+              "depth_ppm": 3823.8,
+              "err_ppm": 368.9,
+              "snr": 10.36,
+              "n_in": 186,
+              "n_flank": 1604,
+              "toi_phase": 0.2487
+            },
+            {
+              "mid_bjd": 2460256.1443,
+              "depth_ppm": 4350.0,
+              "err_ppm": 360.9,
+              "snr": 12.05,
+              "n_in": 185,
+              "n_flank": 1704,
+              "toi_phase": 0.8317
+            }
+          ]
+        },
+        {
+          "sector": 73,
+          "product_id": "tess2023341045131-s0073-0000000366527844-0268-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 12347,
+          "n_unmasked": 11606,
+          "baseline_d": 26.85,
+          "scatter_ppm": 4972.4,
+          "dips": [
+            {
+              "mid_bjd": 2460290.39291,
+              "depth_ppm": 4476.1,
+              "err_ppm": 392.6,
+              "snr": 11.4,
+              "n_in": 186,
+              "n_flank": 1737,
+              "toi_phase": 0.919
+            },
+            {
+              "mid_bjd": 2460293.39462,
+              "depth_ppm": 2865.2,
+              "err_ppm": 365.6,
+              "snr": 7.84,
+              "n_in": 185,
+              "n_flank": 1544,
+              "toi_phase": 0.8907
+            },
+            {
+              "mid_bjd": 2460298.11159,
+              "depth_ppm": 3201.4,
+              "err_ppm": 365.6,
+              "snr": 8.76,
+              "n_in": 185,
+              "n_flank": 1541,
+              "toi_phase": 0.4178
+            },
+            {
+              "mid_bjd": 2460308.57469,
+              "depth_ppm": 3526.6,
+              "err_ppm": 365.6,
+              "snr": 9.65,
+              "n_in": 185,
+              "n_flank": 1704,
+              "toi_phase": 0.805
+            },
+            {
+              "mid_bjd": 2460310.11843,
+              "depth_ppm": 3470.9,
+              "err_ppm": 365.6,
+              "snr": 9.49,
+              "n_in": 185,
+              "n_flank": 1704,
+              "toi_phase": 0.3047
+            }
+          ]
+        },
+        {
+          "sector": 86,
+          "product_id": "tess2024326142117-s0086-0000000366527844-0283-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 11190,
+          "n_unmasked": 10441,
+          "baseline_d": 26.57,
+          "scatter_ppm": 5183.4,
+          "dips": [
+            {
+              "mid_bjd": 2460644.28504,
+              "depth_ppm": 4696.9,
+              "err_ppm": 380.1,
+              "snr": 12.36,
+              "n_in": 186,
+              "n_flank": 1731,
+              "toi_phase": 0.484
+            },
+            {
+              "mid_bjd": 2460646.08606,
+              "depth_ppm": 3825.5,
+              "err_ppm": 401.1,
+              "snr": 9.54,
+              "n_in": 167,
+              "n_flank": 1768,
+              "toi_phase": 0.0671
+            },
+            {
+              "mid_bjd": 2460647.54403,
+              "depth_ppm": 3757.6,
+              "err_ppm": 381.1,
+              "snr": 9.86,
+              "n_in": 185,
+              "n_flank": 1732,
+              "toi_phase": 0.539
+            },
+            {
+              "mid_bjd": 2460659.63663,
+              "depth_ppm": 4393.5,
+              "err_ppm": 380.1,
+              "snr": 11.56,
+              "n_in": 186,
+              "n_flank": 1722,
+              "toi_phase": 0.4538
+            },
+            {
+              "mid_bjd": 2460661.60919,
+              "depth_ppm": 4176.2,
+              "err_ppm": 381.1,
+              "snr": 10.96,
+              "n_in": 185,
+              "n_flank": 1527,
+              "toi_phase": 0.0923
+            }
+          ]
+        }
+      ],
+      "diagnostic_flags": [
+        "HELD_OUT_DIPS(15)"
+      ]
+    },
+    {
+      "slug": "toi-3225-01",
+      "name": "TOI-3225.01",
+      "tic": 401952328,
+      "bucket": "T3_PRIORITY_1",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_sibling_tois": 0,
+      "sibling_tois": [],
+      "r_star_rsun": null,
+      "rp_rearth_undiluted": null,
+      "best_event": {
+        "label": "E1",
+        "sector": 100,
+        "product": "tess2026033082000-s0100-0000000401952328-0302-s_lc.fits",
+        "mid_bjd": 2461073.9875300615,
+        "duration_h": 1.2327,
+        "depth_ppm": 3016.0081980975438,
+        "depth_err_ppm": 702.6707580185947,
+        "snr": 4.29,
+        "vshape_index": 0.3992913938566983,
+        "delta_chi2": 18.465413278286405,
+        "diff_img_state": "passed",
+        "offset_arcsec": null,
+        "offset_px": null,
+        "bootstrap_ratio": null,
+        "null_exceed": null,
+        "null_covered": null,
+        "toi_phase": 0.5897,
+        "near_primary": false,
+        "near_secondary": false,
+        "bg": "failed",
+        "common_mode": "inconclusive",
+        "detrending": "passed",
+        "red_noise": "inconclusive",
+        "siblings": "passed",
+        "secondary_check": "",
+        "gaia_neighbours": "not_tested"
+      },
+      "vet_events": [
+        {
+          "label": "E1",
+          "sector": 100,
+          "mid_bjd": 2461073.98753,
+          "depth_ppm": 3016.0,
+          "err_ppm": 702.7,
+          "duration_h": 1.23,
+          "toi_phase": 0.5897,
+          "sib_hit": null
+        }
+      ],
+      "phase_spread": null,
+      "held_out_sectors": [
+        {
+          "sector": 99,
+          "product_id": "tess2026005125623-s0099-0000000401952328-0300-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 14078,
+          "n_unmasked": 13571,
+          "baseline_d": 27.66,
+          "scatter_ppm": 2249.1,
+          "dips": []
+        },
+        {
+          "sector": 101,
+          "product_id": "tess2026060005000-s0101-0000000401952328-0303-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 16482,
+          "n_unmasked": 15832,
+          "baseline_d": 24.64,
+          "scatter_ppm": 2307.0,
+          "dips": [
+            {
+              "mid_bjd": 2461101.35842,
+              "depth_ppm": 2323.8,
+              "err_ppm": 432.3,
+              "snr": 5.38,
+              "n_in": 37,
+              "n_flank": 473,
+              "toi_phase": 0.5808
+            }
+          ]
+        },
+        {
+          "sector": 102,
+          "product_id": "tess2026086090000-s0102-0000000401952328-0304-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 16130,
+          "n_unmasked": 15369,
+          "baseline_d": 24.23,
+          "scatter_ppm": 2181.2,
+          "dips": [
+            {
+              "mid_bjd": 2461127.33651,
+              "depth_ppm": 2213.0,
+              "err_ppm": 358.6,
+              "snr": 6.17,
+              "n_in": 37,
+              "n_flank": 510,
+              "toi_phase": 0.4196
+            },
+            {
+              "mid_bjd": 2461151.35704,
+              "depth_ppm": 2344.1,
+              "err_ppm": 385.6,
+              "snr": 6.08,
+              "n_in": 37,
+              "n_flank": 196,
+              "toi_phase": 0.0446
+            }
+          ]
+        }
+      ],
+      "diagnostic_flags": [
+        "HELD_OUT_DIPS(3)"
+      ]
+    },
+    {
+      "slug": "toi-6759-01",
+      "name": "TOI-6759.01",
+      "tic": 57011946,
+      "bucket": "T3_PRIORITY_1",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_sibling_tois": 0,
+      "sibling_tois": [],
+      "r_star_rsun": 0.99,
+      "rp_rearth_undiluted": 17.13,
+      "best_event": {
+        "label": "E1",
+        "sector": 104,
+        "product": "tess2026137223500-s0104-0000000057011946-0306-s_lc.fits",
+        "mid_bjd": 2461204.550263931,
+        "duration_h": 3.5160000000000005,
+        "depth_ppm": 25164.370149808332,
+        "depth_err_ppm": 3892.25515543348,
+        "snr": 6.47,
+        "vshape_index": 1.1505956504936867,
+        "delta_chi2": 41.7993496143971,
+        "diff_img_state": "passed",
+        "offset_arcsec": null,
+        "offset_px": null,
+        "bootstrap_ratio": null,
+        "null_exceed": 0,
+        "null_covered": 0,
+        "toi_phase": 0.7768,
+        "near_primary": false,
+        "near_secondary": false,
+        "bg": "failed",
+        "common_mode": "inconclusive",
+        "detrending": "passed",
+        "red_noise": "passed",
+        "siblings": "passed",
+        "secondary_check": "inconclusive",
+        "gaia_neighbours": "not_tested"
+      },
+      "vet_events": [
+        {
+          "label": "E1",
+          "sector": 104,
+          "mid_bjd": 2461204.55026,
+          "depth_ppm": 25164.4,
+          "err_ppm": 3892.3,
+          "duration_h": 3.52,
+          "toi_phase": 0.7768,
+          "sib_hit": null
+        }
+      ],
+      "phase_spread": null,
+      "held_out_sectors": [
+        {
+          "sector": 93,
+          "product_id": "tess2025154050500-s0093-0000000057011946-0290-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 16286,
+          "n_unmasked": 14068,
+          "baseline_d": 24.84,
+          "scatter_ppm": 16772.2,
+          "dips": []
+        }
+      ],
+      "diagnostic_flags": []
+    },
+    {
+      "slug": "toi-7062-01",
+      "name": "TOI-7062.01",
+      "tic": 23961340,
+      "bucket": "T3_PRIORITY_1",
+      "exofop_disp": "PC",
+      "exofop_comments": "variable host",
+      "n_sibling_tois": 0,
+      "sibling_tois": [],
+      "r_star_rsun": 0.77,
+      "rp_rearth_undiluted": 2.25,
+      "best_event": {
+        "label": "E1",
+        "sector": 81,
+        "product": "tess2024196212429-s0081-0000000023961340-0276-s_lc.fits",
+        "mid_bjd": 2460511.13580793,
+        "duration_h": 2.84375,
+        "depth_ppm": 719.6146630903868,
+        "depth_err_ppm": 82.09041875737023,
+        "snr": 8.77,
+        "vshape_index": 1.2113762230125644,
+        "delta_chi2": 76.84490287066205,
+        "diff_img_state": "passed",
+        "offset_arcsec": null,
+        "offset_px": null,
+        "bootstrap_ratio": null,
+        "null_exceed": 6,
+        "null_covered": 222,
+        "toi_phase": 0.3546,
+        "near_primary": false,
+        "near_secondary": false,
+        "bg": "failed",
+        "common_mode": "inconclusive",
+        "detrending": "passed",
+        "red_noise": "inconclusive",
+        "siblings": "passed",
+        "secondary_check": "",
+        "gaia_neighbours": "not_tested"
+      },
+      "vet_events": [
+        {
+          "label": "E1",
+          "sector": 81,
+          "mid_bjd": 2460511.13581,
+          "depth_ppm": 719.6,
+          "err_ppm": 82.1,
+          "duration_h": 2.84,
+          "toi_phase": 0.3546,
+          "sib_hit": null
+        }
+      ],
+      "phase_spread": null,
+      "held_out_sectors": [],
+      "diagnostic_flags": []
+    },
+    {
+      "slug": "toi-1139-01",
+      "name": "TOI-1139.01",
+      "tic": 202563254,
+      "bucket": "ARTIFACT_OR_WEAK",
+      "exofop_disp": "PC",
+      "exofop_comments": "pulsating star; weak v-shaped signal",
+      "n_sibling_tois": 0,
+      "sibling_tois": [],
+      "r_star_rsun": 1.83,
+      "rp_rearth_undiluted": 8.63,
+      "best_event": {
+        "label": "E5",
+        "sector": 82,
+        "product": "tess2024223182411-s0082-0000000202563254-0278-s_lc.fits",
+        "mid_bjd": 2460550.2977546705,
+        "duration_h": 16.92375,
+        "depth_ppm": 1870.4797146654337,
+        "depth_err_ppm": 144.83893326162195,
+        "snr": 12.91,
+        "vshape_index": 1.5181248086174912,
+        "delta_chi2": 166.77669765534165,
+        "diff_img_state": "inconclusive",
+        "offset_arcsec": null,
+        "offset_px": null,
+        "bootstrap_ratio": null,
+        "null_exceed": 0,
+        "null_covered": 232,
+        "toi_phase": 0.1902,
+        "near_primary": false,
+        "near_secondary": false,
+        "bg": "failed",
+        "common_mode": "inconclusive",
+        "detrending": "passed",
+        "red_noise": "passed",
+        "siblings": "passed",
+        "secondary_check": "passed",
+        "gaia_neighbours": "not_tested"
+      },
+      "vet_events": [
+        {
+          "label": "E1",
+          "sector": 41,
+          "mid_bjd": 2459421.93625,
+          "depth_ppm": 1863.7,
+          "err_ppm": 130.0,
+          "duration_h": 6.77,
+          "toi_phase": 0.2158,
+          "sib_hit": null
+        },
+        {
+          "label": "E2",
+          "sector": 55,
+          "mid_bjd": 2459802.40009,
+          "depth_ppm": -2966.6,
+          "err_ppm": 149.6,
+          "duration_h": 13.54,
+          "toi_phase": 0.1772,
+          "sib_hit": null
+        },
+        {
+          "label": "E3",
+          "sector": 55,
+          "mid_bjd": 2459812.41948,
+          "depth_ppm": 6817.4,
+          "err_ppm": 230.2,
+          "duration_h": 6.77,
+          "toi_phase": 0.4146,
+          "sib_hit": null
+        },
+        {
+          "label": "E4",
+          "sector": 82,
+          "mid_bjd": 2460533.78961,
+          "depth_ppm": -588.5,
+          "err_ppm": 257.7,
+          "duration_h": 13.54,
+          "toi_phase": 0.5038,
+          "sib_hit": null
+        },
+        {
+          "label": "E5",
+          "sector": 82,
+          "mid_bjd": 2460550.29775,
+          "depth_ppm": 1870.5,
+          "err_ppm": 144.8,
+          "duration_h": 16.92,
+          "toi_phase": 0.1902,
+          "sib_hit": null
+        }
+      ],
+      "phase_spread": 0.288,
+      "held_out_sectors": [
+        {
+          "sector": 54,
+          "product_id": "tess2022190063128-s0054-0000000202563254-0227-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 15583,
+          "n_unmasked": 13822,
+          "baseline_d": 26.23,
+          "scatter_ppm": 1719.2,
+          "dips": [
+            {
+              "mid_bjd": 2459793.6525,
+              "depth_ppm": 590.5,
+              "err_ppm": 90.6,
+              "snr": 6.52,
+              "n_in": 360,
+              "n_flank": 2120,
+              "toi_phase": 0.2238
+            }
+          ]
+        },
+        {
+          "sector": 75,
+          "product_id": "tess2024030031500-s0075-0000000202563254-0270-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 18613,
+          "n_unmasked": 16664,
+          "baseline_d": 27.7,
+          "scatter_ppm": 1617.1,
+          "dips": [
+            {
+              "mid_bjd": 2460355.53148,
+              "depth_ppm": 609.8,
+              "err_ppm": 87.8,
+              "snr": 6.95,
+              "n_in": 360,
+              "n_flank": 3056,
+              "toi_phase": 0.697
+            }
+          ]
+        },
+        {
+          "sector": 81,
+          "product_id": "tess2024196212429-s0081-0000000202563254-0276-s_lc.fits",
+          "source": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0081/0000/0002/0256/3254/tess2024196212429-s0081-0000000202563254-0276-s_lc.fits",
+          "sha256": "200907d67ba66a78b1054854952a2ec9791faae42202830869457b053416ee6c",
+          "n_good": 15622,
+          "n_unmasked": 14232,
+          "baseline_d": 26.62,
+          "scatter_ppm": 1564.7,
+          "dips": [
+            {
+              "mid_bjd": 2460528.47273,
+              "depth_ppm": 513.6,
+              "err_ppm": 85.9,
+              "snr": 5.98,
+              "n_in": 360,
+              "n_flank": 3092,
+              "toi_phase": 0.3165
+            }
+          ]
+        }
+      ],
+      "diagnostic_flags": [
+        "HELD_OUT_DIPS(3)"
+      ]
+    },
+    {
+      "slug": "toi-4451-01",
+      "name": "TOI-4451.01",
+      "tic": 23229805,
+      "bucket": "ARTIFACT_OR_WEAK",
+      "exofop_disp": "PC",
+      "exofop_comments": "pulsating star",
+      "n_sibling_tois": 0,
+      "sibling_tois": [],
+      "r_star_rsun": 1.07688999176025,
+      "rp_rearth_undiluted": 3.89,
+      "best_event": {
+        "label": "E1",
+        "sector": 80,
+        "product": "tess2024170053053-s0080-0000000023229805-0275-s_lc.fits",
+        "mid_bjd": 2460480.000387592,
+        "duration_h": 1.8988322062500003,
+        "depth_ppm": 1094.5037359967776,
+        "depth_err_ppm": 119.3544424488494,
+        "snr": 9.17,
+        "vshape_index": 1.310803924533579,
+        "delta_chi2": 84.09251085456435,
+        "diff_img_state": "inconclusive",
+        "offset_arcsec": null,
+        "offset_px": null,
+        "bootstrap_ratio": null,
+        "null_exceed": 0,
+        "null_covered": 282,
+        "toi_phase": 0.2444,
+        "near_primary": false,
+        "near_secondary": false,
+        "bg": "inconclusive",
+        "common_mode": "inconclusive",
+        "detrending": "passed",
+        "red_noise": "failed",
+        "siblings": "passed",
+        "secondary_check": "inconclusive",
+        "gaia_neighbours": "not_tested"
+      },
+      "vet_events": [
+        {
+          "label": "E1",
+          "sector": 80,
+          "mid_bjd": 2460480.00039,
+          "depth_ppm": 1094.5,
+          "err_ppm": 119.4,
+          "duration_h": 1.9,
+          "toi_phase": 0.2444,
+          "sib_hit": null
+        }
+      ],
+      "phase_spread": null,
+      "held_out_sectors": [
+        {
+          "sector": 26,
+          "product_id": "tess2020160202036-s0026-0000000023229805-0188-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 15088,
+          "n_unmasked": 14454,
+          "baseline_d": 24.87,
+          "scatter_ppm": 802.9,
+          "dips": [
+            {
+              "mid_bjd": 2459011.78706,
+              "depth_ppm": 904.2,
+              "err_ppm": 108.3,
+              "snr": 8.35,
+              "n_in": 55,
+              "n_flank": 861,
+              "toi_phase": 0.3771
+            },
+            {
+              "mid_bjd": 2459013.2903,
+              "depth_ppm": 998.9,
+              "err_ppm": 117.9,
+              "snr": 8.47,
+              "n_in": 56,
+              "n_flank": 201,
+              "toi_phase": 0.5469
+            },
+            {
+              "mid_bjd": 2459015.74296,
+              "depth_ppm": 861.2,
+              "err_ppm": 116.0,
+              "snr": 7.43,
+              "n_in": 56,
+              "n_flank": 840,
+              "toi_phase": 0.824
+            },
+            {
+              "mid_bjd": 2459019.72523,
+              "depth_ppm": 843.8,
+              "err_ppm": 107.3,
+              "snr": 7.86,
+              "n_in": 56,
+              "n_flank": 841,
+              "toi_phase": 0.2739
+            },
+            {
+              "mid_bjd": 2459024.26133,
+              "depth_ppm": 784.0,
+              "err_ppm": 106.3,
+              "snr": 7.37,
+              "n_in": 57,
+              "n_flank": 857,
+              "toi_phase": 0.7863
+            }
+          ]
+        },
+        {
+          "sector": 40,
+          "product_id": "tess2021175071901-s0040-0000000023229805-0211-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 19608,
+          "n_unmasked": 18670,
+          "baseline_d": 28.2,
+          "scatter_ppm": 762.8,
+          "dips": [
+            {
+              "mid_bjd": 2459392.96434,
+              "depth_ppm": 846.1,
+              "err_ppm": 102.7,
+              "snr": 8.23,
+              "n_in": 57,
+              "n_flank": 864,
+              "toi_phase": 0.4395
+            },
+            {
+              "mid_bjd": 2459395.417,
+              "depth_ppm": 775.9,
+              "err_ppm": 101.0,
+              "snr": 7.68,
+              "n_in": 57,
+              "n_flank": 864,
+              "toi_phase": 0.7166
+            },
+            {
+              "mid_bjd": 2459396.73563,
+              "depth_ppm": 807.1,
+              "err_ppm": 101.0,
+              "snr": 7.99,
+              "n_in": 57,
+              "n_flank": 859,
+              "toi_phase": 0.8656
+            },
+            {
+              "mid_bjd": 2459401.08712,
+              "depth_ppm": 802.2,
+              "err_ppm": 101.0,
+              "snr": 7.94,
+              "n_in": 57,
+              "n_flank": 864,
+              "toi_phase": 0.3572
+            },
+            {
+              "mid_bjd": 2459407.33745,
+              "depth_ppm": 815.9,
+              "err_ppm": 101.0,
+              "snr": 8.08,
+              "n_in": 57,
+              "n_flank": 635,
+              "toi_phase": 0.0633
+            }
+          ]
+        },
+        {
+          "sector": 53,
+          "product_id": "tess2022164095748-s0053-0000000023229805-0226-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 10991,
+          "n_unmasked": 10678,
+          "baseline_d": 24.98,
+          "scatter_ppm": 774.3,
+          "dips": [
+            {
+              "mid_bjd": 2459744.27645,
+              "depth_ppm": 860.2,
+              "err_ppm": 102.6,
+              "snr": 8.39,
+              "n_in": 57,
+              "n_flank": 584,
+              "toi_phase": 0.128
+            },
+            {
+              "mid_bjd": 2459752.4256,
+              "depth_ppm": 806.2,
+              "err_ppm": 102.6,
+              "snr": 7.86,
+              "n_in": 57,
+              "n_flank": 443,
+              "toi_phase": 0.0487
+            },
+            {
+              "mid_bjd": 2459752.61021,
+              "depth_ppm": 811.4,
+              "err_ppm": 106.2,
+              "snr": 7.64,
+              "n_in": 57,
+              "n_flank": 576,
+              "toi_phase": 0.0695
+            },
+            {
+              "mid_bjd": 2459753.92884,
+              "depth_ppm": 820.4,
+              "err_ppm": 102.6,
+              "snr": 8.0,
+              "n_in": 57,
+              "n_flank": 864,
+              "toi_phase": 0.2185
+            },
+            {
+              "mid_bjd": 2459754.69365,
+              "depth_ppm": 926.9,
+              "err_ppm": 102.6,
+              "snr": 9.04,
+              "n_in": 57,
+              "n_flank": 863,
+              "toi_phase": 0.3049
+            }
+          ]
+        },
+        {
+          "sector": 54,
+          "product_id": "tess2022190063128-s0054-0000000023229805-0227-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 17899,
+          "n_unmasked": 17195,
+          "baseline_d": 26.23,
+          "scatter_ppm": 745.5,
+          "dips": [
+            {
+              "mid_bjd": 2459774.91389,
+              "depth_ppm": 842.1,
+              "err_ppm": 98.7,
+              "snr": 8.53,
+              "n_in": 57,
+              "n_flank": 864,
+              "toi_phase": 0.5892
+            },
+            {
+              "mid_bjd": 2459775.65232,
+              "depth_ppm": 813.3,
+              "err_ppm": 98.7,
+              "snr": 8.24,
+              "n_in": 57,
+              "n_flank": 855,
+              "toi_phase": 0.6726
+            },
+            {
+              "mid_bjd": 2459776.02154,
+              "depth_ppm": 863.3,
+              "err_ppm": 100.4,
+              "snr": 8.59,
+              "n_in": 56,
+              "n_flank": 864,
+              "toi_phase": 0.7143
+            },
+            {
+              "mid_bjd": 2459789.26062,
+              "depth_ppm": 796.3,
+              "err_ppm": 98.7,
+              "snr": 8.06,
+              "n_in": 57,
+              "n_flank": 856,
+              "toi_phase": 0.21
+            },
+            {
+              "mid_bjd": 2459793.79672,
+              "depth_ppm": 804.6,
+              "err_ppm": 98.7,
+              "snr": 8.15,
+              "n_in": 57,
+              "n_flank": 865,
+              "toi_phase": 0.7224
+            }
+          ]
+        }
+      ],
+      "diagnostic_flags": [
+        "HELD_OUT_DIPS(20)"
+      ]
+    },
+    {
+      "slug": "toi-3517-01",
+      "name": "TOI-3517.01",
+      "tic": 123007594,
+      "bucket": "ARTIFACT_OR_WEAK",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_sibling_tois": 0,
+      "sibling_tois": [],
+      "r_star_rsun": 1.18,
+      "rp_rearth_undiluted": 12.15,
+      "best_event": {
+        "label": "E1",
+        "sector": 53,
+        "product": "tess2022164095748-s0053-0000000123007594-0226-s_lc.fits",
+        "mid_bjd": 2459758.294176121,
+        "duration_h": 4.232,
+        "depth_ppm": 8907.40832668109,
+        "depth_err_ppm": 1022.1292559898403,
+        "snr": 8.71,
+        "vshape_index": 1.4793540855212923,
+        "delta_chi2": 75.94358323555855,
+        "diff_img_state": "inconclusive",
+        "offset_arcsec": null,
+        "offset_px": null,
+        "bootstrap_ratio": null,
+        "null_exceed": 0,
+        "null_covered": 130,
+        "toi_phase": 0.7896,
+        "near_primary": false,
+        "near_secondary": false,
+        "bg": "failed",
+        "common_mode": "inconclusive",
+        "detrending": "passed",
+        "red_noise": "inconclusive",
+        "siblings": "passed",
+        "secondary_check": "",
+        "gaia_neighbours": "not_tested"
+      },
+      "vet_events": [
+        {
+          "label": "E1",
+          "sector": 53,
+          "mid_bjd": 2459758.29418,
+          "depth_ppm": 8907.4,
+          "err_ppm": 1022.1,
+          "duration_h": 4.23,
+          "toi_phase": 0.7896,
+          "sib_hit": null
+        },
+        {
+          "label": "E2",
+          "sector": 74,
+          "mid_bjd": 2460329.89171,
+          "depth_ppm": -5576.9,
+          "err_ppm": 2596.0,
+          "duration_h": 0.74,
+          "toi_phase": 0.467,
+          "sib_hit": null
+        }
+      ],
+      "phase_spread": 0.3226,
+      "held_out_sectors": [
+        {
+          "sector": 54,
+          "product_id": "tess2022190063128-s0054-0000000123007594-0227-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 17898,
+          "n_unmasked": 16696,
+          "baseline_d": 26.23,
+          "scatter_ppm": 8396.3,
+          "dips": []
+        },
+        {
+          "sector": 79,
+          "product_id": "tess2024142205832-s0079-0000000123007594-0274-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 17291,
+          "n_unmasked": 16099,
+          "baseline_d": 27.14,
+          "scatter_ppm": 8862.5,
+          "dips": [
+            {
+              "mid_bjd": 2460477.7854,
+              "depth_ppm": 4519.6,
+              "err_ppm": 786.4,
+              "snr": 5.75,
+              "n_in": 127,
+              "n_flank": 1269,
+              "toi_phase": 0.3689
+            }
+          ]
+        },
+        {
+          "sector": 81,
+          "product_id": "tess2024196212429-s0081-0000000123007594-0276-s_lc.fits",
+          "source": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0081/0000/0001/2300/7594/tess2024196212429-s0081-0000000123007594-0276-s_lc.fits",
+          "sha256": "98ece2ef0a3666ff83631466260e0fce93a661270f7d5f7e66fab4bac5e678ca",
+          "n_good": 16009,
+          "n_unmasked": 14776,
+          "baseline_d": 26.62,
+          "scatter_ppm": 7531.8,
+          "dips": [
+            {
+              "mid_bjd": 2460516.57646,
+              "depth_ppm": 6634.4,
+              "err_ppm": 668.3,
+              "snr": 9.93,
+              "n_in": 127,
+              "n_flank": 680,
+              "toi_phase": 0.8839
+            },
+            {
+              "mid_bjd": 2460530.68313,
+              "depth_ppm": 4028.6,
+              "err_ppm": 736.3,
+              "snr": 5.47,
+              "n_in": 127,
+              "n_flank": 902,
+              "toi_phase": 0.0715
+            }
+          ]
+        }
+      ],
+      "diagnostic_flags": [
+        "HELD_OUT_DIPS(3)"
+      ]
+    },
+    {
+      "slug": "toi-4389-01",
+      "name": "TOI-4389.01",
+      "tic": 41387532,
+      "bucket": "ARTIFACT_OR_WEAK",
+      "exofop_disp": "APC",
+      "exofop_comments": "V-shaped; TFOP APC/ST3",
+      "n_sibling_tois": 0,
+      "sibling_tois": [],
+      "r_star_rsun": 3.0048201084136963,
+      "rp_rearth_undiluted": 13.79,
+      "best_event": {
+        "label": "E4",
+        "sector": 93,
+        "product": "tess2025154050500-s0093-0000000041387532-0290-s_lc.fits",
+        "mid_bjd": 2460854.927803963,
+        "duration_h": 4.19495256,
+        "depth_ppm": 1770.039779124451,
+        "depth_err_ppm": 126.92952294060953,
+        "snr": 13.95,
+        "vshape_index": 1.2034619504018427,
+        "delta_chi2": 194.464690921027,
+        "diff_img_state": "inconclusive",
+        "offset_arcsec": null,
+        "offset_px": null,
+        "bootstrap_ratio": null,
+        "null_exceed": 0,
+        "null_covered": 265,
+        "toi_phase": 0.4177,
+        "near_primary": false,
+        "near_secondary": false,
+        "bg": "failed",
+        "common_mode": "inconclusive",
+        "detrending": "passed",
+        "red_noise": "passed",
+        "siblings": "passed",
+        "secondary_check": "passed",
+        "gaia_neighbours": "not_tested"
+      },
+      "vet_events": [
+        {
+          "label": "E1",
+          "sector": 39,
+          "mid_bjd": 2459361.79192,
+          "depth_ppm": 712.3,
+          "err_ppm": 285.2,
+          "duration_h": 0.5,
+          "toi_phase": 0.489,
+          "sib_hit": null
+        },
+        {
+          "label": "E2",
+          "sector": 39,
+          "mid_bjd": 2459387.98493,
+          "depth_ppm": 1408.9,
+          "err_ppm": 199.8,
+          "duration_h": 1.75,
+          "toi_phase": 0.7858,
+          "sib_hit": null
+        },
+        {
+          "label": "E3",
+          "sector": 66,
+          "mid_bjd": 2460111.87295,
+          "depth_ppm": 802.8,
+          "err_ppm": 151.2,
+          "duration_h": 1.75,
+          "toi_phase": 0.2614,
+          "sib_hit": null
+        },
+        {
+          "label": "E4",
+          "sector": 93,
+          "mid_bjd": 2460854.9278,
+          "depth_ppm": 1770.0,
+          "err_ppm": 126.9,
+          "duration_h": 4.19,
+          "toi_phase": 0.4177,
+          "sib_hit": null
+        }
+      ],
+      "phase_spread": 0.2968,
+      "held_out_sectors": [
+        {
+          "sector": 91,
+          "product_id": "tess2025099153000-s0091-0000000041387532-0288-s_lc.fits",
+          "source": "cached",
+          "sha256": "",
+          "n_good": 13273,
+          "n_unmasked": 13028,
+          "baseline_d": 25.15,
+          "scatter_ppm": 905.5,
+          "dips": [
+            {
+              "mid_bjd": 2460788.95716,
+              "depth_ppm": 467.3,
+              "err_ppm": 84.5,
+              "snr": 5.53,
+              "n_in": 126,
+              "n_flank": 669,
+              "toi_phase": 0.6329
+            },
+            {
+              "mid_bjd": 2460800.26022,
+              "depth_ppm": 643.3,
+              "err_ppm": 93.6,
+              "snr": 6.87,
+              "n_in": 126,
+              "n_flank": 669,
+              "toi_phase": 0.624
+            }
+          ]
+        }
+      ],
+      "diagnostic_flags": [
+        "HELD_OUT_DIPS(2)"
+      ]
+    }
+  ]
+}
