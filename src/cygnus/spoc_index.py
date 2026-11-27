@@ -52,7 +52,9 @@ def parse_sector_manifest(text: str, sector: int) -> list[dict]:
         if match is None or not pid.endswith("_lc.fits") or int(match["sector"][1:]) != sector:
             continue
         s3, stsci, mast = spoc_urls_for_product(pid)
-        if url not in (s3, stsci, unquote(mast)) or command["name"] not in (None, pid):
+        mast_unquoted = unquote(mast)
+        mast_slash = mast_unquoted.replace("/Download/file?uri=", "/Download/file/?uri=", 1)
+        if url not in (s3, stsci, mast_unquoted, mast_slash) or command["name"] not in (None, pid):
             continue
         products[pid] = {"tic": int(match["tic"]), "sector": sector, "product_id": pid,
                          "s3_url": s3, "stsci_url": stsci, "mast_uri": _MAST_URI + pid}
