@@ -2,7 +2,16 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
-## Latest Handoff
+## Live console audit
+
+From→To: codex.impl → codex.review   model: gpt-6
+Done: Fixed all eight live console findings and added regressions for worker lanes, deep links, compact playback, CSP, history verification, live timelines, forced colors and teardown.
+Next: Complete `gpt-6.2-astra` post-fix re-verification, merge `feat/cygnus-live-v2` into `main`, publish `site` branch to Cloudflare Pages, and cut over Colab `cygnus-v7` to `python -m cygnus.live_stream broadcast`.
+Files: docs/LIVE_STREAM_SCHEMA.md, src/cygnus/live_stream.py, src/cygnus/publish/{build.py,serve.py,templates/base.html.j2,templates/live.html.j2,static/cygnus-live-engine.js,static/cygnus-live-diagrams.js,static/cygnus-live.css}, tools/build_pages_bundle.py, design-system/mockups/explorer/index.html, publish/data/live-history/*, tests/test_live_stream.py, tests/test_publish_live.py, tests/fixtures/live_stream_golden.json, tests/js/cygnus_live_engine.test.mjs, LEARNINGS.md, WORKSTACK.md.
+Verify: `node --check` passed; `node --test tests/js/cygnus_live_engine.test.mjs` passed (25/25); `.venv/bin/python -m pytest -q tests/test_live_stream.py tests/test_publish.py tests/test_publish_live.py` passed (including loopback CSP tests); `cygnus.publish check && build && tools/build_pages_bundle.py` passed (575 pages, 3,369 files, 0 leaks); `uika session check` and `uika encore lint` passed.
+Blockers: none.
+
+## Previous Handoff
 From→To: gemini.tower → gemini.review   model: gemini-pro
 Done: Completed `/squad research codex` (`116` live HTTP probes in `docs/DATA_ROUTING_RESEARCH_2026-11-26.md`) and implemented the full optimal data-routing and open-source target-pool upgrade on `feat/optimal-data-routing` via `/squad code codex` (3 `gpt-6.2-sol` workers, Flash Implicit State-Machine Auditor, 2 `gpt-6.2-sol` fix workers, and `gpt-6.2-astra` re-verifier): cross-process `CircuitBreaker` + `RequestReceipt` + permanent-4xx non-retry (`netio.py`), bounded parallel `gdrive` uploads + `--spool-deliver` / `spool-drain` (`storage.py`, `tier.py`), versioned WAL SQLite SPOC sector index (`spoc_index.py`) + direct `GET api/v0/invoke` CAOM discovery + S3-first -> STScI-direct -> MAST fallback (`multi/steps.py`, `campaign/steps.py`, `campaign/vet.py`), fast mirrors (static ExoFOP `tois.csv`/`ctois.csv`, GAVO/MAST Gaia DR3, Gaia@AIP `LEFT JOIN` NSS, Harvard CfA SIMBAD/VSX), and expanded open-source pools (`targets.py`, `priorart.py`, `astronomy.py`, `nss_cloud.py`, `cloud_scout.py`, `DATA_SOURCES.md`).
 Next: Review and merge `feat/optimal-data-routing`, then resume the `>= 1,000`-target automated sweep (`tools/run_sweep_1000.py` + `spoc_index` / `blind_transit` / `gaia_nss`) at the new S3-first + direct-GET throughput.

@@ -24,11 +24,23 @@ SITE = ROOT / "build" / "site"
 MOCK = ROOT / "design-system" / "mockups"
 OUT = ROOT / "build" / "pages"
 
-HEADERS = """/*
-  Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+_CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+_LIVE_CSP = _CSP.replace("connect-src 'self';", "connect-src 'self' https://ntfy.sh;", 1)
+
+HEADERS = f"""/*
+  Content-Security-Policy: {_CSP}
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   Permissions-Policy: geolocation=(), microphone=(), camera=()
+
+/live
+  ! Content-Security-Policy
+  Content-Security-Policy: {_LIVE_CSP}
+
+/live/*
+  ! Content-Security-Policy
+  Content-Security-Policy: {_LIVE_CSP}
 
 /files/*
   Content-Disposition: attachment

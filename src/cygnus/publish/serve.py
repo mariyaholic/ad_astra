@@ -17,7 +17,8 @@ from urllib.parse import unquote, urlsplit
 
 SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self'; "
-                               "script-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+                               "script-src 'self'; connect-src 'self'; base-uri 'none'; "
+                               "form-action 'none'; frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "Permissions-Policy": "interest-cohort=()",
@@ -51,7 +52,12 @@ class Handler(SimpleHTTPRequestHandler):
     base_path: str = "/"
 
     def end_headers(self) -> None:
+        live_prefix = f"/{self.base_path.strip('/')}/live/" if self.base_path.strip("/") else "/live/"
+        path = urlsplit(self.path).path
+        is_live = path == live_prefix.rstrip("/") or path.startswith(live_prefix)
         for k, v in SECURITY_HEADERS.items():
+            if is_live and k == "Content-Security-Policy":
+                v = v.replace("connect-src 'self';", "connect-src 'self' https://ntfy.sh;", 1)
             self.send_header(k, v)
         super().end_headers()
 

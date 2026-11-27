@@ -1,0 +1,758 @@
+"""Signed public telemetry and deterministic replay for the Cygnus observatory."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import math
+import re
+import time
+from collections import Counter, defaultdict, deque
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+from threading import Lock
+
+TOPIC = "cygnus-astraea-live-v7-m98"
+KEY_ID = "cygnus-live-2026-11-27"
+PINNED_PUBKEY_RAW_B64U = "_TsLgh2w_gsUqjwFKBCRHYyomu2hJW-6m56AKL4f-jc"
+PINNED_PUBKEY_SPKI_B64 = "MCowBQYDK2VwAyEA/TsLgh2w/gsUqjwFKBCRHYyomu2hJW+6m56AKL4f+jc="
+MAX_ENVELOPE_BYTES = 3500
+
+_FRAME_SCHEMA = "cygnus.live_frame/2"
+_TIERS = {"T0", "T1", "T2", "T3", "closed", "incomplete"}
+_KINDS = {"heartbeat", "delta", "batch_done"}
+_ID = re.compile(r"[A-Za-z0-9_-]+")
+_UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+# Dots within labels are reserved for numeric suffixes such as TOI-5633.01.
+_LABEL = re.compile(r"(?:(?:[^\W_]|[ _()+,−–·-])|(?<=[0-9])\.(?=[0-9]))+", re.UNICODE)
+_HOST = re.compile(
+    r"(?:Colab|Cloud|Local|Kaggle|CI)(?: (?:CPU|GPU|TPU|runner|worker))?"
+    r"(?: \([1-9][0-9]{0,2} vCPU\)| \((?:T4|L4|A100|H100|v5e)\))?"
+)
+_SENSITIVE = re.compile(
+    r"(?:\b(?:localhost|stdout|stderr|traceback|password|credential|bearer)\b"
+    r"|(?:api[_ -]?key|private[_ -]?key|access[_ -]?token)"
+    r"|(?:gh[pousr]_|github_pat_|sk-|AKIA|ASIA)[A-Za-z0-9_-]{12,})",
+    re.IGNORECASE,
+)
+_PUBLIC_SOURCE = re.compile(
+    r"https://(?:exofop\.ipac\.caltech\.edu/tess/target\.php\?id=[0-9]+"
+    r"|github\.com/mariyaholic/ad_astra/blob/(?:main|[0-9a-f]{7,40})/"
+    r"reports/[a-z0-9-]+/(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.(?:md|json))"
+)
+_TARGET_NUMBERS = ("depth_ppm", "depth_err_ppm", "event_bjd", "tmag", "period_days")
+_TARGET_FIELDS = {
+    "slug", "name", "tic", "batch", "ra_deg", "dec_deg", "frame", "epoch",
+    "tier", "disposition", "time_scale", "loc", "source_url", *_TARGET_NUMBERS,
+}
+_BODY_FIELDS = {
+    "run", "seq", "utc", "kind", "expected_interval_s", "session", "host",
+    "processed_targets", "target_goal", "n_batches", "spoc_sectors",
+    "tier_totals", "current_cycle", "workers", "recent_batches",
+}
+_STAMP_FIELDS = {"run", "seq", "utc", "kind", "expected_interval_s"}
+
+
+def _fields(value: object, required: set[str], optional: tuple[str, ...] = ()) -> None:
+    if not isinstance(value, dict) or required - value.keys() or value.keys() - required - set(optional):
+        raise ValueError("unexpected or missing telemetry fields")
+
+
+def _integer(value: object, low: int, high: int | None = None) -> None:
+    if type(value) is not int or value < low or (high is not None and value > high):
+        raise ValueError("invalid telemetry integer")
+
+
+def _number(value: object) -> None:
+    if type(value) not in (int, float) or (type(value) is float and not math.isfinite(value)):
+        raise ValueError("invalid telemetry number")
+    # Integers must also be finite in the browser's numeric representation.
+    if type(value) is int and value.bit_length() > 1023:
+        raise ValueError("invalid telemetry number")
+
+
+def _choice(value: object, choices: set[str]) -> None:
+    if not isinstance(value, str) or value not in choices:
+        raise ValueError("invalid telemetry choice")
+
+
+def _label(value: object, limit: int, pattern: re.Pattern = _LABEL) -> None:
+    if not isinstance(value, str) or len(value) > limit or not pattern.fullmatch(value):
+        raise ValueError("invalid public telemetry label")
+    if _SENSITIVE.search(value) or re.search(r"[0-9]+(?:\.[0-9]+){2,}", value):
+        raise ValueError("invalid public telemetry label")
+
+
+def _utc(value: object) -> datetime:
+    if not isinstance(value, str) or not _UTC.fullmatch(value):
+        raise ValueError("expected second-resolution UTC timestamp")
+    return datetime.fromisoformat(value[:-1] + "+00:00")
+
+
+def _utc_text(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _counts(value: object) -> None:
+    if not isinstance(value, dict) or value.keys() - _TIERS:
+        raise ValueError("invalid telemetry tier totals")
+    for count in value.values():
+        _integer(count, 0)
+
+
+def _coords(record: dict, *, nullable: bool = False) -> None:
+    for key in ("ra_deg", "dec_deg"):
+        value = record[key]
+        if value is None and nullable:
+            continue
+        _number(value)
+        if (key == "ra_deg" and not 0 <= value < 360) or (
+            key == "dec_deg" and not -90 <= value <= 90
+        ):
+            raise ValueError("telemetry coordinates outside ICRS bounds")
+
+
+def _validate_target(target: dict) -> None:
+    _fields(target, _TARGET_FIELDS)
+    _label(target["slug"], 64, _ID)
+    _label(target["batch"], 48, _ID)
+    _label(target["name"], 80)
+    _integer(target["tic"], 1)
+    _coords(target)
+    _choice(target["frame"], {"ICRS"})
+    _choice(target["epoch"], {"J2015.5"})
+    _choice(target["time_scale"], {"BJD_TDB"})
+    _choice(target["tier"], _TIERS)
+    for key, limit in (("disposition", 64), ("loc", 32)):
+        if target[key] is not None:
+            _label(target[key], limit)
+    for key in _TARGET_NUMBERS:
+        if target[key] is not None:
+            _number(target[key])
+    url = target["source_url"]
+    if url is not None and (
+        not isinstance(url, str) or len(url) > 256 or not _PUBLIC_SOURCE.fullmatch(url)
+        or ".." in url or _SENSITIVE.search(url.partition("/reports/")[2].replace("/", " "))
+    ):
+        raise ValueError("invalid public source URL")
+
+
+def _validate_batch(batch: dict) -> None:
+    _fields(batch, {"cycle", "finished_utc", "elapsed_s", "counts"})
+    _label(batch["cycle"], 48, _ID)
+    _utc(batch["finished_utc"])
+    _number(batch["elapsed_s"])
+    if batch["elapsed_s"] < 0:
+        raise ValueError("negative batch duration")
+    _counts(batch["counts"])
+
+
+def validate_frame_body(body: dict) -> dict:
+    """Require the public field allowlist at every nesting level."""
+    _fields(body, _BODY_FIELDS, ("targets",))
+    _label(body["run"], 32, _ID)
+    _integer(body["seq"], 1)
+    _utc(body["utc"])
+    _choice(body["kind"], _KINDS)
+    _integer(body["expected_interval_s"], 30, 1800)
+    _label(body["session"], 40)
+    _label(body["host"], 40, _HOST)
+    _label(body["current_cycle"], 48)
+    _integer(body["processed_targets"], 0, 100000)
+    _integer(body["target_goal"], 1, 100000)
+    _integer(body["n_batches"], 0, 10000)
+    if body["spoc_sectors"] is not None:
+        _integer(body["spoc_sectors"], 0, 500)
+    _counts(body["tier_totals"])
+    for key, limit in (("workers", 16), ("recent_batches", 8), ("targets", 20)):
+        entries = body.get(key, [])
+        if not isinstance(entries, list) or len(entries) > limit:
+            raise ValueError("invalid telemetry list")
+    for worker in body["workers"]:
+        _fields(worker, {"lane", "target", "stage", "ra_deg", "dec_deg"})
+        _integer(worker["lane"], 0)
+        if worker["target"] is not None:
+            _label(worker["target"], 80)
+        _choice(worker["stage"], {"idle", "fetch", "screen", "null", "t2_vet", "deliver"})
+        _coords(worker, nullable=True)
+    for batch in body["recent_batches"]:
+        _validate_batch(batch)
+    for target in body.get("targets", []):
+        _validate_target(target)
+    return body
+
+
+def _json(value: object) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+
+
+def _parse_json(value: str | bytes) -> object:
+    def unique_fields(items: list[tuple[str, object]]) -> dict:
+        result = dict(items)
+        if len(result) != len(items):
+            raise ValueError("duplicate telemetry JSON field")
+        return result
+
+    def reject_constant(_: str) -> None:
+        raise ValueError("invalid telemetry JSON number")
+
+    try:
+        return json.loads(value, object_pairs_hook=unique_fields, parse_constant=reject_constant)
+    except RecursionError as exc:
+        raise ValueError("invalid telemetry JSON nesting") from exc
+
+
+def _b64u(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _unb64u(value: object, size: int) -> bytes:
+    if not isinstance(value, str) or len(value) != (size * 8 + 5) // 6 or not _ID.fullmatch(value):
+        raise ValueError("invalid base64url")
+    raw = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    if _b64u(raw) != value:
+        raise ValueError("invalid base64url encoding")
+    return raw
+
+
+def _signed_envelope(payload: str, key, kid: str) -> bytes:
+    # Preserve the contract's outer field order as well as the signed inner bytes.
+    envelope = {"schema": _FRAME_SCHEMA, "kid": kid, "payload": payload,
+                "sig": _b64u(key.sign(payload.encode("utf-8")))}
+    return json.dumps(envelope, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+
+
+def sign_frame(body: dict, private_key_raw: bytes, *, kid: str = KEY_ID) -> bytes:
+    """Sign canonical JSON with a 32-byte Ed25519 seed."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    _label(kid, 64, _ID)
+    envelope = _signed_envelope(_json(validate_frame_body(body)),
+                                Ed25519PrivateKey.from_private_bytes(private_key_raw), kid)
+    if len(envelope) > MAX_ENVELOPE_BYTES:
+        raise ValueError("live envelope exceeds 3500 bytes")
+    return envelope
+
+
+def verify_frame(
+    envelope_bytes: bytes,
+    public_key_raw: bytes,
+    *,
+    expected_kid: str = KEY_ID,
+    now_utc: datetime | None = None,
+    check_freshness: bool = True,
+    max_age_s: int = 3600,
+    max_future_s: int = 120,
+) -> dict:
+    """Verify one envelope. A stream consumer tracks its high-water seq for each run."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    if len(envelope_bytes) > MAX_ENVELOPE_BYTES:
+        raise ValueError("live envelope exceeds 3500 bytes")
+    outer = _parse_json(envelope_bytes.decode("utf-8"))
+    _fields(outer, {"schema", "kid", "payload", "sig"})
+    if outer["schema"] != _FRAME_SCHEMA or outer["kid"] != expected_kid:
+        raise ValueError("unexpected live envelope schema or key ID")
+    payload = outer["payload"]
+    if not isinstance(payload, str):
+        raise TypeError("live payload must be a JSON string")
+    key = Ed25519PublicKey.from_public_bytes(public_key_raw)
+    try:
+        key.verify(_unb64u(outer["sig"], 64), payload.encode("utf-8"))
+    except InvalidSignature as exc:
+        raise ValueError("invalid live signature") from exc
+    body = validate_frame_body(_parse_json(payload))
+    if check_freshness:
+        now = now_utc if now_utc is not None else datetime.now(timezone.utc)
+        if now.utcoffset() is None:
+            raise ValueError("freshness clock must be timezone-aware")
+        age = (now - _utc(body["utc"])).total_seconds()
+        if not -max_future_s <= age <= max_age_s:
+            raise ValueError("live timestamp outside freshness window")
+    return body
+
+
+_V6_T2 = "t2-t3-triage-2026-11-27"
+_V6_T1 = "t1-resolution-2026-11-27"
+_PRE_V6 = "pre-v6-resolution-2026-11-27"
+_T4 = "t3-t4-disposition-2026-11-25"
+_FLEET = "t2-t3-triage-2026-11-25"
+_HISTORY_UTC = "2026-11-27T16:45:00Z"
+_V6_BATCHES = 53
+# Frozen sweep totals in the history contract. Incomplete attempts are counted separately.
+_V6_TOTALS = {"T0": 705, "T1": 31, "T2": 251, "closed": 24, "incomplete": 49}
+
+
+def _read(path: Path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _source(report: str, filename: str = "REPORT.md") -> str:
+    return f"https://github.com/mariyaholic/ad_astra/blob/main/reports/{report}/{filename}"
+
+
+def _history_target(
+    row: dict, *, batch: str, tier: str, disposition: str, url: str,
+    event: dict | None = None, loc: str | None = None, tmag: float | None = None,
+    period_days: float | None = None,
+) -> dict:
+    position = row.get("position", row)
+    event = event or {}
+    record = {
+        "slug": row["slug"], "name": row.get("name") or row["target"], "tic": row["tic"],
+        "batch": batch, "ra_deg": position["ra_deg"], "dec_deg": position["dec_deg"],
+        "frame": position.get("frame", "ICRS"), "epoch": position.get("epoch", "J2015.5"),
+        "tier": tier, "disposition": disposition, "depth_ppm": event.get("depth_ppm"),
+        "depth_err_ppm": event.get("depth_err_ppm", event.get("err_ppm")),
+        "event_bjd": event.get("mid_bjd", event.get("t_mid")), "time_scale": "BJD_TDB",
+        "tmag": tmag, "period_days": period_days, "loc": loc, "source_url": url,
+    }
+    _validate_target(record)
+    return record
+
+
+def _resolution_event(row: dict) -> tuple[dict, str | None]:
+    # Prefer the refit carried into pixel vetting, then the deepest absolute measured audit.
+    event = max(
+        row["survivors"] or row["ev_audits"],
+        key=lambda e: abs(e.get("depth_ppm") or 0),
+        default={},
+    )
+    loc = next(
+        (check["loc_state"] for check in row["tpf_results"] if check["t_mid"] == event.get("t_mid")),
+        None,
+    )
+    return event, loc
+
+
+def _batch(cycle: str, utc: str, counts: dict, elapsed_s: float = 0.0) -> dict:
+    batch = {"cycle": cycle, "finished_utc": utc, "elapsed_s": elapsed_s, "counts": counts}
+    _validate_batch(batch)
+    return batch
+
+
+def _progress_batches(progress: dict, run: str) -> dict:
+    """Use the latest successful row for each cycle and project public batch fields."""
+    batches = {}
+    for row in progress.get("batches", []):
+        cycle = row["cycle"]
+        if row.get("exit_code", 0) == 0 and re.fullmatch(rf"sweep-1000-{re.escape(run)}-b[0-9]+", cycle):
+            batches[cycle] = row
+    return dict(sorted(batches.items(), key=lambda item: int(item[0].rsplit("-b", 1)[1])))
+
+
+def _v6_history(root: Path) -> tuple[list[dict], list[dict]]:
+    reports = root / "reports"
+    inventory = _read(reports / _V6_T2 / "t2_v6_inventory.json")
+    resolution = _read(reports / _V6_T1 / "t1_resolution.json")
+    independent = {
+        row["slug"]: row for row in _read(reports / _V6_T2 / "t3_independent_checks.json")["targets"]
+    }
+    groups = defaultdict(list)
+    for row in inventory["targets"]:
+        check = independent.get(row["slug"])
+        if check and check["tic"] != row["tic"]:
+            raise ValueError("v6 independent check TIC does not match inventory")
+        event = (check or row)["best_event"] or {}
+        disposition = "CLOSED_AFTER_INDEPENDENT_AUDIT" if check else row["bucket"]
+        # The report records a fifteenth audit whose row is absent from the held-out JSON.
+        if row["slug"] == "toi-5256-01":
+            disposition = "CLOSED_SCATTERED_LIGHT"
+        groups[Path(row["handback"]).name].append(_history_target(
+            row, batch=Path(row["handback"]).name, tier="T2", disposition=disposition,
+            event=event, loc=event.get("diff_img_state"), tmag=row["tmag"],
+            url=_source(_V6_T2),
+        ))
+    for row in resolution["targets"]:
+        event, loc = _resolution_event(row)
+        handback = Path(row["handback"]).name
+        groups[handback].append(_history_target(
+            row, batch=handback, tier="T1", disposition=row["final_disposition"],
+            event=event, loc=loc, url=_source(_V6_T1),
+        ))
+    tallied = Counter(t["tier"] for group in groups.values() for t in group)
+    if tallied != {tier: _V6_TOTALS[tier] for tier in ("T1", "T2")}:
+        raise ValueError("v6 inventory does not agree with the committed tier totals")
+
+    path = root / "state" / "sweep_1000_progress.json"
+    matches, empty_batches = {}, []
+    for cycle, state in _progress_batches(_read(path) if path.is_file() else {}, "v6").items():
+        handback = Path(state.get("handback") or "").name
+        counts = state["counts"]
+        if handback not in groups:
+            if not counts.get("T1") and not counts.get("T2"):
+                empty_batches.append(_batch(cycle, state["finished_utc"], counts, state["elapsed_s"]))
+            continue
+        recorded = Counter(t["tier"] for t in groups[handback])
+        if any(counts.get(tier, 0) != recorded[tier] for tier in ("T1", "T2")):
+            continue
+        matches[handback] = _batch(cycle, state["finished_utc"], counts, state["elapsed_s"])
+
+    complete = list(matches.values()) + empty_batches
+    state_counts = Counter()
+    for batch in complete:
+        state_counts.update(batch["counts"])
+    if (
+        matches.keys() == groups.keys()
+        and {b["cycle"] for b in complete} == {f"sweep-1000-v6-b{i:02}" for i in range(1, _V6_BATCHES + 1)}
+        and state_counts == _V6_TOTALS
+    ):
+        for batch in empty_batches:
+            cycle = batch["cycle"]
+            groups[cycle] = []
+            matches[cycle] = batch
+
+    # The reports identify handbacks without per-cycle timing or T0/closed counts.
+    # Use inventory snapshot times for those rows and zero for unavailable duration.
+    used = Counter()
+    batches, targets = [], []
+    for handback in sorted(groups, key=lambda h: (h not in matches, matches.get(h, {}).get("cycle", h))):
+        group = sorted(groups[handback], key=lambda t: t["slug"])
+        batch = matches.get(handback)
+        if batch is None:
+            batch = _batch(handback, inventory["generated_utc"], dict(Counter(t["tier"] for t in group)))
+        if any(used[tier] + count > _V6_TOTALS.get(tier, 0) for tier, count in batch["counts"].items()):
+            raise ValueError("v6 batch counts exceed the committed totals")
+        used.update(batch["counts"])
+        for target in group:
+            target["batch"] = batch["cycle"]
+        _append_batch(batches, targets, batch, group)
+    unallocated = {tier: count - used[tier] for tier, count in _V6_TOTALS.items() if count > used[tier]}
+    if unallocated:
+        _append_batch(batches, targets, _batch("v6-unallocated", inventory["generated_utc"], unallocated), [])
+    return batches, targets
+
+
+def _append_batch(batches: list, targets: list, batch: dict, group: list[dict]) -> None:
+    indices = list(range(len(targets), len(targets) + len(group)))
+    batches.append(dict(batch, index=len(batches) + 1, target_indices=indices))
+    targets.extend(group)
+
+
+def _pre_v6_history(root: Path) -> tuple[list[dict], list[dict]]:
+    reports = root / "reports"
+    resolution = _read(reports / _PRE_V6 / "pre_v6_resolution.json")
+    ledger = _read(reports / _T4 / "disposition_ledger.json")
+    fleet = {
+        row["slug"]: row for row in _read(reports / _FLEET / "t2_fleet_triage.json")["targets"]
+    }
+    batches, targets = [], []
+    cycle = "pre-v6-t3-disposition"
+    group = []
+    for decision in sorted(ledger, key=lambda r: r["slug"]):
+        row = fleet[decision["slug"]]
+        if row["tic"] != decision["tic"] or not row["packet"]:
+            raise ValueError("T3 ledger does not match the fleet packet")
+        # Match the ledger's selected measurement without pairing it with another event's error.
+        event = next((e for e in row["events"] if e.get("depth_ppm") == decision["depth_ppm"]), {})
+        if decision["depth_ppm"] is not None and not event:
+            event = {"depth_ppm": decision["depth_ppm"]}
+        group.append(_history_target(
+            row, batch=cycle, tier="T3",
+            disposition="archival_ceiling" if decision["disposition"] == "hold" else "reject",
+            event=event, loc=decision["localization"], url=_source(
+                _T4, f"targets/{row['slug']}/T4_GATE_AUDIT.json"
+            ),
+        ))
+    _append_batch(batches, targets, _batch(cycle, "2026-11-25T16:43:30Z", {"T3": len(group)}), group)
+
+    cycle = "pre-v6-resolution"
+    group = []
+    tiers = {"screen only": "T2", "pilot T1": "T1", "incomplete": "incomplete"}
+    for row in sorted(resolution["targets"], key=lambda r: r["slug"]):
+        event, loc = _resolution_event(row)
+        group.append(_history_target(
+            row, batch=cycle, tier=tiers[row["group"]], disposition=row["final_disposition"],
+            event=event, loc=loc, url=_source(_PRE_V6),
+        ))
+    _append_batch(batches, targets, _batch(
+        cycle, resolution["generated_utc"], dict(Counter(t["tier"] for t in group))
+    ), group)
+    return batches, targets
+
+
+def export_live_history(root: Path, out_dir: Path) -> dict:
+    """Build both replay chunks and their checksum manifest from the report snapshots."""
+    v6_batches, v6_targets = _v6_history(root)
+    pre_batches, pre_targets = _pre_v6_history(root)
+    pre_counts = dict(Counter(target["tier"] for target in pre_targets))
+    manifest = {"schema": "cygnus.live_history/1", "generated_utc": _HISTORY_UTC,
+                "default_run": "v6", "runs": []}
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for run, title, n_batches, counts, batches, targets in (
+        ("v6", "TESS v6 Sweep (1,011 targets · 53 batches)", _V6_BATCHES, _V6_TOTALS,
+         v6_batches, v6_targets),
+        ("pre-v6", "Pre-v6 TESS leads", len(pre_batches), pre_counts, pre_batches, pre_targets),
+    ):
+        chunk_id = f"{run}-001"
+        filename = f"{chunk_id}.json"
+        data = (_json({"schema": "cygnus.live_history_chunk/1", "run": run,
+                       "batches": batches, "targets": targets}) + "\n").encode("utf-8")
+        (out_dir / filename).write_bytes(data)
+        manifest["runs"].append({
+            "run": run, "title": title, "n_batches": n_batches,
+            "total_targets": sum(v for k, v in counts.items() if run != "v6" or k != "incomplete"),
+            "recorded_targets": len(targets), "tier_totals": dict(counts),
+            "chunks": [{"id": chunk_id, "path": filename, "sha256": hashlib.sha256(data).hexdigest(),
+                        "n_batches": len(batches), "n_targets": len(targets)}],
+        })
+    (out_dir / "manifest.json").write_text(_json(manifest) + "\n", encoding="utf-8", newline="\n")
+    return manifest
+
+
+def _empty_snapshot() -> dict:
+    return {
+        "session": "cygnus live", "host": "Colab CPU (2 vCPU)", "processed_targets": 0,
+        "target_goal": 1000, "n_batches": 0, "spoc_sectors": None, "tier_totals": {},
+        "current_cycle": "idle", "workers": [], "recent_batches": [],
+    }
+
+
+def _worker_stages(snapshot: dict) -> set[tuple]:
+    return {(w["lane"], w["target"], w["stage"]) for w in snapshot["workers"]}
+
+
+class ColabLiveBroadcaster:
+    """One producer per journal. Call update on observations and tick during idle periods."""
+
+    def __init__(
+        self,
+        private_key_raw: bytes,
+        journal_path: Path,
+        *,
+        run: str = "v7",
+        expected_interval_s: int = 360,
+        min_delta_interval_s: int = 45,
+        max_messages_per_day: int = 220,
+        clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    ) -> None:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        self._key = Ed25519PrivateKey.from_private_bytes(private_key_raw)
+        self._path = Path(journal_path)
+        self._run = run
+        self._interval = expected_interval_s
+        self._min_delta = min_delta_interval_s
+        self._budget = max_messages_per_day
+        self._clock = clock
+        self._lock = Lock()
+        self._snapshot = _empty_snapshot()
+        self._seq = 0
+        self._attempts = deque()
+        self._last_attempt = None
+        self._pending = None
+        self._retry_at = None
+        self._failures = 0
+        _integer(max_messages_per_day, 1, 250)
+        _integer(min_delta_interval_s, 0)
+        now = clock()
+        validate_frame_body(self._frame(self._snapshot, "heartbeat", now))
+        if self._path.is_file():
+            self._restore(now)
+
+    def _restore(self, now: datetime) -> None:
+        with self._path.open(encoding="utf-8") as journal:
+            for line in journal:
+                entry = json.loads(line)
+                if "attempt_utc" in entry:
+                    attempt = datetime.fromisoformat(entry["attempt_utc"])
+                    if now - attempt < timedelta(days=1):
+                        self._attempts.append(attempt)
+                    self._last_attempt = attempt
+                elif "retry_utc" in entry:
+                    if entry["retry_utc"] is None:
+                        self._retry_at = None
+                        self._failures = 0
+                        self._pending = None
+                    else:
+                        self._retry_at = datetime.fromisoformat(entry["retry_utc"])
+                        self._failures = entry["failures"]
+                        self._pending = entry["kind"]
+                elif entry.get("run") == self._run:
+                    body = validate_frame_body(entry)
+                    self._seq = max(self._seq, body["seq"])
+                    self._snapshot = {k: v for k, v in body.items() if k not in _STAMP_FIELDS}
+
+    def _append(self, value: dict) -> None:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        with self._path.open("a", encoding="utf-8") as journal:
+            journal.write(_json(value) + "\n")
+
+    def _frame(self, snapshot: dict, kind: str, now: datetime) -> dict:
+        return dict(snapshot, run=self._run, seq=self._seq + 1, utc=_utc_text(now),
+                    kind=kind, expected_interval_s=self._interval)
+
+    def _record(self, body: dict) -> None:
+        self._append(body)
+        self._seq = body["seq"]
+
+    def update(self, snapshot: dict, *, kind: str = "delta") -> bool:
+        """Journal a public snapshot and attempt a due send. Return true on delivery."""
+        _fields(snapshot, _BODY_FIELDS - _STAMP_FIELDS, ("targets",))
+        _choice(kind, _KINDS)
+        with self._lock:
+            now = self._clock()
+            body = validate_frame_body(self._frame(snapshot, kind, now))
+            # Keep a detached copy so callers can reuse their mutable worker data.
+            body = json.loads(_json(body))
+            self._record(body)
+            if kind == "batch_done":
+                self._pending = kind
+            elif _worker_stages(body) != _worker_stages(self._snapshot) and self._pending is None:
+                self._pending = "delta"
+            self._snapshot = {k: v for k, v in body.items() if k not in _STAMP_FIELDS}
+            return self._send_due(now, recorded=body)
+
+    def tick(self) -> bool:
+        """Flush a due batch, coalesced delta or heartbeat without waiting for I/O retries."""
+        with self._lock:
+            return self._send_due(self._clock())
+
+    def _send_due(self, now: datetime, *, recorded: dict | None = None) -> bool:
+        from requests import RequestException, post
+
+        while self._attempts and now - self._attempts[0] >= timedelta(days=1):
+            self._attempts.popleft()
+        if len(self._attempts) >= self._budget or (self._retry_at and now < self._retry_at):
+            return False
+
+        elapsed = (now - self._last_attempt).total_seconds() if self._last_attempt else math.inf
+        kind = self._pending
+        retry_due = self._retry_at is not None and kind is not None
+        if not retry_due and kind != "batch_done" and (kind != "delta" or elapsed < self._min_delta):
+            if elapsed < self._interval:
+                return False
+            kind = "heartbeat"
+
+        body = recorded if recorded is not None and recorded["kind"] == kind else None
+        if body is None:
+            body = self._frame(self._snapshot, kind, now)
+            self._record(body)
+        envelope = self._fit_envelope(body)
+        self._append({"attempt_utc": now.isoformat()})
+        self._attempts.append(now)
+        self._last_attempt = now
+        try:
+            response = post(
+                f"https://ntfy.sh/{TOPIC}", data=envelope, timeout=(5, 15),
+                headers={"Content-Type": "text/plain; charset=utf-8"}, allow_redirects=False,
+                auth=lambda request: request,  # Keep ambient .netrc credentials off the request.
+            )
+        except RequestException:
+            self._backoff(self._clock(), kind)
+            return False
+        if response.status_code in (408, 429) or response.status_code >= 500:
+            self._backoff(self._clock(), kind, response.headers.get("Retry-After"))
+            return False
+
+        if self._retry_at is not None:
+            self._append({"retry_utc": None})
+        self._retry_at = None
+        self._failures = 0
+        self._pending = None
+        return 200 <= response.status_code < 300
+
+    def _fit_envelope(self, body: dict) -> bytes:
+        compact = dict(body)
+        while True:
+            envelope = _signed_envelope(_json(compact), self._key, KEY_ID)
+            if len(envelope) <= MAX_ENVELOPE_BYTES:
+                return envelope
+            if compact.get("targets"):
+                compact["targets"] = compact["targets"][:-1]
+            elif compact["recent_batches"]:
+                compact["recent_batches"] = compact["recent_batches"][1:]
+            elif compact["workers"]:
+                compact["workers"] = compact["workers"][:-1]
+            else:
+                raise ValueError("live telemetry cannot fit in 3500 bytes")
+
+    def _backoff(self, now: datetime, kind: str, retry_after: str | None = None) -> None:
+        self._failures += 1
+        delay = timedelta(seconds=min(3600, 60 * 2 ** min(self._failures - 1, 6)))
+        if retry_after:
+            try:
+                server_delay = timedelta(seconds=int(retry_after))
+            except (ValueError, OverflowError):
+                try:
+                    server_delay = parsedate_to_datetime(retry_after) - now
+                except (ValueError, OverflowError, TypeError):
+                    server_delay = delay
+            if server_delay >= timedelta():
+                delay = server_delay
+        self._pending = kind
+        self._retry_at = now + min(delay, datetime.max.replace(tzinfo=timezone.utc) - now)
+        self._append({"retry_utc": self._retry_at.isoformat(), "failures": self._failures, "kind": kind})
+
+
+def _progress_snapshot(path: Path, run: str) -> dict:
+    snapshot = _empty_snapshot()
+    if not path.is_file():
+        return snapshot
+    progress = _read(path)
+    cycles = _progress_batches(progress, run)
+    totals = Counter()
+    for entry in cycles.values():
+        totals.update(entry["counts"])
+    recent = [
+        _batch(cycle, entry["finished_utc"], entry["counts"], entry["elapsed_s"])
+        for cycle, entry in list(cycles.items())[-8:]
+    ]
+    if recent:
+        snapshot.update(
+            processed_targets=sum(v for k, v in totals.items() if k != "incomplete"),
+            target_goal=progress.get("target_goal", 1000), n_batches=len(cycles),
+            tier_totals=dict(totals), current_cycle=recent[-1]["cycle"], recent_batches=recent,
+        )
+    return snapshot
+
+
+def _main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    history = commands.add_parser("export-history")
+    history.add_argument("--out", type=Path, required=True)
+    broadcast = commands.add_parser("broadcast")
+    broadcast.add_argument("--key-file", type=Path, required=True, help="32-byte or base64url Ed25519 seed")
+    broadcast.add_argument("--run", default="v7")
+    broadcast.add_argument("--interval", type=int, default=360)
+    broadcast.add_argument("--journal", type=Path, default=Path("state/live_stream.jsonl"))
+    broadcast.add_argument("--progress-file", type=Path, default=Path("state/sweep_1000_progress.json"))
+    args = parser.parse_args()
+    if args.command == "export-history":
+        export_live_history(Path(__file__).resolve().parents[2], args.out)
+        return 0
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    seed = args.key_file.read_bytes()
+    if len(seed) != 32:
+        seed = _unb64u(seed.decode("ascii").strip(), 32)
+    key = Ed25519PrivateKey.from_private_bytes(seed).public_key()
+    public_raw = key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    if _b64u(public_raw) != PINNED_PUBKEY_RAW_B64U:
+        parser.error("key file does not match the pinned live public key")
+    producer = ColabLiveBroadcaster(seed, args.journal, run=args.run, expected_interval_s=args.interval)
+    previous = producer._snapshot
+    try:
+        while True:
+            snapshot = _progress_snapshot(args.progress_file, args.run)
+            if snapshot != previous:
+                kind = "batch_done" if snapshot["n_batches"] > previous["n_batches"] else "delta"
+                producer.update(snapshot, kind=kind)
+                previous = snapshot
+            else:
+                producer.tick()
+            time.sleep(1)
+    except KeyboardInterrupt:
+        return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())

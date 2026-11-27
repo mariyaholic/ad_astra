@@ -162,6 +162,7 @@ class SiteBuilder:
                 shutil.rmtree(cfg.out_dir)
             cfg.out_dir.mkdir(parents=True)
             shutil.copytree(STATIC, cfg.out_dir / "static")
+            self._publish_live_history()
             self._load_register(collections)
             public = [c for c in collections if c.status == "published"]
             views = [self._collection_view(c) for c in public]
@@ -178,6 +179,29 @@ class SiteBuilder:
             shutil.rmtree(cfg.out_dir)
             raise PublicationError("leak scan failed; output removed:\n" + "\n".join(leaks))
         return self.result
+
+    def _publish_live_history(self) -> None:
+        history = self.cfg.publish_root / "data" / "live-history"
+        dest = self.cfg.out_dir / "data" / "live-history"
+        if not history.is_dir():
+            try:
+                from .. import live_stream
+            except ImportError:
+                return
+            try:
+                live_stream.export_live_history(self.cfg.worktree, dest)
+            except (FileNotFoundError, KeyError, ValueError):
+                if dest.exists():
+                    shutil.rmtree(dest)
+                self.result.warnings.append("live replay history could not be built from the report snapshots")
+            return
+        if not history.resolve().is_relative_to(self.cfg.publish_root.resolve()):
+            raise PublicationError("live-history directory escapes the publish root")
+        for path in sorted(history.rglob("*.json")):
+            if path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(history.resolve()):
+                target = dest / path.relative_to(history)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, target)
 
     def _load_register(self, collections: list[Collection]) -> None:
         for c in collections:
@@ -448,6 +472,7 @@ class SiteBuilder:
             self.write_page(rel, "home.html.j2", views=views, campaigns=campaigns,
                             candidates=candidates, manifests=manifests, type_counts=type_counts,
                             all_sky_plate=all_sky_plate, **common)
+        self.write_page("live/index.html", "live.html.j2")
         entries = sorted(self.entries, key=lambda e: (e["date"] or "", e["title"] or ""), reverse=True)
         self.write_page("repository/index.html", "repository.html.j2", entries=entries,
                         type_counts=type_counts, **common)
