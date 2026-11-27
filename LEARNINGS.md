@@ -4,6 +4,15 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### Four dominant false-positive classes across 251 `v6` T2 targets (ephemeris drift, gap-edge ramps, half-period aliases, stellar variability)
+
+- **Area:** data
+- **Problem cluster:** Triaging all `251` T2 targets from the `1,011`-target `v6` sweep produced `10` pixel-localized Priority-1 leads and `5` clean `0/N`-null runners-up, yet independent-sector SPOC S3 recovery, Lomb-Scargle vs BLS periodograms, and gap-edge/SAP-vs-PDC audits resolved all `15/15` (`0` T3 promotions).
+- **Root cause:** Four systematic gaps allowed non-planet residuals to pass T2 pixel vetting: (1) stale catalog TOI periods drifting over 2–3 years (`TOI-5633.01`, `TOI-2627.01`, `TOI-3346.01`, `TOI-4389.01`), where the catalog transit disappeared in newer sectors while the same-depth dip reappeared at a shifted phase; (2) orbit/sector gap edges with zero flank coverage on one side and PDC edge ramps (`TOI-145.01`, `TOI-3225.01`, `TOI-6759.01`); (3) half-period EB aliases (`TOI-5348.01`, `P_BLS = 0.503 × P_toi`); and (4) sinusoidal rotational/pulsational hosts (`TOI-7062.01`, `TOI-4836.01`, `TOI-4451.01`, `TOI-1139.01`) or scattered light (`TOI-3517.01`, `TOI-5256.01`).
+- **Rationale:** Recording the full negative result with verifiable S3 FITS receipts keeps the T3 queue honest and identifies three concrete upstream guards (both-flank gap-edge + SAP-vs-PDC check, in-sector catalog-TOI recovery check before promoting shifted dips, and `P_toi/2` + LS variability screen) to cut T2 false-positive volume in future sweeps.
+- **Predicted vs observed:** Predicted several of the `17` pixel-localized T2s (`SNR 4.3–12.9`, `0/N` nulls) would repeat in held-out SPOC sectors as multi-planet candidates; observed `0/15` surviving independent-sector and ephemeris-drift falsification.
+- **Provenance:** `feat/t2-t3-v6-triage`, 2026-11-27, `reports/t2-t3-triage-2026-11-27/REPORT.md`, `reports/t2-t3-triage-2026-11-27/t3_independent_checks.json`.
+
 ### Official STScI `tesscurl_sector_*_lc.sh` manifests rejected by `parse_sector_manifest` due to `/Download/file/?uri=` slash
 
 - **Area:** data
