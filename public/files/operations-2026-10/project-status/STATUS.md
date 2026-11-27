@@ -1,5 +1,19 @@
 # Project status and handoff
 
+<!-- [private Drive store]:cloud-56bc7e7af283e904:start -->
+
+**Handback cloud-56bc7e7af283e904** (cloud-agent, cygnus.cloud_capsule/1): T0: 13, T1: 1, T2: 6. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-56bc7e7af283e904/REPORT.md).
+
+<!-- [private Drive store]:cloud-56bc7e7af283e904:end -->
+
+
+<!-- [private Drive store]:cloud-bd98bf9f7bfa1df9:start -->
+
+**Handback cloud-bd98bf9f7bfa1df9** (cloud-agent, cygnus.cloud_capsule/1): T0: 13, T2: 6, closed: 1. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-bd98bf9f7bfa1df9/REPORT.md).
+
+<!-- [private Drive store]:cloud-bd98bf9f7bfa1df9:end -->
+
+
 <!-- [private Drive store]:cloud-840fcbb848d8204c:start -->
 
 **Handback cloud-840fcbb848d8204c** (cloud-agent, cygnus.cloud_capsule/1): T0: 12, T1: 1, T2: 6, closed: 1. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-840fcbb848d8204c/REPORT.md).
