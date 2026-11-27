@@ -2,13 +2,13 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
-## Live console audit
+## Cygnus Live Observatory v3
 
-From→To: codex.impl → codex.review   model: gpt-6
-Done: Fixed all eight live console findings and added regressions for worker lanes, deep links, compact playback, CSP, history verification, live timelines, forced colors and teardown.
-Next: Complete `gpt-6.2-astra` post-fix re-verification, merge `feat/cygnus-live-v2` into `main`, publish `site` branch to Cloudflare Pages, and cut over Colab `cygnus-v7` to `python -m cygnus.live_stream broadcast`.
-Files: docs/LIVE_STREAM_SCHEMA.md, src/cygnus/live_stream.py, src/cygnus/publish/{build.py,serve.py,templates/base.html.j2,templates/live.html.j2,static/cygnus-live-engine.js,static/cygnus-live-diagrams.js,static/cygnus-live.css}, tools/build_pages_bundle.py, design-system/mockups/explorer/index.html, publish/data/live-history/*, tests/test_live_stream.py, tests/test_publish_live.py, tests/fixtures/live_stream_golden.json, tests/js/cygnus_live_engine.test.mjs, LEARNINGS.md, WORKSTACK.md.
-Verify: `node --check` passed; `node --test tests/js/cygnus_live_engine.test.mjs` passed (25/25); `.venv/bin/python -m pytest -q tests/test_live_stream.py tests/test_publish.py tests/test_publish_live.py` passed (including loopback CSP tests); `cygnus.publish check && build && tools/build_pages_bundle.py` passed (575 pages, 3,369 files, 0 leaks); `uika session check` and `uika encore lint` passed.
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Rebuilt Cygnus Live Observatory as a standalone full-bleed obsidian instrument shell with Three.js-inspired 3D ASCII + 8×8 Bayer stipple shaders and 6 explicit animation state machines (`cygnus-live-anim.js`), decoupled `@font-face` into `cygnus-live-font.css`, and resolved all 6 findings from Implicit State-Machine Auditor v3.
+Next: Complete `gpt-6.2-astra` post-fix re-verification, merge `feat/cygnus-live-v3` into `main`, and deploy `site` branch to Cloudflare Pages.
+Files: src/cygnus/publish/templates/live.html.j2, src/cygnus/publish/static/{cygnus-live-anim.js,cygnus-live-diagrams.js,cygnus-live.css,cygnus-live-font.css,fonts/DepartureMono-Regular.woff2,fonts/DepartureMono-OFL.txt}, tests/js/{cygnus_live_anim.test.mjs,cygnus_live_engine.test.mjs}, tests/test_publish.py, tests/test_publish_live.py, WORKSTACK.md.
+Verify: `node --test tests/js/cygnus_live_anim.test.mjs tests/js/cygnus_live_engine.test.mjs` (50/50 passed); `.venv/bin/python -m pytest -q tests/test_live_stream.py tests/test_publish.py tests/test_publish_live.py` (208 passed); `cygnus.publish check && build && tools/build_pages_bundle.py` (575 pages, 3,373 files, 0 leaks); Playwright desktop/mobile visual & zero-404 check passed; no new SIM incident.
 Blockers: none.
 
 ## Previous Handoff

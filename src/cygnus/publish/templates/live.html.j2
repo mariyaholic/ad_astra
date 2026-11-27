@@ -1,19 +1,31 @@
-{% extends 'base.html.j2' %}
-{% block title %}Live Observatory · {{ site.title }}{% endblock %}
-{% block description %}Follow the Cygnus TESS sweep and replay its recorded observations.{% endblock %}
-{% block csp %}
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' https://ntfy.sh; base-uri 'none'; form-action 'none'">
-{% endblock %}
-{% block extra_head %}
-<link rel="stylesheet" href="{{ url('static/cygnus-live.css') }}">
-<script type="module" src="{{ url('static/cygnus-live-diagrams.js') }}"></script>
-{% endblock %}
-{% block main %}
-<div class="cl-page-title">
-  <h1>Live Observatory</h1>
-  <p>Follow the TESS sweep from archive fetch to delivery, or replay recorded batches.</p>
-</div>
-<div data-cygnus-live data-mode="full" data-history-url="{{ url('data/live-history/manifest.json') }}">
-  <noscript>Enable JavaScript to use live telemetry and replay.</noscript>
-</div>
-{% endblock %}
+<!doctype html>
+<html lang="en" class="cl-page">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' https://ntfy.sh; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Follow the Cygnus TESS sweep and replay its recorded observations.">
+  <title>Live Observatory · {{ site.title }}</title>
+  <link rel="icon" href="{{ url('static/favicon.svg') }}" type="image/svg+xml">
+  <link rel="preload" href="{{ url('static/fonts/DepartureMono-Regular.woff2') }}" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="{{ url('static/cygnus-live-font.css') }}">
+  <link rel="stylesheet" href="{{ url('static/cygnus-live.css') }}">
+  <script type="module" src="{{ url('static/cygnus-live-diagrams.js') }}"></script>
+</head>
+<body class="cl-page">
+  <a class="skip" href="#main">Skip to observatory</a>
+  <header class="cl-masthead">
+    <a class="cl-back" href="{{ url('') }}">← SKY EXPLORER</a>
+    <h1>CYGNUS // LIVE TELEMETRY</h1>
+    <nav aria-label="Observatory links">
+      <a class="cl-mirror" href="https://mariyaholic.github.io/cygnus-live.html">MARIYAHOLIC ↗</a>
+      <a href="{{ url('campaigns/') }}">CAMPAIGNS</a>
+    </nav>
+  </header>
+  <main id="main" tabindex="-1" data-cygnus-live data-mode="full" data-history-url="{{ url('data/live-history/manifest.json') }}">
+    <noscript>Enable JavaScript to use live telemetry and replay.</noscript>
+  </main>
+</body>
+</html>

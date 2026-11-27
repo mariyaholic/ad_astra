@@ -53,13 +53,30 @@ def test_live_page_build(built_live):
     out = built_live.out_dir
     live = LivePage((out / "live" / "index.html").read_text(encoding="utf-8"))
     home = LivePage((out / "index.html").read_text(encoding="utf-8"))
-    assert ("div", {
+    assert ("main", {
+        "id": "main", "tabindex": "-1",
         "data-cygnus-live": None, "data-mode": "full", "data-history-url": "/data/live-history/manifest.json",
     }) in live.tags
-    assert ("a", {"href": "/live/", "aria-current": "page"}) in live.tags
+    assert ("html", {"lang": "en", "class": "cl-page"}) in live.tags
+    assert ("body", {"class": "cl-page"}) in live.tags
+    assert sum(tag == "h1" for tag, _ in live.tags) == 1
+    assert ("a", {"class": "skip", "href": "#main"}) in live.tags
+    assert ("a", {"href": "/", "class": "cl-back"}) in live.tags
+    assert ("a", {"href": "/campaigns/"}) in live.tags
+    assert ("a", {"href": "https://mariyaholic.github.io/cygnus-live.html", "class": "cl-mirror"}) in live.tags
     assert ("a", {"href": "/live/"}) in home.tags
-    assert ("script", {"type": "module", "src": "/static/cygnus-live-diagrams.js"}) in live.tags
-    assert ("link", {"rel": "stylesheet", "href": "/static/cygnus-live.css"}) in live.tags
+    assert [attrs for tag, attrs in live.tags if tag == "script"] == [
+        {"type": "module", "src": "/static/cygnus-live-diagrams.js"},
+    ]
+    assert [attrs["href"] for tag, attrs in live.tags if tag == "link" and attrs.get("rel") == "stylesheet"] == [
+        "/static/cygnus-live-font.css",
+        "/static/cygnus-live.css",
+    ]
+    font = "static/fonts/DepartureMono-Regular.woff2"
+    assert ("link", {
+        "rel": "preload", "href": "/" + font, "as": "font", "type": "font/woff2", "crossorigin": None,
+    }) in live.tags
+    assert (out / font).read_bytes().startswith(b"wOF2")
     assert all(tag != "style" and (tag != "script" or attrs.get("src")) and "style" not in attrs
                for tag, attrs in live.tags)
     assert live.csp.split("; ") == home.csp.split("; ")[:4] + [
@@ -92,6 +109,7 @@ class MemoryRequest:
     ("/about/?redirect=/live/", "/", 200, False),
     ("/", "/", 200, False),
     ("/static/cygnus-live-diagrams.js", "/", 200, False),
+    ("/static/cygnus-live-anim.js", "/", 200, False),
     ("/cygnus/live/", "/cygnus/", 200, True),
     ("/cygnus/live", "/cygnus/", 301, True),
     ("/cygnus/about/", "/cygnus/", 200, False),
@@ -133,8 +151,13 @@ def test_pages_routes_replace_the_default_connection_policy_for_live():
 
 def test_live_css_keeps_the_grid_shrinkable_and_styles_forced_colors(built_live):
     css = (built_live.out_dir / "static" / "cygnus-live.css").read_text(encoding="utf-8")
+    font_css = (built_live.out_dir / "static" / "cygnus-live-font.css").read_text(encoding="utf-8")
     assert re.search(r"\.cl-console\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\);", css)
     assert re.search(r"\.cl-console > \*\s*\{[^}]*min-width: 0;", css)
+    assert "@font-face" not in css
+    assert re.search(r"@font-face\s*\{[^}]*fonts/DepartureMono-Regular\.woff2", font_css)
+    assert re.search(r"@media \(max-width: 760px\)\s*\{[^}]*\.cl-toolbar\s*\{\s*position: static;\s*\}", css)
+    assert "@media (prefers-reduced-motion: reduce)" in css
 
     forced = css.split("@media (forced-colors: active) {", 1)[1]
     rules = {
@@ -168,5 +191,8 @@ def test_published_diagrams_parse_as_javascript(built_live):
     if not node:
         pytest.skip("Node.js is required for the JavaScript syntax check")
     script = built_live.out_dir / "static" / "cygnus-live-diagrams.js"
-    assert "innerHTML" not in script.read_text(encoding="utf-8")
+    source = script.read_text(encoding="utf-8")
+    assert "innerHTML" not in source
+    assert "from './cygnus-live-anim.js'" in source
     subprocess.run([node, "--check", script], check=True)
+    subprocess.run([node, "--check", script.with_name("cygnus-live-anim.js")], check=True)

@@ -632,10 +632,19 @@ class Element extends EventTarget {
   get childElementCount() { return this.children.length; }
   get firstElementChild() { return this.children[0]; }
   get lastElementChild() { return this.children.at(-1); }
+  get isConnected() { return this.connected || Boolean(this.parentNode?.isConnected); }
+  get clientWidth() { return this.getBoundingClientRect().width; }
+  get clientHeight() { return this.getBoundingClientRect().height; }
 
   getAttribute(name) { return this.attributes.get(name); }
+  hasAttribute(name) { return this.attributes.has(name); }
   setAttribute(name, value) { this.attributes.set(name, String(value)); }
+  removeAttribute(name) { this.attributes.delete(name); }
   hasClass(name) { return this.getAttribute('class')?.split(' ').includes(name); }
+  matches(selector) {
+    return selector.split(', ').some(part => part.startsWith('.') ? this.hasClass(part.slice(1)) : this.tag === part);
+  }
+  focus() { document.activeElement = this; }
 
   append(...children) {
     for (const child of children) {
@@ -666,29 +675,42 @@ class Element extends EventTarget {
   }
 
   getBoundingClientRect() {
-    const size = this.parentNode?.hasClass('cl-sky') ? 320 : 0;
-    return { width: size, height: size, left: 0, top: 0, bottom: size, right: size };
+    const parent = this.parentNode;
+    const lane = parent?.hasClass('cl-lane');
+    const small = this.matches('.cl-punch-cell, .cl-batch-button, .cl-register');
+    const sky = parent?.matches('.cl-sky, .cl-silhouette');
+    const matrix = this.matches('.cl-card-scroll, .cl-punch-grid, .cl-lane') || this.hasClass('cl-layer');
+    const width = small ? 24 : sky || matrix ? 320 : this.tag === 'canvas' ? 96 : 0;
+    const height = small || this.hasClass('cl-lane') ? 24 : sky ? 320 : matrix ? 120 : width ? 26 : 0;
+    const left = lane ? 60 + 30 * parent.children.indexOf(this) : small ?
+      24 * Math.max(0, parent.children.indexOf(this)) : 0;
+    return { width, height, left, top: 0, bottom: height, right: left + width };
   }
 
   getContext() {
-    const methods = ['setTransform', 'fillRect', 'beginPath', 'arc', 'stroke', 'moveTo', 'lineTo', 'fillText'];
+    const methods = ['setTransform', 'fillRect', 'beginPath', 'arc', 'stroke', 'moveTo', 'lineTo', 'fillText',
+      'save', 'restore', 'fill', 'strokeRect', 'clearRect', 'drawImage', 'clip', 'setLineDash'];
     return Object.fromEntries(methods.map(name => [name, () => {}]));
   }
 }
 
-async function mountConsole(t, { compact = false, fullUrl = '/live/', hash = '', fetchFn } = {}) {
+async function mountConsole(t, { compact = false, fullUrl = '/live/', hash = '', fetchFn, reduced = false } = {}) {
   const root = new Element('div');
+  root.connected = true;
   if (compact) Object.assign(root.dataset, { mode: 'compact', fullUrl });
   if (fetchFn) root.dataset.historyUrl = historyFixture().url;
   const window = new EventTarget();
   const clock = fakeClock();
+  const intervalClock = fakeClock();
+  const media = Object.assign(new EventTarget(), { matches: reduced });
   const location = new URL('https://offline.test/live/' + hash);
   const paints = new Map();
   let nextPaint = 0;
   let resize;
   Object.assign(window, {
     location, history: { replaceState: (_state, _title, hash) => { location.hash = hash; } },
-    matchMedia: () => new EventTarget(), setTimeout: clock.setTimeoutFn, clearTimeout: clock.clearTimeoutFn,
+    matchMedia: () => media, setTimeout: clock.setTimeoutFn, clearTimeout: clock.clearTimeoutFn,
+    setInterval: intervalClock.setIntervalFn, clearInterval: intervalClock.clearIntervalFn,
     requestAnimationFrame(callback) {
       paints.set(++nextPaint, callback);
       return nextPaint;
@@ -698,7 +720,9 @@ async function mountConsole(t, { compact = false, fullUrl = '/live/', hash = '',
   const connections = [];
   const globals = {
     window,
-    document: { baseURI: location.href, createElement: tag => new Element(tag), querySelectorAll: () => [] },
+    document: Object.assign(new EventTarget(), {
+      baseURI: location.href, hidden: false, createElement: tag => new Element(tag), querySelectorAll: () => [],
+    }),
     EventSource: fakeEventSource(connections),
     ResizeObserver: class {
       constructor(callback) { resize = callback; }
@@ -744,7 +768,7 @@ async function mountConsole(t, { compact = false, fullUrl = '/live/', hash = '',
     });
   }
 
-  return { window, clock, connections, paints, draw, byClass, send, destroy, resize };
+  return { window, clock, connections, paints, draw, byClass, send, destroy, resize, intervalClock };
 }
 
 test('resolves a replay hash when its live batch and target arrive in separate frames', async (t) => {
@@ -841,6 +865,13 @@ test('history run with the same ID does not consume a mode=live deep link', asyn
   await send(1, { run: 'v6', current_cycle: 'cycle-live', targets: [target('cycle-live', 'toi-live')] });
   assert.equal(byClass('cl-badge')[0].dataset.mode, 'live');
   assert.equal(byClass('cl-punch-cell')[0].getAttribute('aria-pressed'), 'true');
+  const select = byClass('cl-run')[0].firstElementChild;
+  assert.equal(select.value, 'v6:live');
+  select.value = 'v6';
+  select.dispatchEvent(new Event('change'));
+  draw();
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'replay');
+  assert.equal(byClass('cl-punch-cell').length, 3);
 });
 
 test('compact history previews promote to live once and use the current mode in cell URLs', async (t) => {
@@ -895,4 +926,30 @@ test('history rejection and queued UI notifications schedule no paint after dest
   await nextTurn();
   assert.equal(paints.size, 0);
   assert.equal(note.hidden, true);
+});
+
+test('the observatory paints static control changes in reduced motion and resumes on visibility', async (t) => {
+  const { byClass, draw, paints, destroy, intervalClock } = await mountConsole(t, { reduced: true });
+  draw();
+  assert.equal(paints.size, 0);
+  const skyMode = descendants(byClass('cl-hero-deck')[0], el => el.textContent === '2D RADAR')[0];
+  const transitMode = descendants(byClass('cl-inspector')[0], el => el.textContent === 'HYBRID')[0];
+  skyMode.dispatchEvent(new Event('click'));
+  transitMode.dispatchEvent(new Event('click'));
+  draw();
+  assert.equal(skyMode.textContent, '3D GLOBE');
+  assert.equal(skyMode.getAttribute('aria-pressed'), 'true');
+  assert.equal(transitMode.textContent, 'ASCII 3D');
+  assert.equal(paints.size, 0);
+
+  document.hidden = true;
+  document.dispatchEvent(new Event('visibilitychange'));
+  intervalClock.tick(1000);
+  assert.equal(paints.size, 0);
+  document.hidden = false;
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(paints.size, 1);
+  destroy();
+  assert.equal(paints.size, 0);
+  assert.equal(intervalClock.size(), 0);
 });
