@@ -1,5 +1,194 @@
 # Project status and handoff
 
+<!-- [private Drive store]:cloud-840fcbb848d8204c:start -->
+
+**Handback cloud-840fcbb848d8204c** (cloud-agent, cygnus.cloud_capsule/1): T0: 12, T1: 1, T2: 6, closed: 1. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-840fcbb848d8204c/REPORT.md).
+
+<!-- [private Drive store]:cloud-840fcbb848d8204c:end -->
+
+
+<!-- [private Drive store]:cloud-3e14482f9117d01b:start -->
+
+**Handback cloud-3e14482f9117d01b** (cloud-agent, cygnus.cloud_capsule/1): T0: 16, T2: 2, closed: 2. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-3e14482f9117d01b/REPORT.md).
+
+<!-- [private Drive store]:cloud-3e14482f9117d01b:end -->
+
+
+<!-- [private Drive store]:cloud-18674a3262aa3b59:start -->
+
+**Handback cloud-18674a3262aa3b59** (cloud-agent, cygnus.cloud_capsule/1): T0: 9, T2: 10, closed: 1. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-18674a3262aa3b59/REPORT.md).
+
+<!-- [private Drive store]:cloud-18674a3262aa3b59:end -->
+
+
+<!-- [private Drive store]:cloud-ff49e0737483800b:start -->
+
+**Handback cloud-ff49e0737483800b** (cloud-agent, cygnus.cloud_capsule/1): T0: 13, T1: 1, T2: 4, closed: 2. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-ff49e0737483800b/REPORT.md).
+
+<!-- [private Drive store]:cloud-ff49e0737483800b:end -->
+
+
+<!-- [private Drive store]:cloud-de6217b95396503c:start -->
+
+**Handback cloud-de6217b95396503c** (cloud-agent, cygnus.cloud_capsule/1): T0: 15, T1: 1, T2: 3, closed: 1. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-de6217b95396503c/REPORT.md).
+
+<!-- [private Drive store]:cloud-de6217b95396503c:end -->
+
+
+<!-- [private Drive store]:cloud-18148714f10f2152:start -->
+
+**Handback cloud-18148714f10f2152** (cloud-agent, cygnus.cloud_capsule/1): T0: 16, T2: 3, closed: 1. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-18148714f10f2152/REPORT.md).
+
+<!-- [private Drive store]:cloud-18148714f10f2152:end -->
+
+
+<!-- [private Drive store]:cloud-c93a407da373195a:start -->
+
+**Handback cloud-c93a407da373195a** (cloud-agent, cygnus.cloud_capsule/1): T0: 12, T1: 2, T2: 5, closed: 1. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-c93a407da373195a/REPORT.md).
+
+<!-- [private Drive store]:cloud-c93a407da373195a:end -->
+
+
+<!-- [private Drive store]:cloud-636a287880a78afb:start -->
+
+**Handback cloud-636a287880a78afb** (cloud-agent, cygnus.cloud_capsule/1): T0: 14, T2: 6. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-636a287880a78afb/REPORT.md).
+
+<!-- [private Drive store]:cloud-636a287880a78afb:end -->
+
+
+<!-- [private Drive store]:cloud-71163b075f44e129:start -->
+
+**Handback cloud-71163b075f44e129** (cloud-agent, cygnus.cloud_capsule/1): T0: 8, T1: 1, incomplete: 11. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-71163b075f44e129/REPORT.md).
+
+<!-- [private Drive store]:cloud-71163b075f44e129:end -->
+
+
+<!-- [private Drive store]:cloud-c0c2686679881872:start -->
+
+**Handback cloud-c0c2686679881872** (cloud-agent, cygnus.cloud_capsule/1): T0: 12, T1: 2, T2: 5, closed: 1. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-c0c2686679881872/REPORT.md).
+
+<!-- [private Drive store]:cloud-c0c2686679881872:end -->
+
+
+<!-- [private Drive store]:cloud-9b79eae168298f13:start -->
+
+**Handback cloud-9b79eae168298f13** (cloud-agent, cygnus.cloud_capsule/1): T0: 15, T2: 5. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-9b79eae168298f13/REPORT.md).
+
+<!-- [private Drive store]:cloud-9b79eae168298f13:end -->
+
+
+<!-- [private Drive store]:cloud-0541a0c393513236:start -->
+
+**Handback cloud-0541a0c393513236** (cloud-agent, cygnus.cloud_capsule/1): T0: 14, T1: 1, T2: 5. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-0541a0c393513236/REPORT.md).
+
+<!-- [private Drive store]:cloud-0541a0c393513236:end -->
+
+
+<!-- [private Drive store]:cloud-460dd66bb41314d3:start -->
+
+**Handback cloud-460dd66bb41314d3** (cloud-agent, cygnus.cloud_capsule/1): T0: 16, T1: 2, T2: 1, closed: 1. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-460dd66bb41314d3/REPORT.md).
+
+<!-- [private Drive store]:cloud-460dd66bb41314d3:end -->
+
+
+<!-- [private Drive store]:cloud-2e9678b12b27577c:start -->
+
+**Handback cloud-2e9678b12b27577c** (cloud-agent, cygnus.cloud_capsule/1): T0: 11, T1: 1, T2: 6, closed: 1, incomplete: 1. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-2e9678b12b27577c/REPORT.md).
+
+<!-- [private Drive store]:cloud-2e9678b12b27577c:end -->
+
+
+<!-- [private Drive store]:cloud-14efd8e0e601cb1c:start -->
+
+**Handback cloud-14efd8e0e601cb1c** (cloud-agent, cygnus.cloud_capsule/1): T0: 15, T1: 4, T2: 1. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-14efd8e0e601cb1c/REPORT.md).
+
+<!-- [private Drive store]:cloud-14efd8e0e601cb1c:end -->
+
+
+<!-- [private Drive store]:cloud-0fc8c1f53ef8d403:start -->
+
+**Handback cloud-0fc8c1f53ef8d403** (cloud-agent, cygnus.cloud_capsule/1): T0: 11, T2: 8, closed: 1. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-0fc8c1f53ef8d403/REPORT.md).
+
+<!-- [private Drive store]:cloud-0fc8c1f53ef8d403:end -->
+
+
+<!-- [private Drive store]:cloud-e6310e9fab07c1be:start -->
+
+**Handback cloud-e6310e9fab07c1be** (cloud-agent, cygnus.cloud_capsule/1): T0: 11, T2: 8, closed: 1. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-e6310e9fab07c1be/REPORT.md).
+
+<!-- [private Drive store]:cloud-e6310e9fab07c1be:end -->
+
+
+<!-- [private Drive store]:cloud-f1f806d7373d62da:start -->
+
+**Handback cloud-f1f806d7373d62da** (cloud-agent, cygnus.cloud_capsule/1): T0: 14, T2: 5, closed: 1. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-f1f806d7373d62da/REPORT.md).
+
+<!-- [private Drive store]:cloud-f1f806d7373d62da:end -->
+
+
+<!-- [private Drive store]:cloud-34116ca41bb7dbc8:start -->
+
+**Handback cloud-34116ca41bb7dbc8** (cloud-agent, cygnus.cloud_capsule/1): T0: 13, T2: 5, incomplete: 2. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-34116ca41bb7dbc8/REPORT.md).
+
+<!-- [private Drive store]:cloud-34116ca41bb7dbc8:end -->
+
+
+<!-- [private Drive store]:cloud-7d8dac6223b7d85a:start -->
+
+**Handback cloud-7d8dac6223b7d85a** (cloud-agent, cygnus.cloud_capsule/1): incomplete: 20. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-7d8dac6223b7d85a/REPORT.md).
+
+<!-- [private Drive store]:cloud-7d8dac6223b7d85a:end -->
+
+
+<!-- [private Drive store]:cloud-b2a71d9da3e3546c:start -->
+
+**Handback cloud-b2a71d9da3e3546c** (cloud-agent, cygnus.cloud_capsule/1): T0: 10, T2: 1, incomplete: 9. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-b2a71d9da3e3546c/REPORT.md).
+
+<!-- [private Drive store]:cloud-b2a71d9da3e3546c:end -->
+
+
+<!-- [private Drive store]:cloud-68eb11e1890ca6d1:start -->
+
+**Handback cloud-68eb11e1890ca6d1** (cloud-agent, cygnus.cloud_capsule/1): T0: 14, T1: 3, T2: 3. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-68eb11e1890ca6d1/REPORT.md).
+
+<!-- [private Drive store]:cloud-68eb11e1890ca6d1:end -->
+
+
+<!-- [private Drive store]:cloud-280095b97715f9bb:start -->
+
+**Handback cloud-280095b97715f9bb** (cloud-agent, cygnus.cloud_capsule/1): T0: 18, T1: 1, T2: 1. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-280095b97715f9bb/REPORT.md).
+
+<!-- [private Drive store]:cloud-280095b97715f9bb:end -->
+
+
+<!-- [private Drive store]:cloud-2dd928310289f40d:start -->
+
+**Handback cloud-2dd928310289f40d** (cloud-agent, cygnus.cloud_capsule/1): T0: 10, T1: 2, T2: 8. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-2dd928310289f40d/REPORT.md).
+
+<!-- [private Drive store]:cloud-2dd928310289f40d:end -->
+
+
+<!-- [private Drive store]:cloud-cd022caffef969bd:start -->
+
+**Handback cloud-cd022caffef969bd** (cloud-agent, cygnus.cloud_capsule/1): T0: 16, T2: 4. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-cd022caffef969bd/REPORT.md).
+
+<!-- [private Drive store]:cloud-cd022caffef969bd:end -->
+
+
+<!-- [private Drive store]:cloud-61375f3440709521:start -->
+
+**Handback cloud-61375f3440709521** (cloud-agent, cygnus.cloud_capsule/1): T0: 14, T1: 2, T2: 4. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-61375f3440709521/REPORT.md).
+
+<!-- [private Drive store]:cloud-61375f3440709521:end -->
+
+
+<!-- [private Drive store]:cloud-638d7b2366414063:start -->
+
+**Handback cloud-638d7b2366414063** (cloud-agent, cygnus.cloud_capsule/1): T1: 1. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-638d7b2366414063/REPORT.md).
+
+<!-- [private Drive store]:cloud-638d7b2366414063:end -->
+
+
 <!-- [private Drive store]:t2-p02-b02-2026-10-02-10deebcecc06:start -->
 
 **Handback t2-p02-b02-2026-10-02-10deebcecc06** (colab, cygnus.higher_tier_export/1): T2: 17, closed: 2, incomplete: 11. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-t2-p02-b02-2026-10-02-10deebcecc06/REPORT.md).
@@ -31,6 +220,23 @@
 Last updated: 2026-10-25 (Asia/Manila; repository transfer and branch cleanup; 2026-10-17 cloud software preparation and hosted base-environment setup). Read after `AGENTS.md`.
 
 ## Current state
+
+The Stage 1 review dispositions cover all 20 November 25 T3 packets. Eleven
+residual signals were rejected and nine packets remain on hold. The Sector 79
+TOI-5699.01 PRF comparison favors a neighboring position and leaves large
+residuals during a background excursion. That epoch supplies no target period
+constraint. The nine holds retain Unverified lead evidence.
+[Disposition report](../reports/t3-t4-disposition-2026-11-25/REPORT.md)
+
+The 2026-11-25 fleet review covers 54 unique T2 targets, 11 incomplete attempts
+and two previous closures (`67` records total). The scoped PRF gate admits
+TOI-5699.01 for a source test; its Sector 79 TPF was retrieved to scratch,
+and the preceding disposition review now includes its calibrated PRF comparison. Held-out MAST SPOC light curves
+were retrieved and measured for TOI-3576.01 (Sector 83: `-1,881 ± 7,472 ppm`,
+inconclusive) and TOI-6614.01 (Sector 98: `+438 ± 4,368 ppm`, inconclusive).
+All 20 T3 diagnostic packets remain at `archival_ceiling` and the three
+published leads retain their Unverified lead status.
+[Ranked fleet review](../reports/t2-t3-triage-2026-11-25/REPORT.md)
 
 Three event interpretations remain **Unverified leads**: TOI-224.01,
 TOI-2666.01 and TOI-3500.02. No established discovery, component orbit or

@@ -4,6 +4,14 @@
   Referrer-Policy: no-referrer
   Permissions-Policy: geolocation=(), microphone=(), camera=()
 
+/live
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' https://ntfy.sh; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+
+/live/*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' https://ntfy.sh; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+
 /files/*
   Content-Disposition: attachment
 

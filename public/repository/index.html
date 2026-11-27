@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Repository · Project Cygnus / Astraea</title>
 <meta name="description" content="Cygnus re-examines public observations for signals outside standard survey selections. The published records document the measurements, artifact checks and limits of each result.">
@@ -25,6 +25,7 @@
     <nav class="nav" aria-label="Primary">
       <ul>
         <li><a href="/">Sky</a></li>
+        <li><a href="/live/">Live</a></li>
         <li><a href="/campaigns/">Campaigns</a></li>
         <li><a href="/candidates/">Candidates</a></li>
         <li><a href="/log/">Search log</a></li>
@@ -69,22 +70,6 @@
 <p class="result-count" data-result-count aria-live="polite">587 entries</p>
 
 <ul class="entries">
-  <li data-filter-row data-type="document" data-search="data sources register free archives, observing routes and access tiers, each tagged as live-verified [v] or knowledge-based [k] with the verification date. project specification and data-source register document these documents specify the research workflow and its implementation.">
-    <article class="entry">
-      <div class="entry-type">Document</div>
-      <div>
-        <h2 class="entry-title"><a href="/documents/data-sources/">Data sources register</a></h2>
-<p class="entry-summary">Free archives, observing routes and access tiers, each tagged as live-verified [V] or knowledge-based [K] with the verification date.</p>        <div class="badges">
-          <span class="badge badge--accent">Download available</span>
-<span class="badge badge--quiet" title="Authored in this project">Project-authored</span><span class="badge">These documents specify the research workflow and its implementation.</span>        </div>
-      </div>
-      <dl class="entry-facts">
-<div><dt>In</dt><dd><a href="/collections/project-specification/">project-specification</a></dd></div>        <div><dt>Date</dt><dd>2026-10-17</dd></div>
-        <div><dt>Size</dt><dd>26.3 KB</dd></div>
-        <div><dt>License</dt><dd>Apache-2.0</dd></div>
-      </dl>
-    </article>
-  </li>
   <li data-filter-row data-type="document" data-search="smoke export: post-run tier marks  current operations and colab tier audits document cygnus audited tier inputs. scientific review is pending.">
     <article class="entry">
       <div class="entry-type">Document</div>
@@ -128,7 +113,7 @@
       </div>
       <dl class="entry-facts">
 <div><dt>In</dt><dd><a href="/collections/operations-2026-10/">operations-2026-10</a></dd></div>        <div><dt>Date</dt><dd>2026-10-03</dd></div>
-        <div><dt>Size</dt><dd>15.6 KB</dd></div>
+        <div><dt>Size</dt><dd>26.4 KB</dd></div>
         <div><dt>License</dt><dd>Apache-2.0</dd></div>
       </dl>
     </article>
@@ -144,7 +129,7 @@
       </div>
       <dl class="entry-facts">
         <div><dt>Date</dt><dd>2026-10-03</dd></div>
-        <div><dt>Size</dt><dd>39.5 KB</dd></div>
+        <div><dt>Size</dt><dd>50.3 KB</dd></div>
         <div><dt>License</dt><dd>Apache-2.0</dd></div>
       </dl>
     </article>
@@ -9248,7 +9233,7 @@
       </div>
       <dl class="entry-facts">
         <div><dt>Date</dt><dd>2026-09-24</dd></div>
-        <div><dt>Size</dt><dd>105.7 KB</dd></div>
+        <div><dt>Size</dt><dd>109.5 KB</dd></div>
         <div><dt>License</dt><dd>Apache-2.0</dd></div>
       </dl>
     </article>
@@ -9397,6 +9382,22 @@
       </dl>
     </article>
   </li>
+  <li data-filter-row data-type="document" data-search="data sources register free archives, observing routes and access tiers, each tagged as live-verified [v] or knowledge-based [k] with the verification date. project specification and data-source register document these documents specify the research workflow and its implementation.">
+    <article class="entry">
+      <div class="entry-type">Document</div>
+      <div>
+        <h2 class="entry-title"><a href="/documents/data-sources/">Data sources register</a></h2>
+<p class="entry-summary">Free archives, observing routes and access tiers, each tagged as live-verified [V] or knowledge-based [K] with the verification date.</p>        <div class="badges">
+          <span class="badge badge--accent">Download available</span>
+<span class="badge badge--quiet" title="Authored in this project">Project-authored</span><span class="badge">These documents specify the research workflow and its implementation.</span>        </div>
+      </div>
+      <dl class="entry-facts">
+<div><dt>In</dt><dd><a href="/collections/project-specification/">project-specification</a></dd></div>        <div><dt>Date</dt><dd>2026-09-24</dd></div>
+        <div><dt>Size</dt><dd>30.1 KB</dd></div>
+        <div><dt>License</dt><dd>Apache-2.0</dd></div>
+      </dl>
+    </article>
+  </li>
   <li data-filter-row data-type="collection" data-search="campaign tess-mono-01: tess single-transit search (draft) this draft campaign specifies a search of tess light curves for isolated transits. target selection and thresholds are pending, and most steps depend on planned modules. campaign tess-mono-01: tess single-transit search (draft) collection the campaign remains a draft and awaits execution.">
     <article class="entry">
       <div class="entry-type">Collection<br><span class="muted">campaign</span></div>
@@ -9469,7 +9470,7 @@
   <div class="wrap">
     <p><strong>Project Cygnus / Astraea</strong><br>Cygnus publishes selected research records and links to original products at their source archives.</p>
     <p>Cygnus uses the <span class="id">CYG-</span> prefix for local working identifiers. Official designations come from the relevant catalog or naming authority. Evidence levels describe how well observations and audit checks support each candidate.</p>
-    <p>Cygnus 0.1.0 built this site from publication manifests on <time datetime="2026-11-25T14:26:25Z" class="mono">2026-11-25T14:26:25Z</time>.
+    <p>Cygnus 0.1.0 built this site from publication manifests on <time datetime="2026-11-27T17:21:05Z" class="mono">2026-11-27T17:21:05Z</time>.
       <a href="/data/catalog.json">Machine-readable catalog</a> · <a href="/methods/#publication-boundary">Publication policy</a></p>
   </div>
 </footer>
