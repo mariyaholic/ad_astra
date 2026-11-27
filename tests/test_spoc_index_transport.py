@@ -87,6 +87,7 @@ def offline(monkeypatch, tmp_path):
 
 def test_manifest_parses_exact_lc_urls_and_excludes_other_commands():
     other = product_id(42)
+    slash_pid = product_id(84)
     _, direct, _ = spoc_index.spoc_urls_for_product(other)
     tp = LC.replace("_lc.fits", "_tp.fits")
     fast = LC.replace("-s_lc.fits", "-a_fast-lc.fits")
@@ -94,6 +95,7 @@ def test_manifest_parses_exact_lc_urls_and_excludes_other_commands():
     wrong_tic_path = STSCI.replace("/0819/5886/", "/0819/5887/")
     text = manifest(LC, LC, tp, fast, wrong_sector) + "\n".join([
         f'curl -fL --output "{other}" "{direct}"',
+        f"curl -C - -L -o {slash_pid} https://mast.stsci.edu/api/v0.1/Download/file/?uri=mast:TESS/product/{slash_pid}",
         f"# curl -O {direct}",
         f"echo 'curl -O {STSCI}'",
         f"curl -O {STSCI}; echo invalid",
@@ -106,6 +108,8 @@ def test_manifest_parses_exact_lc_urls_and_excludes_other_commands():
          "mast_uri": f"mast:TESS/product/{LC}"},
         {"tic": 42, "sector": 1, "product_id": other, "s3_url": spoc_index.spoc_urls_for_product(other)[0],
          "stsci_url": direct, "mast_uri": f"mast:TESS/product/{other}"},
+        {"tic": 84, "sector": 1, "product_id": slash_pid, "s3_url": spoc_index.spoc_urls_for_product(slash_pid)[0],
+         "stsci_url": spoc_index.spoc_urls_for_product(slash_pid)[1], "mast_uri": f"mast:TESS/product/{slash_pid}"},
     ]
     assert spoc_index.spoc_urls_for_product(LC) == [S3, STSCI, MAST]
     assert spoc_index.spoc_urls_for_product(tp) == [url.replace(LC, tp) for url in (S3, STSCI, MAST)]

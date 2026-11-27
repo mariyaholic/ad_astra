@@ -4,6 +4,15 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### Official STScI `tesscurl_sector_*_lc.sh` manifests rejected by `parse_sector_manifest` due to `/Download/file/?uri=` slash
+
+- **Area:** data
+- **Problem cluster:** Pre-populating `scratch_dir("indexes") / "spoc_lc.sqlite"` from official `archive.stsci.edu/missions/tess/download_scripts/sector/tesscurl_sector_*_lc.sh` scripts indexed `0` sectors because every curl line failed the URL allowlist check in `spoc_index.parse_sector_manifest`.
+- **Root cause:** Official STScI TESS sector manifests emit `https://mast.stsci.edu/api/v0.1/Download/file/?uri=mast:TESS/product/<pid>` with a trailing slash before `?uri=`, whereas `spoc_index._MAST_DOWNLOAD` omitted the slash (`.../Download/file?uri=`), and offline unit tests generated synthetic manifests from `MAST_DOWNLOAD` rather than the live STScI format.
+- **Rationale:** Accepting both `/Download/file?uri=` and `/Download/file/?uri=` in `parse_sector_manifest` preserves strict host/path validation while parsing all official TESS sector manifests cleanly.
+- **Predicted vs observed:** Predicted `parse_sector_manifest` would index all live TESS sectors because offline manifest tests passed; observed `0` indexed sectors against live `tesscurl_sector_1_lc.sh` and `tesscurl_sector_85_lc.sh` until `/Download/file/?uri=` was added.
+- **Provenance:** `fix/spoc-manifest-slash`, 2026-11-26, `src/cygnus/spoc_index.py:55`, `tests/test_spoc_index_transport.py:99`.
+
 ### MAST CAOM `RemoteServiceError` burst during `v6-b06`..`v6-b08` and local SPOC index fallback
 
 - **Area:** data
