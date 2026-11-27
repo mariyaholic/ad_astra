@@ -1,0 +1,3601 @@
+{
+  "schema": "cygnus.pre_v6_46_resolution/1",
+  "generated_utc": "2026-11-27T12:19:23Z",
+  "total_targets": 46,
+  "disposition_counts": {
+    "CLOSED_GAP_OR_SAP_ARTIFACT": 30,
+    "CLOSED_STELLAR_VARIABILITY": 1,
+    "CLOSED_KNOWN_OR_DRIFTED_TOI": 6,
+    "CLOSED_BACKGROUND_OR_CENTROID": 7,
+    "CLOSED_EMPIRICAL_NULL": 1,
+    "CLOSED_WEAK_OR_NO_DIP": 1
+  },
+  "targets": [
+    {
+      "slug": "toi-2557-01",
+      "name": "TOI-2557.01",
+      "tic": 269400980,
+      "ra_deg": 119.245948,
+      "dec_deg": -49.473563,
+      "group": "incomplete",
+      "source_record": "docs/handbacks/t2-p02-b02-2026-10-02-10deebcecc06/ATTEMPTS/toi-2557-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "large; v-shaped",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S34(2459254.00): weak/negative box fit (SNR=-2.79); gap/SAP: one-sided flank coverage (left=314, right=9 < 15); near sector/orbit gap (0.06 d < 0.20 d)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2459254.00467,
+          "product": "tess2021014023720-s0034-0000000269400980-0204-s_lc.fits",
+          "sector": 34,
+          "depth_ppm": -1054.0,
+          "err_ppm": 377.7,
+          "snr": -2.79,
+          "duration_h": 1.44,
+          "sap_poly2_ppm": -502.6,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.062,
+            "n_left": 314,
+            "n_right": 9,
+            "note": "one-sided flank coverage (left=314, right=9 < 15); near sector/orbit gap (0.06 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "2557.01",
+                "phase": 0.5713,
+                "n_sector_transits": 2,
+                "median_primary_ppm": 3318.1,
+                "cat_depth_ppm": 5116.722044036076
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0044,
+            "peak_period_days": 0.5771,
+            "note": "peak Lomb-Scargle power 0.004 at P=0.577 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": 2.76,
+          "emp_pdc_frac": 0.025,
+          "max_eng_z": 2.47,
+          "worst_eng": "POS_CORR1=+2.5\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-2939-01",
+      "name": "TOI-2939.01",
+      "tic": 5485318,
+      "ra_deg": 149.759485,
+      "dec_deg": -22.94676,
+      "group": "incomplete",
+      "source_record": "docs/handbacks/t2-p02-b02-2026-10-02-10deebcecc06/ATTEMPTS/toi-2939-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S62(2459989.91): weak/negative box fit (SNR=3.42); gap/SAP: SAP/PDCSAP mismatch (SAP 429 ppm vs PDCSAP 2277 ppm)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2459989.90992,
+          "product": "tess2023043185947-s0062-0000000005485318-0254-s_lc.fits",
+          "sector": 62,
+          "depth_ppm": 2277.0,
+          "err_ppm": 666.4,
+          "snr": 3.42,
+          "duration_h": 3.9,
+          "sap_poly2_ppm": 429.4,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.209,
+            "n_left": 63,
+            "n_right": 288,
+            "note": "SAP/PDCSAP mismatch (SAP 429 ppm vs PDCSAP 2277 ppm)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "2939.01",
+                "phase": 0.2171,
+                "n_sector_transits": 5,
+                "median_primary_ppm": 10355.7,
+                "cat_depth_ppm": 9790.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0078,
+            "peak_period_days": 5.6589,
+            "note": "peak Lomb-Scargle power 0.008 at P=5.659 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -2.4,
+          "emp_pdc_frac": 0.145,
+          "max_eng_z": 33.01,
+          "worst_eng": "SAP_BKG=-33.0\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-2956-01",
+      "name": "TOI-2956.01",
+      "tic": 463508231,
+      "ra_deg": 154.066894,
+      "dec_deg": -55.712617,
+      "group": "incomplete",
+      "source_record": "docs/handbacks/t2-p02-b02-2026-10-02-10deebcecc06/ATTEMPTS/toi-2956-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S99(2461073.56): weak/negative box fit (SNR=3.46); gap/SAP: one-sided flank coverage (left=0, right=0 < 15); near sector/orbit gap (0.14 d < 0.20 d)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2461073.55624,
+          "product": "tess2026005125623-s0099-0000000463508231-0300-s_lc.fits",
+          "sector": 99,
+          "depth_ppm": 17393.4,
+          "err_ppm": 5022.2,
+          "snr": 3.46,
+          "duration_h": 10.58,
+          "sap_poly2_ppm": null,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.136,
+            "n_left": 0,
+            "n_right": 0,
+            "note": "one-sided flank coverage (left=0, right=0 < 15); near sector/orbit gap (0.14 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "2956.01",
+                "phase": 0.8872,
+                "n_sector_transits": 4,
+                "median_primary_ppm": 15864.2,
+                "cat_depth_ppm": 14790.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0169,
+            "peak_period_days": 15.0,
+            "note": "peak Lomb-Scargle power 0.017 at P=15.000 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": null,
+          "emp_pdc_frac": null,
+          "max_eng_z": 0.0,
+          "worst_eng": ""
+        }
+      ]
+    },
+    {
+      "slug": "toi-3431-01",
+      "name": "TOI-3431.01",
+      "tic": 270649648,
+      "ra_deg": 136.852675,
+      "dec_deg": 4.289924,
+      "group": "incomplete",
+      "source_record": "docs/handbacks/t2-p02-b02-2026-10-02-10deebcecc06/ATTEMPTS/toi-3431-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S61(2459987.55): weak/negative box fit (SNR=-2.81); gap/SAP: one-sided flank coverage (left=324, right=0 < 15); near sector/orbit gap (0.01 d < 0.20 d)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2459987.55195,
+          "product": "tess2023018032328-s0061-0000000270649648-0250-s_lc.fits",
+          "sector": 61,
+          "depth_ppm": -5613.2,
+          "err_ppm": 2000.9,
+          "snr": -2.81,
+          "duration_h": 0.5,
+          "sap_poly2_ppm": -5860.2,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.01,
+            "n_left": 324,
+            "n_right": 0,
+            "note": "one-sided flank coverage (left=324, right=0 < 15); near sector/orbit gap (0.01 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "3431.01",
+                "phase": 0.8209,
+                "n_sector_transits": 5,
+                "median_primary_ppm": 11297.5,
+                "cat_depth_ppm": 12270.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.009,
+            "peak_period_days": 8.1237,
+            "note": "peak Lomb-Scargle power 0.009 at P=8.124 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": 2.31,
+          "emp_pdc_frac": 0.03,
+          "max_eng_z": 485.2,
+          "worst_eng": "SAP_BKG=+485.2\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-5330-01",
+      "name": "TOI-5330.01",
+      "tic": 436843539,
+      "ra_deg": 40.451187,
+      "dec_deg": 24.102318,
+      "group": "incomplete",
+      "source_record": "docs/handbacks/t2-p02-b02-2026-10-02-10deebcecc06/ATTEMPTS/toi-5330-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S58(2459896.37): gap/SAP: one-sided flank coverage (left=202, right=0 < 15); near sector/orbit gap (0.09 d < 0.20 d); LS variability: peak Lomb-Scargle power 0.205 at P=7.203 d (fail >= 0.2, warn >= 0.08)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2459896.36785,
+          "product": "tess2022302161335-s0058-0000000436843539-0247-s_lc.fits",
+          "sector": 58,
+          "depth_ppm": 4605.4,
+          "err_ppm": 1120.0,
+          "snr": 4.11,
+          "duration_h": 6.0,
+          "sap_poly2_ppm": 9495.8,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.091,
+            "n_left": 202,
+            "n_right": 0,
+            "note": "one-sided flank coverage (left=202, right=0 < 15); near sector/orbit gap (0.09 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "5330.01",
+                "phase": 0.5704,
+                "n_sector_transits": 6,
+                "median_primary_ppm": 10104.4,
+                "cat_depth_ppm": 9270.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "failed",
+            "peak_power": 0.2049,
+            "peak_period_days": 7.2031,
+            "note": "peak Lomb-Scargle power 0.205 at P=7.203 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -2.9,
+          "emp_pdc_frac": 0.055,
+          "max_eng_z": 440.56,
+          "worst_eng": "SAP_BKG=+440.6\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-6224-01",
+      "name": "TOI-6224.01",
+      "tic": 66726479,
+      "ra_deg": 341.866559,
+      "dec_deg": 52.395133,
+      "group": "incomplete",
+      "source_record": "docs/handbacks/t2-p02-b02-2026-10-02-10deebcecc06/ATTEMPTS/toi-6224-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S83(2460584.28): weak/negative box fit (SNR=-2.87); gap/SAP: near sector/orbit gap (0.10 d < 0.20 d)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460584.27618,
+          "product": "tess2024249191853-s0083-0000000066726479-0280-s_lc.fits",
+          "sector": 83,
+          "depth_ppm": -8660.3,
+          "err_ppm": 3014.8,
+          "snr": -2.87,
+          "duration_h": 0.67,
+          "sap_poly2_ppm": -2926.7,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.102,
+            "n_left": 324,
+            "n_right": 38,
+            "note": "near sector/orbit gap (0.10 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "6224.01",
+                "phase": 0.7505,
+                "n_sector_transits": 16,
+                "median_primary_ppm": 19411.7,
+                "cat_depth_ppm": 18149.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0064,
+            "peak_period_days": 0.3154,
+            "note": "peak Lomb-Scargle power 0.006 at P=0.315 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": 2.12,
+          "emp_pdc_frac": 0.06,
+          "max_eng_z": 1.4,
+          "worst_eng": "MOM_CENTR2=-1.4\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-6370-01",
+      "name": "TOI-6370.01",
+      "tic": 251705938,
+      "ra_deg": 46.542182,
+      "dec_deg": 57.075669,
+      "group": "incomplete",
+      "source_record": "docs/handbacks/t2-p02-b02-2026-10-02-10deebcecc06/ATTEMPTS/toi-6370-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S86(2460637.06): weak/negative box fit (SNR=2.95); gap/SAP: near sector/orbit gap (0.15 d < 0.20 d)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460637.06146,
+          "product": "tess2024326142117-s0086-0000000251705938-0283-s_lc.fits",
+          "sector": 86,
+          "depth_ppm": 2089.2,
+          "err_ppm": 708.8,
+          "snr": 2.95,
+          "duration_h": 1.17,
+          "sap_poly2_ppm": 2610.8,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.153,
+            "n_left": 324,
+            "n_right": 74,
+            "note": "near sector/orbit gap (0.15 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "6370.01",
+                "phase": 0.2619,
+                "n_sector_transits": 5,
+                "median_primary_ppm": 7956.5,
+                "cat_depth_ppm": 7343.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0161,
+            "peak_period_days": 7.0078,
+            "note": "peak Lomb-Scargle power 0.016 at P=7.008 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -2.36,
+          "emp_pdc_frac": 0.085,
+          "max_eng_z": 9.23,
+          "worst_eng": "SAP_BKG=-9.2\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-6410-01",
+      "name": "TOI-6410.01",
+      "tic": 142916753,
+      "ra_deg": 119.337294,
+      "dec_deg": -18.758919,
+      "group": "incomplete",
+      "source_record": "docs/handbacks/t2-p02-b02-2026-10-02-10deebcecc06/ATTEMPTS/toi-6410-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S88(2460690.37): gap/SAP: one-sided flank coverage (left=0, right=288 < 15); engineering shift (SAP_BKG=-15.2\u03c3)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460690.37078,
+          "product": "tess2025014115807-s0088-0000000142916753-0285-s_lc.fits",
+          "sector": 88,
+          "depth_ppm": 4241.6,
+          "err_ppm": 721.7,
+          "snr": 5.88,
+          "duration_h": 9.0,
+          "sap_poly2_ppm": 1784.7,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.214,
+            "n_left": 0,
+            "n_right": 288,
+            "note": "one-sided flank coverage (left=0, right=288 < 15)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "6410.01",
+                "phase": 0.0945,
+                "n_sector_transits": 5,
+                "median_primary_ppm": 5975.6,
+                "cat_depth_ppm": 8719.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0136,
+            "peak_period_days": 4.7452,
+            "note": "peak Lomb-Scargle power 0.014 at P=4.745 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -2.6,
+          "emp_pdc_frac": 0.02,
+          "max_eng_z": 15.17,
+          "worst_eng": "SAP_BKG=-15.2\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-6521-01",
+      "name": "TOI-6521.01",
+      "tic": 382187347,
+      "ra_deg": 81.237585,
+      "dec_deg": -57.035477,
+      "group": "incomplete",
+      "source_record": "docs/handbacks/t2-p02-b02-2026-10-02-10deebcecc06/ATTEMPTS/toi-6521-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S94(2460880.79): weak/negative box fit (SNR=-3.97); gap/SAP: one-sided flank coverage (left=324, right=0 < 15); near sector/orbit gap (0.01 d < 0.20 d)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460880.78566,
+          "product": "tess2025180145000-s0094-0000000382187347-0291-s_lc.fits",
+          "sector": 94,
+          "depth_ppm": -48255.0,
+          "err_ppm": 12167.3,
+          "snr": -3.97,
+          "duration_h": 0.5,
+          "sap_poly2_ppm": -27987.0,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.006,
+            "n_left": 324,
+            "n_right": 0,
+            "note": "one-sided flank coverage (left=324, right=0 < 15); near sector/orbit gap (0.01 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "6521.01",
+                "phase": 0.706,
+                "n_sector_transits": 6,
+                "median_primary_ppm": 34312.4,
+                "cat_depth_ppm": 41493.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0059,
+            "peak_period_days": 12.3679,
+            "note": "peak Lomb-Scargle power 0.006 at P=12.368 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": 8.28,
+          "emp_pdc_frac": 0.0,
+          "max_eng_z": 46.65,
+          "worst_eng": "SAP_BKG=+46.6\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-6769-01",
+      "name": "TOI-6769.01",
+      "tic": 304430662,
+      "ra_deg": 259.595573,
+      "dec_deg": -62.931814,
+      "group": "incomplete",
+      "source_record": "docs/handbacks/t2-p02-b02-2026-10-02-10deebcecc06/ATTEMPTS/toi-6769-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S93(2460849.81): gap/SAP: near sector/orbit gap (0.08 d < 0.20 d); LS variability: peak Lomb-Scargle power 0.354 at P=6.730 d (fail >= 0.2, warn >= 0.08)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460849.8148,
+          "product": "tess2025154050500-s0093-0000000304430662-0290-s_lc.fits",
+          "sector": 93,
+          "depth_ppm": 24767.0,
+          "err_ppm": 1159.5,
+          "snr": 21.36,
+          "duration_h": 5.02,
+          "sap_poly2_ppm": 10708.7,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.077,
+            "n_left": 288,
+            "n_right": 185,
+            "note": "near sector/orbit gap (0.08 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "6769.01",
+                "phase": 0.5684,
+                "n_sector_transits": 4,
+                "median_primary_ppm": 12542.5,
+                "cat_depth_ppm": 10855.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "failed",
+            "peak_power": 0.3535,
+            "peak_period_days": 6.7305,
+            "note": "peak Lomb-Scargle power 0.354 at P=6.730 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -15.66,
+          "emp_pdc_frac": 0.0,
+          "max_eng_z": 74.86,
+          "worst_eng": "POS_CORR2=-74.9\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-6831-01",
+      "name": "TOI-6831.01",
+      "tic": 380884709,
+      "ra_deg": 16.276924,
+      "dec_deg": 8.444581,
+      "group": "incomplete",
+      "source_record": "docs/handbacks/t2-p02-b02-2026-10-02-10deebcecc06/ATTEMPTS/toi-6831-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "variable host; detected in K2 + TESS",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S43(2459498.24): weak/negative box fit (SNR=3.22); gap/SAP: one-sided flank coverage (left=324, right=0 < 15); near sector/orbit gap (0.03 d < 0.20 d)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2459498.24395,
+          "product": "tess2021258175143-s0043-0000000380884709-0214-s_lc.fits",
+          "sector": 43,
+          "depth_ppm": 1186.6,
+          "err_ppm": 369.0,
+          "snr": 3.22,
+          "duration_h": 0.96,
+          "sap_poly2_ppm": 756.4,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.032,
+            "n_left": 324,
+            "n_right": 0,
+            "note": "one-sided flank coverage (left=324, right=0 < 15); near sector/orbit gap (0.03 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "6831.01",
+                "phase": 0.5713,
+                "n_sector_transits": 0,
+                "median_primary_ppm": null,
+                "cat_depth_ppm": 3388.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "failed",
+            "peak_power": 0.2974,
+            "peak_period_days": 5.6399,
+            "note": "peak Lomb-Scargle power 0.297 at P=5.640 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -3.39,
+          "emp_pdc_frac": 0.01,
+          "max_eng_z": 117.53,
+          "worst_eng": "SAP_BKG=+117.5\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-346-01",
+      "name": "TOI-346.01",
+      "tic": 118327533,
+      "ra_deg": 10.344507,
+      "dec_deg": -37.34302,
+      "group": "screen only",
+      "source_record": "campaigns/toi-346-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "V-shaped; period 2x alerted period (8.2815 d)",
+      "n_grouped_events": 4,
+      "n_survivors": 1,
+      "final_disposition": "CLOSED_STELLAR_VARIABILITY",
+      "fail_reasons": [
+        "S104(2461185.11): gap/SAP: near sector/orbit gap (0.07 d < 0.20 d); ephemeris: 346.01 catalog primary not recovered in sector (-861 vs 14010 ppm) while event depth (17533 ppm) matches \u2014 likely drifted ephemeris",
+        "S104(2461201.66): ephemeris: 346.01 catalog primary not recovered in sector (-861 vs 14010 ppm) while event depth (19494 ppm) matches \u2014 likely drifted ephemeris",
+        "S106(2461251.31): ephemeris: 346.01 catalog primary not recovered in sector (-1039 vs 14010 ppm) while event depth (21198 ppm) matches \u2014 likely drifted ephemeris; engineering shift (SAP_BKG=-21.7\u03c3)"
+      ],
+      "survivors": [
+        {
+          "t_mid": 2461218.2172,
+          "product": "tess2026164183000-s0105-0000000118327533-0307-s_lc.fits",
+          "sector": 105,
+          "depth_ppm": 19763.9,
+          "err_ppm": 868.1,
+          "snr": 22.77,
+          "duration_h": 1.63,
+          "sap_poly2_ppm": 19197.3,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "passed",
+            "min_gap_days": 0.547,
+            "n_left": 323,
+            "n_right": 316,
+            "note": "min_gap 0.55 d, flanks L=323/R=316, SAP/PDCSAP consistent"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "346.01",
+                "phase": 0.9569,
+                "n_sector_transits": 0,
+                "median_primary_ppm": null,
+                "cat_depth_ppm": 14010.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "inconclusive",
+            "peak_power": 0.1447,
+            "peak_period_days": 3.6625,
+            "note": "peak Lomb-Scargle power 0.145 at P=3.663 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -19.38,
+          "emp_pdc_frac": 0.0,
+          "max_eng_z": 3.02,
+          "worst_eng": "SAP_BKG=+3.0\u03c3"
+        }
+      ],
+      "tpf_results": [
+        {
+          "tpf_product": "tess2026164183000-s0105-0000000118327533-0307-s_tp.fits",
+          "t_mid": 2461218.2172,
+          "loc_state": "failed",
+          "offset_arcsec": 96.14,
+          "offset_sigma": 96.19,
+          "ap_frac": 0.61
+        }
+      ],
+      "multi_ls": [
+        {
+          "sector": 104,
+          "power": 0.1116,
+          "period_d": 3.902,
+          "state": "inconclusive"
+        },
+        {
+          "sector": 105,
+          "power": 0.1447,
+          "period_d": 3.6625,
+          "state": "inconclusive"
+        },
+        {
+          "sector": 106,
+          "power": 0.1082,
+          "period_d": 3.7509,
+          "state": "inconclusive"
+        },
+        {
+          "sector": 29,
+          "power": 0.0186,
+          "period_d": 4.0887,
+          "state": "passed"
+        },
+        {
+          "sector": 69,
+          "power": 0.3227,
+          "period_d": 3.6121,
+          "state": "failed"
+        },
+        {
+          "sector": 96,
+          "power": 0.0966,
+          "period_d": 3.6161,
+          "state": "inconclusive"
+        }
+      ],
+      "bls_summary": {
+        "n_sectors": 6,
+        "period_d": 16.5466,
+        "depth_ppm": 14896.0,
+        "snr": 10.8,
+        "n_pos": 4,
+        "n_cov": 5
+      },
+      "ev_audits": [
+        {
+          "t_mid": 2461185.11194,
+          "product": "tess2026137223500-s0104-0000000118327533-0306-s_lc.fits",
+          "sector": 104,
+          "depth_ppm": 17532.8,
+          "err_ppm": 881.2,
+          "snr": 19.9,
+          "duration_h": 1.63,
+          "sap_poly2_ppm": 19481.4,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.071,
+            "n_left": 168,
+            "n_right": 323,
+            "note": "near sector/orbit gap (0.07 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "failed",
+            "checked": [
+              {
+                "toi": "346.01",
+                "phase": 0.9582,
+                "n_sector_transits": 2,
+                "median_primary_ppm": -860.6,
+                "cat_depth_ppm": 14010.0
+              }
+            ],
+            "note": "346.01 catalog primary not recovered in sector (-861 vs 14010 ppm) while event depth (17533 ppm) matches \u2014 likely drifted ephemeris"
+          },
+          "sinusoidal_variability": {
+            "state": "inconclusive",
+            "peak_power": 0.1116,
+            "peak_period_days": 3.902,
+            "note": "peak Lomb-Scargle power 0.112 at P=3.902 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -16.36,
+          "emp_pdc_frac": 0.005,
+          "max_eng_z": 83.17,
+          "worst_eng": "POS_CORR2=+83.2\u03c3"
+        },
+        {
+          "t_mid": 2461201.6611,
+          "product": "tess2026137223500-s0104-0000000118327533-0306-s_lc.fits",
+          "sector": 104,
+          "depth_ppm": 19494.4,
+          "err_ppm": 771.8,
+          "snr": 25.26,
+          "duration_h": 2.0,
+          "sap_poly2_ppm": 19482.5,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "passed",
+            "min_gap_days": 2.852,
+            "n_left": 315,
+            "n_right": 315,
+            "note": "min_gap 2.85 d, flanks L=315/R=315, SAP/PDCSAP consistent"
+          },
+          "ephemeris_drift": {
+            "state": "failed",
+            "checked": [
+              {
+                "toi": "346.01",
+                "phase": 0.9573,
+                "n_sector_transits": 2,
+                "median_primary_ppm": -860.6,
+                "cat_depth_ppm": 14010.0
+              }
+            ],
+            "note": "346.01 catalog primary not recovered in sector (-861 vs 14010 ppm) while event depth (19494 ppm) matches \u2014 likely drifted ephemeris"
+          },
+          "sinusoidal_variability": {
+            "state": "inconclusive",
+            "peak_power": 0.1116,
+            "peak_period_days": 3.902,
+            "note": "peak Lomb-Scargle power 0.112 at P=3.902 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -21.38,
+          "emp_pdc_frac": 0.0,
+          "max_eng_z": 1.14,
+          "worst_eng": "MOM_CENTR1=+1.1\u03c3"
+        },
+        {
+          "t_mid": 2461218.2172,
+          "product": "tess2026164183000-s0105-0000000118327533-0307-s_lc.fits",
+          "sector": 105,
+          "depth_ppm": 19763.9,
+          "err_ppm": 868.1,
+          "snr": 22.77,
+          "duration_h": 1.63,
+          "sap_poly2_ppm": 19197.3,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "passed",
+            "min_gap_days": 0.547,
+            "n_left": 323,
+            "n_right": 316,
+            "note": "min_gap 0.55 d, flanks L=323/R=316, SAP/PDCSAP consistent"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "346.01",
+                "phase": 0.9569,
+                "n_sector_transits": 0,
+                "median_primary_ppm": null,
+                "cat_depth_ppm": 14010.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "inconclusive",
+            "peak_power": 0.1447,
+            "peak_period_days": 3.6625,
+            "note": "peak Lomb-Scargle power 0.145 at P=3.663 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -19.38,
+          "emp_pdc_frac": 0.0,
+          "max_eng_z": 3.02,
+          "worst_eng": "SAP_BKG=+3.0\u03c3"
+        },
+        {
+          "t_mid": 2461251.31316,
+          "product": "tess2026192185000-s0106-0000000118327533-0308-s_lc.fits",
+          "sector": 106,
+          "depth_ppm": 21197.8,
+          "err_ppm": 799.9,
+          "snr": 26.5,
+          "duration_h": 1.63,
+          "sap_poly2_ppm": 21038.9,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "passed",
+            "min_gap_days": 0.995,
+            "n_left": 323,
+            "n_right": 262,
+            "note": "min_gap 1.00 d, flanks L=323/R=262, SAP/PDCSAP consistent"
+          },
+          "ephemeris_drift": {
+            "state": "failed",
+            "checked": [
+              {
+                "toi": "346.01",
+                "phase": 0.9551,
+                "n_sector_transits": 2,
+                "median_primary_ppm": -1038.8,
+                "cat_depth_ppm": 14010.0
+              }
+            ],
+            "note": "346.01 catalog primary not recovered in sector (-1039 vs 14010 ppm) while event depth (21198 ppm) matches \u2014 likely drifted ephemeris"
+          },
+          "sinusoidal_variability": {
+            "state": "inconclusive",
+            "peak_power": 0.1082,
+            "peak_period_days": 3.7509,
+            "note": "peak Lomb-Scargle power 0.108 at P=3.751 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -24.26,
+          "emp_pdc_frac": 0.0,
+          "max_eng_z": 21.72,
+          "worst_eng": "SAP_BKG=-21.7\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-1891-01",
+      "name": "TOI-1891.01",
+      "tic": 139198430,
+      "ra_deg": 345.630986,
+      "dec_deg": -46.085195,
+      "group": "screen only",
+      "source_record": "campaigns/toi-1891-01",
+      "exofop_disp": "APC",
+      "exofop_comments": "Formerly a single; v-shaped; CTOI from Juha Lipponen; TFOP SM/APC/BEB",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S28(2459072.05): gap/SAP: one-sided flank coverage (left=324, right=0 < 15); near sector/orbit gap (0.01 d < 0.20 d); SAP/PDCSAP mismatch (SAP 83 ppm vs PDCSAP 848 ppm); engineering shift (SAP_BKG=-57.8\u03c3)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2459072.04795,
+          "product": "tess2020212050318-s0028-0000000139198430-0190-s_lc.fits",
+          "sector": 28,
+          "depth_ppm": 848.0,
+          "err_ppm": 176.6,
+          "snr": 4.8,
+          "duration_h": 1.25,
+          "sap_poly2_ppm": 83.3,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.015,
+            "n_left": 324,
+            "n_right": 0,
+            "note": "one-sided flank coverage (left=324, right=0 < 15); near sector/orbit gap (0.01 d < 0.20 d); SAP/PDCSAP mismatch (SAP 83 ppm vs PDCSAP 848 ppm)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "1891.01",
+                "phase": 0.1036,
+                "n_sector_transits": 1,
+                "median_primary_ppm": 2263.8,
+                "cat_depth_ppm": 3829.5471528033436
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0054,
+            "peak_period_days": 15.0,
+            "note": "peak Lomb-Scargle power 0.005 at P=15.000 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -6.24,
+          "emp_pdc_frac": 0.005,
+          "max_eng_z": 57.81,
+          "worst_eng": "SAP_BKG=-57.8\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-2562-01",
+      "name": "TOI-2562.01",
+      "tic": 420177051,
+      "ra_deg": 292.018975,
+      "dec_deg": 77.378608,
+      "group": "screen only",
+      "source_record": "campaigns/toi-2562-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "CTOI from Olmschenk (2021)",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_KNOWN_OR_DRIFTED_TOI",
+      "fail_reasons": [
+        "S50(2459665.32): weak/negative box fit (SNR=-6.89); TOI-2562.01 primary wing (ph=0.9599)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2459665.31955,
+          "product": "tess2022085151738-s0050-0000000420177051-0222-s_lc.fits",
+          "sector": 50,
+          "depth_ppm": -10562.1,
+          "err_ppm": 1533.2,
+          "snr": -6.89,
+          "duration_h": 5.0,
+          "sap_poly2_ppm": -15080.8,
+          "primary_wing": "TOI-2562.01 primary wing (ph=0.9599)",
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.049,
+            "n_left": 0,
+            "n_right": 239,
+            "note": "one-sided flank coverage (left=0, right=239 < 15); near sector/orbit gap (0.05 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "2562.01",
+                "phase": 0.9599,
+                "n_sector_transits": 6,
+                "median_primary_ppm": 9594.1,
+                "cat_depth_ppm": 11397.208109037267
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0049,
+            "peak_period_days": 0.6889,
+            "note": "peak Lomb-Scargle power 0.005 at P=0.689 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": 15.2,
+          "emp_pdc_frac": 0.0,
+          "max_eng_z": 16.65,
+          "worst_eng": "POS_CORR2=-16.6\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-3868-01",
+      "name": "TOI-3868.01",
+      "tic": 310994622,
+      "ra_deg": 203.567211,
+      "dec_deg": 65.128389,
+      "group": "screen only",
+      "source_record": "campaigns/toi-3868-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S75(2460339.82): weak/negative box fit (SNR=3.29); gap/SAP: one-sided flank coverage (left=0, right=324 < 15); near sector/orbit gap (0.03 d < 0.20 d)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460339.81522,
+          "product": "tess2024030031500-s0075-0000000310994622-0270-s_lc.fits",
+          "sector": 75,
+          "depth_ppm": 2484.5,
+          "err_ppm": 756.2,
+          "snr": 3.29,
+          "duration_h": 1.25,
+          "sap_poly2_ppm": 2634.2,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.028,
+            "n_left": 0,
+            "n_right": 324,
+            "note": "one-sided flank coverage (left=0, right=324 < 15); near sector/orbit gap (0.03 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "3868.01",
+                "phase": 0.5679,
+                "n_sector_transits": 2,
+                "median_primary_ppm": 9011.7,
+                "cat_depth_ppm": 9420.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0643,
+            "peak_period_days": 3.5295,
+            "note": "peak Lomb-Scargle power 0.064 at P=3.530 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -2.85,
+          "emp_pdc_frac": 0.035,
+          "max_eng_z": 23.06,
+          "worst_eng": "POS_CORR2=-23.1\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-5571-01",
+      "name": "TOI-5571.01",
+      "tic": 88565745,
+      "ra_deg": 106.990414,
+      "dec_deg": 60.01161,
+      "group": "screen only",
+      "source_record": "campaigns/toi-5571-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search; period likely shorter than max period of ~731.5 days",
+      "n_grouped_events": 2,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_KNOWN_OR_DRIFTED_TOI",
+      "fail_reasons": [
+        "S60(2459959.66): ephemeris: 5571.01 phase 0.5112 within \u00b10.03 of 0.5 (half-period/secondary)",
+        "S73(2460298.82): gap/SAP: near sector/orbit gap (0.12 d < 0.20 d); LS variability: peak Lomb-Scargle power 0.267 at P=2.742 d (fail >= 0.2, warn >= 0.08)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2459959.65915,
+          "product": "tess2022357055054-s0060-0000000088565745-0249-s_lc.fits",
+          "sector": 60,
+          "depth_ppm": 1425.9,
+          "err_ppm": 171.0,
+          "snr": 8.34,
+          "duration_h": 7.5,
+          "sap_poly2_ppm": 1238.1,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "passed",
+            "min_gap_days": 2.928,
+            "n_left": 288,
+            "n_right": 288,
+            "note": "min_gap 2.93 d, flanks L=288/R=288, SAP/PDCSAP consistent"
+          },
+          "ephemeris_drift": {
+            "state": "failed",
+            "checked": [
+              {
+                "toi": "5571.01",
+                "phase": 0.5112,
+                "n_sector_transits": 0,
+                "median_primary_ppm": null,
+                "cat_depth_ppm": 5900.0
+              }
+            ],
+            "note": "5571.01 phase 0.5112 within \u00b10.03 of 0.5 (half-period/secondary)"
+          },
+          "sinusoidal_variability": {
+            "state": "inconclusive",
+            "peak_power": 0.086,
+            "peak_period_days": 2.8046,
+            "note": "peak Lomb-Scargle power 0.086 at P=2.805 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -1.76,
+          "emp_pdc_frac": 0.025,
+          "max_eng_z": 0.83,
+          "worst_eng": "SAP_BKG=+0.8\u03c3"
+        },
+        {
+          "t_mid": 2460298.82219,
+          "product": "tess2023341045131-s0073-0000000088565745-0268-s_lc.fits",
+          "sector": 73,
+          "depth_ppm": 1340.5,
+          "err_ppm": 232.1,
+          "snr": 5.77,
+          "duration_h": 6.25,
+          "sap_poly2_ppm": 3052.3,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.123,
+            "n_left": 287,
+            "n_right": 184,
+            "note": "near sector/orbit gap (0.12 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "5571.01",
+                "phase": 0.9749,
+                "n_sector_transits": 0,
+                "median_primary_ppm": null,
+                "cat_depth_ppm": 5900.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "failed",
+            "peak_power": 0.2671,
+            "peak_period_days": 2.7424,
+            "note": "peak Lomb-Scargle power 0.267 at P=2.742 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -2.06,
+          "emp_pdc_frac": 0.0,
+          "max_eng_z": 106.44,
+          "worst_eng": "POS_CORR2=-106.4\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-2192-01",
+      "name": "TOI-2192.01",
+      "tic": 277890574,
+      "ra_deg": 353.281713,
+      "dec_deg": -76.819155,
+      "group": "screen only",
+      "source_record": "campaigns/toi-2192-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "possible odd-even",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S68(2460168.73): weak/negative box fit (SNR=-3.29); gap/SAP: one-sided flank coverage (left=0, right=288 < 15); near sector/orbit gap (0.11 d < 0.20 d)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460168.72943,
+          "product": "tess2023209231226-s0068-0000000277890574-0262-s_lc.fits",
+          "sector": 68,
+          "depth_ppm": -3065.2,
+          "err_ppm": 931.7,
+          "snr": -3.29,
+          "duration_h": 7.5,
+          "sap_poly2_ppm": -1907.8,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.107,
+            "n_left": 0,
+            "n_right": 288,
+            "note": "one-sided flank coverage (left=0, right=288 < 15); near sector/orbit gap (0.11 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "2192.01",
+                "phase": 0.269,
+                "n_sector_transits": 2,
+                "median_primary_ppm": 8817.6,
+                "cat_depth_ppm": 10552.2490654263
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0047,
+            "peak_period_days": 0.2207,
+            "note": "peak Lomb-Scargle power 0.005 at P=0.221 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": 4.66,
+          "emp_pdc_frac": 0.045,
+          "max_eng_z": 160.25,
+          "worst_eng": "SAP_BKG=+160.3\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-2223-01",
+      "name": "TOI-2223.01",
+      "tic": 273695332,
+      "ra_deg": 18.689893,
+      "dec_deg": -81.982165,
+      "group": "screen only",
+      "source_record": "campaigns/toi-2223-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "",
+      "n_grouped_events": 2,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S68(2460165.53): weak/negative box fit (SNR=3.78); gap/SAP: one-sided flank coverage (left=315, right=0 < 15); near sector/orbit gap (0.05 d < 0.20 d)",
+        "S68(2460179.41): weak/negative box fit (SNR=2.37); gap/SAP: near sector/orbit gap (0.08 d < 0.20 d)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460165.53371,
+          "product": "tess2023209231226-s0068-0000000273695332-0262-s_lc.fits",
+          "sector": 68,
+          "depth_ppm": 2777.0,
+          "err_ppm": 733.9,
+          "snr": 3.78,
+          "duration_h": 2.0,
+          "sap_poly2_ppm": 1415.1,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.045,
+            "n_left": 315,
+            "n_right": 0,
+            "note": "one-sided flank coverage (left=315, right=0 < 15); near sector/orbit gap (0.05 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "failed",
+            "checked": [
+              {
+                "toi": "2223.01",
+                "phase": 0.4798,
+                "n_sector_transits": 4,
+                "median_primary_ppm": 6146.2,
+                "cat_depth_ppm": 6887.42003943256
+              }
+            ],
+            "note": "2223.01 phase 0.4798 within \u00b10.03 of 0.5 (half-period/secondary)"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0086,
+            "peak_period_days": 1.5698,
+            "note": "peak Lomb-Scargle power 0.009 at P=1.570 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -4.87,
+          "emp_pdc_frac": 0.025,
+          "max_eng_z": 85.75,
+          "worst_eng": "SAP_BKG=+85.8\u03c3"
+        },
+        {
+          "t_mid": 2460179.41467,
+          "product": "tess2023209231226-s0068-0000000273695332-0262-s_lc.fits",
+          "sector": 68,
+          "depth_ppm": 2028.9,
+          "err_ppm": 854.9,
+          "snr": 2.37,
+          "duration_h": 0.88,
+          "sap_poly2_ppm": 2099.7,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.076,
+            "n_left": 325,
+            "n_right": 19,
+            "note": "near sector/orbit gap (0.08 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "failed",
+            "checked": [
+              {
+                "toi": "2223.01",
+                "phase": 0.4826,
+                "n_sector_transits": 4,
+                "median_primary_ppm": 6146.2,
+                "cat_depth_ppm": 6887.42003943256
+              }
+            ],
+            "note": "2223.01 phase 0.4826 within \u00b10.03 of 0.5 (half-period/secondary)"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0086,
+            "peak_period_days": 1.5698,
+            "note": "peak Lomb-Scargle power 0.009 at P=1.570 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -2.34,
+          "emp_pdc_frac": 0.045,
+          "max_eng_z": 18.22,
+          "worst_eng": "SAP_BKG=-18.2\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-2248-01",
+      "name": "TOI-2248.01",
+      "tic": 179580045,
+      "ra_deg": 80.624017,
+      "dec_deg": -70.254329,
+      "group": "screen only",
+      "source_record": "campaigns/toi-2248-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "Gaia DR2 RV error 6.6 km/s; some phased scatter",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S62(2460013.81): gap/SAP: one-sided flank coverage (left=288, right=0 < 15); engineering shift (SAP_BKG=-207.3\u03c3)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460013.80501,
+          "product": "tess2023043185947-s0062-0000000179580045-0254-s_lc.fits",
+          "sector": 62,
+          "depth_ppm": 2609.5,
+          "err_ppm": 206.5,
+          "snr": 12.64,
+          "duration_h": 7.5,
+          "sap_poly2_ppm": 2060.4,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.203,
+            "n_left": 288,
+            "n_right": 0,
+            "note": "one-sided flank coverage (left=288, right=0 < 15)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "2248.01",
+                "phase": 0.972,
+                "n_sector_transits": 0,
+                "median_primary_ppm": null,
+                "cat_depth_ppm": 3710.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0735,
+            "peak_period_days": 0.5037,
+            "note": "peak Lomb-Scargle power 0.074 at P=0.504 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -3.17,
+          "emp_pdc_frac": 0.0,
+          "max_eng_z": 207.32,
+          "worst_eng": "SAP_BKG=-207.3\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-2876-01",
+      "name": "TOI-2876.01",
+      "tic": 10827386,
+      "ra_deg": 110.247353,
+      "dec_deg": -21.114638,
+      "group": "screen only",
+      "source_record": "campaigns/toi-2876-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_BACKGROUND_OR_CENTROID",
+      "fail_reasons": [
+        "S87(2460679.57): weak/negative box fit (SNR=1.73); engineering shift (SAP_BKG=+24.0\u03c3)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460679.57259,
+          "product": "tess2024353092137-s0087-0000000010827386-0284-s_lc.fits",
+          "sector": 87,
+          "depth_ppm": 1290.3,
+          "err_ppm": 746.5,
+          "snr": 1.73,
+          "duration_h": 0.88,
+          "sap_poly2_ppm": 1055.5,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "passed",
+            "min_gap_days": 0.249,
+            "n_left": 144,
+            "n_right": 324,
+            "note": "min_gap 0.25 d, flanks L=144/R=324, SAP/PDCSAP consistent"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "2876.01",
+                "phase": 0.1892,
+                "n_sector_transits": 3,
+                "median_primary_ppm": 7627.6,
+                "cat_depth_ppm": 9530.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0064,
+            "peak_period_days": 2.9471,
+            "note": "peak Lomb-Scargle power 0.006 at P=2.947 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -1.6,
+          "emp_pdc_frac": 0.085,
+          "max_eng_z": 23.98,
+          "worst_eng": "SAP_BKG=+24.0\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-2961-01",
+      "name": "TOI-2961.01",
+      "tic": 446684383,
+      "ra_deg": 156.12964,
+      "dec_deg": -49.765876,
+      "group": "screen only",
+      "source_record": "campaigns/toi-2961-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S63(2460040.79): weak/negative box fit (SNR=-2.66); gap/SAP: near sector/orbit gap (0.12 d < 0.20 d)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460040.78519,
+          "product": "tess2023069172124-s0063-0000000446684383-0255-s_lc.fits",
+          "sector": 63,
+          "depth_ppm": -2177.0,
+          "err_ppm": 818.4,
+          "snr": -2.66,
+          "duration_h": 2.0,
+          "sap_poly2_ppm": -2571.2,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.117,
+            "n_left": 152,
+            "n_right": 40,
+            "note": "near sector/orbit gap (0.12 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "failed",
+            "checked": [
+              {
+                "toi": "2961.01",
+                "phase": 0.5193,
+                "n_sector_transits": 6,
+                "median_primary_ppm": 10456.6,
+                "cat_depth_ppm": 10220.0
+              }
+            ],
+            "note": "2961.01 phase 0.5193 within \u00b10.03 of 0.5 (half-period/secondary)"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0067,
+            "peak_period_days": 0.5881,
+            "note": "peak Lomb-Scargle power 0.007 at P=0.588 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": 1.82,
+          "emp_pdc_frac": 0.09,
+          "max_eng_z": 22.79,
+          "worst_eng": "SAP_BKG=-22.8\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-3150-01",
+      "name": "TOI-3150.01",
+      "tic": 195256633,
+      "ra_deg": 222.683091,
+      "dec_deg": -57.761231,
+      "group": "screen only",
+      "source_record": "campaigns/toi-3150-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "V-shaped; found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_EMPIRICAL_NULL",
+      "fail_reasons": [
+        "S101(2461125.30): empirical null failed (3.5% random epochs as extreme, z=-3.08)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2461125.30285,
+          "product": "tess2026060005000-s0101-0000000195256633-0303-s_lc.fits",
+          "sector": 101,
+          "depth_ppm": 4297.9,
+          "err_ppm": 930.6,
+          "snr": 4.62,
+          "duration_h": 1.63,
+          "sap_poly2_ppm": 2881.3,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "passed",
+            "min_gap_days": 0.516,
+            "n_left": 323,
+            "n_right": 323,
+            "note": "min_gap 0.52 d, flanks L=323/R=323, SAP/PDCSAP consistent"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "3150.01",
+                "phase": 0.7972,
+                "n_sector_transits": 4,
+                "median_primary_ppm": 8441.1,
+                "cat_depth_ppm": 7220.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.012,
+            "peak_period_days": 4.1298,
+            "note": "peak Lomb-Scargle power 0.012 at P=4.130 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -3.08,
+          "emp_pdc_frac": 0.035,
+          "max_eng_z": 2.8,
+          "worst_eng": "SAP_BKG=-2.8\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-3240-01",
+      "name": "TOI-3240.01",
+      "tic": 241514551,
+      "ra_deg": 206.327123,
+      "dec_deg": -50.480521,
+      "group": "screen only",
+      "source_record": "campaigns/toi-3240-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S65(2460094.62): weak/negative box fit (SNR=-2.46); gap/SAP: one-sided flank coverage (left=288, right=0 < 15); near sector/orbit gap (0.09 d < 0.20 d)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460094.61805,
+          "product": "tess2023124020739-s0065-0000000241514551-0259-s_lc.fits",
+          "sector": 65,
+          "depth_ppm": -3748.7,
+          "err_ppm": 1521.5,
+          "snr": -2.46,
+          "duration_h": 7.5,
+          "sap_poly2_ppm": -3507.0,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.087,
+            "n_left": 288,
+            "n_right": 0,
+            "note": "one-sided flank coverage (left=288, right=0 < 15); near sector/orbit gap (0.09 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "3240.01",
+                "phase": 0.8532,
+                "n_sector_transits": 5,
+                "median_primary_ppm": 14981.9,
+                "cat_depth_ppm": 20113.086550444827
+              },
+              {
+                "toi": "3240.02",
+                "phase": 0.3081,
+                "n_sector_transits": 3,
+                "median_primary_ppm": 4482.6,
+                "cat_depth_ppm": 6266.846560188368
+              }
+            ],
+            "note": "checked 2 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0118,
+            "peak_period_days": 12.5774,
+            "note": "peak Lomb-Scargle power 0.012 at P=12.577 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": 6.64,
+          "emp_pdc_frac": 0.01,
+          "max_eng_z": 142.95,
+          "worst_eng": "SAP_BKG=+142.9\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-3242-01",
+      "name": "TOI-3242.01",
+      "tic": 209923610,
+      "ra_deg": 211.181028,
+      "dec_deg": -55.447698,
+      "group": "screen only",
+      "source_record": "campaigns/toi-3242-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_BACKGROUND_OR_CENTROID",
+      "fail_reasons": [
+        "S101(2461125.27): weak/negative box fit (SNR=-2.66); engineering shift (SAP_BKG=-15.7\u03c3)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2461125.2742,
+          "product": "tess2026060005000-s0101-0000000209923610-0303-s_lc.fits",
+          "sector": 101,
+          "depth_ppm": -3365.3,
+          "err_ppm": 1263.3,
+          "snr": -2.66,
+          "duration_h": 1.63,
+          "sap_poly2_ppm": -1089.9,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "passed",
+            "min_gap_days": 0.237,
+            "n_left": 323,
+            "n_right": 134,
+            "note": "min_gap 0.24 d, flanks L=323/R=134, SAP/PDCSAP consistent"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "3242.01",
+                "phase": 0.6493,
+                "n_sector_transits": 8,
+                "median_primary_ppm": 15801.0,
+                "cat_depth_ppm": 10600.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0303,
+            "peak_period_days": 8.2627,
+            "note": "peak Lomb-Scargle power 0.030 at P=8.263 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": 1.56,
+          "emp_pdc_frac": 0.125,
+          "max_eng_z": 15.75,
+          "worst_eng": "SAP_BKG=-15.7\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-3437-01",
+      "name": "TOI-3437.01",
+      "tic": 132313173,
+      "ra_deg": 119.412446,
+      "dec_deg": -41.241508,
+      "group": "screen only",
+      "source_record": "campaigns/toi-3437-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S88(2460691.27): weak/negative box fit (SNR=-2.71); gap/SAP: one-sided flank coverage (left=0, right=289 < 15); near sector/orbit gap (0.09 d < 0.20 d)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460691.27185,
+          "product": "tess2025014115807-s0088-0000000132313173-0285-s_lc.fits",
+          "sector": 88,
+          "depth_ppm": -6413.7,
+          "err_ppm": 2370.0,
+          "snr": -2.71,
+          "duration_h": 3.12,
+          "sap_poly2_ppm": -910.9,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.09,
+            "n_left": 0,
+            "n_right": 289,
+            "note": "one-sided flank coverage (left=0, right=289 < 15); near sector/orbit gap (0.09 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "3437.01",
+                "phase": 0.2071,
+                "n_sector_transits": 5,
+                "median_primary_ppm": 8931.7,
+                "cat_depth_ppm": 16931.1672966008
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0177,
+            "peak_period_days": 3.5899,
+            "note": "peak Lomb-Scargle power 0.018 at P=3.590 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": 2.35,
+          "emp_pdc_frac": 0.035,
+          "max_eng_z": 5.38,
+          "worst_eng": "SAP_BKG=+5.4\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-3445-01",
+      "name": "TOI-3445.01",
+      "tic": 364431259,
+      "ra_deg": 244.138351,
+      "dec_deg": -41.073966,
+      "group": "screen only",
+      "source_record": "campaigns/toi-3445-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S103(2461153.07): gap/SAP: one-sided flank coverage (left=0, right=323 < 15); near sector/orbit gap (0.02 d < 0.20 d); engineering shift (SAP_BKG=+124.3\u03c3)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2461153.06988,
+          "product": "tess2026111101500-s0103-0000000364431259-0305-s_lc.fits",
+          "sector": 103,
+          "depth_ppm": 12472.2,
+          "err_ppm": 2450.5,
+          "snr": 5.09,
+          "duration_h": 1.63,
+          "sap_poly2_ppm": 8574.6,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.024,
+            "n_left": 0,
+            "n_right": 323,
+            "note": "one-sided flank coverage (left=0, right=323 < 15); near sector/orbit gap (0.02 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "3445.01",
+                "phase": 0.8623,
+                "n_sector_transits": 8,
+                "median_primary_ppm": 19068.3,
+                "cat_depth_ppm": 14000.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0122,
+            "peak_period_days": 6.1292,
+            "note": "peak Lomb-Scargle power 0.012 at P=6.129 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -6.94,
+          "emp_pdc_frac": 0.005,
+          "max_eng_z": 124.34,
+          "worst_eng": "SAP_BKG=+124.3\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-3476-01",
+      "name": "TOI-3476.01",
+      "tic": 272983172,
+      "ra_deg": 237.008308,
+      "dec_deg": -50.692487,
+      "group": "screen only",
+      "source_record": "campaigns/toi-3476-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 2,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S102(2461138.37): weak/negative box fit (SNR=2.59); gap/SAP: near sector/orbit gap (0.14 d < 0.20 d)",
+        "S102(2461140.46): engineering shift (SAP_BKG=-181.3\u03c3)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2461138.36956,
+          "product": "tess2026086090000-s0102-0000000272983172-0304-s_lc.fits",
+          "sector": 102,
+          "depth_ppm": 5561.1,
+          "err_ppm": 2148.1,
+          "snr": 2.59,
+          "duration_h": 0.88,
+          "sap_poly2_ppm": 2876.3,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.144,
+            "n_left": 324,
+            "n_right": 68,
+            "note": "near sector/orbit gap (0.14 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "3476.01",
+                "phase": 0.6173,
+                "n_sector_transits": 5,
+                "median_primary_ppm": 18332.6,
+                "cat_depth_ppm": 13290.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0063,
+            "peak_period_days": 1.1381,
+            "note": "peak Lomb-Scargle power 0.006 at P=1.138 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -2.26,
+          "emp_pdc_frac": 0.03,
+          "max_eng_z": 91.1,
+          "worst_eng": "SAP_BKG=-91.1\u03c3"
+        },
+        {
+          "t_mid": 2461140.46205,
+          "product": "tess2026086090000-s0102-0000000272983172-0304-s_lc.fits",
+          "sector": 102,
+          "depth_ppm": 16080.0,
+          "err_ppm": 1314.8,
+          "snr": 12.23,
+          "duration_h": 5.0,
+          "sap_poly2_ppm": 5959.5,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "passed",
+            "min_gap_days": 0.397,
+            "n_left": 174,
+            "n_right": 288,
+            "note": "min_gap 0.40 d, flanks L=174/R=288, SAP/PDCSAP consistent"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "3476.01",
+                "phase": 0.1016,
+                "n_sector_transits": 5,
+                "median_primary_ppm": 18332.6,
+                "cat_depth_ppm": 13290.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0063,
+            "peak_period_days": 1.1381,
+            "note": "peak Lomb-Scargle power 0.006 at P=1.138 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -10.31,
+          "emp_pdc_frac": 0.0,
+          "max_eng_z": 181.35,
+          "worst_eng": "SAP_BKG=-181.3\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-3510-01",
+      "name": "TOI-3510.01",
+      "tic": 57753734,
+      "ra_deg": 296.354017,
+      "dec_deg": 30.779967,
+      "group": "screen only",
+      "source_record": "campaigns/toi-3510-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 2,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S54(2459776.94): weak/negative box fit (SNR=-3.23); gap/SAP: near sector/orbit gap (0.11 d < 0.20 d)",
+        "S54(2459794.15): weak/negative box fit (SNR=-4.27); gap/SAP: one-sided flank coverage (left=0, right=288 < 15); near sector/orbit gap (0.06 d < 0.20 d)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2459776.93963,
+          "product": "tess2022190063128-s0054-0000000057753734-0227-s_lc.fits",
+          "sector": 54,
+          "depth_ppm": -6414.3,
+          "err_ppm": 1986.2,
+          "snr": -3.23,
+          "duration_h": 2.0,
+          "sap_poly2_ppm": -3594.2,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.115,
+            "n_left": 315,
+            "n_right": 38,
+            "note": "near sector/orbit gap (0.11 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "3510.01",
+                "phase": 0.7073,
+                "n_sector_transits": 6,
+                "median_primary_ppm": 13569.7,
+                "cat_depth_ppm": 13480.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "inconclusive",
+            "peak_power": 0.109,
+            "peak_period_days": 5.1607,
+            "note": "peak Lomb-Scargle power 0.109 at P=5.161 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": 2.55,
+          "emp_pdc_frac": 0.02,
+          "max_eng_z": 2.66,
+          "worst_eng": "MOM_CENTR1=-2.7\u03c3"
+        },
+        {
+          "t_mid": 2459794.15084,
+          "product": "tess2022190063128-s0054-0000000057753734-0227-s_lc.fits",
+          "sector": 54,
+          "depth_ppm": -11246.8,
+          "err_ppm": 2635.5,
+          "snr": -4.27,
+          "duration_h": 5.0,
+          "sap_poly2_ppm": -6074.4,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.059,
+            "n_left": 0,
+            "n_right": 288,
+            "note": "one-sided flank coverage (left=0, right=288 < 15); near sector/orbit gap (0.06 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "3510.01",
+                "phase": 0.699,
+                "n_sector_transits": 6,
+                "median_primary_ppm": 13569.7,
+                "cat_depth_ppm": 13480.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "inconclusive",
+            "peak_power": 0.109,
+            "peak_period_days": 5.1607,
+            "note": "peak Lomb-Scargle power 0.109 at P=5.161 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": 4.89,
+          "emp_pdc_frac": 0.0,
+          "max_eng_z": 2.3,
+          "worst_eng": "POS_CORR1=+2.3\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-3639-01",
+      "name": "TOI-3639.01",
+      "tic": 365447203,
+      "ra_deg": 327.74025,
+      "dec_deg": 58.840391,
+      "group": "screen only",
+      "source_record": "campaigns/toi-3639-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S57(2459866.55): weak/negative box fit (SNR=2.32); gap/SAP: near sector/orbit gap (0.13 d < 0.20 d)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2459866.54965,
+          "product": "tess2022273165103-s0057-0000000365447203-0245-s_lc.fits",
+          "sector": 57,
+          "depth_ppm": 5219.0,
+          "err_ppm": 2248.9,
+          "snr": 2.32,
+          "duration_h": 0.88,
+          "sap_poly2_ppm": 3592.6,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.134,
+            "n_left": 61,
+            "n_right": 323,
+            "note": "near sector/orbit gap (0.13 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "3639.01",
+                "phase": 0.6975,
+                "n_sector_transits": 5,
+                "median_primary_ppm": 15131.1,
+                "cat_depth_ppm": 15720.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0066,
+            "peak_period_days": 0.9201,
+            "note": "peak Lomb-Scargle power 0.007 at P=0.920 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -2.38,
+          "emp_pdc_frac": 0.03,
+          "max_eng_z": 5.45,
+          "worst_eng": "POS_CORR2=+5.4\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-3673-01",
+      "name": "TOI-3673.01",
+      "tic": 452964680,
+      "ra_deg": 8.722569,
+      "dec_deg": 54.743514,
+      "group": "screen only",
+      "source_record": "campaigns/toi-3673-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_BACKGROUND_OR_CENTROID",
+      "fail_reasons": [
+        "S58(2459897.74): weak/negative box fit (SNR=-2.65); engineering shift (SAP_BKG=-59.8\u03c3)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2459897.73844,
+          "product": "tess2022302161335-s0058-0000000452964680-0247-s_lc.fits",
+          "sector": 58,
+          "depth_ppm": -4760.7,
+          "err_ppm": 1798.4,
+          "snr": -2.65,
+          "duration_h": 2.0,
+          "sap_poly2_ppm": -3133.9,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "passed",
+            "min_gap_days": 0.266,
+            "n_left": 147,
+            "n_right": 315,
+            "note": "min_gap 0.27 d, flanks L=147/R=315, SAP/PDCSAP consistent"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "3673.01",
+                "phase": 0.7491,
+                "n_sector_transits": 12,
+                "median_primary_ppm": 17149.8,
+                "cat_depth_ppm": 17069.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0059,
+            "peak_period_days": 7.0638,
+            "note": "peak Lomb-Scargle power 0.006 at P=7.064 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": 1.45,
+          "emp_pdc_frac": 0.12,
+          "max_eng_z": 59.81,
+          "worst_eng": "SAP_BKG=-59.8\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-3700-01",
+      "name": "TOI-3700.01",
+      "tic": 417676091,
+      "ra_deg": 82.250858,
+      "dec_deg": 68.481405,
+      "group": "screen only",
+      "source_record": "campaigns/toi-3700-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S86(2460649.46): gap/SAP: near sector/orbit gap (0.15 d < 0.20 d); engineering shift (POS_CORR2=+89.0\u03c3)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460649.45578,
+          "product": "tess2024326142117-s0086-0000000417676091-0283-s_lc.fits",
+          "sector": 86,
+          "depth_ppm": 7556.6,
+          "err_ppm": 753.6,
+          "snr": 10.03,
+          "duration_h": 7.5,
+          "sap_poly2_ppm": 9457.0,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.155,
+            "n_left": 273,
+            "n_right": 190,
+            "note": "near sector/orbit gap (0.15 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "3700.01",
+                "phase": 0.1788,
+                "n_sector_transits": 3,
+                "median_primary_ppm": 10532.4,
+                "cat_depth_ppm": 12333.39146207
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0413,
+            "peak_period_days": 2.7186,
+            "note": "peak Lomb-Scargle power 0.041 at P=2.719 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -5.56,
+          "emp_pdc_frac": 0.01,
+          "max_eng_z": 89.02,
+          "worst_eng": "POS_CORR2=+89.0\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-3706-01",
+      "name": "TOI-3706.01",
+      "tic": 252430813,
+      "ra_deg": 76.825224,
+      "dec_deg": 59.729551,
+      "group": "screen only",
+      "source_record": "campaigns/toi-3706-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S73(2460299.40): weak/negative box fit (SNR=3.41); gap/SAP: one-sided flank coverage (left=134, right=0 < 15); near sector/orbit gap (0.17 d < 0.20 d)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460299.40006,
+          "product": "tess2023341045131-s0073-0000000252430813-0268-s_lc.fits",
+          "sector": 73,
+          "depth_ppm": 5461.3,
+          "err_ppm": 1602.6,
+          "snr": 3.41,
+          "duration_h": 7.5,
+          "sap_poly2_ppm": 10423.1,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.169,
+            "n_left": 134,
+            "n_right": 0,
+            "note": "one-sided flank coverage (left=134, right=0 < 15); near sector/orbit gap (0.17 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "3706.01",
+                "phase": 0.8901,
+                "n_sector_transits": 3,
+                "median_primary_ppm": 10565.4,
+                "cat_depth_ppm": 15001.3632154195
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0348,
+            "peak_period_days": 7.084,
+            "note": "peak Lomb-Scargle power 0.035 at P=7.084 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -2.01,
+          "emp_pdc_frac": 0.08,
+          "max_eng_z": 298.77,
+          "worst_eng": "SAP_BKG=-298.8\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-3756-01",
+      "name": "TOI-3756.01",
+      "tic": 67300566,
+      "ra_deg": 83.653007,
+      "dec_deg": 36.939626,
+      "group": "screen only",
+      "source_record": "campaigns/toi-3756-01",
+      "exofop_disp": "APC",
+      "exofop_comments": "found in faint-star QLP search; multiple stars in pixel",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S73(2460285.96): weak/negative box fit (SNR=-4.3); gap/SAP: one-sided flank coverage (left=0, right=41 < 15); near sector/orbit gap (0.15 d < 0.20 d)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460285.95583,
+          "product": "tess2023341045131-s0073-0000000067300566-0268-s_lc.fits",
+          "sector": 73,
+          "depth_ppm": -3011.9,
+          "err_ppm": 700.1,
+          "snr": -4.3,
+          "duration_h": 5.0,
+          "sap_poly2_ppm": -2250.0,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.151,
+            "n_left": 0,
+            "n_right": 41,
+            "note": "one-sided flank coverage (left=0, right=41 < 15); near sector/orbit gap (0.15 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "3756.01",
+                "phase": 0.4334,
+                "n_sector_transits": 3,
+                "median_primary_ppm": 5755.6,
+                "cat_depth_ppm": 10682.1531771965
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "failed",
+            "peak_power": 0.2401,
+            "peak_period_days": 2.1554,
+            "note": "peak Lomb-Scargle power 0.240 at P=2.155 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": 4.71,
+          "emp_pdc_frac": 0.0,
+          "max_eng_z": 302.03,
+          "worst_eng": "SAP_BKG=+302.0\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-3797-01",
+      "name": "TOI-3797.01",
+      "tic": 252912175,
+      "ra_deg": 104.840901,
+      "dec_deg": 48.30288,
+      "group": "screen only",
+      "source_record": "campaigns/toi-3797-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "period may be half; found in faint-star QLP search; weak centroid offset",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S73(2460312.62): weak/negative box fit (SNR=3.19); gap/SAP: one-sided flank coverage (left=324, right=0 < 15); near sector/orbit gap (0.04 d < 0.20 d)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460312.61523,
+          "product": "tess2023341045131-s0073-0000000252912175-0268-s_lc.fits",
+          "sector": 73,
+          "depth_ppm": 2022.2,
+          "err_ppm": 634.5,
+          "snr": 3.19,
+          "duration_h": 0.88,
+          "sap_poly2_ppm": 1765.5,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.039,
+            "n_left": 324,
+            "n_right": 0,
+            "note": "one-sided flank coverage (left=324, right=0 < 15); near sector/orbit gap (0.04 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "3797.01",
+                "phase": 0.2175,
+                "n_sector_transits": 2,
+                "median_primary_ppm": 6491.9,
+                "cat_depth_ppm": 8430.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0327,
+            "peak_period_days": 12.6449,
+            "note": "peak Lomb-Scargle power 0.033 at P=12.645 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -2.97,
+          "emp_pdc_frac": 0.02,
+          "max_eng_z": 0.84,
+          "worst_eng": "SAP_BKG=+0.8\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-3820-01",
+      "name": "TOI-3820.01",
+      "tic": 95234976,
+      "ra_deg": 115.641632,
+      "dec_deg": 28.807132,
+      "group": "screen only",
+      "source_record": "campaigns/toi-3820-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search; some sectors contaminated by nearby stars; large; v-shaped; possible offset towards TIC 740701808 (Tmag~ 13.807); ~800 ppm secondary in SPOC s1-s72",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_KNOWN_OR_DRIFTED_TOI",
+      "fail_reasons": [
+        "S71(2460235.87): TOI-3820.01 primary wing (ph=0.9721); gap/SAP: one-sided flank coverage (left=0, right=288 < 15); near sector/orbit gap (0.13 d < 0.20 d); SAP/PDCSAP mismatch (SAP -3541 ppm vs PDCSAP 4601 ppm)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460235.86659,
+          "product": "tess2023289093419-s0071-0000000095234976-0266-s_lc.fits",
+          "sector": 71,
+          "depth_ppm": 4600.6,
+          "err_ppm": 707.6,
+          "snr": 6.5,
+          "duration_h": 7.5,
+          "sap_poly2_ppm": -3541.1,
+          "primary_wing": "TOI-3820.01 primary wing (ph=0.9721)",
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.134,
+            "n_left": 0,
+            "n_right": 288,
+            "note": "one-sided flank coverage (left=0, right=288 < 15); near sector/orbit gap (0.13 d < 0.20 d); SAP/PDCSAP mismatch (SAP -3541 ppm vs PDCSAP 4601 ppm)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "3820.01",
+                "phase": 0.9721,
+                "n_sector_transits": 4,
+                "median_primary_ppm": 4372.3,
+                "cat_depth_ppm": 7391.60847734281
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0449,
+            "peak_period_days": 4.8089,
+            "note": "peak Lomb-Scargle power 0.045 at P=4.809 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": 14.32,
+          "emp_pdc_frac": 0.0,
+          "max_eng_z": 101.16,
+          "worst_eng": "SAP_BKG=+101.2\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-3958-01",
+      "name": "TOI-3958.01",
+      "tic": 279383896,
+      "ra_deg": 349.685957,
+      "dec_deg": 63.250498,
+      "group": "screen only",
+      "source_record": "campaigns/toi-3958-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search; CTOI from Olmschenk et al. (2021)",
+      "n_grouped_events": 6,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_KNOWN_OR_DRIFTED_TOI",
+      "fail_reasons": [
+        "S57(2459853.46): weak/negative box fit (SNR=3.67); gap/SAP: near sector/orbit gap (0.10 d < 0.20 d)",
+        "S77(2460405.14): ephemeris: 3958.01 catalog primary not recovered in sector (-587 vs 5497 ppm) while event depth (4655 ppm) matches \u2014 likely drifted ephemeris",
+        "S84(2460609.32): ephemeris: 3958.01 catalog primary not recovered in sector (-94 vs 5497 ppm) while event depth (5503 ppm) matches \u2014 likely drifted ephemeris"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2459853.45612,
+          "product": "tess2022273165103-s0057-0000000279383896-0245-s_lc.fits",
+          "sector": 57,
+          "depth_ppm": 2434.5,
+          "err_ppm": 663.1,
+          "snr": 3.67,
+          "duration_h": 0.88,
+          "sap_poly2_ppm": 1246.0,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.099,
+            "n_left": 36,
+            "n_right": 323,
+            "note": "near sector/orbit gap (0.10 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "3958.01",
+                "phase": 0.1156,
+                "n_sector_transits": 1,
+                "median_primary_ppm": 4515.0,
+                "cat_depth_ppm": 5497.30019579401
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0078,
+            "peak_period_days": 3.2246,
+            "note": "peak Lomb-Scargle power 0.008 at P=3.225 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -3.46,
+          "emp_pdc_frac": 0.01,
+          "max_eng_z": 2.3,
+          "worst_eng": "POS_CORR1=+2.3\u03c3"
+        },
+        {
+          "t_mid": 2460405.13911,
+          "product": "tess2024085201119-s0077-0000000279383896-0272-s_lc.fits",
+          "sector": 77,
+          "depth_ppm": 4655.3,
+          "err_ppm": 343.1,
+          "snr": 13.57,
+          "duration_h": 5.0,
+          "sap_poly2_ppm": 3669.5,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "passed",
+            "min_gap_days": 2.062,
+            "n_left": 288,
+            "n_right": 288,
+            "note": "min_gap 2.06 d, flanks L=288/R=288, SAP/PDCSAP consistent"
+          },
+          "ephemeris_drift": {
+            "state": "failed",
+            "checked": [
+              {
+                "toi": "3958.01",
+                "phase": 0.0771,
+                "n_sector_transits": 1,
+                "median_primary_ppm": -586.7,
+                "cat_depth_ppm": 5497.30019579401
+              }
+            ],
+            "note": "3958.01 catalog primary not recovered in sector (-587 vs 5497 ppm) while event depth (4655 ppm) matches \u2014 likely drifted ephemeris"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0355,
+            "peak_period_days": 7.2493,
+            "note": "peak Lomb-Scargle power 0.036 at P=7.249 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -8.13,
+          "emp_pdc_frac": 0.0,
+          "max_eng_z": 0.76,
+          "worst_eng": "MOM_CENTR2=+0.8\u03c3"
+        },
+        {
+          "t_mid": 2460609.32363,
+          "product": "tess2024274222008-s0084-0000000279383896-0281-s_lc.fits",
+          "sector": 84,
+          "depth_ppm": 5502.9,
+          "err_ppm": 367.1,
+          "snr": 14.99,
+          "duration_h": 3.75,
+          "sap_poly2_ppm": 4021.9,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "passed",
+            "min_gap_days": 1.019,
+            "n_left": 288,
+            "n_right": 288,
+            "note": "min_gap 1.02 d, flanks L=288/R=288, SAP/PDCSAP consistent"
+          },
+          "ephemeris_drift": {
+            "state": "failed",
+            "checked": [
+              {
+                "toi": "3958.01",
+                "phase": 0.088,
+                "n_sector_transits": 1,
+                "median_primary_ppm": -93.5,
+                "cat_depth_ppm": 5497.30019579401
+              }
+            ],
+            "note": "3958.01 catalog primary not recovered in sector (-94 vs 5497 ppm) while event depth (5503 ppm) matches \u2014 likely drifted ephemeris"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0158,
+            "peak_period_days": 8.4425,
+            "note": "peak Lomb-Scargle power 0.016 at P=8.442 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -12.81,
+          "emp_pdc_frac": 0.0,
+          "max_eng_z": 1.01,
+          "worst_eng": "MOM_CENTR1=-1.0\u03c3"
+        },
+        {
+          "t_mid": 2460610.6646,
+          "product": "tess2024300212641-s0085-0000000279383896-0282-s_lc.fits",
+          "sector": 85,
+          "depth_ppm": 1423.7,
+          "err_ppm": 473.3,
+          "snr": 3.01,
+          "duration_h": 3.75,
+          "sap_poly2_ppm": 1113.0,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.106,
+            "n_left": 0,
+            "n_right": 288,
+            "note": "one-sided flank coverage (left=0, right=288 < 15); near sector/orbit gap (0.11 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "3958.01",
+                "phase": 0.1997,
+                "n_sector_transits": 2,
+                "median_primary_ppm": 419.9,
+                "cat_depth_ppm": 5497.30019579401
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0163,
+            "peak_period_days": 4.2247,
+            "note": "peak Lomb-Scargle power 0.016 at P=4.225 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -3.11,
+          "emp_pdc_frac": 0.055,
+          "max_eng_z": 12.68,
+          "worst_eng": "SAP_BKG=+12.7\u03c3"
+        },
+        {
+          "t_mid": 2460621.32979,
+          "product": "tess2024300212641-s0085-0000000279383896-0282-s_lc.fits",
+          "sector": 85,
+          "depth_ppm": 5020.1,
+          "err_ppm": 378.0,
+          "snr": 13.28,
+          "duration_h": 3.75,
+          "sap_poly2_ppm": 4089.7,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "passed",
+            "min_gap_days": 1.905,
+            "n_left": 288,
+            "n_right": 288,
+            "note": "min_gap 1.90 d, flanks L=288/R=288, SAP/PDCSAP consistent"
+          },
+          "ephemeris_drift": {
+            "state": "failed",
+            "checked": [
+              {
+                "toi": "3958.01",
+                "phase": 0.0882,
+                "n_sector_transits": 2,
+                "median_primary_ppm": 419.9,
+                "cat_depth_ppm": 5497.30019579401
+              }
+            ],
+            "note": "3958.01 catalog primary not recovered in sector (420 vs 5497 ppm) while event depth (5020 ppm) matches \u2014 likely drifted ephemeris"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0163,
+            "peak_period_days": 4.2247,
+            "note": "peak Lomb-Scargle power 0.016 at P=4.225 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -12.08,
+          "emp_pdc_frac": 0.0,
+          "max_eng_z": 1.42,
+          "worst_eng": "MOM_CENTR2=-1.4\u03c3"
+        },
+        {
+          "t_mid": 2460633.32264,
+          "product": "tess2024300212641-s0085-0000000279383896-0282-s_lc.fits",
+          "sector": 85,
+          "depth_ppm": 5190.1,
+          "err_ppm": 336.7,
+          "snr": 15.41,
+          "duration_h": 3.75,
+          "sap_poly2_ppm": 3902.6,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "passed",
+            "min_gap_days": 2.724,
+            "n_left": 288,
+            "n_right": 288,
+            "note": "min_gap 2.72 d, flanks L=288/R=288, SAP/PDCSAP consistent"
+          },
+          "ephemeris_drift": {
+            "state": "failed",
+            "checked": [
+              {
+                "toi": "3958.01",
+                "phase": 0.0874,
+                "n_sector_transits": 2,
+                "median_primary_ppm": 419.9,
+                "cat_depth_ppm": 5497.30019579401
+              }
+            ],
+            "note": "3958.01 catalog primary not recovered in sector (420 vs 5497 ppm) while event depth (5190 ppm) matches \u2014 likely drifted ephemeris"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0163,
+            "peak_period_days": 4.2247,
+            "note": "peak Lomb-Scargle power 0.016 at P=4.225 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -12.03,
+          "emp_pdc_frac": 0.0,
+          "max_eng_z": 1.0,
+          "worst_eng": "POS_CORR1=-1.0\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-4028-01",
+      "name": "TOI-4028.01",
+      "tic": 406634633,
+      "ra_deg": 355.230606,
+      "dec_deg": 69.974452,
+      "group": "screen only",
+      "source_record": "campaigns/toi-4028-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S78(2460445.51): gap/SAP: near sector/orbit gap (0.02 d < 0.20 d); engineering shift (POS_CORR1=-12.2\u03c3)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460445.51233,
+          "product": "tess2024114025118-s0078-0000000406634633-0273-s_lc.fits",
+          "sector": 78,
+          "depth_ppm": 10546.3,
+          "err_ppm": 1180.6,
+          "snr": 8.93,
+          "duration_h": 3.12,
+          "sap_poly2_ppm": 6406.5,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.018,
+            "n_left": 185,
+            "n_right": 289,
+            "note": "near sector/orbit gap (0.02 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "4028.01",
+                "phase": 0.7627,
+                "n_sector_transits": 5,
+                "median_primary_ppm": 12606.5,
+                "cat_depth_ppm": 16160.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0256,
+            "peak_period_days": 6.2884,
+            "note": "peak Lomb-Scargle power 0.026 at P=6.288 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -6.57,
+          "emp_pdc_frac": 0.0,
+          "max_eng_z": 12.2,
+          "worst_eng": "POS_CORR1=-12.2\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-4080-01",
+      "name": "TOI-4080.01",
+      "tic": 428892437,
+      "ra_deg": 84.865203,
+      "dec_deg": 81.54345,
+      "group": "screen only",
+      "source_record": "campaigns/toi-4080-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search; CTOI from Olmschenk et al. (2021)",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_BACKGROUND_OR_CENTROID",
+      "fail_reasons": [
+        "S59(2459912.08): engineering shift (SAP_BKG=+21.0\u03c3); empirical null failed (6.5% random epochs as extreme, z=-3.67)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2459912.07766,
+          "product": "tess2022330142927-s0059-0000000428892437-0248-s_lc.fits",
+          "sector": 59,
+          "depth_ppm": 5535.7,
+          "err_ppm": 874.4,
+          "snr": 6.33,
+          "duration_h": 6.25,
+          "sap_poly2_ppm": 1892.4,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "passed",
+            "min_gap_days": 0.252,
+            "n_left": 41,
+            "n_right": 288,
+            "note": "min_gap 0.25 d, flanks L=41/R=288, SAP/PDCSAP consistent"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "4080.01",
+                "phase": 0.2045,
+                "n_sector_transits": 6,
+                "median_primary_ppm": 14547.3,
+                "cat_depth_ppm": 17240.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0037,
+            "peak_period_days": 0.3271,
+            "note": "peak Lomb-Scargle power 0.004 at P=0.327 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -3.67,
+          "emp_pdc_frac": 0.065,
+          "max_eng_z": 21.05,
+          "worst_eng": "SAP_BKG=+21.0\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-4259-01",
+      "name": "TOI-4259.01",
+      "tic": 268643535,
+      "ra_deg": 117.330048,
+      "dec_deg": -51.261706,
+      "group": "screen only",
+      "source_record": "campaigns/toi-4259-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "V-shaped; found in faint-star QLP search",
+      "n_grouped_events": 2,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_KNOWN_OR_DRIFTED_TOI",
+      "fail_reasons": [
+        "S62(2460005.50): weak/negative box fit (SNR=3.77); LS variability: peak Lomb-Scargle power 0.517 at P=4.385 d (fail >= 0.2, warn >= 0.08)",
+        "S62(2460009.59): weak/negative box fit (SNR=3.36); LS variability: peak Lomb-Scargle power 0.517 at P=4.385 d (fail >= 0.2, warn >= 0.08)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460005.49833,
+          "product": "tess2023043185947-s0062-0000000268643535-0254-s_lc.fits",
+          "sector": 62,
+          "depth_ppm": 1107.0,
+          "err_ppm": 294.0,
+          "snr": 3.77,
+          "duration_h": 5.0,
+          "sap_poly2_ppm": 1015.9,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "passed",
+            "min_gap_days": 2.037,
+            "n_left": 288,
+            "n_right": 288,
+            "note": "min_gap 2.04 d, flanks L=288/R=288, SAP/PDCSAP consistent"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "4259.01",
+                "phase": 0.6915,
+                "n_sector_transits": 3,
+                "median_primary_ppm": 6642.5,
+                "cat_depth_ppm": 11333.9389745414
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "failed",
+            "peak_power": 0.5173,
+            "peak_period_days": 4.3852,
+            "note": "peak Lomb-Scargle power 0.517 at P=4.385 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -2.42,
+          "emp_pdc_frac": 0.06,
+          "max_eng_z": 2.17,
+          "worst_eng": "POS_CORR1=-2.2\u03c3"
+        },
+        {
+          "t_mid": 2460009.58578,
+          "product": "tess2023043185947-s0062-0000000268643535-0254-s_lc.fits",
+          "sector": 62,
+          "depth_ppm": 1654.4,
+          "err_ppm": 492.1,
+          "snr": 3.36,
+          "duration_h": 1.25,
+          "sap_poly2_ppm": 1417.9,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "passed",
+            "min_gap_days": 1.833,
+            "n_left": 324,
+            "n_right": 324,
+            "note": "min_gap 1.83 d, flanks L=324/R=324, SAP/PDCSAP consistent"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "4259.01",
+                "phase": 0.1476,
+                "n_sector_transits": 3,
+                "median_primary_ppm": 6642.5,
+                "cat_depth_ppm": 11333.9389745414
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "failed",
+            "peak_power": 0.5173,
+            "peak_period_days": 4.3852,
+            "note": "peak Lomb-Scargle power 0.517 at P=4.385 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -2.72,
+          "emp_pdc_frac": 0.02,
+          "max_eng_z": 1.2,
+          "worst_eng": "SAP_BKG=-1.2\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-5001-01",
+      "name": "TOI-5001.01",
+      "tic": 95709395,
+      "ra_deg": 243.403564,
+      "dec_deg": -33.496496,
+      "group": "screen only",
+      "source_record": "campaigns/toi-5001-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S103(2461177.46): weak/negative box fit (SNR=3.94); gap/SAP: one-sided flank coverage (left=318, right=0 < 15); near sector/orbit gap (0.03 d < 0.20 d)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2461177.46071,
+          "product": "tess2026111101500-s0103-0000000095709395-0305-s_lc.fits",
+          "sector": 103,
+          "depth_ppm": 4480.3,
+          "err_ppm": 1135.9,
+          "snr": 3.94,
+          "duration_h": 1.25,
+          "sap_poly2_ppm": 1205.7,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.026,
+            "n_left": 318,
+            "n_right": 0,
+            "note": "one-sided flank coverage (left=318, right=0 < 15); near sector/orbit gap (0.03 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "5001.01",
+                "phase": 0.6491,
+                "n_sector_transits": 5,
+                "median_primary_ppm": 8820.5,
+                "cat_depth_ppm": 8170.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0228,
+            "peak_period_days": 4.1,
+            "note": "peak Lomb-Scargle power 0.023 at P=4.100 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -3.45,
+          "emp_pdc_frac": 0.035,
+          "max_eng_z": 332.33,
+          "worst_eng": "SAP_BKG=+332.3\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-5505-01",
+      "name": "TOI-5505.01",
+      "tic": 374350678,
+      "ra_deg": 160.866036,
+      "dec_deg": 3.9587,
+      "group": "screen only",
+      "source_record": "campaigns/toi-5505-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 2,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_BACKGROUND_OR_CENTROID",
+      "fail_reasons": [
+        "S72(2460263.16): weak/negative box fit (SNR=2.67); engineering shift (SAP_BKG=+18.2\u03c3)",
+        "S72(2460267.16): weak/negative box fit (SNR=2.78); engineering shift (POS_CORR2=-5.2\u03c3)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460263.16456,
+          "product": "tess2023315124025-s0072-0000000374350678-0267-s_lc.fits",
+          "sector": 72,
+          "depth_ppm": 3106.1,
+          "err_ppm": 1165.4,
+          "snr": 2.67,
+          "duration_h": 1.63,
+          "sap_poly2_ppm": 2679.3,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "passed",
+            "min_gap_days": 0.234,
+            "n_left": 132,
+            "n_right": 323,
+            "note": "min_gap 0.23 d, flanks L=132/R=323, SAP/PDCSAP consistent"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "5505.01",
+                "phase": 0.0627,
+                "n_sector_transits": 1,
+                "median_primary_ppm": 3815.4,
+                "cat_depth_ppm": 15290.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0167,
+            "peak_period_days": 10.4044,
+            "note": "peak Lomb-Scargle power 0.017 at P=10.404 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -3.29,
+          "emp_pdc_frac": 0.0,
+          "max_eng_z": 18.22,
+          "worst_eng": "SAP_BKG=+18.2\u03c3"
+        },
+        {
+          "t_mid": 2460267.16286,
+          "product": "tess2023315124025-s0072-0000000374350678-0267-s_lc.fits",
+          "sector": 72,
+          "depth_ppm": 1882.8,
+          "err_ppm": 677.1,
+          "snr": 2.78,
+          "duration_h": 5.0,
+          "sap_poly2_ppm": 1726.6,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "passed",
+            "min_gap_days": 0.601,
+            "n_left": 288,
+            "n_right": 288,
+            "note": "min_gap 0.60 d, flanks L=288/R=288, SAP/PDCSAP consistent"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "5505.01",
+                "phase": 0.4227,
+                "n_sector_transits": 1,
+                "median_primary_ppm": 3815.4,
+                "cat_depth_ppm": 15290.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.0167,
+            "peak_period_days": 10.4044,
+            "note": "peak Lomb-Scargle power 0.017 at P=10.404 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -2.72,
+          "emp_pdc_frac": 0.005,
+          "max_eng_z": 5.24,
+          "worst_eng": "POS_CORR2=-5.2\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-6111-01",
+      "name": "TOI-6111.01",
+      "tic": 189322727,
+      "ra_deg": 309.708254,
+      "dec_deg": 44.791967,
+      "group": "screen only",
+      "source_record": "campaigns/toi-6111-01",
+      "exofop_disp": "APC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_BACKGROUND_OR_CENTROID",
+      "fail_reasons": [
+        "S82(2460543.78): engineering shift (POS_CORR1=-80.9\u03c3)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460543.77914,
+          "product": "tess2024223182411-s0082-0000000189322727-0278-s_lc.fits",
+          "sector": 82,
+          "depth_ppm": 8566.9,
+          "err_ppm": 540.8,
+          "snr": 15.84,
+          "duration_h": 2.5,
+          "sap_poly2_ppm": 14096.2,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "passed",
+            "min_gap_days": 1.685,
+            "n_left": 303,
+            "n_right": 303,
+            "note": "min_gap 1.68 d, flanks L=303/R=303, SAP/PDCSAP consistent"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "6111.01",
+                "phase": 0.1284,
+                "n_sector_transits": 4,
+                "median_primary_ppm": 10295.3,
+                "cat_depth_ppm": 11944.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "inconclusive",
+            "peak_power": 0.125,
+            "peak_period_days": 3.0809,
+            "note": "peak Lomb-Scargle power 0.125 at P=3.081 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -8.66,
+          "emp_pdc_frac": 0.0,
+          "max_eng_z": 80.89,
+          "worst_eng": "POS_CORR1=-80.9\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-6364-01",
+      "name": "TOI-6364.01",
+      "tic": 407517154,
+      "ra_deg": 2.732086,
+      "dec_deg": 78.899729,
+      "group": "screen only",
+      "source_record": "campaigns/toi-6364-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_GAP_OR_SAP_ARTIFACT",
+      "fail_reasons": [
+        "S73(2460312.57): weak/negative box fit (SNR=-3.45); gap/SAP: near sector/orbit gap (0.08 d < 0.20 d)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460312.57043,
+          "product": "tess2023341045131-s0073-0000000407517154-0268-s_lc.fits",
+          "sector": 73,
+          "depth_ppm": -5227.8,
+          "err_ppm": 1516.9,
+          "snr": -3.45,
+          "duration_h": 1.25,
+          "sap_poly2_ppm": -4312.0,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.081,
+            "n_left": 324,
+            "n_right": 23,
+            "note": "near sector/orbit gap (0.08 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "6364.01",
+                "phase": 0.9521,
+                "n_sector_transits": 0,
+                "median_primary_ppm": null,
+                "cat_depth_ppm": 13915.0
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "inconclusive",
+            "peak_power": 0.0818,
+            "peak_period_days": 8.5965,
+            "note": "peak Lomb-Scargle power 0.082 at P=8.597 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": 4.04,
+          "emp_pdc_frac": 0.01,
+          "max_eng_z": 0.88,
+          "worst_eng": "POS_CORR1=-0.9\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-6562-01",
+      "name": "TOI-6562.01",
+      "tic": 368713985,
+      "ra_deg": 220.299751,
+      "dec_deg": -32.363352,
+      "group": "screen only",
+      "source_record": "campaigns/toi-6562-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "slightly evolved host",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_BACKGROUND_OR_CENTROID",
+      "fail_reasons": [
+        "S65(2460092.72): engineering shift (SAP_BKG=+47.1\u03c3); empirical null failed (14.5% random epochs as extreme, z=-2.45)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2460092.72114,
+          "product": "tess2023124020739-s0065-0000000368713985-0259-s_lc.fits",
+          "sector": 65,
+          "depth_ppm": 2618.8,
+          "err_ppm": 364.9,
+          "snr": 7.18,
+          "duration_h": 7.5,
+          "sap_poly2_ppm": 704.9,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "passed",
+            "min_gap_days": 0.337,
+            "n_left": 288,
+            "n_right": 75,
+            "note": "min_gap 0.34 d, flanks L=288/R=75, SAP/PDCSAP consistent"
+          },
+          "ephemeris_drift": {
+            "state": "passed",
+            "checked": [
+              {
+                "toi": "6562.01",
+                "phase": 0.1466,
+                "n_sector_transits": 5,
+                "median_primary_ppm": 4945.9,
+                "cat_depth_ppm": 5981.48940088232
+              }
+            ],
+            "note": "checked 1 TOI ephemeris(es); no drift or phase-0.5 collision"
+          },
+          "sinusoidal_variability": {
+            "state": "passed",
+            "peak_power": 0.009,
+            "peak_period_days": 1.6257,
+            "note": "peak Lomb-Scargle power 0.009 at P=1.626 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -2.45,
+          "emp_pdc_frac": 0.145,
+          "max_eng_z": 47.08,
+          "worst_eng": "SAP_BKG=+47.1\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-6605-01",
+      "name": "TOI-6605.01",
+      "tic": 263207857,
+      "ra_deg": 230.389105,
+      "dec_deg": -66.264426,
+      "group": "screen only",
+      "source_record": "campaigns/toi-6605-01",
+      "exofop_disp": "PC",
+      "exofop_comments": "found in faint-star QLP search",
+      "n_grouped_events": 1,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_KNOWN_OR_DRIFTED_TOI",
+      "fail_reasons": [
+        "S102(2461151.23): gap/SAP: one-sided flank coverage (left=315, right=0 < 15); near sector/orbit gap (0.01 d < 0.20 d); ephemeris: 6605.01 phase 0.5238 within \u00b10.03 of 0.5 (half-period/secondary)"
+      ],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": [
+        {
+          "t_mid": 2461151.23402,
+          "product": "tess2026086090000-s0102-0000000263207857-0304-s_lc.fits",
+          "sector": 102,
+          "depth_ppm": 25773.3,
+          "err_ppm": 4750.9,
+          "snr": 5.42,
+          "duration_h": 2.0,
+          "sap_poly2_ppm": 6567.6,
+          "primary_wing": null,
+          "flank_gap_sap": {
+            "state": "failed",
+            "min_gap_days": 0.008,
+            "n_left": 315,
+            "n_right": 0,
+            "note": "one-sided flank coverage (left=315, right=0 < 15); near sector/orbit gap (0.01 d < 0.20 d)"
+          },
+          "ephemeris_drift": {
+            "state": "failed",
+            "checked": [
+              {
+                "toi": "6605.01",
+                "phase": 0.5238,
+                "n_sector_transits": 2,
+                "median_primary_ppm": 19615.7,
+                "cat_depth_ppm": 14968.0
+              }
+            ],
+            "note": "6605.01 phase 0.5238 within \u00b10.03 of 0.5 (half-period/secondary)"
+          },
+          "sinusoidal_variability": {
+            "state": "inconclusive",
+            "peak_power": 0.1192,
+            "peak_period_days": 4.5533,
+            "note": "peak Lomb-Scargle power 0.119 at P=4.553 d (fail >= 0.2, warn >= 0.08)"
+          },
+          "emp_pdc_z": -8.74,
+          "emp_pdc_frac": 0.0,
+          "max_eng_z": 564.45,
+          "worst_eng": "SAP_BKG=+564.5\u03c3"
+        }
+      ]
+    },
+    {
+      "slug": "toi-2112-03",
+      "name": "TOI-2112.03",
+      "tic": 427320001,
+      "ra_deg": 343.854335,
+      "dec_deg": 70.29729,
+      "group": "pilot T1",
+      "source_record": "docs/handbacks/cloud-638d7b2366414063/targets/toi-2112-03/screen",
+      "exofop_disp": "PC",
+      "exofop_comments": "variable star; potential multi; match to CTOI .03 from Hugh Osborn",
+      "n_grouped_events": 4,
+      "n_survivors": 0,
+      "final_disposition": "CLOSED_WEAK_OR_NO_DIP",
+      "fail_reasons": [],
+      "survivors": [],
+      "tpf_results": [],
+      "multi_ls": [],
+      "bls_summary": null,
+      "ev_audits": []
+    }
+  ]
+}
