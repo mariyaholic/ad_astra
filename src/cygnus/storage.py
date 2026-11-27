@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as _dt
+import errno
 import hashlib
 import json
 import os
@@ -712,6 +713,20 @@ def _upload_path_files(route: Route, rel: str, folders: list[str], paths: dict[s
                 if target.is_symlink() or not target.is_file() or sha256_file(target) != expected:
                     raise StorageError(f"immutable upload refused because the remote file differs "
                                        f"at Cygnus/{rel}/{name}") from exc
+            except OSError as exc:
+                if exc.errno not in (errno.EPERM, errno.EOPNOTSUPP, errno.EXDEV, errno.ENOSYS, errno.EINVAL):
+                    raise
+                if target.exists() or target.is_symlink():
+                    if target.is_symlink() or not target.is_file() or sha256_file(target) != expected:
+                        raise StorageError(f"immutable upload refused because the remote file differs "
+                                           f"at Cygnus/{rel}/{name}") from exc
+                else:
+                    try:
+                        os.replace(part, target)
+                    except OSError:
+                        shutil.copyfile(part, target)
+                    if sha256_file(target) != expected:
+                        raise StorageError(f"uploaded file checksum differs for Cygnus/{rel}/{name}") from exc
         finally:
             part.unlink(missing_ok=True)
 

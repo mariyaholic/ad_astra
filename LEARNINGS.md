@@ -4,6 +4,15 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### Colab `drive.mount` FUSE `EPERM` on `os.link` during `storage.upload` (`v7-b01`)
+
+- **Area:** deploy
+- **Problem cluster:** On Colab session `cygnus-v7`, `sweep-1000-v7-b01` completed all 20 targets in `760.8 s` and failed during Drive capsule delivery with `[Errno 1] Operation not permitted` renaming `.uploading.* -> CHECKPOINTS.json`.
+- **Root cause:** `src/cygnus/storage.py` (`_upload_path_files`) used POSIX `os.link(part, target)` to enforce immutable creation on `route.kind == "path"`, which Google Colab's `drive.mount` FUSE filesystem rejects with `EPERM` (hard links unsupported).
+- **Rationale:** Catching `EPERM`/`EOPNOTSUPP`/`EXDEV`/`ENOSYS`/`EINVAL` from `os.link`, verifying immutability if `target` already exists, and falling back to `os.replace` / `shutil.copyfile` with post-copy SHA-256 verification preserves immutable verified uploads on both POSIX disks and Colab FUSE mounts.
+- **Predicted vs observed:** Predicted `route.kind == "path"` uploads would work identically on Colab `drive.mount` and local Linux filesystems (where `test_storage.py` runs on ext4/tmpfs); observed `EPERM` on the first real Colab `drive.mount` capsule upload.
+- **Provenance:** `fix/colab-fuse-hardlink`, 2026-11-27, `src/cygnus/storage.py:710`, Colab `cygnus-v7` `sweep-1000-v7-b01`.
+
 ### Four dominant false-positive classes across 251 `v6` T2 targets (ephemeris drift, gap-edge ramps, half-period aliases, stellar variability)
 
 - **Area:** data
