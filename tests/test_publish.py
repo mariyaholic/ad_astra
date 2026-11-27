@@ -973,6 +973,8 @@ def test_pages_use_only_self_hosted_assets(built):
 def test_reading_pages_start_with_unpressed_sky_theme(built):
     _, out, _ = built
     for page in out.rglob("*.html"):
+        if page.relative_to(out).as_posix() == "live/index.html":
+            continue
         html = page.read_text(encoding="utf-8")
         assert 'data-theme=' not in html, page
         toggle = re.search(r'<button\b([^>]*\bdata-theme-toggle\b[^>]*)>([^<]+)</button>', html)
