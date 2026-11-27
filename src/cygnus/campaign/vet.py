@@ -175,6 +175,129 @@ def alt_depths(lc: LC, tmid, dur, half_window):
     return out, (float(np.min(vals)), float(np.max(vals))) if vals else None
 
 
+def flank_gap_and_sap_guard(lc: LC, tmid: float, dur: float, pdc_depth_ppm: float | None,
+                            sap_depth_ppm: float | None, *, min_gap_days: float = 0.20,
+                            min_flank_cadences: int = 15) -> dict:
+    """Reject events sitting on a sector/orbit edge or driven by a PDCSAP-only edge ramp."""
+    t_ok = lc.t[lc.ok]
+    if t_ok.size < 20:
+        return {"state": "inconclusive", "min_gap_days": None, "n_left": 0, "n_right": 0,
+                "note": "insufficient usable cadences to evaluate flank coverage"}
+    dt = np.diff(t_ok)
+    gap_times = [float(t_ok[0]), float(t_ok[-1])]
+    gap_idx = np.flatnonzero(dt > min_gap_days)
+    for idx in gap_idx:
+        gap_times.append(float(t_ok[idx]))
+        gap_times.append(float(t_ok[idx + 1]))
+    min_gap = min(abs(tmid - g) for g in gap_times)
+    inner = max(0.75 * dur, 0.05)
+    outer = max(inner + 0.4, 0.5)
+    n_left = int(np.sum((t_ok >= tmid - outer) & (t_ok <= tmid - inner)))
+    n_right = int(np.sum((t_ok >= tmid + inner) & (t_ok <= tmid + outer)))
+    reasons = []
+    if n_left < min_flank_cadences or n_right < min_flank_cadences:
+        reasons.append(f"one-sided flank coverage (left={n_left}, right={n_right} < {min_flank_cadences})")
+    if min_gap < min_gap_days:
+        reasons.append(f"near sector/orbit gap ({min_gap:.2f} d < {min_gap_days:.2f} d)")
+    if (pdc_depth_ppm is not None and pdc_depth_ppm > 0
+            and sap_depth_ppm is not None and math.isfinite(sap_depth_ppm)):
+        if sap_depth_ppm <= 0 or sap_depth_ppm < 0.25 * pdc_depth_ppm:
+            reasons.append(f"SAP/PDCSAP mismatch (SAP {sap_depth_ppm:.0f} ppm vs PDCSAP {pdc_depth_ppm:.0f} ppm)")
+    state = "failed" if reasons else "passed"
+    note = ("; ".join(reasons) if reasons else
+            f"min_gap {min_gap:.2f} d, flanks L={n_left}/R={n_right}, SAP/PDCSAP consistent")
+    return {"state": state, "min_gap_days": round(min_gap, 3), "n_left": n_left, "n_right": n_right, "note": note}
+
+
+def ephemeris_drift_guard(lc: LC, sibs: list[dict], tmid: float, dur: float,
+                          depth_ppm: float | None, *, phase_tol: float = 0.03) -> dict:
+    """Detect drifted catalog TOI primaries and phase-0.5 half-period/secondary aliases in this sector."""
+    t_ok = lc.t[lc.ok]
+    y_ok = lc.col["PDCSAP_FLUX"][lc.ok]
+    if t_ok.size < 50 or not sibs:
+        return {"state": "not_tested", "checked": [], "note": "no periodic sibling TOI or insufficient sector data"}
+    t_lo, t_hi = float(t_ok.min()), float(t_ok.max())
+    checked, failures = [], []
+    for s in sibs:
+        per = _f(s.get("pl_orbper") or s.get("period_days"))
+        t0 = _f(s.get("pl_tranmid") or s.get("t0_bjd"))
+        cat_d = _f(s.get("pl_trandep") or s.get("depth_ppm"))
+        cat_dur_h = _f(s.get("pl_trandurh") or s.get("duration_h")) or 3.0
+        toi_name = str(s.get("toi") or s.get("name") or "TOI")
+        if not per or per <= 0 or t0 is None:
+            continue
+        ph = ((tmid - t0) / per) % 1.0
+        d_sec = min(abs(ph - 0.5), 1.0 - abs(ph - 0.5))
+        if d_sec <= phase_tol:
+            failures.append(f"{toi_name} phase {ph:.4f} within ±{phase_tol} of 0.5 (half-period/secondary)")
+        # Measure recovery of catalog TOI primary transits inside this sector
+        cat_dur_d = max(0.04, cat_dur_h / 24.0)
+        n_lo = math.floor((t_lo - t0) / per)
+        n_hi = math.ceil((t_hi - t0) / per)
+        measured = []
+        for k in range(n_lo, n_hi + 1):
+            tc = t0 + k * per
+            in_m = np.abs(t_ok - tc) <= 0.5 * cat_dur_d
+            fl_m = (np.abs(t_ok - tc) > 0.8 * cat_dur_d) & (np.abs(t_ok - tc) <= 0.8 * cat_dur_d + 0.5)
+            if int(np.sum(in_m)) >= 8 and int(np.sum(fl_m)) >= 20:
+                dk = (float(np.nanmedian(y_ok[fl_m])) - float(np.nanmedian(y_ok[in_m]))) * 1e6
+                measured.append(dk)
+        rec = {"toi": toi_name, "phase": round(ph, 4), "n_sector_transits": len(measured),
+               "median_primary_ppm": round(float(np.median(measured)), 1) if measured else None,
+               "cat_depth_ppm": cat_d}
+        checked.append(rec)
+        if measured and cat_d and cat_d > 0 and depth_ppm and depth_ppm > 0:
+            med_p = float(np.median(measured))
+            ratio = depth_ppm / cat_d
+            if med_p < 0.25 * cat_d and 0.4 <= ratio <= 2.5:
+                failures.append(
+                    f"{toi_name} catalog primary not recovered in sector ({med_p:.0f} vs {cat_d:.0f} ppm) "
+                    f"while event depth ({depth_ppm:.0f} ppm) matches — likely drifted ephemeris"
+                )
+    if not checked:
+        return {"state": "not_tested", "checked": [], "note": "no periodic TOI ephemeris to check"}
+    if failures:
+        return {"state": "failed", "checked": checked, "note": "; ".join(failures)}
+    return {"state": "passed", "checked": checked, "note": f"checked {len(checked)} TOI ephemeris(es); no drift or phase-0.5 collision"}
+
+
+def sinusoidal_variability_guard(lc: LC, sibs: list[dict] | None = None, *,
+                                 fail_power: float = 0.20, warn_power: float = 0.08) -> dict:
+    """Flag strong periodic stellar modulation (rotation/pulsations) via Lomb-Scargle power."""
+    from astropy.timeseries import LombScargle
+
+    t_ok = lc.t[lc.ok]
+    y_ok = lc.col["PDCSAP_FLUX"][lc.ok] - 1.0
+    if t_ok.size < 200:
+        return {"state": "not_tested", "peak_power": None, "peak_period_days": None, "note": "too few cadences for LS"}
+    # Mask known sibling primary transits so deep periodic transits don't mimic stellar modulation
+    km = np.zeros(t_ok.size, dtype=bool)
+    for s in (sibs or []):
+        per = _f(s.get("pl_orbper") or s.get("period_days"))
+        t0 = _f(s.get("pl_tranmid") or s.get("t0_bjd"))
+        dh = _f(s.get("pl_trandurh") or s.get("duration_h")) or 3.0
+        if per and per > 0 and t0 is not None:
+            hw = max(0.06, 1.3 * dh / 24.0)
+            ph = ((t_ok - t0 + 0.5 * per) % per) - 0.5 * per
+            km |= (np.abs(ph) <= hw)
+    tu, yu = t_ok[~km], y_ok[~km]
+    if tu.size < 100:
+        return {"state": "not_tested", "peak_power": None, "peak_period_days": None, "note": "too few out-of-transit cadences"}
+    stride = max(1, tu.size // 2500)
+    ts, ys = tu[::stride], yu[::stride]
+    freq, power = LombScargle(ts, ys).autopower(minimum_frequency=1.0 / 15.0, maximum_frequency=5.0, samples_per_peak=3)
+    bi = int(np.argmax(power))
+    pk_pow = float(power[bi])
+    pk_per = float(1.0 / freq[bi])
+    state = "failed" if pk_pow >= fail_power else "inconclusive" if pk_pow >= warn_power else "passed"
+    return {
+        "state": state,
+        "peak_power": round(pk_pow, 4),
+        "peak_period_days": round(pk_per, 4),
+        "note": f"peak Lomb-Scargle power {pk_pow:.3f} at P={pk_per:.3f} d (fail >= {fail_power}, warn >= {warn_power})",
+    }
+
+
 def _shift(t, y, ok, tmid, dur, half_window):
     """In-box mean minus a quadratic out-of-box baseline (same units as y)."""
     near = ok & np.isfinite(y) & (np.abs(t - tmid) <= half_window)
@@ -721,6 +844,17 @@ def vet(spec: dict, root: Path, *, neighbours: bool = True, pixels: bool = True,
             "passed" if not bad and cov >= 0.8 else "inconclusive",
             f"{qn['usable_in_box']}/{qn['expected_in_box']} usable in-transit cadences; flags within ±{qn['pad_days']} d: "
             f"{bad or 'none'}; nearest momentum dump {qn['nearest_momentum_dump_h'] and round(qn['nearest_momentum_dump_h'], 1)} h")
+        # gap-edge + SAP/PDCSAP, in-sector ephemeris drift, and sinusoidal variability guards
+        if dip:
+            fg = flank_gap_and_sap_guard(lc, tm, dur, fit["depth_ppm"], alts.get("SAP poly2"))
+            ev["flank_gap_sap"] = fg
+            ev["checks"]["Gap-edge and SAP/PDCSAP consistency"] = (fg["state"], fg["note"])
+            ed = ephemeris_drift_guard(lc, sibs, tm, dur, fit["depth_ppm"])
+            ev["ephemeris_drift"] = ed
+            ev["checks"]["In-sector known-TOI ephemeris drift"] = (ed["state"], ed["note"])
+            sv = sinusoidal_variability_guard(lc, sibs)
+            ev["sinusoidal_variability"] = sv
+            ev["checks"]["Sinusoidal variability (Lomb-Scargle)"] = (sv["state"], sv["note"])
         # gaia neighbours
         gn = gaia_neighbours(root, cid, float(tgt["ra_deg"]), float(tgt["dec_deg"]), max(fit["depth_ppm"], 1.0))
         ev["gaia_neighbours"] = gn
