@@ -4,6 +4,15 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### MAST CAOM `RemoteServiceError` burst during `v6-b06`..`v6-b08` and local SPOC index fallback
+
+- **Area:** data
+- **Problem cluster:** Between `18:08` and `18:10 UTC`, MAST CAOM (`mast.stsci.edu`) returned `RemoteServiceError` across `9/20` targets in `v6-b06`, `20/20` in `v6-b07`, and `19/20` in `v6-b08`, while `archive.stsci.edu` (`0.41 s`) and `stpubdata.s3.amazonaws.com` (`0.47 s`) stayed healthy; meanwhile `tools/run_sweep_1000.py` counted `"incomplete"` inside `processed_targets` and immediately launched the next batch with zero backoff.
+- **Root cause:** `scratch_dir("indexes") / "spoc_lc.sqlite"` had not been pre-populated from `archive.stsci.edu` sector manifests, `src/cygnus/multi/steps.py` (`_discover_spoc_lcs`) restricted its CAOM-outage local-index fallback to `t0_bjd is None` (excluding TOIs), and `tools/run_sweep_1000.py` summed all keys of `entry["counts"]` (including `"incomplete"`) without checking for zero-completion outage batches.
+- **Rationale:** Allowing `_discover_spoc_lcs` to return verified local SQLite holdings (`covers_known_epoch=None`) whenever both remote CAOM routes fail lets TOI screens proceed directly to S3/STScI FITS retrieval where `known_signal_recovery` checks actual FITS `BTJD` coverage; pre-populating `spoc_lc.sqlite` removes CAOM as a single point of failure; and excluding `"incomplete"` from `processed_targets` with bounded `--outage-backoff-s` prevents sweep progress inflation and tight retry loops during upstream incidents.
+- **Predicted vs observed:** Predicted direct CAOM GET + `astroquery` fallback would keep SPOC discovery available throughout the `v6` sweep; observed both MAST CAOM routes failing simultaneously for ~2 minutes while `archive.stsci.edu` and S3 stayed healthy and `v6-b07` counted `20` incompletes toward `processed_targets`.
+- **Provenance:** `feat/spoc-outage-resilience`, 2026-11-26, `src/cygnus/multi/steps.py:198`, `tools/run_sweep_1000.py:121`, `tests/test_spoc_index_transport.py:292`.
+
 ### Synchronous Drive delivery dominating `v6` sweep wall-clock time (`4.4 min` science vs `17.8 min` upload)
 
 - **Area:** deploy
