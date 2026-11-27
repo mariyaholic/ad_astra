@@ -169,7 +169,7 @@ def main() -> int:
     products_rec = [
         {
             "archive": "MAST/S3",
-            "product_id": pid,
+            "id": pid,
             "target": tname,
             "sector": sec,
             "url": src if src.startswith("http") else f"https://stpubdata.s3.amazonaws.com/tess/public/tid/{pid}",
@@ -212,8 +212,8 @@ def main() -> int:
         "title": "TESS v6 sweep T2-to-T3 fleet triage",
         "kind": "TESS residual-event archive review",
         "status": "completed",
-        "outcome": "null",
-        "evidence": "Rejected",
+        "outcome": "bounded_null",
+        "evidence": None,
         "date": "2026-11-27",
         "summary": "Triaged all 251 T2 targets from the 1,011-target v6 sweep and stress-tested the top 15 leads with held-out SPOC 120-s sectors; 0 promoted to T3 after all 15 resolved to ephemeris drift, secondary/half-period aliases, gap-edge ramps, stellar variability, or scattered light.",
         "spec": None,

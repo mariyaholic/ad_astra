@@ -1,0 +1,898 @@
+import assert from 'node:assert/strict';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { setImmediate as nextTurn } from 'node:timers/promises';
+import test from 'node:test';
+import {
+  FIXED_TOPIC, FIXED_KEY_ID, PINNED_PUBKEY_SPKI_B64, MAX_ENVELOPE_BYTES,
+  MAX_PENDING_VERIFY, MAX_LIVE_RING, base64ToBytes, bytesToBase64,
+  base64urlToBytes, bytesToBase64url, verifySignedEnvelope, validateFrameBody,
+  createLiveEngine, parseDeepLink, formatDeepLink,
+} from '../../src/cygnus/publish/static/cygnus-live-engine.js';
+
+const UTC = '2026-11-27T16:45:00Z';
+const NOW = Date.parse(UTC);
+const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+const pubkeySpkiB64 = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+const verifyOptions = { nowMs: NOW, pubkeySpkiB64 };
+
+function utc(ms) {
+  return new Date(ms).toISOString().slice(0, 19) + 'Z';
+}
+
+function batch(cycle) {
+  return { cycle, finished_utc: UTC, elapsed_s: 450.5, counts: { T0: 1 } };
+}
+
+function target(cycle = 'cycle-1', slug = 'toi-5633-01') {
+  return {
+    slug, name: 'TOI-5633.01', tic: 119131709, batch: cycle, ra_deg: 209.753998,
+    dec_deg: -2.513436, frame: 'ICRS', epoch: 'J2015.5', tier: 'T2',
+    disposition: 'closed', depth_ppm: 300, depth_err_ppm: 90, event_bjd: 2459723.18555,
+    time_scale: 'BJD_TDB', tmag: 11.1586, period_days: null, loc: 'inconclusive',
+    source_url: 'https://exofop.ipac.caltech.edu/tess/target.php?id=119131709',
+  };
+}
+
+function worker() {
+  return { lane: 0, target: 'TOI-5633.01', stage: 'fetch', ra_deg: 0, dec_deg: 90 };
+}
+
+function frame(seq = 1, overrides = {}) {
+  const cycle = `cycle-${seq}`;
+  return {
+    run: 'v7', seq, utc: UTC, kind: 'heartbeat', expected_interval_s: 30,
+    session: 'cygnus-v7', host: 'Colab CPU (2 vCPU)', processed_targets: seq,
+    target_goal: 1000, n_batches: seq, spoc_sectors: 98, tier_totals: { T0: seq },
+    current_cycle: cycle, workers: [], recent_batches: [batch(cycle)],
+    ...overrides,
+  };
+}
+
+function envelope(body, { kid = FIXED_KEY_ID, ...extra } = {}) {
+  const payload = typeof body === 'string' ? body : JSON.stringify(body);
+  const sig = sign(null, Buffer.from(payload, 'utf8'), privateKey).toString('base64url');
+  return JSON.stringify({ schema: 'cygnus.live_frame/2', kid, payload, sig, ...extra });
+}
+
+function fakeClock() {
+  let now = NOW;
+  let nextId = 1;
+  const timers = new Map();
+  const add = (fn, delay, repeating) => {
+    const id = nextId++;
+    timers.set(id, { fn, due: now + delay, interval: repeating ? delay : null });
+    return id;
+  };
+  return {
+    nowFn: () => now,
+    setTimeoutFn: (fn, delay) => add(fn, delay, false),
+    clearTimeoutFn: (id) => timers.delete(id),
+    setIntervalFn: (fn, delay) => add(fn, delay, true),
+    clearIntervalFn: (id) => timers.delete(id),
+    delay: () => Math.min(...Array.from(timers.values(), (timer) => timer.due - now)),
+    size: () => timers.size,
+    tick(ms) {
+      const end = now + ms;
+      while (true) {
+        const next = [...timers].sort((a, b) => a[1].due - b[1].due)[0];
+        if (!next || next[1].due > end) break;
+        const [id, timer] = next;
+        now = timer.due;
+        if (timer.interval === null) timers.delete(id);
+        else timer.due += timer.interval;
+        timer.fn();
+      }
+      now = end;
+    },
+  };
+}
+
+function fakeEventSource(connections) {
+  return class FakeEventSource {
+    constructor(url) {
+      this.url = url;
+      this.closed = false;
+      connections.push(this);
+    }
+
+    close() {
+      this.closed = true;
+    }
+
+    emit(message) {
+      this.onmessage({ data: JSON.stringify(message) });
+    }
+
+    send(raw, id) {
+      this.emit({ event: 'message', topic: new URL(this.url).pathname.split('/')[1], id, message: raw });
+    }
+  };
+}
+
+function harness(t, options = {}) {
+  const clock = fakeClock();
+  const connections = [];
+  const engine = createLiveEngine({
+    ...clock, EventSourceCtor: fakeEventSource(connections), randomFn: () => 0, pubkeySpkiB64, ...options,
+  });
+  t.after(() => engine.destroy());
+  return { engine, clock, connections };
+}
+
+async function until(predicate) {
+  const deadline = Date.now() + 3000;
+  while (!predicate()) {
+    assert.ok(Date.now() < deadline, 'Timed out waiting for verification');
+    await nextTurn();
+  }
+}
+
+test('exports the fixed channel, pinned SPKI and strict base64 codecs', () => {
+  assert.equal(FIXED_TOPIC, 'cygnus-astraea-live-v7-m98');
+  assert.equal(FIXED_KEY_ID, 'cygnus-live-2026-11-27');
+  assert.equal(PINNED_PUBKEY_SPKI_B64, 'MCowBQYDK2VwAyEA/TsLgh2w/gsUqjwFKBCRHYyomu2hJW+6m56AKL4f+jc=');
+  assert.equal(MAX_ENVELOPE_BYTES, 3500);
+  assert.equal(MAX_PENDING_VERIFY, 32);
+  assert.equal(MAX_LIVE_RING, 512);
+  const bytes = Uint8Array.of(0, 251, 255, 250);
+  assert.equal(bytesToBase64(bytes), 'APv/+g==');
+  assert.deepEqual(base64ToBytes('APv/+g=='), bytes);
+  assert.equal(bytesToBase64url(bytes), 'APv_-g');
+  assert.deepEqual(base64urlToBytes('APv_-g'), bytes);
+  assert.throws(() => base64ToBytes('APv/+g'));
+  assert.throws(() => base64urlToBytes('APv_-g=='));
+  assert.throws(() => base64urlToBytes('APv_-h'));
+});
+
+test('verifies the exact UTF-8 payload before parsing and strips unknown fields', async () => {
+  const body = frame(1, {
+    host: 'Colab CPU (2 vCPU) · test',
+    workers: [{ ...worker(), attachment: { url: 'https://example.test' }, path: '/tmp/worker' }],
+    recent_batches: [{ ...batch('cycle-1'), actions: [{ action: 'http' }] }],
+    targets: [{ ...target(), logs: 'private', action: 'open' }],
+    files: ['/tmp/state.json'], actions: [{ action: 'http' }],
+  });
+  const raw = envelope(JSON.stringify(body, null, 2), { attachment: 'ignored' });
+  const result = await verifySignedEnvelope(raw, verifyOptions);
+  assert.equal(result.ok, true);
+  assert.equal(result.body.host, body.host);
+  assert.deepEqual(result.body.workers, [worker()]);
+  assert.deepEqual(result.body.recent_batches, [batch('cycle-1')]);
+  assert.deepEqual(result.body.targets, [target()]);
+  assert.equal(Object.hasOwn(result.body, 'files'), false);
+  assert.equal(Object.hasOwn(result.body, 'actions'), false);
+
+  const tamperedBody = JSON.parse(raw);
+  tamperedBody.payload = JSON.stringify(body);
+  assert.deepEqual(await verifySignedEnvelope(JSON.stringify(tamperedBody), verifyOptions),
+    { ok: false, reason: 'invalid_sig' });
+
+  const tamperedSig = JSON.parse(raw);
+  tamperedSig.sig = (tamperedSig.sig[0] === 'A' ? 'B' : 'A') + tamperedSig.sig.slice(1);
+  assert.deepEqual(await verifySignedEnvelope(JSON.stringify(tamperedSig), verifyOptions),
+    { ok: false, reason: 'invalid_sig' });
+
+  tamperedSig.payload = '{';
+  assert.equal((await verifySignedEnvelope(JSON.stringify(tamperedSig), verifyOptions)).reason, 'invalid_sig');
+  assert.equal((await verifySignedEnvelope(envelope('{'), verifyOptions)).reason, 'schema');
+  const malformedUtf8 = JSON.stringify(frame()).replace('Colab CPU (2 vCPU)', '\ud800');
+  assert.equal((await verifySignedEnvelope(envelope(malformedUtf8), verifyOptions)).reason, 'schema');
+  assert.equal((await verifySignedEnvelope(envelope(frame(), { kid: 'wrong' }), verifyOptions)).reason, 'schema');
+  assert.equal((await verifySignedEnvelope(envelope(frame(), { kid: 'alternate' }),
+    { ...verifyOptions, expectedKid: 'alternate' })).ok, true);
+  assert.equal((await verifySignedEnvelope(envelope(frame(), { schema: 'cygnus.live_frame/1' }),
+    verifyOptions)).reason, 'schema');
+});
+
+test('uses the byte ceiling and validates UTC freshness, coordinates, allowlists and caps', async () => {
+  const fit = envelope(frame()).padEnd(3500);
+  assert.equal((await verifySignedEnvelope(fit, verifyOptions)).ok, true);
+  const oversized = envelope(frame(), { ignored: 'é'.repeat(1750) });
+  assert.ok(oversized.length < MAX_ENVELOPE_BYTES);
+  assert.ok(Buffer.byteLength(oversized) > MAX_ENVELOPE_BYTES);
+  assert.equal((await verifySignedEnvelope(oversized, verifyOptions)).reason, 'oversized');
+
+  for (const delta of [-3601000, 121000]) {
+    const raw = envelope(frame(1, { utc: utc(NOW + delta) }));
+    assert.equal((await verifySignedEnvelope(raw, verifyOptions)).reason, 'stale');
+    assert.equal((await verifySignedEnvelope(raw, { ...verifyOptions, checkFreshness: false })).ok, true);
+  }
+  for (const delta of [-3600000, 120000]) {
+    assert.equal((await verifySignedEnvelope(envelope(frame(1, { utc: utc(NOW + delta) })),
+      verifyOptions)).ok, true);
+  }
+  for (const overrides of [
+    { run: '../v7' }, { run: 'v7\n' }, { seq: 0 }, { utc: '2026-11-31T00:00:00Z' },
+    { utc: '2026-11-27T16:45:00+00:00' }, { tier_totals: { T4: 1 } },
+    { tier_totals: { T2: -1 } }, { host: 'x'.repeat(41) }, { host: 'private.example.test' },
+    { expected_interval_s: 29 }, { targets: [{}] }, { workers: [{ ...worker(), stage: 'run' }] },
+    { workers: [{ ...worker(), ra_deg: 360 }] }, { workers: [{ ...worker(), dec_deg: 90.1 }] },
+    { targets: [{ ...target(), ra_deg: -0.01 }] }, { targets: [{ ...target(), dec_deg: -90.01 }] },
+    { targets: [{ ...target(), dec_deg: '0' }] }, { targets: [{ ...target(), source_url: 'javascript:alert(1)' }] },
+  ]) {
+    assert.equal((await verifySignedEnvelope(envelope(frame(1, overrides)), verifyOptions)).reason,
+      'schema', JSON.stringify(overrides));
+  }
+  assert.equal((await verifySignedEnvelope(envelope(JSON.stringify(frame(1, { workers: [worker()] }))
+    .replace('"ra_deg":0', '"ra_deg":1e999')), verifyOptions)).reason, 'schema');
+  assert.equal((await verifySignedEnvelope(envelope(frame(1, { workers: [{ ...worker(), dec_deg: -90 }] })),
+    verifyOptions)).ok, true);
+
+  const workers = Array.from({ length: 16 }, worker);
+  const recent_batches = Array.from({ length: 8 }, (_, i) => batch(`cycle-${i}`));
+  const targets = Array.from({ length: 20 }, () => target());
+  assert.equal(validateFrameBody(frame(1, { workers, recent_batches, targets }), verifyOptions).ok, true);
+  for (const [key, values] of Object.entries({ workers, recent_batches, targets })) {
+    assert.equal(validateFrameBody(frame(1, { [key]: [...values, values[0]] }), verifyOptions).reason, 'schema');
+  }
+});
+
+test('fails closed when WebCrypto or its Ed25519 support is unavailable', async (t) => {
+  const raw = envelope(frame());
+  await t.test('missing subtle', async (t) => {
+    t.mock.getter(globalThis, 'crypto', () => undefined);
+    assert.deepEqual(await verifySignedEnvelope(raw, verifyOptions), { ok: false, reason: 'crypto_unavailable' });
+  });
+  await t.test('unsupported Ed25519', async (t) => {
+    t.mock.method(globalThis.crypto.subtle, 'importKey', async () => {
+      throw new DOMException('Unsupported algorithm', 'NotSupportedError');
+    });
+    assert.deepEqual(await verifySignedEnvelope(raw, verifyOptions), { ok: false, reason: 'crypto_unavailable' });
+  });
+});
+
+test('accepts monotonic sequences per run and counts schema, freshness and replay drops', async (t) => {
+  const { engine, connections } = harness(t);
+  engine.start();
+  const source = connections[0];
+  source.send(envelope(frame(5)), 'valid-first');
+  source.send(envelope(frame(5)), 'duplicate');
+  source.send(envelope(frame(4)), 'older');
+  source.send(envelope(frame(1, { run: 'v8' })), 'valid-other-run');
+  source.send(envelope(frame(5)), 'per-run-duplicate');
+  source.send(envelope(frame(6, { utc: utc(NOW - 3601000) })), 'expired');
+  source.send(envelope(frame(6, { utc: utc(NOW + 121000) })), 'future');
+  source.send(envelope(frame(6), { kid: 'wrong' }), 'wrong-key');
+  source.send(envelope(frame(6)).padEnd(3501), 'oversized');
+  const invalid = JSON.parse(envelope(frame(6)));
+  invalid.payload += ' ';
+  source.send(JSON.stringify(invalid), 'invalid-signature');
+  source.send(envelope(frame(6)), 'valid-next');
+  await until(() => engine.getState().stats.accepted === 3);
+  const state = engine.getState();
+  assert.equal(state.activeRun, 'v7');
+  assert.equal(state.activeBatch, 'cycle-6');
+  assert.equal(state.frameCount, 2);
+  assert.deepEqual(state.stats, {
+    accepted: 3, droppedReplay: 3, droppedSchema: 2, droppedStale: 2,
+    droppedInvalidSig: 1, droppedOverflow: 0, reconnects: 0,
+  });
+});
+
+test('bounds in-flight plus queued work and the live ring, then accepts later traffic', async (t) => {
+  const { engine, connections } = harness(t);
+  engine.start();
+  const source = connections[0];
+  for (let seq = 1; seq <= 40; seq++) source.send(envelope(frame(seq)), `id-${seq}`);
+  assert.equal(engine.getState().stats.droppedOverflow, 8);
+  await until(() => engine.getState().stats.accepted === MAX_PENDING_VERIFY);
+  assert.equal(engine.getState().activeBatch, 'cycle-32');
+  let sent = MAX_PENDING_VERIFY;
+  for (let seq = 41; seq <= 536; seq += 16) {
+    for (let i = seq; i < Math.min(seq + 16, 537); i++) {
+      source.send(envelope(frame(i)), `id-${i}`);
+      sent++;
+    }
+    await until(() => engine.getState().stats.accepted === sent);
+  }
+  assert.equal(engine.getState().stats.accepted, 528);
+  assert.equal(engine.getState().frameCount, MAX_LIVE_RING);
+  assert.equal(engine.getState().frameIndex, MAX_LIVE_RING - 1);
+  assert.equal(engine.getState().activeBatch, 'cycle-536');
+  engine.beginScrub();
+  engine.scrubTo(0);
+  engine.endScrub();
+  assert.equal(engine.getState().activeBatch, 'cycle-17');
+});
+
+test('holds the cursor during ingestion, replays at each speed, scrubs, and explicitly rejoins live', async (t) => {
+  const { engine, clock, connections } = harness(t);
+  engine.start();
+  const source = connections[0];
+  source.send(envelope(frame(1, { workers: [worker(), { ...worker(), lane: 2 }], targets: [target()] })), 'id-1');
+  await until(() => engine.getState().stats.accepted === 1);
+  assert.equal(engine.getState().cursorMode, 'LIVE');
+  engine.pause();
+  engine.selectTarget('toi-5633-01');
+  engine.filterWorker(2);
+  for (let seq = 2; seq <= 4; seq++) source.send(envelope(frame(seq)), `id-${seq}`);
+  await until(() => engine.getState().stats.accepted === 4);
+  assert.equal(engine.getState().cursorMode, 'PAUSED');
+  assert.equal(engine.getState().connState, 'FRESH');
+  assert.equal(engine.getState().frameIndex, 0);
+  assert.equal(engine.getState().activeBatch, 'cycle-1');
+  assert.equal(engine.getState().activeTarget, 'toi-5633-01');
+  assert.equal(engine.getState().selectedWorkerLane, 2);
+  assert.deepEqual(engine.getState().workers.map((entry) => entry.lane), [0, 2]);
+  assert.equal(engine.getState().frameCount, 4);
+  engine.filterWorker(null);
+  assert.equal(engine.getState().selectedWorkerLane, null);
+  assert.equal(engine.getState().workers.length, 2);
+
+  for (const speed of [1, 5, 20, 60]) {
+    engine.setSpeed(speed);
+    engine.playReplay();
+    assert.equal(engine.getState().cursorMode, 'REPLAY');
+    assert.equal(engine.getState().replaySpeed, speed);
+    assert.equal(engine.getState().frameIndex, 0);
+    clock.tick(1000 / speed - 1);
+    assert.equal(engine.getState().frameIndex, 0);
+    clock.tick(2);
+    assert.equal(engine.getState().activeBatch, 'cycle-2');
+    clock.tick(2 * 1000 / speed);
+    assert.equal(engine.getState().cursorMode, 'PAUSED');
+    assert.equal(engine.getState().activeBatch, 'cycle-4');
+  }
+
+  engine.selectBatch('cycle-2');
+  assert.equal(engine.getState().frameIndex, 1);
+  engine.selectBatch(null);
+  assert.equal(engine.getState().activeBatch, null);
+  engine.beginScrub();
+  engine.scrubTo(0);
+  assert.equal(engine.getState().cursorMode, 'SCRUB');
+  engine.endScrub();
+  assert.equal(engine.getState().cursorMode, 'PAUSED');
+  engine.stepFrame(1);
+  assert.equal(engine.getState().activeBatch, 'cycle-2');
+
+  source.send(envelope(frame(5)), 'id-5');
+  await until(() => engine.getState().stats.accepted === 5);
+  assert.equal(engine.getState().activeBatch, 'cycle-2');
+  engine.goLive();
+  assert.equal(engine.getState().cursorMode, 'LIVE');
+  assert.equal(engine.getState().activeBatch, 'cycle-5');
+
+  const snapshot = engine.getState();
+  snapshot.stats.accepted = -1;
+  snapshot.batches[0].counts.T0 = -1;
+  snapshot.runs.length = 0;
+  assert.equal(engine.getState().stats.accepted, 5);
+  assert.equal(engine.getState().batches[0].counts.T0, 1);
+  assert.equal(engine.getState().runs.length, 1);
+});
+
+test('extends active live playback and scrub timelines without moving the cursor', async (t) => {
+  const { engine, clock, connections } = harness(t);
+  engine.start();
+  const source = connections[0];
+  for (const seq of [1, 2]) source.send(envelope(frame(seq)), `id-${seq}`);
+  await until(() => engine.getState().stats.accepted === 2);
+
+  engine.playReplay();
+  source.send(envelope(frame(3)), 'id-3');
+  await until(() => engine.getState().stats.accepted === 3);
+  assert.equal(engine.getState().cursorMode, 'REPLAY');
+  assert.equal(engine.getState().frameCount, 3);
+  assert.equal(engine.getState().frameIndex, 0);
+  clock.tick(1000);
+  assert.equal(engine.getState().cursorMode, 'REPLAY');
+  assert.equal(engine.getState().activeBatch, 'cycle-2');
+  clock.tick(1000);
+  assert.equal(engine.getState().cursorMode, 'PAUSED');
+  assert.equal(engine.getState().activeBatch, 'cycle-3');
+
+  engine.beginScrub();
+  engine.scrubTo(0);
+  source.send(envelope(frame(4)), 'id-4');
+  await until(() => engine.getState().stats.accepted === 4);
+  assert.equal(engine.getState().cursorMode, 'SCRUB');
+  assert.equal(engine.getState().frameCount, 4);
+  assert.equal(engine.getState().frameIndex, 0);
+  engine.scrubTo(3);
+  assert.equal(engine.getState().activeBatch, 'cycle-4');
+});
+
+test('keeps only the current held frame when the live ring evicts its run', async (t) => {
+  const { engine, connections } = harness(t);
+  engine.start();
+  const source = connections[0];
+  for (const seq of [1, 2]) source.send(envelope(frame(seq)), `id-${seq}`);
+  await until(() => engine.getState().stats.accepted === 2);
+  engine.selectRun('v7');
+
+  for (let start = 0; start < MAX_LIVE_RING; start += MAX_PENDING_VERIFY) {
+    const end = Math.min(start + MAX_PENDING_VERIFY, MAX_LIVE_RING);
+    for (let seq = start + 1; seq <= end; seq++) {
+      source.send(envelope(frame(seq, { run: 'v8' })), `next-${seq}`);
+    }
+    await until(() => engine.getState().stats.accepted === end + 2);
+  }
+  assert.equal(engine.getState().activeRun, 'v7');
+  assert.equal(engine.getState().frameCount, 1);
+  assert.equal(engine.getState().frameIndex, 0);
+  assert.equal(engine.getState().activeBatch, 'cycle-1');
+  engine.stepFrame(1);
+  assert.equal(engine.getState().activeBatch, 'cycle-1');
+});
+
+test('connection health depends on accepted frames and reconnects from the last accepted ntfy ID', async (t) => {
+  const { engine, clock, connections } = harness(t, { randomFn: () => 0.5 });
+  engine.start();
+  engine.start();
+  assert.equal(connections.length, 1);
+  const source = connections[0];
+  assert.equal(source.url, `https://ntfy.sh/${FIXED_TOPIC}/sse?since=30m`);
+  assert.equal(engine.getState().connState, 'CONNECTING');
+  source.onopen();
+  assert.equal(engine.getState().connState, 'CONNECTING');
+  source.send(envelope(frame()), 'ntfy-accepted');
+  await until(() => engine.getState().connState === 'FRESH');
+  assert.equal(engine.getState().lastVerifiedUtc, new Date(NOW).toISOString());
+  assert.equal(engine.getState().expectedIntervalS, 30);
+
+  clock.tick(59999);
+  assert.equal(engine.getState().connState, 'FRESH');
+  clock.tick(1);
+  assert.equal(engine.getState().connState, 'STALE');
+  source.onopen();
+  source.emit({ event: 'keepalive', id: 'keepalive-id', message: envelope(frame(2)) });
+  source.send(envelope(frame()), 'replayed-id');
+  await until(() => engine.getState().stats.droppedReplay === 1);
+  assert.equal(engine.getState().connState, 'STALE');
+
+  engine.pause();
+  source.onerror();
+  assert.equal(engine.getState().connState, 'OFFLINE');
+  assert.equal(engine.getState().cursorMode, 'PAUSED');
+  assert.equal(source.closed, true);
+  for (const [index, delay] of [2250, 4500, 9000, 18000, 36000, 60000, 60000].entries()) {
+    assert.equal(clock.delay(), delay);
+    clock.tick(delay - 1);
+    assert.equal(connections.length, index + 1);
+    clock.tick(1);
+    const next = connections[index + 1];
+    assert.equal(engine.getState().stats.reconnects, index + 1);
+    assert.equal(new URL(next.url).searchParams.get('since'), 'ntfy-accepted');
+    assert.equal(engine.getState().connState, 'CONNECTING');
+    next.onopen();
+    assert.equal(engine.getState().connState, 'CONNECTING');
+    if (index < 6) next.onclose();
+  }
+  const current = connections.at(-1);
+  current.send(envelope(frame(2, { utc: utc(clock.nowFn()), expected_interval_s: 45 })), 'ntfy-recovery');
+  await until(() => engine.getState().connState === 'FRESH');
+  assert.equal(engine.getState().expectedIntervalS, 45);
+  assert.equal(engine.getState().activeBatch, 'cycle-1');
+  current.onerror();
+  assert.equal(clock.delay(), 2250);
+  engine.destroy();
+  assert.equal(clock.size(), 0);
+  assert.equal(current.closed, true);
+});
+
+test('discarded in-flight frames cannot make a replacement connection fresh', async (t) => {
+  const { engine, clock, connections } = harness(t);
+  const subtle = globalThis.crypto.subtle;
+  const verify = subtle.verify.bind(subtle);
+  let startVerify;
+  const verifying = new Promise((resolve) => { startVerify = resolve; });
+  let finishVerify;
+  const pending = new Promise((resolve) => { finishVerify = resolve; });
+  t.mock.method(subtle, 'verify', async (...args) => {
+    startVerify();
+    await pending;
+    return verify(...args);
+  });
+
+  engine.start();
+  connections[0].send(envelope(frame()), 'old');
+  await verifying;
+  connections[0].onerror();
+  clock.tick(2000);
+  assert.equal(new URL(connections[1].url).searchParams.get('since'), '30m');
+  connections[1].send(envelope(frame()), 'new');
+  finishVerify();
+  await until(() => engine.getState().stats.accepted === 1);
+  assert.equal(engine.getState().connState, 'FRESH');
+  connections[1].onerror();
+  clock.tick(2000);
+  assert.equal(new URL(connections[2].url).searchParams.get('since'), 'new');
+});
+
+function historyFixture() {
+  const files = new Map();
+  const url = 'https://offline.test/history/manifest.json';
+  const buildRun = (run, groups) => {
+    let index = 0;
+    const chunks = groups.map((cycles, chunkIndex) => {
+      const id = `${run}-00${chunkIndex + 1}`;
+      const path = `${id}.json`;
+      const targets = cycles.map((cycle) => ({ ...target(cycle, `toi-${cycle}`), action: 'ignored' }));
+      const batches = cycles.map((cycle, i) => ({ ...batch(cycle), index: ++index, target_indices: [i] }));
+      const raw = JSON.stringify({ schema: 'cygnus.live_history_chunk/1', run, batches, targets }) + '\n';
+      files.set(new URL(path, url).href, raw);
+      return {
+        id, path, sha256: createHash('sha256').update(raw).digest('hex'),
+        n_targets: targets.length, n_batches: batches.length,
+      };
+    });
+    return {
+      run, title: `Recorded ${run}`, total_targets: index, recorded_targets: index, n_batches: index,
+      tier_totals: { T2: index }, chunks,
+    };
+  };
+  const manifest = {
+    schema: 'cygnus.live_history/1', generated_utc: UTC, default_run: 'v6',
+    runs: [buildRun('v6', [['cycle-a', 'cycle-b'], ['cycle-c']]), buildRun('pre-v6', [['cycle-h']])],
+  };
+  files.set(url, JSON.stringify(manifest));
+  return { url, files, fetchFn: async (path) => new Response(files.get(path), { status: files.has(path) ? 200 : 404 }) };
+}
+
+test('verifies history SHA-256 and replays multiple chunks without any SSE connection', async (t) => {
+  const { url, files, fetchFn } = historyFixture();
+  const { engine, clock } = harness(t, { EventSourceCtor: null, fetchFn, historyUrl: url });
+  engine.start();
+  assert.equal(engine.getState().connState, 'OFFLINE');
+  await engine.loadHistory();
+  const state = engine.getState();
+  assert.equal(state.historyLoaded, true);
+  assert.equal(state.activeRun, 'v6');
+  assert.equal(state.cursorMode, 'PAUSED');
+  assert.equal(state.frameCount, 3);
+  assert.equal(state.activeBatch, 'cycle-a');
+  assert.deepEqual(state.batches.map((entry) => entry.target_indices), [[0], [1], [2]]);
+  assert.deepEqual(state.runs.map((entry) => entry.run), ['v6', 'pre-v6']);
+  assert.deepEqual(state.tierTotals, { T2: 3 });
+  assert.equal(state.targets[0].tier, 'T2');
+  assert.equal(state.targets[0].disposition, 'closed');
+  assert.equal(Object.hasOwn(state.targets[0], 'action'), false);
+  engine.playReplay();
+  clock.tick(1000);
+  assert.equal(engine.getState().activeBatch, 'cycle-b');
+  clock.tick(1000);
+  assert.equal(engine.getState().activeBatch, 'cycle-c');
+  assert.equal(engine.getState().connState, 'OFFLINE');
+  assert.equal(engine.getState().cursorMode, 'PAUSED');
+  engine.selectTarget('toi-cycle-c');
+  assert.equal(engine.getState().activeTarget, 'toi-cycle-c');
+  engine.selectRun('pre-v6');
+  assert.equal(engine.getState().activeBatch, 'cycle-h');
+  assert.equal(engine.getState().activeTarget, null);
+  engine.playReplay();
+  assert.equal(engine.getState().cursorMode, 'PAUSED');
+
+  const chunkUrl = new URL('v6-002.json', url).href;
+  files.set(chunkUrl, files.get(chunkUrl) + ' ');
+  await assert.rejects(engine.loadHistory(), /SHA-256 mismatch for v6-002/);
+  assert.equal(engine.getState().activeRun, 'pre-v6');
+  assert.equal(engine.getState().historyLoaded, true);
+
+  const fresh = harness(t, { EventSourceCtor: null, fetchFn, historyUrl: url }).engine;
+  await assert.rejects(fresh.loadHistory(), /SHA-256 mismatch/);
+  assert.equal(fresh.getState().historyLoaded, false);
+  assert.deepEqual(fresh.getState().runs, []);
+});
+
+test('rejects history when the SHA-256 digest is unavailable', async (t) => {
+  const { url, fetchFn } = historyFixture();
+  const { engine } = harness(t, { EventSourceCtor: null, fetchFn });
+  engine.start();
+  for (const crypto of [{}, { subtle: {} }]) {
+    const mocked = t.mock.getter(globalThis, 'crypto', () => crypto);
+    await assert.rejects(engine.loadHistory(url), { message: 'crypto_unavailable' });
+    mocked.mock.restore();
+    assert.equal(engine.getState().historyLoaded, false);
+    assert.deepEqual(engine.getState().runs, []);
+    assert.equal(engine.getState().activeRun, null);
+  }
+  assert.equal(engine.getState().connState, 'OFFLINE');
+});
+
+test('parses and formats the frozen hash contract without reading a query topic', (t) => {
+  const data = { run: 'v6', batch: 'sweep-1000-v6-b12', target: 'toi-5633-01', mode: 'replay' };
+  const hash = '#run=v6&batch=sweep-1000-v6-b12&target=toi-5633-01&mode=replay';
+  assert.equal(formatDeepLink({ ...data, topic: 'evil' }), hash);
+  assert.deepEqual(parseDeepLink(hash + '&topic=evil'), data);
+  assert.deepEqual(parseDeepLink(new URL('https://example.test/live/?topic=evil' + hash).hash), data);
+  assert.deepEqual(parseDeepLink('?topic=evil&run=v7'), { run: null, batch: null, target: null, mode: null });
+  assert.deepEqual(parseDeepLink('#run=v7&run=v6&batch=..%2Fx&target=a%0A&mode=LIVE'),
+    { run: null, batch: null, target: null, mode: null });
+  assert.equal(formatDeepLink({ run: '../v6', batch: 'x&mode=replay', target: 'a/b', mode: 'live' }),
+    '#mode=live');
+  const { engine, connections } = harness(t);
+  Object.defineProperty(globalThis, 'location', {
+    configurable: true,
+    value: new URL('https://example.test/live/?topic=evil'),
+  });
+  t.after(() => { delete globalThis.location; });
+  engine.start();
+  assert.equal(new URL(connections[0].url).pathname, `/${FIXED_TOPIC}/sse`);
+});
+
+function descendants(parent, matches) {
+  return parent.children.flatMap(child => [
+    ...(matches(child) ? [child] : []), ...descendants(child, matches),
+  ]);
+}
+
+class Element extends EventTarget {
+  children = [];
+  dataset = {};
+  attributes = new Map();
+  parentNode = null;
+
+  constructor(tag) {
+    super();
+    this.tag = tag;
+  }
+
+  get parentElement() { return this.parentNode; }
+  get childElementCount() { return this.children.length; }
+  get firstElementChild() { return this.children[0]; }
+  get lastElementChild() { return this.children.at(-1); }
+
+  getAttribute(name) { return this.attributes.get(name); }
+  setAttribute(name, value) { this.attributes.set(name, String(value)); }
+  hasClass(name) { return this.getAttribute('class')?.split(' ').includes(name); }
+
+  append(...children) {
+    for (const child of children) {
+      if (child instanceof Element) this.insertBefore(child, null);
+    }
+  }
+
+  insertBefore(child, before) {
+    child.remove();
+    this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, child);
+    child.parentNode = this;
+  }
+
+  remove() {
+    if (!this.parentNode) return;
+    this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
+    this.parentNode = null;
+  }
+
+  replaceChildren(...children) {
+    for (const child of [...this.children]) child.remove();
+    this.append(...children);
+  }
+
+  querySelector(selector) {
+    assert.equal(selector, '.cl-punch-cell[aria-pressed="true"]');
+    return descendants(this, el => el.hasClass('cl-punch-cell') && el.getAttribute('aria-pressed') === 'true')[0];
+  }
+
+  getBoundingClientRect() {
+    const size = this.parentNode?.hasClass('cl-sky') ? 320 : 0;
+    return { width: size, height: size, left: 0, top: 0, bottom: size, right: size };
+  }
+
+  getContext() {
+    const methods = ['setTransform', 'fillRect', 'beginPath', 'arc', 'stroke', 'moveTo', 'lineTo', 'fillText'];
+    return Object.fromEntries(methods.map(name => [name, () => {}]));
+  }
+}
+
+async function mountConsole(t, { compact = false, fullUrl = '/live/', hash = '', fetchFn } = {}) {
+  const root = new Element('div');
+  if (compact) Object.assign(root.dataset, { mode: 'compact', fullUrl });
+  if (fetchFn) root.dataset.historyUrl = historyFixture().url;
+  const window = new EventTarget();
+  const clock = fakeClock();
+  const location = new URL('https://offline.test/live/' + hash);
+  const paints = new Map();
+  let nextPaint = 0;
+  let resize;
+  Object.assign(window, {
+    location, history: { replaceState: (_state, _title, hash) => { location.hash = hash; } },
+    matchMedia: () => new EventTarget(), setTimeout: clock.setTimeoutFn, clearTimeout: clock.clearTimeoutFn,
+    requestAnimationFrame(callback) {
+      paints.set(++nextPaint, callback);
+      return nextPaint;
+    },
+    cancelAnimationFrame: id => paints.delete(id),
+  });
+  const connections = [];
+  const globals = {
+    window,
+    document: { baseURI: location.href, createElement: tag => new Element(tag), querySelectorAll: () => [] },
+    EventSource: fakeEventSource(connections),
+    ResizeObserver: class {
+      constructor(callback) { resize = callback; }
+      observe() {}
+      disconnect() {}
+    },
+    MutationObserver: class { observe() {} disconnect() {} },
+    getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    reportError: error => { throw error; },
+  };
+  if (fetchFn) globals.fetch = fetchFn;
+  const originals = new Map();
+  for (const [key, value] of Object.entries(globals)) {
+    originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  let destroy;
+  t.after(() => {
+    if (root.childElementCount) destroy?.();
+    for (const [key, original] of originals) {
+      if (original) Object.defineProperty(globalThis, key, original);
+      else delete globalThis[key];
+    }
+  });
+  const importKey = crypto.subtle.importKey.bind(crypto.subtle);
+  t.mock.method(crypto.subtle, 'importKey', (format, _pinnedKey, ...args) =>
+    importKey(format, base64ToBytes(pubkeySpkiB64), ...args));
+  const { mountLiveDiagrams } = await import('../../src/cygnus/publish/static/cygnus-live-diagrams.js');
+  destroy = mountLiveDiagrams(root);
+
+  function draw() {
+    const callbacks = [...paints.values()];
+    paints.clear();
+    for (const callback of callbacks) callback(performance.now());
+  }
+
+  function byClass(name) { return descendants(root, el => el.hasClass(name)); }
+  async function send(seq, overrides = {}) {
+    connections[0].send(envelope(frame(seq, { utc: utc(Date.now()), ...overrides })), `id-${seq}`);
+    await until(() => {
+      draw();
+      return descendants(root, el => el.textContent === `${seq} verified · 0 dropped`).length > 0;
+    });
+  }
+
+  return { window, clock, connections, paints, draw, byClass, send, destroy, resize };
+}
+
+test('resolves a replay hash when its live batch and target arrive in separate frames', async (t) => {
+  const { fetchFn } = historyFixture();
+  const { byClass, draw, send } = await mountConsole(t, {
+    hash: '#run=v7&batch=cycle-2&target=toi-5633-01&mode=replay', fetchFn,
+  });
+  await until(() => {
+    draw();
+    return byClass('cl-run')[0].firstElementChild.value === 'v6';
+  });
+  await send(1);
+  await send(2, { targets: [target('cycle-1')] });
+  assert.equal(byClass('cl-run')[0].firstElementChild.value, 'v6');
+  await send(3, { current_cycle: 'cycle-2', targets: [target('cycle-2')] });
+  assert.equal(byClass('cl-run')[0].firstElementChild.value, 'v7');
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'replay');
+  assert.equal(byClass('cl-punch-cell')[0].getAttribute('aria-pressed'), 'true');
+  assert.equal(byClass('cl-batch-button').find(button => button.title === 'cycle-2').getAttribute('aria-pressed'), 'true');
+});
+
+test('keeps live hashes pending through history rejection and waits for their target', async (t) => {
+  const { byClass, draw, send } = await mountConsole(t, {
+    hash: '#run=v7&batch=cycle-2&target=toi-5633-01&mode=live',
+    fetchFn: async () => { throw new Error('History unavailable'); },
+  });
+  await nextTurn();
+  draw();
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'live');
+  await send(1);
+  await send(2);
+  await send(3, { current_cycle: 'cycle-2', targets: [target('cycle-2')] });
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'live');
+  assert.equal(byClass('cl-punch-cell')[0].getAttribute('aria-pressed'), 'true');
+});
+
+test('a failed history load leaves the cursor live while the requested run is absent', async (t) => {
+  const { byClass, send } = await mountConsole(t, {
+    hash: '#run=v6&mode=replay', fetchFn: async () => new Response(null, { status: 404 }),
+  });
+  await nextTurn();
+  await send(1, { targets: [target()] });
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'live');
+  assert.equal(byClass('cl-run')[0].firstElementChild.value, 'v7');
+  assert.equal(byClass('cl-punch-cell').length, 1);
+  await send(2, { run: 'v6' });
+  assert.equal(byClass('cl-run')[0].firstElementChild.value, 'v6');
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'replay');
+});
+
+test('worker navigation cancels a pending hash and keeps all lanes in the bus and astrolabe', async (t) => {
+  const { byClass, draw, paints, send } = await mountConsole(t, {
+    hash: '#run=v7&target=toi-later&mode=replay',
+  });
+  const workers = [worker(), { ...worker(), lane: 2 }];
+  await send(1, { workers, targets: [target()] });
+  byClass('cl-lane')[0].dispatchEvent(new Event('click'));
+  draw();
+  assert.deepEqual(byClass('cl-lane').map(lane => lane.getAttribute('aria-pressed')), ['true', 'false']);
+  workers[1].stage = 'screen';
+  await send(2, { workers, targets: [target('cycle-2', 'toi-later')] });
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'live');
+  assert.equal(byClass('cl-punch-cell')[0].getAttribute('aria-pressed'), 'false');
+  assert.equal(paints.size, 1, 'The stage change on lane 2 schedules astrolabe animation');
+});
+
+test('expires an unmatched live hash after 15 seconds of waiting for its target', async (t) => {
+  const { byClass, clock, send } = await mountConsole(t, { hash: '#run=v7&target=toi-later&mode=replay' });
+  await send(1);
+  assert.equal(clock.delay(), 15_000);
+  clock.tick(15_000);
+  await send(2, { targets: [target('cycle-2', 'toi-later')] });
+  assert.equal(byClass('cl-punch-cell')[0].getAttribute('aria-pressed'), 'false');
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'live');
+});
+
+test('expires a pending hash for an absent run after 15 seconds instead of applying late frames', async (t) => {
+  const { byClass, clock, send } = await mountConsole(t, { hash: '#run=v7&target=toi-later&mode=replay' });
+  assert.equal(clock.delay(), 15_000);
+  clock.tick(60_000);
+  await send(1, { targets: [target('cycle-1', 'toi-later')] });
+  assert.equal(byClass('cl-punch-cell')[0].getAttribute('aria-pressed'), 'false');
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'live');
+});
+
+test('history run with the same ID does not consume a mode=live deep link', async (t) => {
+  const { fetchFn } = historyFixture();
+  const { byClass, draw, send } = await mountConsole(t, {
+    fetchFn,
+    hash: '#run=v6&batch=cycle-live&target=toi-live&mode=live',
+  });
+  await until(() => { draw(); return byClass('cl-punch-cell').length === 3; });
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'replay');
+  await send(1, { run: 'v6', current_cycle: 'cycle-live', targets: [target('cycle-live', 'toi-live')] });
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'live');
+  assert.equal(byClass('cl-punch-cell')[0].getAttribute('aria-pressed'), 'true');
+});
+
+test('compact history previews promote to live once and use the current mode in cell URLs', async (t) => {
+  const { fetchFn } = historyFixture();
+  const { byClass, connections, draw, send } = await mountConsole(t, { compact: true, fetchFn });
+  assert.equal(connections.length, 1);
+  await until(() => { draw(); return byClass('cl-punch-cell').length === 3; });
+  const link = () => parseDeepLink(new URL(byClass('cl-punch-cell')[0].href).hash);
+  assert.deepEqual(link(), { run: 'v6', batch: 'cycle-a', target: 'toi-cycle-a', mode: 'replay' });
+  await send(1, { targets: [target()] });
+  assert.deepEqual(link(), { run: 'v7', batch: 'cycle-1', target: 'toi-5633-01', mode: 'live' });
+  await send(2, { targets: [target('cycle-2')] });
+  assert.equal(link().batch, 'cycle-2');
+  assert.equal(connections.length, 1);
+  assert.equal(connections[0].closed, false);
+});
+
+test('compact history loading after the first signed frame keeps the strip live', async (t) => {
+  const { url, fetchFn } = historyFixture();
+  const manifest = Promise.withResolvers();
+  const { byClass, draw, paints, send } = await mountConsole(t, {
+    compact: true, fetchFn: path => path === url ? manifest.promise : fetchFn(path),
+  });
+  await send(1, { targets: [target()] });
+  manifest.resolve(await fetchFn(url));
+  await until(() => paints.size > 0);
+  draw();
+  assert.equal(byClass('cl-punch-cell').length, 1);
+  assert.equal(parseDeepLink(new URL(byClass('cl-punch-cell')[0].href).hash).mode, 'live');
+});
+
+test('a compact preview selection keeps the selected history visible when live frames arrive', async (t) => {
+  const { fetchFn } = historyFixture();
+  const { byClass, draw, send } = await mountConsole(t, { compact: true, fullUrl: null, fetchFn });
+  await until(() => { draw(); return byClass('cl-punch-cell').length === 3; });
+  byClass('cl-punch-cell')[0].dispatchEvent(new Event('click'));
+  await send(1, { targets: [target()] });
+  assert.equal(byClass('cl-punch-cell').length, 3);
+  assert.equal(byClass('cl-punch-cell')[0].getAttribute('aria-pressed'), 'true');
+});
+
+test('history rejection and queued UI notifications schedule no paint after destroy', async (t) => {
+  const history = Promise.withResolvers();
+  const { byClass, destroy, paints, resize } = await mountConsole(t, { fetchFn: () => history.promise });
+  const scroller = byClass('cl-card-scroll')[0];
+  const note = byClass('cl-caption')[0];
+  assert.equal(paints.size, 1);
+  destroy();
+  scroller.dispatchEvent(new Event('scroll'));
+  resize();
+  history.reject(new Error('History unavailable'));
+  await nextTurn();
+  assert.equal(paints.size, 0);
+  assert.equal(note.hidden, true);
+});

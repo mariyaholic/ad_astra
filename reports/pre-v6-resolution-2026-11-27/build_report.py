@@ -88,8 +88,8 @@ def main() -> int:
         "title": "Pre-v6 T1+ backlog conclusive resolution",
         "kind": "TESS T1/T2 backlog vetting and closure review",
         "status": "completed",
-        "outcome": "null",
-        "evidence": "Rejected",
+        "outcome": "bounded_null",
+        "evidence": None,
         "date": "2026-11-27",
         "summary": "Processed all 46 archivally testable pre-v6 leads (34 screen-only T2s, 11 incomplete Oct T2s, 1 pilot T1) through gap-edge/SAP, ephemeris-drift, Lomb-Scargle, empirical-null, and TPF difference-image checks; all 46 reached conclusive closures (0 promoted).",
         "spec": None,
@@ -109,7 +109,7 @@ def main() -> int:
         "products": [
             {
                 "archive": "MAST/S3",
-                "product_id": pid,
+                "id": pid,
                 "target": tname,
                 **({"sector": sec} if sec is not None else {}),
                 "url": f"https://stpubdata.s3.amazonaws.com/tess/public/tid/{pid}",

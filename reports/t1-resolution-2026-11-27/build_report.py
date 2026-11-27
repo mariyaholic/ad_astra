@@ -98,8 +98,8 @@ def main() -> int:
         "title": "TESS v6 sweep T1 conclusive resolution",
         "kind": "TESS T1-upwards vetting and closure review",
         "status": "completed",
-        "outcome": "null",
-        "evidence": "Rejected",
+        "outcome": "bounded_null",
+        "evidence": None,
         "date": "2026-11-27",
         "summary": "Processed all 31 T1 targets from the 1,011-target v6 sweep through gap-edge/SAP, ephemeris-drift, Lomb-Scargle, TPF difference-image, and empirical-null checks; all 31 reached conclusive closures (0 promoted).",
         "spec": None,
@@ -119,7 +119,7 @@ def main() -> int:
         "products": [
             {
                 "archive": "MAST/S3",
-                "product_id": pid,
+                "id": pid,
                 "target": tname,
                 **({"sector": sec} if sec is not None else {}),
                 "url": f"https://stpubdata.s3.amazonaws.com/tess/public/tid/{pid}",

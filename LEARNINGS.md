@@ -4,6 +4,15 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### Live console verification in the managed workspace
+
+- **Area:** cli
+- **Problem cluster:** The requested pytest invocation stopped one server test at socket creation. The requested Ruff invocation could not import Ruff in the project virtual environment.
+- **Root cause:** The sandbox denied IPv4 stream sockets. Ruff 0.17.5 was installed in the pipx environment.
+- **Rationale:** The in-memory request tests exercise the live and ordinary response policies without opening sockets. Adding the installed Ruff module to `PYTHONPATH` allowed the requested file list to be checked. Comparing the flagged lines with HEAD established which diagnostics predated the audit fixes.
+- **Predicted vs observed:** The full Python run passed 206 tests and hit `EPERM` on one loopback test. The rerun passed all 206 selected tests. Ruff reported the same nine diagnostics on HEAD and in the working files.
+- **Provenance:** `feat/cygnus-live-v2`, `tests/test_publish.py::test_server_serves_only_built_files`, `tests/test_publish_live.py`, Ruff 0.17.5.
+
 ### Colab `drive.mount` FUSE `EPERM` on `os.link` during `storage.upload` (`v7-b01`)
 
 - **Area:** deploy
