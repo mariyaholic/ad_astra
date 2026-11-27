@@ -63,6 +63,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--spool-deliver", action="store_true",
                     help="spool verified capsules locally so a separate spool-drain worker uploads to Drive")
     ap.add_argument("--prefix", default="sweep-1000-b")
+    ap.add_argument("--outage-backoff-s", type=int, default=120,
+                    help="seconds to sleep after a zero-completion batch before continuing")
+    ap.add_argument("--max-consecutive-outages", type=int, default=5,
+                    help="stop with exit code 75 after this many consecutive zero-completion batches")
     args = ap.parse_args(argv)
 
     progress = _load_progress()
@@ -74,6 +78,7 @@ def main(argv: list[str] | None = None) -> int:
         py = sys.executable
 
     batch_num = 1
+    consecutive_outages = 0
     while progress["processed_targets"] < args.target_goal and batch_num <= args.max_batches:
         cycle = f"{args.prefix}{batch_num:02d}"
         batch_num += 1
@@ -115,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
         progress["batches"].append(entry)
 
         if proc.returncode == 0 and payload:
-            batch_done = sum(int(v) for v in entry["counts"].values())
+            batch_done = sum(int(v) for k, v in entry["counts"].items() if k != "incomplete")
             progress["processed_targets"] += batch_done
             for k, v in entry["counts"].items():
                 progress["tier_totals"][k] = progress["tier_totals"].get(k, 0) + int(v)
@@ -124,12 +129,29 @@ def main(argv: list[str] | None = None) -> int:
             _save_progress(progress)
             print(
                 f"[{_utc()}] Finished {cycle} in {elapsed_s}s: counts={entry['counts']}, "
-                f"incomplete={len(entry['incomplete'])}, cumulative={progress['processed_targets']}/{args.target_goal}",
+                f"completed={batch_done}, incomplete={len(entry['incomplete'])}, "
+                f"cumulative={progress['processed_targets']}/{args.target_goal}",
                 flush=True,
             )
             if batch_done == 0 and not entry["incomplete"]:
                 print(f"[{_utc()}] Queue exhausted after {cycle}.", flush=True)
                 break
+            if batch_done == 0 and entry["incomplete"]:
+                consecutive_outages += 1
+                print(
+                    f"[{_utc()}] Upstream outage detected in {cycle} "
+                    f"({consecutive_outages}/{args.max_consecutive_outages}): "
+                    f"0 completed, {len(entry['incomplete'])} incomplete.",
+                    flush=True,
+                )
+                if consecutive_outages >= args.max_consecutive_outages:
+                    print(f"[{_utc()}] Stopping after {consecutive_outages} consecutive outage batches.", flush=True)
+                    return 75
+                if args.outage_backoff_s > 0:
+                    print(f"[{_utc()}] Backing off {args.outage_backoff_s}s before next batch.", flush=True)
+                    time.sleep(args.outage_backoff_s)
+            else:
+                consecutive_outages = 0
         else:
             _save_progress(progress)
             print(

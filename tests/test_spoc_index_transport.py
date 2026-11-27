@@ -289,6 +289,25 @@ def test_discovery_falls_back_after_caom_timeout(monkeypatch):
     assert steps._discover_spoc_lcs(TIC, 1)[0]["product_id"] == LC
 
 
+@pytest.mark.parametrize("discover", [steps._discover_spoc_lcs, campaign_steps._discover_spoc_lcs])
+def test_discovery_falls_back_to_local_index_with_epoch_on_caom_outage(monkeypatch, discover):
+    second = product_id(TIC, 2)
+    spoc_index.index_sector_manifest(1, manifest(LC), "one")
+    spoc_index.index_sector_manifest(2, manifest(second), "two")
+
+    def caom_down(*args, **kwargs):
+        raise requests.ConnectionError("synthetic caom outage")
+
+    def legacy_down(**criteria):
+        raise RuntimeError("RemoteServiceError")
+
+    monkeypatch.setattr(requests, "get", caom_down)
+    monkeypatch.setattr(steps, "_query_mast_observations", legacy_down)
+    rows = discover(TIC, 2, 2458370.5)
+    assert [(p["product_id"], p["covers_known_epoch"]) for p in rows] == [(LC, None), (second, None)]
+    assert rows[0]["s3_url"] == S3
+
+
 def test_runner_file_fallback_preserves_pins_cache_and_ledger(monkeypatch, tmp_path):
     data = write_spoc(tmp_path / "fixture.fits", n=200, sector=1).read_bytes()
     wrong = data[:-1] + b"X"

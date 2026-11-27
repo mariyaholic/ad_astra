@@ -195,7 +195,7 @@ def _discover_spoc_lcs(tic: int, max_products: int, t0_bjd: float | None = None)
         try:
             obs = _query_mast_observations(**criteria)
         except Exception:
-            if indexed and t0_bjd is None:
+            if indexed:
                 return indexed[:max_products]
             raise
     products = {row["product_id"]: row for row in indexed}
