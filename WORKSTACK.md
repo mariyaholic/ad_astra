@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Cygnus Live GitLab Pages CORS Allowlist
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Added `https://mariyaholic-group.gitlab.io` to `_SSE_ORIGINS` in `src/cygnus/live_stream.py` and covered it in `tests/test_live_stream.py`, configured `gitlab` remote (`git@gitlab.com:mariyaholic-group/ad_astra.git`), and synced the `site` branch on GitLab from `0448eb6e`.
+Next: Merge the GitLab MR for `feat/gitlab-pages-cors` into `main` and have the cloud SSE container pull from GitLab `main`.
+Files: src/cygnus/live_stream.py, tests/test_live_stream.py, WORKSTACK.md.
+Verify: `.venv/bin/python -m pytest -q tests/test_live_stream.py` passed; `uika session check` and `uika encore lint` passed; no new SIM incident.
+Blockers: none.
+
 ## Cygnus Live Auto-Promote and Live Batch Punch-Card Fix
 
 From→To: gemini.tower → gemini.review   model: gemini-pro
