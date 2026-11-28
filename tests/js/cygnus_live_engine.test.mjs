@@ -299,7 +299,11 @@ test('holds the cursor during ingestion, replays at each speed, scrubs, and expl
   const { engine, clock, connections } = harness(t);
   engine.start();
   const source = connections[0];
-  source.send(envelope(frame(1, { workers: [worker(), { ...worker(), lane: 2 }], targets: [target()] })), 'id-1');
+  const firstUtc = utc(NOW - 10_000);
+  source.send(envelope(frame(1, {
+    utc: firstUtc, processed_targets: 12, target_goal: 200,
+    workers: [worker(), { ...worker(), lane: 2 }], targets: [target()],
+  })), 'id-1');
   await until(() => engine.getState().stats.accepted === 1);
   assert.equal(engine.getState().cursorMode, 'LIVE');
   engine.pause();
@@ -311,6 +315,9 @@ test('holds the cursor during ingestion, replays at each speed, scrubs, and expl
   assert.equal(engine.getState().connState, 'FRESH');
   assert.equal(engine.getState().frameIndex, 0);
   assert.equal(engine.getState().activeBatch, 'cycle-1');
+  assert.equal(engine.getState().activeUtc, firstUtc);
+  assert.equal(engine.getState().processed, 12);
+  assert.equal(engine.getState().goal, 200);
   assert.equal(engine.getState().activeTarget, 'toi-5633-01');
   assert.equal(engine.getState().selectedWorkerLane, 2);
   assert.deepEqual(engine.getState().workers.map((entry) => entry.lane), [0, 2]);
@@ -329,6 +336,9 @@ test('holds the cursor during ingestion, replays at each speed, scrubs, and expl
     assert.equal(engine.getState().frameIndex, 0);
     clock.tick(2);
     assert.equal(engine.getState().activeBatch, 'cycle-2');
+    assert.equal(engine.getState().activeUtc, UTC);
+    assert.equal(engine.getState().processed, 2);
+    assert.equal(engine.getState().goal, 1000);
     clock.tick(2 * 1000 / speed);
     assert.equal(engine.getState().cursorMode, 'PAUSED');
     assert.equal(engine.getState().activeBatch, 'cycle-4');
@@ -509,7 +519,9 @@ function historyFixture() {
       const id = `${run}-00${chunkIndex + 1}`;
       const path = `${id}.json`;
       const targets = cycles.map((cycle) => ({ ...target(cycle, `toi-${cycle}`), action: 'ignored' }));
-      const batches = cycles.map((cycle, i) => ({ ...batch(cycle), index: ++index, target_indices: [i] }));
+      const batches = cycles.map((cycle, i) => ({
+        ...batch(cycle), index: ++index, finished_utc: utc(NOW + index * 1000), target_indices: [i],
+      }));
       const raw = JSON.stringify({ schema: 'cygnus.live_history_chunk/1', run, batches, targets }) + '\n';
       files.set(new URL(path, url).href, raw);
       return {
@@ -542,17 +554,26 @@ test('verifies history SHA-256 and replays multiple chunks without any SSE conne
   assert.equal(state.cursorMode, 'PAUSED');
   assert.equal(state.frameCount, 3);
   assert.equal(state.activeBatch, 'cycle-a');
+  assert.equal(state.activeUtc, utc(NOW + 1000));
+  assert.equal(state.goal, 3);
   assert.deepEqual(state.batches.map((entry) => entry.target_indices), [[0], [1], [2]]);
   assert.deepEqual(state.runs.map((entry) => entry.run), ['v6', 'pre-v6']);
-  assert.deepEqual(state.tierTotals, { T2: 3 });
+  assert.deepEqual(state.tierTotals, { T0: 1 });
+  assert.equal(state.processed, 1);
+  assert.equal(state.completedBatches.length, 1);
   assert.equal(state.targets[0].tier, 'T2');
   assert.equal(state.targets[0].disposition, 'closed');
   assert.equal(Object.hasOwn(state.targets[0], 'action'), false);
   engine.playReplay();
   clock.tick(1000);
   assert.equal(engine.getState().activeBatch, 'cycle-b');
+  assert.equal(engine.getState().activeUtc, utc(NOW + 2000));
+  assert.deepEqual(engine.getState().tierTotals, { T0: 2 });
+  assert.equal(engine.getState().processed, 2);
   clock.tick(1000);
   assert.equal(engine.getState().activeBatch, 'cycle-c');
+  assert.deepEqual(engine.getState().tierTotals, { T0: 3 });
+  assert.equal(engine.getState().processed, 3);
   assert.equal(engine.getState().connState, 'OFFLINE');
   assert.equal(engine.getState().cursorMode, 'PAUSED');
   engine.selectTarget('toi-cycle-c');
@@ -793,6 +814,36 @@ test('full observatory mounts one backdrop, resizes it and removes it on destroy
   assert.equal(backdrop.isConnected, false);
   window.dispatchEvent(new Event('resize'));
   assert.equal(paints.size, 0);
+});
+
+test('full observatory uses Latin panel headings with bilingual accessible names', async (t) => {
+  const { byClass } = await mountConsole(t, { reduced: true });
+  const sections = byClass('cl-panel');
+  assert.ok(sections.every(section => section.tag === 'section' &&
+    section.firstElementChild.hasClass('cl-panel-head') && section.firstElementChild.firstElementChild.tag === 'h2'));
+  assert.deepEqual(sections.map(section => [
+    section.firstElementChild.firstElementChild.textContent, section.getAttribute('aria-label'),
+  ]), [
+    ['Sphaera Caelestis', 'Sphaera Caelestis — Celestial Astrolabe'],
+    ['Transitus Lucis', 'Transitus Lucis — Transit Simulator'],
+    ['Tabula Stellarum', 'Tabula Stellarum — Batch Punch Card'],
+    ['Ductus Sidereus', 'Ductus Sidereus — ASCII Instrument Bus'],
+  ]);
+});
+
+test('signed frame progress controls the astrolabe rim and telemetry readout', async (t) => {
+  const { byClass, send } = await mountConsole(t, { reduced: true });
+  const [sky] = byClass('cl-sky');
+  const plate = sky.firstElementChild;
+  const ctx = plate.getContext();
+  const arcs = [];
+  ctx.arc = (...args) => arcs.push(args);
+  t.mock.method(plate, 'getContext', () => ctx);
+  await send(1, { processed_targets: 30, target_goal: 100, tier_totals: { T0: 15, T2: 5 } });
+  const [track, progress] = arcs.filter(([, , radius]) => radius === 160 * 0.79 - 5 + 13).slice(-2);
+  const span = ([, , , start, end]) => end - start;
+  assert.ok(Math.abs(span(progress) / span(track) - 0.3) < 1e-9);
+  assert.equal(byClass('cl-stat')[0].lastElementChild.textContent, '30 / 100');
 });
 
 test('telemetry rocker switches channel and retains separate replay playback controls', async (t) => {
