@@ -4,6 +4,15 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### Observatory v5 loopback test in the managed workspace
+
+- **Area:** cli
+- **Problem cluster:** The publication suite stopped at loopback server creation.
+- **Root cause:** The managed sandbox returned `EPERM` when `ThreadingHTTPServer` opened its IPv4 socket.
+- **Rationale:** A rerun without the loopback test verified the stream, build, response policy, and source checks that run offline.
+- **Predicted vs observed:** The full Python run passed 207 tests and failed at socket creation in one test. The offline rerun passed all 207 selected tests, and all 64 JavaScript tests passed.
+- **Provenance:** `feat/cygnus-live-v5`, `tests/test_publish.py::test_server_serves_only_built_files`, and `tests/test_publish_live.py`.
+
 ### Observatory v4 verification in the managed workspace
 
 - **Area:** cli

@@ -173,6 +173,7 @@ function paintBackdrop(backdrop, width = 640, height = 420) {
 
 test('backdrop paints stars, moving coordinate arcs, margin ticks and faint Bayer dust', () => {
   const backdrop = createBackdropFSM();
+  backdrop.setMotion({ utc: '2000-01-01T12:00:00Z', playing: true, live: true });
   const first = paintBackdrop(backdrop);
   const stars = first.filter(command => command.op === 'label');
   assert.deepEqual(new Set(stars.map(star => star.text)), new Set(['·', '+', '×']));
@@ -194,6 +195,25 @@ test('backdrop paints stars, moving coordinate arcs, margin ticks and faint Baye
   assert.notEqual(nextStar.x, stars[0].x);
   assert.notEqual(nextStar.alpha, stars[0].alpha);
   assert.notDeepEqual(next.find(command => command.op === 'stroke').points, grid[0].points);
+});
+
+test('backdrop anchors GMST to UTC and advances at the sidereal rate during playback', () => {
+  const backdrop = createBackdropFSM();
+  const utc = '2000-01-01T12:00:00Z';
+  const j2000 = 280.46061837 * Math.PI / 180;
+  const siderealRate = 360.98564736629 * Math.PI / 180 / 86400;
+  backdrop.setMotion({ utc, speed: 20, playing: true });
+  close(backdrop.getState().gmstRad, j2000);
+  backdrop.step(2);
+  close(backdrop.getState().gmstRad, j2000 + siderealRate * 40);
+  backdrop.setMotion({ utc: Date.parse(utc), speed: 60, playing: true, live: true });
+  backdrop.step(2);
+  close(backdrop.getState().gmstRad, j2000 + siderealRate * 42);
+  backdrop.setMotion({ utc });
+  backdrop.step(3);
+  close(backdrop.getState().gmstRad, j2000);
+  backdrop.setMotion({ utc: Date.parse(utc) + 86400000 });
+  close(backdrop.getState().gmstRad, (280.46061837 + 0.98564736629) * Math.PI / 180);
 });
 
 test('backdrop pulses expand from the center, fade and return to the current motion state', () => {
@@ -245,7 +265,7 @@ test('backdrop snaps to the same static frame after motion and clears pending pu
   assert.notDeepEqual(paintBackdrop(backdrop), staticFrame);
   backdrop.step(0, true);
   assert.deepEqual(backdrop.getState(), {
-    state: 'STATIC_REDUCED', driftSpeed: 0, pulseKind: null, pulseElapsed: 0,
+    state: 'STATIC_REDUCED', driftSpeed: 0, gmstRad: 0, pulseKind: null, pulseElapsed: 0,
   });
   assert.deepEqual(paintBackdrop(backdrop), staticFrame);
   backdrop.triggerPulse('frame');
@@ -517,6 +537,7 @@ test('astrolabe projects real 3D depth, exposes fresh hit coordinates, and paint
 
 test('radar energizes a target at its right ascension and rim packets decay', () => {
   const sky = createAstrolabeFSM();
+  sky.setTelemetry({ targetsPerSec: 1.05 / (2 * Math.PI) });
   const painted = canvasMock();
   const crossing = { ...target, ra_deg: 1.05 * 180 / Math.PI, dec_deg: 10 };
   const paint = () => {
@@ -540,6 +561,36 @@ test('radar energizes a target at its right ascension and rim packets decay', ()
   sky.step(0, true);
   paint();
   assert.ok(!texts(painted).includes('◆'));
+});
+
+test('astrolabe sweep integrates measured throughput and the rim spans the processed fraction', () => {
+  const sky = createAstrolabeFSM();
+  const turn = 2 * Math.PI;
+  sky.setTelemetry({ targetsPerSec: 0.05, progress: 0.4, replaySpeed: 5, playing: true });
+  close(sky.getState().sweepRate, turn * 0.25);
+  sky.step(1);
+  close(sky.getState().sweepRad, turn * 0.25);
+  sky.setTelemetry({ targetsPerSec: 0.1, progress: 0.4, replaySpeed: 5, playing: false });
+  sky.step(2);
+  close(sky.getState().sweepRad, turn * 0.45);
+  sky.step(2, true);
+  close(sky.getState().sweepRad, turn * 0.45);
+
+  const captureRim = () => {
+    const ctx = canvasMock();
+    sky.paint(ctx, 320, 250, { colors });
+    return ctx.commands.filter(command => isArc(command, 'stroke', 125 * 0.79 - 5 + 13));
+  };
+  const [track, progress] = captureRim();
+  assert.equal(progress.color, colors.mint);
+  const [, , , , start, end] = progress.points[0];
+  const [, , , , trackStart, trackEnd] = track.points[0];
+  close(end, trackEnd);
+  close((end - start) / (trackEnd - trackStart), 0.4);
+  sky.setTelemetry({ targetsPerSec: 0, progress: 0 });
+  sky.step(1);
+  close(sky.getState().sweepRad, turn * 0.45);
+  assert.deepEqual(captureRim(), [track]);
 });
 
 test('transit morphs in 450 ms, cycles through all phases and restarts on a distinct target', () => {
@@ -740,7 +791,9 @@ test('bus handles heartbeat gaps, stage changes, explicit bursts, completions an
   bus.updateWorkers([worker], 0, 3);
   assert.equal(bus.getState().state, 'STAGE_TRANSITION_BURST');
   bus.updateWorkers([], 0, 3);
-  assert.deepEqual(bus.getState(), { state: 'WAITING_TELEMETRY', selectedLane: 0, batchCount: 3, burst: 0 });
+  const { state, selectedLane, batchCount, burst } = bus.getState();
+  assert.deepEqual({ state, selectedLane, batchCount, burst },
+    { state: 'WAITING_TELEMETRY', selectedLane: 0, batchCount: 3, burst: 0 });
   bus.updateWorkers([worker], 0, 3);
   assert.equal(bus.getState().state, 'LANE_FOCUSED');
   bus.updateWorkers([], null, 3);
@@ -800,22 +853,92 @@ test('bus paints outlined lanes, real stage registers and focused traces, and ca
   assert.equal(offscreens.length, 2);
 });
 
-test('empty bus paints a moving standby trace across five columns without worker glyphs', () => {
+test('empty bus interpolates tier loads across five columns and advances its cursor at measured throughput', () => {
   const bus = createBusFSM();
+  const metrics = {
+    tierTotals: { T0: 705, T1: 31, T2: 251, T3: 0, closed: 24, incomplete: 49 },
+    batches: [
+      { counts: { T0: 12, T2: 8 }, elapsed_s: 100 },
+      { counts: { T0: 5, T3: 3, incomplete: 2 }, elapsed_s: 50 },
+      { counts: { T1: 9 }, elapsed_s: 0 },
+    ],
+    processed: 1011, goal: 2000, replaySpeed: 5, playing: true,
+  };
+  bus.updateWorkers([], null, 3, metrics);
+  const complete = 1011 / 1060;
+  assert.deepEqual(bus.getState().stageLoads, [1011 / 2000, complete, complete, 282 / 1060, complete]);
+  close(bus.getState().targetsPerSec, 0.2);
   const render = () => {
     const ctx = canvasMock();
     bus.paint(ctx, 300, 100, { colors });
     assert.deepEqual(texts(ctx), []);
-    assert.equal(ctx.commands.filter(command => command.op === 'stroke' && command.color === colors.grid).length, 5);
-    return ctx.commands.find(command => command.op === 'stroke' && command.color === colors.mint);
+    const grid = ctx.commands.filter(command => command.op === 'stroke' && command.color === colors.grid);
+    const bars = ctx.commands.filter(command => command.op === 'rect' && command.color === colors.amber);
+    assert.equal(grid.length, 5);
+    assert.equal(bars.length, 5);
+    const trace = ctx.commands.find(command => command.op === 'stroke' && command.color === colors.mint);
+    for (const [stage, load] of bus.getState().stageLoads.entries()) {
+      const [x, y, width, height] = bars[stage].args;
+      close(height, 46 * load);
+      close(x + width / 2, grid[stage].points[0][1]);
+      const [, traceX, traceY] = trace.points[8 + stage * 16];
+      close(traceX, x + width / 2);
+      close(traceY, y);
+    }
+    const cursor = ctx.commands.find(command => isArc(command, 'fill'));
+    return { trace, cursor };
   };
   const first = render();
-  assert.ok(new Set(first.points.map(([, , y]) => y)).size > 4);
   bus.step(0.4);
   const next = render();
-  assert.notDeepEqual(next, first);
+  assert.deepEqual(next.trace, first.trace);
+  close(next.cursor.points[0][1] - first.cursor.points[0][1], 300 * 0.82 * 0.4);
   bus.step(2, true);
   assert.deepEqual(render(), next);
+
+  bus.updateWorkers([], null, 1, { batches: [{ counts: { T0: 7, T2: 3, incomplete: 2 }, elapsed_s: 240 }] });
+  assert.deepEqual(bus.getState().stageLoads, [1, 10 / 12, 10 / 12, 3 / 12, 10 / 12]);
+  close(bus.getState().targetsPerSec, 0.05);
+  const updated = render();
+  assert.notDeepEqual(updated.trace, first.trace);
+  bus.step(2);
+  close(render().cursor.points[0][1] - updated.cursor.points[0][1], 300 * 0.82 * 0.1);
+  bus.updateWorkers([], null, 0, { batches: [] });
+  close(bus.getState().targetsPerSec, 0.025);
+});
+
+test('active bus fills completed stages and estimates current fill from time in stage', () => {
+  const bus = createBusFSM();
+  const worker = { lane: 0, stage: 'screen', target: 'recorded-A' };
+  const metrics = { batches: [{ counts: { T0: 8 }, elapsed_s: 160 }], goal: 100 };
+  function paint() {
+    const ctx = canvasMock();
+    bus.paint(ctx, 340, 60, { colors });
+    const fills = ctx.commands.filter(command => command.op === 'rect' && command.alpha === 0.88)
+      .map(command => command.args[2]);
+    const packet = ctx.commands.find(command => command.text === '──◈──▶');
+    return { fractions: fills.map(width => width / (332 * 0.78 / 5 * 0.7)), packet };
+  }
+  bus.updateWorkers([worker], null, 1, metrics);
+  close(bus.getState().stageLoads[0], 0.15);
+  const initial = paint();
+  close(initial.fractions[0], 1);
+  close(initial.fractions[1], 0.08);
+  bus.step(1);
+  const progressing = paint();
+  close(progressing.fractions[1], 0.25);
+  assert.ok(progressing.packet.x > initial.packet.x);
+  bus.updateWorkers([{ ...worker }], null, 1, { batches: [{ counts: { T0: 8 }, elapsed_s: 80 }] });
+  close(paint().fractions[1], 0.5);
+  bus.step(1);
+  close(paint().fractions[1], 0.98);
+  bus.updateWorkers([{ ...worker, stage: 'null' }], null, 1);
+  const moved = paint();
+  close(moved.fractions[1], 1);
+  close(moved.fractions[2], 0.08);
+  bus.step(1);
+  bus.updateWorkers([{ ...worker, stage: 'null', target: 'recorded-B' }], null, 1);
+  close(paint().fractions[2], 0.08);
 });
 
 test('punch card ripples diagonally, expires, and switches to and from replay', () => {
@@ -902,7 +1025,7 @@ test('telemetry updates all seven counters with integer springs and reduced-moti
   assert.deepEqual(telemetry.getDisplay(), { ...targets, processed: 623, T2: 0, T3: 4 });
 });
 
-test('telemetry accepts every health transition and paints distinct scrolling traces', () => {
+test('telemetry plots the wait ramp and paints each connection state', () => {
   const telemetry = createTelemetryFSM();
   assert.equal(telemetry.getState().state, 'CONNECTING');
   const states = ['CONNECTING', 'FRESH', 'STALE', 'OFFLINE'];
@@ -921,28 +1044,59 @@ test('telemetry accepts every health transition and paints distinct scrolling tr
     return ctx.commands.filter(command => command.op === 'stroke' && command.color !== colors.grid);
   }
   telemetry.setHealth('CONNECTING');
-  const carrier = capture();
-  assert.ok(carrier.every(command => command.color === colors.amber));
-  telemetry.step(0.08);
-  assert.notDeepEqual(capture(), carrier);
+  telemetry.setMetrics({ expectedIntervalS: 30, nowMs: 0 });
+  const initial = capture();
+  const mid = 42 * 0.57;
+  assert.ok(initial.every(command => command.color === colors.amber));
+  close(initial[0].points.at(-1)[2], mid);
+  telemetry.step(15);
+  const waiting = capture();
+  close(waiting[0].points.at(-1)[2], mid - 42 * 0.39 * 0.5);
+  assert.ok(waiting[0].points.every((point, i, points) => i === 0 || point[2] <= points[i - 1][2]));
   telemetry.setHealth('FRESH');
+  telemetry.setMetrics({ lastVerifiedUtc: '1970-01-01T00:00:15Z', verified: 1, nowMs: 15_000 });
   const fresh = capture();
   assert.ok(fresh.every(command => command.color === colors.mint));
-  assert.ok(Math.min(...fresh[0].points.map(([, , y]) => y)) < 12);
+  assert.ok(fresh[0].points.at(-2)[2] < fresh[0].points.at(-1)[2]);
   telemetry.step(1, true);
   assert.deepEqual(capture(), fresh);
+  telemetry.step(60);
   telemetry.setHealth('STALE');
   const stale = capture();
-  const amplitude = path => Math.max(...path.points.map(([, , y]) => Math.abs(y - 42 * 0.57)));
   assert.ok(stale.every(command => command.color === colors.amber));
-  assert.ok(amplitude(stale[0]) > 2);
-  telemetry.step(5);
-  assert.ok(amplitude(capture()[0]) < 0.5);
+  close(stale[0].points.at(-1)[2], mid - 42 * 0.39 * 0.5 * Math.exp(-2));
   const offline = capture('OFFLINE');
   assert.ok(offline.length > 10);
   assert.ok(offline.every(command => command.color === colors.muted && command.points.length === 2 &&
     command.points[0][2] === command.points[1][2]));
   assert.equal(telemetry.getState().state, 'STALE');
+});
+
+test('telemetry freshness follows verification age and records one impulse per count change', () => {
+  const telemetry = createTelemetryFSM();
+  const nowMs = Date.parse('2026-11-27T16:45:00Z');
+  const metrics = { lastVerifiedUtc: new Date(nowMs).toISOString(), expectedIntervalS: 30 };
+  assert.equal(telemetry.getState().freshness, 0);
+  telemetry.setHealth('FRESH');
+  telemetry.setMetrics({ ...metrics, nowMs: nowMs - 500, verified: 1, dropped: 0 });
+  assert.equal(telemetry.getState().freshness, 1);
+  assert.equal(telemetry.getState().samples.length, 64);
+  close(telemetry.getState().samples.at(-1), 0.95);
+  const late = { ...metrics, nowMs: nowMs + 60_000, verified: 1, dropped: 0 };
+  telemetry.setMetrics(late);
+  const before = telemetry.getState();
+  close(before.freshness, Math.exp(-2));
+  telemetry.setMetrics(late);
+  assert.deepEqual(telemetry.getState(), before);
+  telemetry.setMetrics({ ...late, verified: 3, dropped: 2 });
+  const { freshness, samples } = telemetry.getState();
+  close(samples.at(-2), 0.5 * freshness + 0.9);
+  close(samples.at(-1), 0.5 * freshness - 2);
+  telemetry.setMetrics({ ...late, verified: 2, dropped: 1 });
+  assert.deepEqual(telemetry.getState().samples, samples);
+  telemetry.setMetrics({ nowMs: nowMs + 120_000 });
+  assert.ok(telemetry.getState().samples.every(sample => sample >= 0 && sample <= 0.5));
+  close(telemetry.getState().freshness, Math.exp(-4));
 });
 
 test('all paint functions handle degenerate dimensions and preserve mock canvas state', () => {
@@ -973,3 +1127,68 @@ test('all paint functions handle degenerate dimensions and preserve mock canvas 
   assert.ok(texts(morph).includes('INGRESS'));
   assert.ok(morph.commands.some(command => command.op === 'rect' && command.alpha === 0.5));
 });
+
+test('empty telemetry yields zero stage loads and measured zero throughput halts radar and bus phase', () => {
+  const bus = createBusFSM();
+  const sky = createAstrolabeFSM();
+  bus.updateWorkers([], null, 0, {
+    tierTotals: {},
+    batches: [{ elapsed_s: 60, counts: {} }],
+    processed: 0,
+    goal: 100,
+    playing: true,
+    live: true,
+  });
+  assert.deepEqual(bus.getState().stageLoads, [0, 0, 0, 0, 0]);
+  assert.equal(bus.getState().targetsPerSec, 0);
+  const startPhase = bus.getState().phase;
+  bus.step(0.5);
+  assert.equal(bus.getState().phase, startPhase);
+  sky.setTelemetry({ targetsPerSec: bus.getState().targetsPerSec, progress: 0, replaySpeed: 1, playing: true });
+  const beforeSweep = sky.getState().sweep;
+  sky.step(0.5);
+  assert.equal(sky.getState().sweep, beforeSweep);
+});
+
+test('worker stage fill freezes when paused and tracks unclamped wall-clock elapsed time when active', () => {
+  const bus = createBusFSM();
+  const worker = { lane: 0, stage: 'fetch', target: 'toi-101' };
+  const lanesRects = new Map([[0, {
+    rect: { left: 4, top: 4, right: 304, bottom: 44 },
+    registerRects: Array.from({ length: 5 }, (_, i) => ({ x: 60 + i * 48, y: 20, width: 40, height: 6 })),
+  }]]);
+  const fillWidth = () => {
+    const ctx = canvasMock();
+    bus.paint(ctx, 320, 80, { colors, lanesRects });
+    const rects = ctx.commands.filter(cmd => cmd.op === 'rect' && cmd.args[0] === 60 && cmd.args[1] === 20);
+    return rects.at(-1).args[2];
+  };
+  // Paused replay: stageElapsed must stay frozen across steps
+  bus.updateWorkers([worker], null, 1, {
+    tierTotals: { T0: 10 },
+    batches: [{ elapsed_s: 20, counts: { T0: 10 } }],
+    processed: 10,
+    goal: 100,
+    playing: false,
+    live: false,
+  });
+  const pausedBefore = fillWidth();
+  bus.step(0.05, false, 1000);
+  bus.step(0.05, false, 2000);
+  assert.equal(fillWidth(), pausedBefore);
+
+  // Live at 10 FPS (dt clamped 0.05, wall clock +100ms per tick -> 1.0s over 10 ticks)
+  bus.updateWorkers([worker], null, 1, {
+    tierTotals: { T0: 10 },
+    batches: [{ elapsed_s: 20, counts: { T0: 10 } }],
+    processed: 10,
+    goal: 100,
+    playing: false,
+    live: true,
+  });
+  bus.step(0.05, false, 1000);
+  for (let i = 1; i <= 10; i++) bus.step(0.05, false, 1000 + i * 100);
+  // targetsPerSec = 0.5 -> estimatedStageSeconds = clamp(1/(0.5*5), 2, 60) = 2s; ~1.05s / 2s => > 0.5 fill (> 20px of 40px)
+  assert.ok(fillWidth() > 20, `expected >20px wall-clock fill, got ${fillWidth()}`);
+});
+

@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Cygnus Live Observatory v5
+
+From→To: codex.impl → codex.review   model: codex
+Done: Added four Latin panel headings with bilingual accessible names. Wired pipeline loads and timing, verification counts and age, and active-frame UTC to the bus, astrolabe, health trace, and meridian arcs.
+Next: Run the loopback server test in a runtime that permits IPv4 sockets.
+Files: src/cygnus/publish/static/cygnus-live-{anim,diagrams,engine}.js, tests/js/cygnus_live_{anim,engine}.test.mjs, WORKSTACK.md, LEARNINGS.md.
+Verify: All three JavaScript syntax checks and all 64 tests in the two requested JavaScript files passed. `.venv/bin/python -m pytest -q tests/test_live_stream.py tests/test_publish.py tests/test_publish_live.py -k 'not test_server_serves_only_built_files'` passed 207 tests.
+Blockers: The managed sandbox denied IPv4 socket creation in `test_server_serves_only_built_files`.
+
 ## Cygnus Live Observatory v4
 
 From→To: codex.impl → codex.review   model: codex
