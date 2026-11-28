@@ -4,6 +4,15 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### Observatory v4 verification in the managed workspace
+
+- **Area:** cli
+- **Problem cluster:** The publication suite could not start its loopback server. Playwright could not start headless Chromium to inspect the rendered page.
+- **Root cause:** The runtime denied the server's IPv4 socket creation and Chromium's IPC `shutdown` call with `EPERM`. Chromium exited before loading the page.
+- **Rationale:** The publication tests exercise HTTP response policy with in-memory requests. The DOM and canvas tests exercise backdrop rendering, resize, teardown and the telemetry rocker.
+- **Predicted vs observed:** The requested Python suite passed 207 tests and failed at socket creation in one test. All 58 JavaScript tests passed. Browser rendering and screen contrast remain unmeasured.
+- **Provenance:** `feat/cygnus-live-v4`, `tests/test_publish.py::test_server_serves_only_built_files`, `tests/test_publish_live.py`, and Playwright Chromium startup.
+
 ### Live console verification in the managed workspace
 
 - **Area:** cli

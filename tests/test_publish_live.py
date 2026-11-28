@@ -72,11 +72,12 @@ def test_live_page_build(built_live):
         "/static/cygnus-live-font.css",
         "/static/cygnus-live.css",
     ]
-    font = "static/fonts/DepartureMono-Regular.woff2"
-    assert ("link", {
-        "rel": "preload", "href": "/" + font, "as": "font", "type": "font/woff2", "crossorigin": None,
-    }) in live.tags
-    assert (out / font).read_bytes().startswith(b"wOF2")
+    for name in ("Oxanium-Medium.woff2", "Oxanium-SemiBold.woff2", "ShareTechMono-Regular.woff2"):
+        font = "static/fonts/" + name
+        assert ("link", {
+            "rel": "preload", "href": "/" + font, "as": "font", "type": "font/woff2", "crossorigin": None,
+        }) in live.tags
+        assert (out / font).read_bytes().startswith(b"wOF2")
     assert all(tag != "style" and (tag != "script" or attrs.get("src")) and "style" not in attrs
                for tag, attrs in live.tags)
     assert live.csp.split("; ") == home.csp.split("; ")[:4] + [
@@ -155,7 +156,18 @@ def test_live_css_keeps_the_grid_shrinkable_and_styles_forced_colors(built_live)
     assert re.search(r"\.cl-console\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\);", css)
     assert re.search(r"\.cl-console > \*\s*\{[^}]*min-width: 0;", css)
     assert "@font-face" not in css
-    assert re.search(r"@font-face\s*\{[^}]*fonts/DepartureMono-Regular\.woff2", font_css)
+    for name in ("Oxanium-SemiBold.woff2", "ShareTechMono-Regular.woff2", "DepartureMono-Regular.woff2"):
+        assert re.search(r"@font-face\s*\{[^}]*fonts/" + re.escape(name), font_css)
+    backdrop = re.search(r"\.cl-backdrop\s*\{([^}]+)\}", css)
+    assert backdrop is not None
+    for declaration in ("position: fixed;", "inset: 0;", "width: 100%;", "height: 100%;",
+                        "z-index: 0;", "pointer-events: none;"):
+        assert declaration in backdrop[1]
+    for selector in (r"body\.cl-page \.cl-masthead", r"\.cl-console"):
+        rule = re.search(selector + r"\s*\{([^}]+)\}", css)
+        assert rule is not None
+        assert "position: relative;" in rule[1]
+        assert "z-index: 1;" in rule[1]
     assert re.search(r"@media \(max-width: 760px\)\s*\{[^}]*\.cl-toolbar\s*\{\s*position: static;\s*\}", css)
     assert "@media (prefers-reduced-motion: reduce)" in css
 
@@ -166,10 +178,12 @@ def test_live_css_keeps_the_grid_shrinkable_and_styles_forced_colors(built_live)
         for selector in selectors.split(",")
     }
     assert "display: none;" in rules[".cl-layer"]
+    assert "display: none;" in rules[".cl-backdrop"]
     for selector in (".cl-card[data-drawn] .cl-punch-cell", ".cl-card[data-drawn] .cl-punch-cell:hover"):
         assert "color: ButtonText;" in rules[selector]
         assert "border-color: ButtonBorder;" in rules[selector]
-    for selector in ('.cl-console [aria-pressed="true"]', '.cl-console [data-mode="live"]',
+    for selector in ('.cl-console [aria-pressed="true"]',
+                     '.cl-console .cl-mode-switch[data-mode="live"] button[aria-pressed="true"]',
                      '.cl-console [data-health="fresh"]', '.cl-card[data-drawn] .cl-punch-cell[aria-pressed="true"]'):
         assert "background: Highlight;" in rules[selector]
         assert "color: HighlightText;" in rules[selector]
@@ -190,9 +204,9 @@ def test_published_diagrams_parse_as_javascript(built_live):
     node = shutil.which("node")
     if not node:
         pytest.skip("Node.js is required for the JavaScript syntax check")
-    script = built_live.out_dir / "static" / "cygnus-live-diagrams.js"
-    source = script.read_text(encoding="utf-8")
-    assert "innerHTML" not in source
-    assert "from './cygnus-live-anim.js'" in source
-    subprocess.run([node, "--check", script], check=True)
-    subprocess.run([node, "--check", script.with_name("cygnus-live-anim.js")], check=True)
+    static = built_live.out_dir / "static"
+    assert "from './cygnus-live-anim.js'" in (static / "cygnus-live-diagrams.js").read_text(encoding="utf-8")
+    for name in ("cygnus-live-diagrams.js", "cygnus-live-anim.js", "cygnus-live-engine.js"):
+        script = static / name
+        assert "innerHTML" not in script.read_text(encoding="utf-8")
+        subprocess.run([node, "--check", script], check=True)

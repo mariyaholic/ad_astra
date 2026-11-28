@@ -3,7 +3,7 @@ import test from 'node:test';
 import * as animation from '../../src/cygnus/publish/static/cygnus-live-anim.js';
 
 const {
-  createAnimLoop, createAstrolabeFSM, createTransitFSM, createBusFSM,
+  createAnimLoop, createAstrolabeFSM, createBackdropFSM, createTransitFSM, createBusFSM,
   createPunchCardFSM, createTelemetryFSM,
 } = animation;
 
@@ -121,11 +121,155 @@ const isArc = (command, operation, radius) =>
   command.op === operation && command.points[0]?.[0] === 'arc' &&
   (radius === undefined || Math.abs(command.points[0][3] - radius) < 1e-8);
 
-test('exports the six frozen factories', () => {
+test('exports the seven animation factories', () => {
   assert.deepEqual(Object.keys(animation).sort(), [
-    'createAnimLoop', 'createAstrolabeFSM', 'createBusFSM', 'createPunchCardFSM',
+    'createAnimLoop', 'createAstrolabeFSM', 'createBackdropFSM', 'createBusFSM', 'createPunchCardFSM',
     'createTelemetryFSM', 'createTransitFSM',
   ]);
+});
+
+test('backdrop drift accelerates smoothly at each replay speed and settles in live or paused mode', () => {
+  const settled = [];
+  for (const speed of [1, 5, 20, 60]) {
+    const backdrop = createBackdropFSM();
+    const calm = backdrop.getState().driftSpeed;
+    assert.equal(backdrop.getState().state, 'DEEP_DRIFT');
+    backdrop.setMotion({ speed, playing: true, live: false });
+    assert.equal(backdrop.getState().state, 'WARP_REPLAY');
+    assert.equal(backdrop.getState().driftSpeed, calm);
+    backdrop.step(0.05);
+    const starting = backdrop.getState().driftSpeed;
+    assert.ok(starting > calm);
+    backdrop.step(2);
+    const cruising = backdrop.getState().driftSpeed;
+    assert.ok(cruising > starting);
+    settled.push(cruising);
+
+    backdrop.setMotion({ speed, playing: true, live: true });
+    assert.equal(backdrop.getState().state, 'DEEP_DRIFT');
+    backdrop.step(0.05);
+    assert.ok(backdrop.getState().driftSpeed < cruising);
+    assert.ok(backdrop.getState().driftSpeed > calm);
+    backdrop.setMotion({ speed, playing: false, live: false });
+    backdrop.step(8);
+    assert.equal(backdrop.getState().state, 'DEEP_DRIFT');
+    close(backdrop.getState().driftSpeed, calm);
+  }
+  assert.deepEqual(settled.slice().sort((a, b) => a - b), settled);
+  assert.equal(new Set(settled).size, 4);
+});
+
+function paintBackdrop(backdrop, width = 640, height = 420) {
+  const ctx = canvasMock();
+  const previous = ctx.snapshot();
+  ctx.setLineDash([3, 2]);
+  backdrop.paint(ctx, width, height, { colors: { ...colors, font: '"Share Tech Mono", monospace' } });
+  assert.deepEqual(ctx.snapshot(), previous);
+  ctx.beginPath();
+  ctx.stroke();
+  assert.deepEqual(ctx.commands.pop().dash, [3, 2]);
+  return ctx.commands;
+}
+
+test('backdrop paints stars, moving coordinate arcs, margin ticks and faint Bayer dust', () => {
+  const backdrop = createBackdropFSM();
+  const first = paintBackdrop(backdrop);
+  const stars = first.filter(command => command.op === 'label');
+  assert.deepEqual(new Set(stars.map(star => star.text)), new Set(['·', '+', '×']));
+  assert.ok(stars.every(star => star.font.includes('Share Tech Mono')));
+  assert.ok(first.some(command => command.op === 'rect' && command.color === colors.ink &&
+    command.args[2] === 1 && command.args[3] === 1));
+  for (const color of [colors.amber, colors.mint]) {
+    assert.ok(first.some(command => command.op === 'rect' && command.color === color &&
+      command.alpha >= 0.03 && command.alpha <= 0.05));
+  }
+  const grid = first.filter(command => command.op === 'stroke');
+  assert.equal(grid.length, 3);
+  assert.ok(grid.every(command => command.alpha >= 0.05 && command.alpha <= 0.09));
+  assert.ok(grid[2].points.some(([_type, x, y]) => x === 6 && y > 6));
+
+  backdrop.step(1);
+  const next = paintBackdrop(backdrop);
+  const nextStar = next.find(command => command.op === 'label');
+  assert.notEqual(nextStar.x, stars[0].x);
+  assert.notEqual(nextStar.alpha, stars[0].alpha);
+  assert.notDeepEqual(next.find(command => command.op === 'stroke').points, grid[0].points);
+});
+
+test('backdrop pulses expand from the center, fade and return to the current motion state', () => {
+  const backdrop = createBackdropFSM();
+  const rings = () => paintBackdrop(backdrop).filter(command => isArc(command, 'stroke'));
+  backdrop.triggerPulse('unknown');
+  assert.equal(backdrop.getState().state, 'DEEP_DRIFT');
+  backdrop.triggerPulse('frame');
+  backdrop.step(0.24);
+  assert.equal(backdrop.getState().state, 'SIGNAL_PULSE');
+  assert.equal(backdrop.getState().pulseKind, 'frame');
+  const initial = rings();
+  assert.equal(initial.length, 2);
+  assert.deepEqual(initial[0].points[0].slice(1, 3), [320, 210]);
+  assert.ok(initial[0].alpha > 0);
+  assert.ok(initial[0].points[0][3] > initial[1].points[0][3]);
+  backdrop.step(0.44);
+  const expanded = rings();
+  assert.ok(expanded[0].points[0][3] > initial[0].points[0][3]);
+  assert.ok(expanded[0].alpha < initial[0].alpha);
+
+  backdrop.triggerPulse('batch');
+  backdrop.triggerPulse('frame');
+  backdrop.setMotion({ speed: 20, playing: true });
+  backdrop.step(0.12);
+  assert.equal(backdrop.getState().pulseKind, 'batch');
+  close(backdrop.getState().pulseElapsed, 0.12);
+  assert.equal(rings().length, 4);
+  backdrop.step(0.4);
+  assert.equal(rings().length, 2);
+  backdrop.step(0.68);
+  assert.equal(backdrop.getState().state, 'WARP_REPLAY');
+  assert.equal(backdrop.getState().pulseKind, null);
+  assert.deepEqual(rings(), []);
+  backdrop.setMotion({ live: true });
+  backdrop.triggerPulse('batch');
+  backdrop.step(1.2);
+  assert.equal(backdrop.getState().state, 'DEEP_DRIFT');
+});
+
+test('backdrop snaps to the same static frame after motion and clears pending pulses', () => {
+  const backdrop = createBackdropFSM();
+  const reference = createBackdropFSM();
+  reference.step(0, true);
+  const staticFrame = paintBackdrop(reference);
+  backdrop.setMotion({ speed: 60, playing: true });
+  backdrop.triggerPulse('batch');
+  backdrop.step(0.6);
+  assert.notDeepEqual(paintBackdrop(backdrop), staticFrame);
+  backdrop.step(0, true);
+  assert.deepEqual(backdrop.getState(), {
+    state: 'STATIC_REDUCED', driftSpeed: 0, pulseKind: null, pulseElapsed: 0,
+  });
+  assert.deepEqual(paintBackdrop(backdrop), staticFrame);
+  backdrop.triggerPulse('frame');
+  backdrop.step(1000, true);
+  assert.deepEqual(paintBackdrop(backdrop), staticFrame);
+
+  backdrop.step(0);
+  assert.equal(backdrop.getState().state, 'WARP_REPLAY');
+  assert.equal(backdrop.getState().pulseKind, null);
+  assert.deepEqual(paintBackdrop(backdrop), staticFrame);
+  backdrop.step(0.25);
+  assert.notDeepEqual(paintBackdrop(backdrop), staticFrame);
+});
+
+test('backdrop handles degenerate dimensions and invalid deltas', () => {
+  const backdrop = createBackdropFSM();
+  backdrop.triggerPulse('frame');
+  for (const dt of [NaN, Infinity, -1]) backdrop.step(dt);
+  assert.equal(backdrop.getState().pulseElapsed, 0);
+  for (const [width, height] of [[0, 100], [100, 0], [-1, 10], [10, Infinity], [NaN, 10]]) {
+    assert.deepEqual(paintBackdrop(backdrop, width, height), []);
+  }
+  assert.doesNotThrow(() => backdrop.paint(null, 100, 100));
+  assert.deepEqual(paintBackdrop(backdrop, 1, 1).map(command => command.op), ['rect']);
 });
 
 test('animation loop starts once, coalesces requests, clamps deltas, stops and restarts', () => {
