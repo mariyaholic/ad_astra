@@ -130,7 +130,7 @@ async function until(predicate) {
 test('exports the fixed channel, pinned SPKI and strict base64 codecs', () => {
   assert.equal(FIXED_TOPIC, 'cygnus-astraea-live-v7-m98');
   assert.equal(FIXED_KEY_ID, 'cygnus-live-2026-11-27');
-  assert.equal(PINNED_PUBKEY_SPKI_B64, 'MCowBQYDK2VwAyEA/TsLgh2w/gsUqjwFKBCRHYyomu2hJW+6m56AKL4f+jc=');
+  assert.equal(PINNED_PUBKEY_SPKI_B64, 'MCowBQYDK2VwAyEAb5/bQEAnvnzHPS/oge7ib8Au7rX3jTVDiElduTtUFro=');
   assert.equal(MAX_ENVELOPE_BYTES, 3500);
   assert.equal(MAX_PENDING_VERIFY, 32);
   assert.equal(MAX_LIVE_RING, 512);

@@ -22,8 +22,8 @@ from urllib.parse import parse_qs, urlsplit
 
 TOPIC = "cygnus-astraea-live-v7-m98"
 KEY_ID = "cygnus-live-2026-11-27"
-PINNED_PUBKEY_RAW_B64U = "_TsLgh2w_gsUqjwFKBCRHYyomu2hJW-6m56AKL4f-jc"
-PINNED_PUBKEY_SPKI_B64 = "MCowBQYDK2VwAyEA/TsLgh2w/gsUqjwFKBCRHYyomu2hJW+6m56AKL4f+jc="
+PINNED_PUBKEY_RAW_B64U = "b5_bQEAnvnzHPS_oge7ib8Au7rX3jTVDiElduTtUFro"
+PINNED_PUBKEY_SPKI_B64 = "MCowBQYDK2VwAyEAb5/bQEAnvnzHPS/oge7ib8Au7rX3jTVDiElduTtUFro="
 MAX_ENVELOPE_BYTES = 3500
 _MAX_JOURNAL_BYTES = 2 * 1024**2
 

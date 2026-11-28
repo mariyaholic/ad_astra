@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Cygnus Live Cloud Signing Key Pin
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Updated `PINNED_PUBKEY_RAW_B64U` (`b5_bQEAnvnzHPS_oge7ib8Au7rX3jTVDiElduTtUFro`) and `PINNED_PUBKEY_SPKI_B64` (`MCowBQYDK2VwAyEAb5/bQEAnvnzHPS/oge7ib8Au7rX3jTVDiElduTtUFro=`) in `src/cygnus/live_stream.py`, `src/cygnus/publish/static/cygnus-live-engine.js`, and `tests/js/cygnus_live_engine.test.mjs` to match the 24/7 cloud container Ed25519 signing seed.
+Next: Merge `feat/pin-cloud-live-key` into `main` and deploy Cloudflare Pages `site` so the cloud container can pull `main` and start `cygnus.live_stream serve`.
+Files: src/cygnus/live_stream.py, src/cygnus/publish/static/cygnus-live-engine.js, tests/js/cygnus_live_engine.test.mjs, WORKSTACK.md.
+Verify: `.venv/bin/python -m pytest -q tests/test_live_stream.py tests/test_publish_live.py` and `node --test tests/js/cygnus_live_engine.test.mjs` passed; `uika session check` and `uika encore lint` passed; no new SIM incident.
+Blockers: none.
+
 ## Cygnus Live Observatory v8 (Multi-Genre Soundtrack Overhaul)
 
 From→To: gemini.tower → gemini.review   model: gemini-pro
