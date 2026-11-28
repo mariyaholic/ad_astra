@@ -675,6 +675,10 @@ class Element extends EventTarget {
   }
 
   getBoundingClientRect() {
+    if (this.hasClass('cl-backdrop')) {
+      const { innerWidth: width, innerHeight: height } = window;
+      return { width, height, left: 0, top: 0, bottom: height, right: width };
+    }
     const parent = this.parentNode;
     const lane = parent?.hasClass('cl-lane');
     const small = this.matches('.cl-punch-cell, .cl-batch-button, .cl-register');
@@ -708,6 +712,7 @@ async function mountConsole(t, { compact = false, fullUrl = '/live/', hash = '',
   let nextPaint = 0;
   let resize;
   Object.assign(window, {
+    innerWidth: 1024, innerHeight: 768, devicePixelRatio: 1,
     location, history: { replaceState: (_state, _title, hash) => { location.hash = hash; } },
     matchMedia: () => media, setTimeout: clock.setTimeoutFn, clearTimeout: clock.clearTimeoutFn,
     setInterval: intervalClock.setIntervalFn, clearInterval: intervalClock.clearIntervalFn,
@@ -770,6 +775,93 @@ async function mountConsole(t, { compact = false, fullUrl = '/live/', hash = '',
 
   return { window, clock, connections, paints, draw, byClass, send, destroy, resize, intervalClock };
 }
+
+test('full observatory mounts one backdrop, resizes it and removes it on destroy', async (t) => {
+  const { window, byClass, draw, destroy, paints } = await mountConsole(t, { reduced: true });
+  const [backdrop] = byClass('cl-backdrop');
+  assert.equal(byClass('cl-backdrop').length, 1);
+  assert.equal(backdrop.tag, 'canvas');
+  assert.equal(backdrop.getAttribute('aria-hidden'), 'true');
+  assert.equal(backdrop.parentNode.firstElementChild, backdrop);
+  draw();
+  assert.deepEqual([backdrop.width, backdrop.height], [1024, 768]);
+  Object.assign(window, { innerWidth: 480, innerHeight: 600, devicePixelRatio: 2 });
+  window.dispatchEvent(new Event('resize'));
+  draw();
+  assert.deepEqual([backdrop.width, backdrop.height], [720, 900]);
+  destroy();
+  assert.equal(backdrop.isConnected, false);
+  window.dispatchEvent(new Event('resize'));
+  assert.equal(paints.size, 0);
+});
+
+test('telemetry rocker switches channel and retains separate replay playback controls', async (t) => {
+  const { window, byClass, draw, send } = await mountConsole(t);
+  await send(1);
+  await send(2);
+  const [rocker] = byClass('cl-mode-switch');
+  const [live, replay] = rocker.children;
+  const [play] = byClass('cl-play');
+  const click = control => {
+    control.dispatchEvent(new Event('click'));
+    draw();
+  };
+  assert.equal(rocker, byClass('cl-badge')[0]);
+  assert.equal(rocker.getAttribute('role'), 'group');
+  assert.equal(rocker.getAttribute('aria-label'), 'Telemetry channel');
+  assert.deepEqual(rocker.children.map(tab => tab.textContent), ['LIVE', 'REPLAY']);
+  assert.equal(live.getAttribute('aria-pressed'), 'true');
+  assert.equal(play.textContent, '❚❚');
+  assert.equal(play.getAttribute('aria-label'), 'Pause replay');
+  assert.equal(byClass('cl-badge')[1].textContent, 'FRESH');
+  assert.equal(byClass('cl-signature')[0].textContent, '· ED25519');
+
+  click(replay);
+  assert.equal(rocker.dataset.mode, 'replay');
+  assert.equal(live.getAttribute('aria-pressed'), 'false');
+  assert.equal(replay.getAttribute('aria-pressed'), 'true');
+  assert.equal(play.textContent, '▶');
+  assert.equal(play.getAttribute('aria-label'), 'Play replay');
+  assert.equal(parseDeepLink(window.location.hash).mode, 'replay');
+  click(play);
+  assert.equal(play.textContent, '❚❚');
+  assert.equal(rocker.dataset.mode, 'replay');
+  click(live);
+  assert.equal(rocker.dataset.mode, 'live');
+  assert.equal(replay.getAttribute('aria-pressed'), 'false');
+  assert.equal(parseDeepLink(window.location.hash).mode, 'live');
+});
+
+test('full observatory uses terse idle and target readouts without a target drawer', async (t) => {
+  const { byClass, draw, send } = await mountConsole(t);
+  draw();
+  const [inspector] = byClass('cl-inspector');
+  const caption = descendants(inspector, el => el.hasClass('cl-caption'))[0];
+  const [picker] = byClass('cl-sky-select');
+  const [preview] = byClass('cl-preview');
+  assert.equal(byClass('cl-targets').length, 0);
+  assert.equal(caption.textContent, 'NO TARGET');
+  assert.equal(preview.textContent, '—');
+  assert.equal(picker.getAttribute('aria-label'), 'Sky target');
+  assert.equal(picker.firstElementChild.textContent, 'TARGET // —');
+  assert.equal(byClass('cl-coordinates')[0].textContent, 'ICRS J2015.5');
+  const busCaption = byClass('cl-caption').find(el => el.textContent === 'NO ACTIVE WORKERS');
+  assert.equal(busCaption.hidden, false);
+
+  const record = { ...target(), name: 'TOI-234.01', tic: 12423815, tier: 'T2', depth_ppm: 800 };
+  await send(1, { targets: [record] });
+  const [cell] = byClass('cl-punch-cell');
+  cell.dispatchEvent(new Event('pointerenter'));
+  draw();
+  assert.equal(preview.textContent, 'TOI-234.01 · TIC 12423815 · T2');
+  assert.equal(caption.textContent, '√δ DISK MODEL');
+  cell.dispatchEvent(new Event('click'));
+  cell.dispatchEvent(new Event('pointerleave'));
+  draw();
+  assert.equal(preview.textContent, 'TOI-234.01 · TIC 12423815 · T2');
+  await send(2, { targets: [{ ...record, depth_ppm: -17082.8 }] });
+  assert.equal(caption.textContent, 'POSITIVE DEPTH REQUIRED');
+});
 
 test('resolves a replay hash when its live batch and target arrive in separate frames', async (t) => {
   const { fetchFn } = historyFixture();
@@ -878,6 +970,7 @@ test('compact history previews promote to live once and use the current mode in 
   const { fetchFn } = historyFixture();
   const { byClass, connections, draw, send } = await mountConsole(t, { compact: true, fetchFn });
   assert.equal(connections.length, 1);
+  assert.equal(byClass('cl-backdrop').length, 0);
   await until(() => { draw(); return byClass('cl-punch-cell').length === 3; });
   const link = () => parseDeepLink(new URL(byClass('cl-punch-cell')[0].href).hash);
   assert.deepEqual(link(), { run: 'v6', batch: 'cycle-a', target: 'toi-cycle-a', mode: 'replay' });

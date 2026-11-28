@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Cygnus Live Observatory v4
+
+From→To: codex.impl → codex.review   model: codex
+Done: Added the full-page backdrop FSM, translucent panels, Oxanium and Share Tech Mono fonts, and the telemetry rocker. Removed the Target Ledger drawer and shortened the instrument readouts.
+Next: Run the loopback server test and review the rendered desktop and mobile layouts in a runtime that permits sockets and Chromium IPC.
+Files: src/cygnus/publish/static/cygnus-live-{anim.js,diagrams.js,css}, src/cygnus/publish/templates/live.html.j2, tests/js/cygnus_live_{anim,engine}.test.mjs, tests/test_publish_live.py, WORKSTACK.md, LEARNINGS.md.
+Verify: Passed all 3 JavaScript syntax checks and all 58 tests from `node --test tests/js/cygnus_live_anim.test.mjs tests/js/cygnus_live_engine.test.mjs`. The requested pytest run passed 207 tests and stopped the loopback server test at socket creation.
+Blockers: The managed sandbox denied IPv4 socket creation and Chromium IPC shutdown.
+
 ## Cygnus Live Observatory v3
 
 From→To: gemini.tower → gemini.review   model: gemini-pro
