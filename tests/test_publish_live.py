@@ -58,9 +58,12 @@ def test_live_page_build(built_live):
         "data-cygnus-live": None, "data-mode": "full",
         "data-history-url": "/data/live-history/manifest.json",
         "data-audio-url": "/static/audio/cygnus-nocturne",
+        "data-audio-manifest": "/static/audio/manifest.json",
     }) in live.tags
-    for name in ("cygnus-nocturne.mid", "cygnus-nocturne.musicxml", "cygnus-nocturne.ogg", "cygnus-nocturne.m4a"):
+    for name in ("manifest.json", "cygnus-nocturne.mid", "cygnus-nocturne.musicxml", "cygnus-nocturne.ogg", "cygnus-nocturne.m4a"):
         assert (out / "static" / "audio" / name).stat().st_size > 0
+    for rel in ("sky/catalogue.json", "sky/stars.bin", "sky/milkyway.bin", "vendor/three.module.min.js"):
+        assert (out / "static" / rel).stat().st_size > 0
     assert ("html", {"lang": "en", "class": "cl-page"}) in live.tags
     assert ("body", {"class": "cl-page"}) in live.tags
     assert sum(tag == "h1" for tag, _ in live.tags) == 1
@@ -211,7 +214,7 @@ def test_published_diagrams_parse_as_javascript(built_live):
     static = built_live.out_dir / "static"
     assert "from './cygnus-live-anim.js'" in (static / "cygnus-live-diagrams.js").read_text(encoding="utf-8")
     assert "from './cygnus-live-audio.js'" in (static / "cygnus-live-diagrams.js").read_text(encoding="utf-8")
-    for name in ("cygnus-live-diagrams.js", "cygnus-live-anim.js", "cygnus-live-audio.js", "cygnus-live-engine.js"):
+    for name in ("cygnus-live-diagrams.js", "cygnus-live-anim.js", "cygnus-live-audio.js", "cygnus-live-cupola.js", "cygnus-live-engine.js"):
         script = static / name
         assert "innerHTML" not in script.read_text(encoding="utf-8")
         subprocess.run([node, "--check", script], check=True)

@@ -7,24 +7,32 @@ import base64
 import hashlib
 import json
 import math
+import os
 import re
 import time
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Lock
+from threading import BoundedSemaphore, Condition, Event, Lock, Thread
+from urllib.parse import parse_qs, urlsplit
 
 TOPIC = "cygnus-astraea-live-v7-m98"
 KEY_ID = "cygnus-live-2026-11-27"
 PINNED_PUBKEY_RAW_B64U = "_TsLgh2w_gsUqjwFKBCRHYyomu2hJW-6m56AKL4f-jc"
 PINNED_PUBKEY_SPKI_B64 = "MCowBQYDK2VwAyEA/TsLgh2w/gsUqjwFKBCRHYyomu2hJW+6m56AKL4f+jc="
 MAX_ENVELOPE_BYTES = 3500
+_MAX_JOURNAL_BYTES = 2 * 1024**2
 
 _FRAME_SCHEMA = "cygnus.live_frame/2"
+_SSE_SCHEMA = "cygnus.live_frame/3"
+_INTERVAL_MIN = {_FRAME_SCHEMA: 30, _SSE_SCHEMA: 2}
 _TIERS = {"T0", "T1", "T2", "T3", "closed", "incomplete"}
 _KINDS = {"heartbeat", "delta", "batch_done"}
+_STAGES = {"idle", "fetch", "screen", "null", "t2_vet", "deliver"}
 _ID = re.compile(r"[A-Za-z0-9_-]+")
 _UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 # Dots within labels are reserved for numeric suffixes such as TOI-5633.01.
@@ -55,6 +63,10 @@ _BODY_FIELDS = {
     "tier_totals", "current_cycle", "workers", "recent_batches",
 }
 _STAMP_FIELDS = {"run", "seq", "utc", "kind", "expected_interval_s"}
+_WORKER_FIELDS = {"lane", "target", "stage", "ra_deg", "dec_deg"}
+_EVENT_FIELDS = _WORKER_FIELDS | {"slug", "tic", "cycle", "updated_utc"}
+_CYCLE = re.compile(r"sweep-1000-(?:(?P<run>[A-Za-z0-9_-]+)-)?b[0-9]+")
+_SSE_ORIGINS = {"https://cygnus-sky.pages.dev", "https://mariyaholic.github.io"}
 
 
 def _fields(value: object, required: set[str], optional: tuple[str, ...] = ()) -> None:
@@ -75,7 +87,7 @@ def _number(value: object) -> None:
         raise ValueError("invalid telemetry number")
 
 
-def _choice(value: object, choices: set[str]) -> None:
+def _choice(value: object, choices) -> None:
     if not isinstance(value, str) or value not in choices:
         raise ValueError("invalid telemetry choice")
 
@@ -151,14 +163,35 @@ def _validate_batch(batch: dict) -> None:
     _counts(batch["counts"])
 
 
-def validate_frame_body(body: dict) -> dict:
+def _validate_worker(worker: dict) -> None:
+    _integer(worker["lane"], 0)
+    if worker["target"] is not None:
+        _label(worker["target"], 80)
+    _choice(worker["stage"], _STAGES)
+    _coords(worker, nullable=True)
+
+
+def _validate_worker_event(event: dict) -> None:
+    _fields(event, _EVENT_FIELDS)
+    _validate_worker(event)
+    if event["slug"] is not None:
+        _label(event["slug"], 64, _ID)
+    if event["tic"] is not None:
+        _integer(event["tic"], 1)
+    _label(event["cycle"], 48, _ID)
+    _utc(event["updated_utc"])
+
+
+def validate_frame_body(body: dict, *, schema: str = _FRAME_SCHEMA) -> dict:
     """Require the public field allowlist at every nesting level."""
-    _fields(body, _BODY_FIELDS, ("targets",))
+    _choice(schema, _INTERVAL_MIN.keys())
+    optional = ("targets", "recent_events") if schema == _SSE_SCHEMA else ("targets",)
+    _fields(body, _BODY_FIELDS, optional)
     _label(body["run"], 32, _ID)
     _integer(body["seq"], 1)
     _utc(body["utc"])
     _choice(body["kind"], _KINDS)
-    _integer(body["expected_interval_s"], 30, 1800)
+    _integer(body["expected_interval_s"], _INTERVAL_MIN[schema], 1800)
     _label(body["session"], 40)
     _label(body["host"], 40, _HOST)
     _label(body["current_cycle"], 48)
@@ -168,17 +201,15 @@ def validate_frame_body(body: dict) -> dict:
     if body["spoc_sectors"] is not None:
         _integer(body["spoc_sectors"], 0, 500)
     _counts(body["tier_totals"])
-    for key, limit in (("workers", 16), ("recent_batches", 8), ("targets", 20)):
+    for key, limit in (("workers", 16), ("recent_batches", 8), ("targets", 20), ("recent_events", 16)):
         entries = body.get(key, [])
         if not isinstance(entries, list) or len(entries) > limit:
             raise ValueError("invalid telemetry list")
     for worker in body["workers"]:
-        _fields(worker, {"lane", "target", "stage", "ra_deg", "dec_deg"})
-        _integer(worker["lane"], 0)
-        if worker["target"] is not None:
-            _label(worker["target"], 80)
-        _choice(worker["stage"], {"idle", "fetch", "screen", "null", "t2_vet", "deliver"})
-        _coords(worker, nullable=True)
+        _fields(worker, _WORKER_FIELDS)
+        _validate_worker(worker)
+    for event in body.get("recent_events", []):
+        _validate_worker_event(event)
     for batch in body["recent_batches"]:
         _validate_batch(batch)
     for target in body.get("targets", []):
@@ -219,20 +250,35 @@ def _unb64u(value: object, size: int) -> bytes:
     return raw
 
 
-def _signed_envelope(payload: str, key, kid: str) -> bytes:
+def _signed_envelope(payload: str, key, kid: str, schema: str = _FRAME_SCHEMA) -> bytes:
     # Preserve the contract's outer field order as well as the signed inner bytes.
-    envelope = {"schema": _FRAME_SCHEMA, "kid": kid, "payload": payload,
+    envelope = {"schema": schema, "kid": kid, "payload": payload,
                 "sig": _b64u(key.sign(payload.encode("utf-8")))}
     return json.dumps(envelope, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
 
 
-def sign_frame(body: dict, private_key_raw: bytes, *, kid: str = KEY_ID) -> bytes:
+def _fit_envelope(body: dict, key, schema: str = _FRAME_SCHEMA) -> bytes:
+    compact = dict(body)
+    trim = ("targets", "recent_batches", "recent_events", "workers")
+    for field in trim:
+        while compact.get(field):
+            envelope = _signed_envelope(_json(compact), key, KEY_ID, schema)
+            if len(envelope) <= MAX_ENVELOPE_BYTES:
+                return envelope
+            compact[field] = compact[field][1:] if field in {"recent_batches", "recent_events"} else compact[field][:-1]
+    envelope = _signed_envelope(_json(compact), key, KEY_ID, schema)
+    if len(envelope) > MAX_ENVELOPE_BYTES:
+        raise ValueError("live telemetry cannot fit in 3500 bytes")
+    return envelope
+
+
+def sign_frame(body: dict, private_key_raw: bytes, *, kid: str = KEY_ID, schema: str = _FRAME_SCHEMA) -> bytes:
     """Sign canonical JSON with a 32-byte Ed25519 seed."""
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     _label(kid, 64, _ID)
-    envelope = _signed_envelope(_json(validate_frame_body(body)),
-                                Ed25519PrivateKey.from_private_bytes(private_key_raw), kid)
+    envelope = _signed_envelope(_json(validate_frame_body(body, schema=schema)),
+                                Ed25519PrivateKey.from_private_bytes(private_key_raw), kid, schema)
     if len(envelope) > MAX_ENVELOPE_BYTES:
         raise ValueError("live envelope exceeds 3500 bytes")
     return envelope
@@ -256,7 +302,8 @@ def verify_frame(
         raise ValueError("live envelope exceeds 3500 bytes")
     outer = _parse_json(envelope_bytes.decode("utf-8"))
     _fields(outer, {"schema", "kid", "payload", "sig"})
-    if outer["schema"] != _FRAME_SCHEMA or outer["kid"] != expected_kid:
+    schema = outer["schema"]
+    if not isinstance(schema, str) or schema not in _INTERVAL_MIN or outer["kid"] != expected_kid:
         raise ValueError("unexpected live envelope schema or key ID")
     payload = outer["payload"]
     if not isinstance(payload, str):
@@ -266,7 +313,7 @@ def verify_frame(
         key.verify(_unb64u(outer["sig"], 64), payload.encode("utf-8"))
     except InvalidSignature as exc:
         raise ValueError("invalid live signature") from exc
-    body = validate_frame_body(_parse_json(payload))
+    body = validate_frame_body(_parse_json(payload), schema=schema)
     if check_freshness:
         now = now_utc if now_utc is not None else datetime.now(timezone.utc)
         if now.utcoffset() is None:
@@ -341,7 +388,8 @@ def _progress_batches(progress: dict, run: str) -> dict:
     batches = {}
     for row in progress.get("batches", []):
         cycle = row["cycle"]
-        if row.get("exit_code", 0) == 0 and re.fullmatch(rf"sweep-1000-{re.escape(run)}-b[0-9]+", cycle):
+        match = _CYCLE.fullmatch(cycle)
+        if row.get("exit_code", 0) == 0 and match and (match["run"] or "v7") == run:
             batches[cycle] = row
     return dict(sorted(batches.items(), key=lambda item: int(item[0].rsplit("-b", 1)[1])))
 
@@ -505,9 +553,24 @@ def export_live_history(root: Path, out_dir: Path) -> dict:
     return manifest
 
 
-def _empty_snapshot() -> dict:
+def _host_label() -> str:
+    if os.environ.get("COLAB_RELEASE_TAG") or Path("/content/drive").is_dir():
+        platform = "Colab"
+    elif os.environ.get("KAGGLE_KERNEL_RUN_TYPE"):
+        platform = "Kaggle"
+    elif any(os.environ.get(key) for key in ("CYGNUS_CLOUD", "CODEX_CLOUD", "KUBERNETES_SERVICE_HOST",
+                                           "ANTIGRAVITY_ENV")):
+        platform = "Cloud"
+    else:
+        platform = "CI" if os.environ.get("CI") else "Local"
+    cpu_count = getattr(os, "process_cpu_count", os.cpu_count)
+    count = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else cpu_count()
+    return f"{platform} CPU ({min(count or 1, 999)} vCPU)"
+
+
+def _empty_snapshot(host: str | None = None) -> dict:
     return {
-        "session": "cygnus live", "host": "Colab CPU (2 vCPU)", "processed_targets": 0,
+        "session": "cygnus live", "host": host if host is not None else _host_label(), "processed_targets": 0,
         "target_goal": 1000, "n_batches": 0, "spoc_sectors": None, "tier_totals": {},
         "current_cycle": "idle", "workers": [], "recent_batches": [],
     }
@@ -529,6 +592,7 @@ class ColabLiveBroadcaster:
         expected_interval_s: int = 360,
         min_delta_interval_s: int = 45,
         max_messages_per_day: int = 220,
+        host: str | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     ) -> None:
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -541,7 +605,7 @@ class ColabLiveBroadcaster:
         self._budget = max_messages_per_day
         self._clock = clock
         self._lock = Lock()
-        self._snapshot = _empty_snapshot()
+        self._snapshot = _empty_snapshot(host)
         self._seq = 0
         self._attempts = deque()
         self._last_attempt = None
@@ -582,6 +646,34 @@ class ColabLiveBroadcaster:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         with self._path.open("a", encoding="utf-8") as journal:
             journal.write(_json(value) + "\n")
+            size = journal.tell()
+        if size >= _MAX_JOURNAL_BYTES:
+            self._compact_journal()
+
+    def _compact_journal(self) -> None:
+        from .fileio import atomic_write_text
+
+        cutoff = self._clock() - timedelta(days=1)
+        attempts = []
+        latest = {}
+        retry = None
+        with self._path.open(encoding="utf-8") as journal:
+            for index, line in enumerate(journal):
+                row = json.loads(line)
+                if "attempt_utc" in row:
+                    if datetime.fromisoformat(row["attempt_utc"]) > cutoff:
+                        attempts.append((index, line))
+                elif "retry_utc" in row:
+                    retry = (index, line)
+                else:
+                    run = row["run"]
+                    # A journal normally has one run. Keep recent run high-water marks on rollover.
+                    latest.pop(run, None)
+                    latest[run] = (index, line)
+                    if len(latest) > 16:
+                        del latest[next(iter(latest))]
+        retained = attempts + list(latest.values()) + ([retry] if retry is not None else [])
+        atomic_write_text(self._path, "".join(line for _, line in sorted(retained)))
 
     def _frame(self, snapshot: dict, kind: str, now: datetime) -> dict:
         return dict(snapshot, run=self._run, seq=self._seq + 1, utc=_utc_text(now),
@@ -633,7 +725,7 @@ class ColabLiveBroadcaster:
         if body is None:
             body = self._frame(self._snapshot, kind, now)
             self._record(body)
-        envelope = self._fit_envelope(body)
+        envelope = _fit_envelope(body, self._key)
         self._append({"attempt_utc": now.isoformat()})
         self._attempts.append(now)
         self._last_attempt = now
@@ -657,21 +749,6 @@ class ColabLiveBroadcaster:
         self._pending = None
         return 200 <= response.status_code < 300
 
-    def _fit_envelope(self, body: dict) -> bytes:
-        compact = dict(body)
-        while True:
-            envelope = _signed_envelope(_json(compact), self._key, KEY_ID)
-            if len(envelope) <= MAX_ENVELOPE_BYTES:
-                return envelope
-            if compact.get("targets"):
-                compact["targets"] = compact["targets"][:-1]
-            elif compact["recent_batches"]:
-                compact["recent_batches"] = compact["recent_batches"][1:]
-            elif compact["workers"]:
-                compact["workers"] = compact["workers"][:-1]
-            else:
-                raise ValueError("live telemetry cannot fit in 3500 bytes")
-
     def _backoff(self, now: datetime, kind: str, retry_after: str | None = None) -> None:
         self._failures += 1
         delay = timedelta(seconds=min(3600, 60 * 2 ** min(self._failures - 1, 6)))
@@ -690,11 +767,29 @@ class ColabLiveBroadcaster:
         self._append({"retry_utc": self._retry_at.isoformat(), "failures": self._failures, "kind": kind})
 
 
-def _progress_snapshot(path: Path, run: str) -> dict:
-    snapshot = _empty_snapshot()
-    if not path.is_file():
-        return snapshot
-    progress = _read(path)
+def _worker_records(records, run: str, now: datetime):
+    if isinstance(records, dict):
+        records = list(records.values())
+    if not isinstance(records, list):
+        return
+    for record in records:
+        try:
+            _validate_worker_event(record)
+            match = _CYCLE.fullmatch(record["cycle"])
+            age = (now - _utc(record["updated_utc"])).total_seconds()
+            if -120 <= age <= 1800 and (not match or (match["run"] or "v7") == run):
+                yield record
+        except (TypeError, ValueError):
+            continue
+
+
+def _progress_snapshot(path: Path, run: str, workers_path: Path | None = None, host: str | None = None,
+                       *, include_events: bool = False) -> dict:
+    snapshot = _empty_snapshot(host)
+    try:
+        progress = _read(path)
+    except FileNotFoundError:
+        progress = {}
     cycles = _progress_batches(progress, run)
     totals = Counter()
     for entry in cycles.values():
@@ -703,13 +798,205 @@ def _progress_snapshot(path: Path, run: str) -> dict:
         _batch(cycle, entry["finished_utc"], entry["counts"], entry["elapsed_s"])
         for cycle, entry in list(cycles.items())[-8:]
     ]
+    snapshot["target_goal"] = progress.get("target_goal", 1000)
     if recent:
         snapshot.update(
             processed_targets=sum(v for k, v in totals.items() if k != "incomplete"),
-            target_goal=progress.get("target_goal", 1000), n_batches=len(cycles),
+            n_batches=len(cycles),
             tier_totals=dict(totals), current_cycle=recent[-1]["cycle"], recent_batches=recent,
         )
+    if workers_path is None:
+        workers_path = Path(os.environ.get("CYGNUS_LIVE_WORKERS_PATH", str(path.with_name("live_workers.json"))))
+    try:
+        state = _read(workers_path)
+    except (OSError, ValueError):
+        return snapshot
+    now = datetime.now(timezone.utc)
+    rows = state.get("workers", state) if isinstance(state, dict) else state
+    active = sorted(_worker_records(rows, run, now), key=lambda row: row["updated_utc"])
+    if active:
+        cycle = active[-1]["cycle"]
+        lanes = {row["lane"]: row for row in active if row["cycle"] == cycle}
+        snapshot.update(
+            current_cycle=cycle,
+            workers=[{key: lanes[lane][key] for key in _WORKER_FIELDS} for lane in sorted(lanes)[:16]],
+        )
+    if include_events and isinstance(state, dict):
+        events = list(_worker_records(state.get("recent_events"), run, now))[-16:]
+        if events:
+            snapshot["recent_events"] = events
     return snapshot
+
+
+def _sse_frame(run: str, seq: int, envelope: bytes) -> bytes:
+    # The envelope is compact JSON; JSON encoding escapes any data line breaks.
+    return f"id: {run}:{seq}\n".encode("ascii") + b"data: " + envelope + b"\n\n"
+
+
+class _SSERing:
+    """Share one bounded ring across clients. Each client holds a cursor and one frame."""
+
+    def __init__(self, size: int = 256):
+        self._frames = deque(maxlen=size)
+        self._changed = Condition()
+
+    def publish(self, event_id: str, frame: bytes) -> None:
+        with self._changed:
+            self._frames.append((event_id, frame))
+            self._changed.notify_all()
+
+    def _after(self, event_id: str | None):
+        if not self._frames or self._frames[-1][0] == event_id:
+            return None
+        for index, (stored_id, _) in enumerate(self._frames):
+            if stored_id == event_id:
+                return self._frames[index + 1]
+        # A new connection, a previous server run or an evicted cursor starts at the head.
+        return self._frames[-1]
+
+    def next_after(self, event_id: str | None, timeout: float = 10):
+        with self._changed:
+            return self._changed.wait_for(lambda: self._after(event_id), timeout=timeout)
+
+
+class _SSEProducer:
+    def __init__(self, seed: bytes, run: str, interval: int, ring: _SSERing):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        _label(run, 32, _ID)
+        _integer(interval, 2, 1800)
+        self._key = Ed25519PrivateKey.from_private_bytes(seed)
+        self._run = run
+        self._interval = interval
+        self._ring = ring
+        self._seq = 0
+        self._last_frame = self._last_heartbeat = -math.inf
+        self._previous = None
+        self._reported_batches = 0
+
+    def poll(self, snapshot: dict, now: datetime, monotonic: float) -> str | None:
+        if monotonic - self._last_frame < 1:
+            return None
+        if monotonic - self._last_heartbeat >= self._interval:
+            kind = "heartbeat"
+        elif snapshot["n_batches"] > self._reported_batches:
+            kind = "batch_done"
+        elif snapshot != self._previous:
+            kind = "delta"
+        else:
+            return None
+
+        seq = max(self._seq + 1, int(now.timestamp() * 1000))
+        body = dict(snapshot, run=self._run, seq=seq, utc=_utc_text(now), kind=kind,
+                    expected_interval_s=self._interval)
+        validate_frame_body(body, schema=_SSE_SCHEMA)
+        envelope = _fit_envelope(body, self._key, _SSE_SCHEMA)
+        event_id = f"{self._run}:{seq}"
+        self._ring.publish(event_id, _sse_frame(self._run, seq, envelope))
+        if kind == "heartbeat":
+            self._last_heartbeat = monotonic
+        if kind == "batch_done" or self._previous is None:
+            self._reported_batches = snapshot["n_batches"]
+        self._previous = deepcopy(snapshot)
+        self._seq = seq
+        self._last_frame = monotonic
+        return kind
+
+
+class _SSEHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def setup(self):
+        self.request.settimeout(5)
+        super().setup()
+
+    def log_message(self, *_args):
+        pass
+
+    def _send_headers(self, content_type: str, length: int | None = None):
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Vary", "Origin")
+        origin = self.headers.get("Origin")
+        if origin in self.server.allowed_origins:
+            self.send_header("Access-Control-Allow-Origin", origin)
+        if length is None:
+            self.send_header("Cache-Control", "no-cache, no-transform")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("Connection", "close")
+        else:
+            self.send_header("Content-Length", str(length))
+        self.end_headers()
+
+    def do_GET(self):
+        url = urlsplit(self.path)
+        if url.path == "/healthz":
+            body = b'{"status":"ok"}\n'
+            self._send_headers("application/json", len(body))
+            self.wfile.write(body)
+        elif url.path != "/events":
+            self.send_error(404)
+        elif not self.server.slots.acquire(blocking=False):
+            self.send_error(503)
+        else:
+            try:
+                self._stream(url.query)
+            except OSError:
+                pass
+            finally:
+                self.server.slots.release()
+
+    def _stream(self, query: str):
+        self.close_connection = True
+        self._send_headers("text/event-stream")
+        # A new EventSource uses the verified cursor in the query. Native resumes send a header.
+        cursor = self.headers.get("Last-Event-ID") or parse_qs(query).get("since", [None])[0]
+        if cursor and not re.fullmatch(r"[A-Za-z0-9_-]{1,32}:[0-9]{1,16}", cursor):
+            cursor = None
+        while not self.server.stopped.is_set():
+            found = self.server.ring.next_after(cursor)
+            if found:
+                cursor, frame = found
+            else:
+                frame = b": keepalive\n\n"
+            self.wfile.write(frame)
+            self.wfile.flush()
+
+
+def _serve(args, seed: bytes) -> int:
+    ring = _SSERing()
+    producer = _SSEProducer(seed, args.run, args.interval, ring)
+    host = args.host if args.host is not None else _host_label()
+    stopped = Event()
+
+    def sample():
+        snapshot = _progress_snapshot(args.progress_file, args.run, args.live_workers_file, host,
+                                      include_events=True)
+        producer.poll(snapshot, datetime.now(timezone.utc), time.monotonic())
+
+    def collect():
+        while not stopped.wait(0.5):
+            try:
+                sample()
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                continue
+
+    sample()
+    with ThreadingHTTPServer((args.bind, args.port), _SSEHandler) as server:
+        server.ring = ring
+        server.slots = BoundedSemaphore(32)
+        server.allowed_origins = _SSE_ORIGINS | set(args.allow_origin)
+        server.stopped = stopped
+        collector = Thread(target=collect, daemon=True)
+        collector.start()
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            stopped.set()
+            collector.join()
+    return 0
 
 
 def _main() -> int:
@@ -718,15 +1005,35 @@ def _main() -> int:
     history = commands.add_parser("export-history")
     history.add_argument("--out", type=Path, required=True)
     broadcast = commands.add_parser("broadcast")
-    broadcast.add_argument("--key-file", type=Path, required=True, help="32-byte or base64url Ed25519 seed")
-    broadcast.add_argument("--run", default="v7")
-    broadcast.add_argument("--interval", type=int, default=360)
     broadcast.add_argument("--journal", type=Path, default=Path("state/live_stream.jsonl"))
-    broadcast.add_argument("--progress-file", type=Path, default=Path("state/sweep_1000_progress.json"))
+    serve = commands.add_parser("serve")
+    serve.add_argument("--bind", choices=("127.0.0.1",), default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8765)
+    serve.add_argument("--allow-origin", action="append", default=[])
+    for command, interval in ((broadcast, 360), (serve, 2)):
+        command.add_argument("--key-file", type=Path, required=True, help="32-byte or base64url Ed25519 seed")
+        command.add_argument("--run", default="v7")
+        command.add_argument("--interval", type=int, default=interval)
+        command.add_argument("--progress-file", type=Path, default=Path("state/sweep_1000_progress.json"))
+        command.add_argument("--live-workers-file", type=Path, help="override CYGNUS_LIVE_WORKERS_PATH")
+        command.add_argument("--host", help='public label such as "Cloud CPU (1 vCPU)"')
     args = parser.parse_args()
     if args.command == "export-history":
         export_live_history(Path(__file__).resolve().parents[2], args.out)
         return 0
+    try:
+        _integer(args.interval, 2 if args.command == "serve" else 30, 1800)
+        if args.host is not None:
+            _label(args.host, 40, _HOST)
+        if args.command == "serve":
+            _integer(args.port, 1, 65535)
+            for origin in args.allow_origin:
+                parsed = urlsplit(origin)
+                if (parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None
+                        or origin != f"{parsed.scheme}://{parsed.netloc}" or re.search(r"\s", origin)):
+                    raise ValueError("--allow-origin needs an exact HTTP(S) origin without a path")
+    except ValueError as exc:
+        parser.error(str(exc))
 
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -738,11 +1045,14 @@ def _main() -> int:
     public_raw = key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     if _b64u(public_raw) != PINNED_PUBKEY_RAW_B64U:
         parser.error("key file does not match the pinned live public key")
-    producer = ColabLiveBroadcaster(seed, args.journal, run=args.run, expected_interval_s=args.interval)
+    if args.command == "serve":
+        return _serve(args, seed)
+    producer = ColabLiveBroadcaster(seed, args.journal, run=args.run, expected_interval_s=args.interval,
+                                   host=args.host)
     previous = producer._snapshot
     try:
         while True:
-            snapshot = _progress_snapshot(args.progress_file, args.run)
+            snapshot = _progress_snapshot(args.progress_file, args.run, args.live_workers_file, args.host)
             if snapshot != previous:
                 kind = "batch_done" if snapshot["n_batches"] > previous["n_batches"] else "delta"
                 producer.update(snapshot, kind=kind)

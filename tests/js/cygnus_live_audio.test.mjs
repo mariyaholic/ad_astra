@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { setImmediate as settle } from 'node:timers/promises';
 
 import {
   computeFilterCutoff,
@@ -35,6 +37,7 @@ function createFakeAudioContext({ initialState = 'running', decodeFailsFor = [] 
       this.destination = new FakeNode('destination');
       this.oscillators = [];
       this.sources = [];
+      this.decoded = [];
       this.gains = [];
       this.filters = [];
       this.listeners = new Map();
@@ -80,7 +83,8 @@ function createFakeAudioContext({ initialState = 'running', decodeFailsFor = [] 
       node.started = false;
       node.stopped = false;
       node.start = () => { node.started = true; };
-      node.stop = () => { node.stopped = true; };
+      node.stop = time => { node.stopped = true; node.stopTime = time; };
+      node.end = () => node.onended?.();
       this.sources.push(node);
       return node;
     }
@@ -97,6 +101,7 @@ function createFakeAudioContext({ initialState = 'running', decodeFailsFor = [] 
     }
     async decodeAudioData(buffer) {
       const tag = new TextDecoder().decode(new Uint8Array(buffer));
+      this.decoded.push(tag);
       if (decodeFailsFor.includes(tag)) throw new Error('decode failed');
       return { tag, duration: 64 };
     }
@@ -168,6 +173,7 @@ test('audio starts enabled by default, loads MuseScore loop, and supports one-cl
   const fetched = [];
   const fetchFn = async url => {
     fetched.push(url);
+    if (url.endsWith('manifest.json')) return { ok: false };
     return { ok: true, arrayBuffer: async () => new TextEncoder().encode('ogg-data').buffer };
   };
 
@@ -186,8 +192,9 @@ test('audio starts enabled by default, loads MuseScore loop, and supports one-cl
   await new Promise(resolve => setTimeout(resolve, 10));
 
   assert.equal(instances.length, 1);
-  assert.equal(fetched.length, 1);
-  assert.match(fetched[0], /^https:\/\/cygnus-sky\.pages\.dev\/live\/static\/audio\/cygnus-nocturne\.(ogg|m4a)$/);
+  assert.equal(fetched.length, 2);
+  assert.equal(fetched[0], 'https://cygnus-sky.pages.dev/live/static/audio/manifest.json');
+  assert.match(fetched[1], /^https:\/\/cygnus-sky\.pages\.dev\/live\/static\/audio\/cygnus-nocturne\.(ogg|m4a)$/);
   assert.equal(instances[0].sources.length, 1);
   assert.equal(instances[0].sources[0].loop, true);
   assert.equal(instances[0].sources[0].started, true);
@@ -250,6 +257,7 @@ test('rejects cross-origin audio URLs and falls back from ogg to m4a on decode e
   const fetched = [];
   const fetchFn = async url => {
     fetched.push(url);
+    if (url.endsWith('manifest.json')) return { ok: false };
     const body = url.endsWith('.ogg') ? 'bad-ogg' : 'good-m4a';
     return { ok: true, arrayBuffer: async () => new TextEncoder().encode(body).buffer };
   };
@@ -281,9 +289,10 @@ test('rejects cross-origin audio URLs and falls back from ogg to m4a on decode e
   });
   fallback.start();
   await new Promise(resolve => setTimeout(resolve, 15));
-  assert.equal(fetched.length, 2);
-  assert.ok(fetched[0].endsWith('.ogg'));
-  assert.ok(fetched[1].endsWith('.m4a'));
+  assert.equal(fetched.length, 3);
+  assert.ok(fetched[0].endsWith('manifest.json'));
+  assert.ok(fetched[1].endsWith('.ogg'));
+  assert.ok(fetched[2].endsWith('.m4a'));
   assert.equal(instances.at(-1).sources.length, 1);
   assert.equal(instances.at(-1).sources[0].buffer.tag, 'good-m4a');
   fallback.destroy();
@@ -321,4 +330,266 @@ test('calculation-driven SFX rate-limit pings, skip zero-depth transits, and duc
   assert.ok(ctx.gains[0].gain.value < 0.25);
 
   audio.destroy();
+});
+
+const shippedCatalog = JSON.parse(readFileSync(new URL(
+  '../../src/cygnus/publish/static/audio/manifest.json', import.meta.url,
+)));
+const originBase = 'https://cygnus-sky.pages.dev/live/';
+const manifestUrl = 'static/audio/manifest.json';
+const nocturnus = 'nocturnus-cygni';
+const sirius = 'sirius-light-of-heaven';
+const pleiades = 'pleiades-seven-sisters';
+const betelgeuse = 'betelgeuse-dying-ember';
+const astra = 'astra-zenith-throne';
+
+function encodedScore(tag) {
+  return { ok: true, arrayBuffer: async () => new TextEncoder().encode(tag).buffer };
+}
+
+function catalogPlayer(t, {
+  initialState = 'running', storage = createFakeStorage(), fetchAudio = encodedScore,
+  manifest = shippedCatalog, options = {},
+} = {}) {
+  const { FakeAudioContext, instances } = createFakeAudioContext({ initialState });
+  let allowResume = initialState === 'running';
+  const resume = FakeAudioContext.prototype.resume;
+  FakeAudioContext.prototype.resume = async function () {
+    if (!allowResume) throw new Error('NotAllowedError');
+    return resume.call(this);
+  };
+  const fetched = [];
+  const win = createEventTarget();
+  const audio = createObservatoryAudio({
+    originBase, manifestUrl, AudioContextCtor: FakeAudioContext, storage, win, doc: createEventTarget(),
+    fetchFn: async (url, init) => {
+      fetched.push({ url, init });
+      if (url.endsWith('manifest.json')) return { ok: true, json: async () => manifest };
+      return fetchAudio(url, init);
+    },
+    ...options,
+  });
+  t.after(() => audio.destroy());
+  return { audio, instances, fetched, win, unlock: () => { allowResume = true; } };
+}
+
+test('loads the sibling catalogue while suspended and fetches soundtrack bytes only on unlock', async t => {
+  const { audio, instances, fetched, win, unlock } = catalogPlayer(t, {
+    initialState: 'suspended',
+    storage: createFakeStorage({ 'cygnus.live.track': 'retired-track' }),
+    options: { manifestUrl: null, audioBase: 'static/audio/cygnus-nocturne' },
+  });
+  audio.start();
+  await settle();
+
+  const catalogue = audio.getCatalog();
+  assert.deepEqual(catalogue.groups, [
+    { group_id: 'celestial_lore', label: 'Celestial Lore' },
+    { group_id: 'frontier_deities', label: 'Frontier Deities' },
+  ]);
+  assert.equal(catalogue.tracks.length, 9);
+  assert.equal(catalogue.activeTrackId, nocturnus);
+  assert.equal(catalogue.tracks[0].midi, new URL('static/audio/cygnus-nocturne.mid', originBase).href);
+  assert.equal(catalogue.tracks[0].musicxml, new URL('static/audio/cygnus-nocturne.musicxml', originBase).href);
+  assert.deepEqual(fetched.map(({ url }) => url), [new URL(manifestUrl, originBase).href]);
+  assert.equal(audio.getState().loaded, false);
+  assert.equal(instances[0].sources.length, 0);
+
+  unlock();
+  win.dispatch('pointerdown');
+  await settle();
+  assert.equal(fetched.length, 2);
+  assert.match(fetched[1].url, /cygnus-nocturne\.(ogg|m4a)$/);
+  assert.equal(audio.getState().loaded, true);
+  assert.equal(instances[0].sources.length, 1);
+});
+
+test('crossfades in 350 ms, releases the retiring source, and queues the latest choice during a fade', async t => {
+  const { audio, instances, fetched } = catalogPlayer(t);
+  audio.start();
+  await settle();
+
+  const ctx = instances[0];
+  const first = ctx.sources[0];
+  assert.equal(await audio.selectTrack(sirius), true);
+  const second = ctx.sources[1];
+  const end = ctx.currentTime + 0.35;
+  assert.equal(first.stopTime, end);
+  assert.deepEqual(first.connections[0].gain.calls.at(-1), ['lin', 0, end]);
+  assert.deepEqual(second.connections[0].gain.calls.slice(-2), [['set', 0, ctx.currentTime], ['lin', 1, end]]);
+  assert.equal(second.loop && second.started, true);
+  assert.equal(audio.getCatalog().activeTrackId, sirius);
+
+  const superseded = audio.selectTrack(pleiades);
+  await settle();
+  const supersededRequest = fetched.at(-1);
+  const latest = audio.selectTrack(astra);
+  await settle();
+  assert.match(supersededRequest.url, /pleiades-seven-sisters\./);
+  assert.equal(supersededRequest.init.signal.aborted, true);
+  assert.equal(ctx.decoded.length, 2);
+  assert.equal(ctx.sources.filter(source => source.buffer).length, 2);
+
+  ctx.currentTime = end;
+  first.end();
+  assert.equal(await superseded, false);
+  assert.equal(await latest, true);
+  assert.equal(first.buffer, null);
+  assert.deepEqual(first.connections, []);
+  assert.equal(ctx.decoded.length, 3);
+  assert.equal(ctx.sources.filter(source => source.buffer).length, 2);
+  assert.equal(audio.getCatalog().activeTrackId, astra);
+
+  ctx.currentTime += 0.35;
+  second.end();
+  assert.equal(second.buffer, null);
+  assert.equal(ctx.sources.filter(source => source.buffer).length, 1);
+});
+
+test('aborts stale requests and ignores an obsolete response even if fetch resolves after abort', async t => {
+  let resolveStale;
+  let readStale = 0;
+  const { audio, instances, fetched } = catalogPlayer(t, {
+    fetchAudio: url => url.includes(sirius)
+      ? new Promise(resolve => { resolveStale = resolve; })
+      : encodedScore(url),
+  });
+  audio.start();
+  await settle();
+
+  const stale = audio.selectTrack(sirius);
+  await settle();
+  const staleRequest = fetched.at(-1);
+  assert.match(staleRequest.url, /sirius-light-of-heaven\./);
+  assert.equal(staleRequest.init.signal.aborted, false);
+  assert.equal(await audio.selectTrack(betelgeuse), true);
+  assert.equal(staleRequest.init.signal.aborted, true);
+
+  resolveStale({ ok: true, arrayBuffer: async () => { readStale++; return new ArrayBuffer(0); } });
+  assert.equal(await stale, false);
+  assert.equal(readStale, 0);
+  assert.equal(fetched.filter(({ url }) => url.includes(sirius)).length, 1);
+  assert.equal(audio.getCatalog().activeTrackId, betelgeuse);
+  assert.equal(instances[0].sources.length, 2);
+});
+
+test('serializes decoding when a newer track supersedes a decode already in progress', async t => {
+  const { audio, instances } = catalogPlayer(t);
+  audio.start();
+  await settle();
+  const ctx = instances[0];
+  const decode = ctx.decodeAudioData.bind(ctx);
+  let finishDecode;
+  ctx.decodeAudioData = bytes => new Promise(resolve => { finishDecode = () => resolve(decode(bytes)); });
+  const stale = audio.selectTrack(sirius);
+  await settle();
+  ctx.decodeAudioData = decode;
+
+  const latest = audio.selectTrack(pleiades);
+  await settle();
+  assert.equal(ctx.decoded.length, 1);
+  assert.equal(ctx.sources.length, 1);
+  finishDecode();
+  assert.equal(await stale, false);
+  assert.equal(await latest, true);
+  assert.equal(ctx.sources.length, 2);
+  assert.match(ctx.sources.at(-1).buffer.tag, /pleiades-seven-sisters\./);
+});
+
+test('an explicit selection while muted persists without fetching soundtrack bytes until unmuted', async t => {
+  const storage = createFakeStorage({ 'cygnus.live.audio': 'off' });
+  const first = catalogPlayer(t, { initialState: 'suspended', storage });
+  first.audio.start();
+  await settle();
+  assert.equal(first.instances.length, 0);
+  assert.equal(first.fetched.length, 1);
+  assert.equal(await first.audio.selectTrack(betelgeuse), true);
+  assert.equal(first.instances.length, 0);
+  assert.equal(first.fetched.length, 1);
+  assert.equal(first.audio.getState().enabled, false);
+  assert.deepEqual(storage.dump(), { 'cygnus.live.audio': 'off', 'cygnus.live.track': betelgeuse });
+  first.audio.destroy();
+
+  const second = catalogPlayer(t, { initialState: 'suspended', storage });
+  second.audio.start();
+  await settle();
+  assert.equal(second.audio.getCatalog().activeTrackId, betelgeuse);
+  assert.equal(second.fetched.length, 1);
+  second.unlock();
+  second.audio.toggle();
+  await settle();
+  assert.equal(second.fetched.length, 2);
+  assert.match(second.fetched[1].url, /betelgeuse-dying-ember\./);
+  assert.deepEqual(storage.dump(), { 'cygnus.live.audio': 'on', 'cygnus.live.track': betelgeuse });
+  second.audio.toggle();
+  assert.deepEqual(storage.dump(), { 'cygnus.live.audio': 'off', 'cygnus.live.track': betelgeuse });
+});
+
+test('retunes stages, verification tiers, and transit cues to the active track', async t => {
+  const { audio, instances } = catalogPlayer(t);
+  audio.start();
+  await settle();
+  const ctx = instances[0];
+  const frequencies = from => ctx.oscillators.slice(from).map(osc => osc.frequency.calls[0][1]);
+  audio.playStageStep(1);
+  audio.playFramePing({ tier: 'T1' });
+  const defaultPing = 587.33 * 1.25992;
+  assert.deepEqual(frequencies(0), [587.33 * 1.12246, defaultPing, defaultPing * 1.49831]);
+
+  assert.equal(await audio.selectTrack(betelgeuse), true);
+  ctx.currentTime += 0.4;
+  audio.playStageStep(1);
+  audio.playFramePing({ tier: 'T1' });
+  audio.playTransitDip(4200);
+  ctx.currentTime += 0.2;
+  audio.playFramePing({ tier: 'T4' });
+  const emberPing = 523.25 * 1.18921;
+  assert.deepEqual(frequencies(3), [
+    523.25 * 1.05946, emberPing, emberPing * 1.49831, 523.25, 523.25 * 2, 523.25 * 2 * 1.49831,
+  ]);
+});
+
+test('rejects cross-origin manifest, audio and score links and refuses fetch redirects', async t => {
+  const blocked = catalogPlayer(t, { options: { manifestUrl: '//other.example/manifest.json' } });
+  blocked.audio.start();
+  await settle();
+  assert.deepEqual(blocked.fetched, []);
+  assert.equal(blocked.audio.getCatalog().activeTrackId, null);
+
+  const [defaultTrack, otherTrack] = shippedCatalog.tracks;
+  let redirectReads = 0;
+  const { audio, fetched } = catalogPlayer(t, {
+    options: { manifestUrl: '/catalogues/published/manifest.json' },
+    manifest: {
+      ...shippedCatalog,
+      tracks: [
+        defaultTrack,
+        { ...otherTrack, base: '//other.example/score' },
+        { ...otherTrack, id: 'foreign-midi', midi: 'https://other.example/score.mid' },
+        { ...otherTrack, id: 'unsafe-xml', musicxml: 'blob:https://cygnus-sky.pages.dev/score' },
+        { ...otherTrack, id: 'credentials', base: 'https://name@cygnus-sky.pages.dev/score' },
+      ],
+    },
+    fetchAudio: url => url.endsWith('.ogg')
+      ? { ...encodedScore('redirect'), url: 'https://other.example/foreign.ogg',
+          arrayBuffer: async () => { redirectReads++; return new ArrayBuffer(0); } }
+      : encodedScore(url),
+  });
+  audio.start();
+  await settle();
+  assert.equal(redirectReads, 0);
+  assert.deepEqual(audio.getCatalog().tracks.map(track => track.id), [nocturnus]);
+  for (const id of [sirius, 'foreign-midi', 'unsafe-xml', 'credentials', 'missing']) {
+    assert.equal(await audio.selectTrack(id), false);
+  }
+  assert.deepEqual(fetched.map(({ url }) => new URL(url).pathname), [
+    '/catalogues/published/manifest.json',
+    '/catalogues/published/cygnus-nocturne.ogg',
+    '/catalogues/published/cygnus-nocturne.m4a',
+  ]);
+  for (const { init } of fetched) {
+    assert.equal(init.credentials, 'same-origin');
+    assert.equal(init.mode, 'same-origin');
+    assert.equal(init.redirect, 'error');
+  }
 });

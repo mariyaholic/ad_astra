@@ -22,6 +22,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -30,6 +31,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
+from queue import SimpleQueue
 
 from .campaign.tiers import decide, rank
 from .config import WORKTREE, scratch_dir
@@ -44,6 +46,95 @@ DEFAULT_NULL = {"n_null": 300, "n_inject": 100, "min_n": 100}
 # Capsules live outside campaigns/ and reports/: each stage keeps its own sky record with the target id,
 # and nesting them under reports/ would publish duplicate ids. reports/handback-<id>/ is generated on ingest.
 HANDBACK_BASE = "docs/handbacks"
+
+
+def _emit_worker_event(root, lane, cycle, stage, *, slug=None, row=None):
+    """Update the local lane table with a 250 ms non-blocking wall-clock cap."""
+    if lane is None:
+        return
+    try:
+        worker = threading.Thread(
+            target=_write_worker_event,
+            args=(root, lane, cycle, stage),
+            kwargs={"slug": slug, "row": row},
+            daemon=True,
+        )
+        worker.start()
+        worker.join(timeout=0.25)
+    except Exception:  # noqa: BLE001, S110 - Telemetry failures are isolated from science checkpoints.
+        pass
+
+
+def _write_worker_event(root, lane, cycle, stage, *, slug=None, row=None):
+    try:
+        from .targets import _tic_id
+
+        path = Path(root) / os.environ.get("CYGNUS_LIVE_WORKERS_PATH", "state/live_workers.json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.with_suffix(path.suffix + ".lock").open("a+b") as lock:
+            if os.name == "nt":
+                import msvcrt
+
+                def acquire():
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                def acquire():
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+            for _ in range(8):
+                try:
+                    acquire()
+                    break
+                except OSError:
+                    time.sleep(0.005)
+            else:
+                return
+
+            try:
+                state = json.loads(path.read_text(encoding="utf-8"))
+            except (FileNotFoundError, ValueError):
+                state = {}
+            workers = [
+                worker for worker in state.get("workers", [])
+                if (worker["cycle"], worker["lane"]) != (cycle, lane)
+                or (stage is None and worker["slug"] != slug)
+            ]
+            events = state.get("recent_events", [])[-16:]
+            if stage is not None:
+                row = row or {}
+                record = {
+                    "lane": lane, "target": row.get("name"), "slug": slug, "tic": _tic_id(row.get("tic")),
+                    "ra_deg": _finite_coord(row.get("ra_deg"), 0, 360, include_high=False),
+                    "dec_deg": _finite_coord(row.get("dec_deg"), -90, 90),
+                    "stage": stage, "cycle": cycle, "updated_utc": now_utc(),
+                }
+                workers.append(record)
+                if not any(all(w[k] == record[k] for k in ("lane", "cycle", "slug", "stage"))
+                           for w in state.get("workers", [])):
+                    events = (events + [record])[-16:]
+            tmp = None
+            try:
+                with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent,
+                                                 prefix=f".{path.name}.", delete=False) as stream:
+                    tmp = Path(stream.name)
+                    json.dump({"workers": workers[-32:], "recent_events": events}, stream, allow_nan=False)
+                tmp.replace(path)
+            finally:
+                if tmp is not None:
+                    tmp.unlink(missing_ok=True)
+    except Exception:  # noqa: BLE001, S110 - Telemetry failures are isolated from science checkpoints.
+        pass
+
+
+def _finite_coord(value, low, high, *, include_high=True):
+    try:
+        value = float(value)
+        return value if low <= value <= high and (include_high or value != high) else None
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def digest(value):
@@ -260,6 +351,17 @@ def make_plan(root, config, *, refresh=None):
         raise ValueError("blind_transit mode requires a queue or verified acquisition receipt")
     taken = {p.stem for p in (root / "campaigns").glob("*.yaml")}
     taken |= {p.parent.name for p in (root / "campaigns").glob("*/REJECTION.md")}
+    sparse = subprocess.run(["git", "config", "--bool", "core.sparseCheckout"], cwd=root,
+                            capture_output=True, text=True, check=False)
+    if sparse.stdout.strip() == "true":
+        tracked = subprocess.run(["git", "ls-files", "-z", "--", "campaigns/"], cwd=root,
+                                 capture_output=True, text=True, check=True)
+        for name in tracked.stdout.split("\0"):
+            parts = PurePosixPath(name).parts
+            if len(parts) == 2 and parts[-1].endswith(".yaml"):
+                taken.add(PurePosixPath(name).stem)
+            elif len(parts) == 3 and parts[-1] == "REJECTION.md":
+                taken.add(parts[1])
     if queue or mode != "nss_companion":
         rows.sort(key=lambda r: (float(r.get("rank") or math.inf), r.get("name") or ""))
     selection, selected, seen = [], {}, set()
@@ -482,6 +584,7 @@ def _stage_decision(root, plan, cid, stage, *, upstream_localization=None):
     if problems or record.get("id") != cid or record.get("status") != "completed":
         raise ValueError("checkpoint needs a valid, matching completed sky record: " + "; ".join(problems))
     row = plan["targets"][cid]
+
     if mode == "nss_companion":
         from . import nss_cloud
 
@@ -1013,6 +1116,18 @@ def run_stage(root, plan, cid, stage):
     config = plan["config"]
     mode = config.get("mode", "toi")
     row = plan["targets"][cid]
+    lane_env = os.environ.get("CYGNUS_LIVE_LANE", "")
+    lane = int(lane_env) if lane_env in ("0", "1", "2", "3", "4", "5", "6", "7") else None
+
+    def emit(stage_name):
+        _emit_worker_event(root, lane, os.environ.get("CYGNUS_LIVE_CYCLE", plan["id"]),
+                           stage_name, slug=cid, row=row)
+
+    def screen_echo(message):
+        if message.startswith(("[fetch_products] completed", "[fetch_products] reused ")):
+            emit("screen")
+        print(message)
+
     if stage == "screen" and (mode != "nss_companion" or row.get("catalogue_retrieved_utc")):
         stamp = _source_stamp(row.get("catalogue_retrieved_utc"))
         if (datetime.now(timezone.utc) - stamp).total_seconds() > config["source_max_age_hours"] * 3600:
@@ -1028,6 +1143,7 @@ def run_stage(root, plan, cid, stage):
         if stage == "screen" and mode == "nss_companion":
             from . import nss_cloud
 
+            emit("screen")
             nss_cloud.validate_nss_target_row(row)
             nss_cloud.run_nss_screen(root, out, row, config, ledger=led, cid=cid)
             executed, complete = ["nss_screen"], True
@@ -1053,7 +1169,9 @@ def run_stage(root, plan, cid, stage):
             _write_spec(spec)
             atomic_write_json(out / "SOURCE_ROW.json", row)
             _draft_files(out, spec, root)
-            multi_runner.run(spec["_path"], ledger=led, root=root)
+            emit("fetch")
+            progress_hook = {"echo": screen_echo} if lane is not None else {}
+            multi_runner.run(spec["_path"], ledger=led, root=root, **progress_hook)
             if mode == "blind_transit":
                 _record_blind_events(out)
             multi_scaffold.draft_report(spec, root)
@@ -1083,11 +1201,13 @@ def run_stage(root, plan, cid, stage):
                 _write_spec(spec)
                 ctx = Context(spec, led, root)
                 ctx.step = "fetch_products"
+                emit("fetch")
                 with led.recorded_run(f"cygnus.campaign:{cid}:cloud-T2:fetch_products", seed=ctx.seed) as receipt:
                     ctx.run_id = receipt.id
                     got = steps.step_fetch_products(ctx, {})
                     ctx._results["fetch_products"] = got
                     atomic_write_json(out / "runner/fetch_products.json", {"result": got, "run_id": receipt.id})
+                emit("t2_vet")
                 with led.recorded_run(f"cygnus.campaign:{cid}:cloud-T2:vet", seed=ctx.seed):
                     if mode == "blind_transit" and not spec["targets"][0].get("tic"):
                         vet_target = {"tic": None, **spec["targets"][0]}
@@ -1109,6 +1229,7 @@ def run_stage(root, plan, cid, stage):
                 else:
                     ctx.step = "event_null"
                     ctx._results["period_aliases"] = aliases
+                    emit("null")
                     with led.recorded_run(f"cygnus.campaign:{cid}:cloud-T2:event_null", seed=ctx.seed) as receipt:
                         ctx.run_id = receipt.id
                         null = steps.step_event_null(ctx, plan["config"]["null_params"])
@@ -1116,6 +1237,7 @@ def run_stage(root, plan, cid, stage):
                                    for e in null.get("events", [])):
                             raise ValueError("T2 native null has no covered/measured defining event")
                         executed.append("event_null")
+                emit("t2_vet")
                 atomic_write_json(out / "runner/event_null.json", {"result": null, "checks": ctx.checks})
                 checks = {c["name"]: c for c in base["checks"]}
                 for name, check in ctx.checks.items():
@@ -1232,7 +1354,13 @@ def run_plan(root, plan, *, max_workers: int = 1):
             return str(exc)
         return None
 
-    def run_target(cid):
+    cycle = os.environ.get("CYGNUS_LIVE_CYCLE", plan["id"])
+    workers_path = os.environ.get("CYGNUS_LIVE_WORKERS_PATH", str(root / "state/live_workers.json"))
+    lanes = SimpleQueue()
+    for lane in range(max_workers):
+        lanes.put(lane)
+
+    def run_target(cid, lane):
         scratch = inside(managed, f"targets/{cid}") if parallel else managed
         for stage in STAGES:
             current = _target_board_row(root, plan, cid)
@@ -1243,6 +1371,7 @@ def run_plan(root, plan, *, max_workers: int = 1):
             print(f"{cid}: {stage}; earned={current['earned']}", flush=True)
             if stage == "screen" and plan["config"].get("acquisition"):
                 from .cloud_scout import seed_products
+                _emit_worker_event(root, lane, cycle, "fetch", slug=cid, row=plan["targets"][cid])
                 with guard:
                     try:
                         if parallel:
@@ -1269,6 +1398,11 @@ def run_plan(root, plan, *, max_workers: int = 1):
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     break
+                if stage != "T3":
+                    start = "screen" if plan["config"].get("mode") == "nss_companion" else "fetch"
+                    _emit_worker_event(root, lane, cycle, start, slug=cid, row=plan["targets"][cid])
+                env.update(CYGNUS_LIVE_WORKERS_PATH=workers_path, CYGNUS_LIVE_LANE=str(lane),
+                           CYGNUS_LIVE_CYCLE=cycle)
                 result = supervise([sys.executable, "-m", "cygnus.cloud", "--root", str(root), "_worker",
                                     str(plan_path(root, plan)), cid, stage], root, log, scratch,
                                    timeout_s=min(budget["stage_seconds"], remaining), max_bytes=max_bytes,
@@ -1307,6 +1441,14 @@ def run_plan(root, plan, *, max_workers: int = 1):
                 return False
         return True
 
+    def run_lane(cid):
+        lane = lanes.get()
+        try:
+            return run_target(cid, lane)
+        finally:
+            _emit_worker_event(root, lane, cycle, None, slug=cid)
+            lanes.put(lane)
+
     try:
         attempts, interrupted = read_attempts(journal)
         if interrupted:
@@ -1314,9 +1456,9 @@ def run_plan(root, plan, *, max_workers: int = 1):
             atomic_write_text(journal, "".join(json.dumps(row) + "\n" for row in attempts))
         if parallel:
             with ThreadPoolExecutor(max_workers=max_workers) as executor:
-                results = list(executor.map(run_target, plan["targets"]))
+                results = list(executor.map(run_lane, plan["targets"]))
         else:
-            results = [run_target(cid) for cid in plan["targets"]]
+            results = [run_lane(cid) for cid in plan["targets"]]
     finally:
         try:
             # Build the manifest after the workers exit and while the writer lock is held.
