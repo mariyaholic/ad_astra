@@ -1171,3 +1171,32 @@ test('the observatory paints static control changes in reduced motion and resume
   assert.equal(paints.size, 0);
   assert.equal(intervalClock.size(), 0);
 });
+
+test('full observatory auto-promotes from history to live and punches live batch counts when target rows are absent', async (t) => {
+  const { fetchFn } = historyFixture();
+  const { byClass, draw, send } = await mountConsole(t, { fetchFn });
+  await until(() => {
+    draw();
+    return byClass('cl-run')[0].firstElementChild.value === 'v6';
+  });
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'replay');
+  await send(1, {
+    n_batches: 1,
+    processed_targets: 5,
+    tier_totals: { T0: 4, T2: 1 },
+    current_cycle: 'sweep-1000-v7-b02',
+    recent_batches: [{
+      cycle: 'sweep-1000-v7-b01',
+      finished_utc: '2026-11-28T12:15:00Z',
+      counts: { T0: 4, T2: 1 },
+      elapsed_s: 210,
+    }],
+    workers: [worker()],
+    targets: [],
+  });
+  draw();
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'live');
+  assert.equal(byClass('cl-run')[0].firstElementChild.value, 'v7');
+  assert.deepEqual(byClass('cl-batch-button').map(b => b.textContent), ['01', '02']);
+  assert.deepEqual(byClass('cl-punch-cell').map(c => c.dataset.outcome), ['T2', 'T0', 'T0', 'T0', 'T0']);
+});
