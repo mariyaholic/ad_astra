@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Cygnus Live Auto-Promote and Live Batch Punch-Card Fix
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Fixed all three causes preventing live cloud batches from updating on `/live/`: (1) changed `live_stream._fit_envelope` trim order so `recent_events` trims before `recent_batches` instead of evicting completed batches under the 3,500-byte ceiling; (2) enabled `autoPromoteLive = !pendingLink` in `cygnus-live-diagrams.js` so full observatory visits switch from `v6` history to `LIVE` on the first verified SSE frame; (3) synthesized non-sky summary punch cells from `batch.counts` and displayed the active worker cycle column in `Tabula Stellarum` when live `/3` frames omit per-target rows. Added regression tests in `tests/test_live_stream.py` and `tests/js/cygnus_live_engine.test.mjs` and an Encore SIM entry in `LEARNINGS.md`.
+Next: Merge `fix/live-batches-and-autopromote` into `main`, deploy Cloudflare Pages `site`, and have the cloud container pull `main` and restart `cygnus.live_stream serve` so live `/3` frames include `recent_batches`.
+Files: src/cygnus/live_stream.py, src/cygnus/publish/static/cygnus-live-diagrams.js, tests/test_live_stream.py, tests/js/cygnus_live_engine.test.mjs, LEARNINGS.md, WORKSTACK.md.
+Verify: `.venv/bin/python -m pytest -q tests/test_live_stream.py tests/test_publish_live.py`, `node --test tests/js/cygnus_live_{audio,anim,cupola,engine}.test.mjs`, `uika session check`, and `uika encore lint` passed.
+Blockers: none.
+
 ## Cygnus Live Cloud SSE Wiring and Rclone SHA-256 Fallback
 
 From→To: gemini.tower → gemini.review   model: gemini-pro

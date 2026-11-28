@@ -602,6 +602,23 @@ def test_sse_producer_coalesces_deltas_and_signs_heartbeats():
     assert producer.poll(changed, _NOW + timedelta(seconds=3), 3) == "batch_done"
 
 
+@_requires_crypto
+def test_fit_envelope_trims_recent_events_before_recent_batches():
+    events = [
+        _event(stage="screen", updated_utc=live._utc_text(_NOW + timedelta(seconds=i)))
+        for i in range(16)
+    ]
+    batches = [
+        _batch(f"sweep-1000-v7-b{i:02d}") for i in range(1, 5)
+    ]
+    body = _body(expected_interval_s=2, recent_batches=batches, recent_events=events, targets=[])
+    wire = live._fit_envelope(body, _KEY, live._SSE_SCHEMA)
+    assert len(wire) <= live.MAX_ENVELOPE_BYTES
+    verified = live.verify_frame(wire, _PUBKEY, now_utc=_NOW)
+    assert verified["recent_batches"] == batches
+    assert len(verified["recent_events"]) < len(events)
+
+
 @pytest.mark.parametrize("origin", ["https://cygnus-sky.pages.dev", "https://cygnus-sky.pages.dev.example"])
 def test_sse_handler_headers_health_and_resume_without_socket(origin):
     ring = live._SSERing()

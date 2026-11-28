@@ -259,7 +259,7 @@ def _signed_envelope(payload: str, key, kid: str, schema: str = _FRAME_SCHEMA) -
 
 def _fit_envelope(body: dict, key, schema: str = _FRAME_SCHEMA) -> bytes:
     compact = dict(body)
-    trim = ("targets", "recent_batches", "recent_events", "workers")
+    trim = ("targets", "recent_events", "recent_batches", "workers")
     for field in trim:
         while compact.get(field):
             envelope = _signed_envelope(_json(compact), key, KEY_ID, schema)
