@@ -1200,3 +1200,46 @@ test('full observatory auto-promotes from history to live and punches live batch
   assert.deepEqual(byClass('cl-batch-button').map(b => b.textContent), ['01', '02']);
   assert.deepEqual(byClass('cl-punch-cell').map(c => c.dataset.outcome), ['T2', 'T0', 'T0', 'T0', 'T0']);
 });
+
+test('unchanged heartbeats refresh liveness without incrementing frameCount or stats.accepted, and selecting a recent batch holds the cursor', async (t) => {
+  const { engine, clock, connections } = harness(t, { streamUrl: 'https://live.example.test/events' });
+  engine.start();
+  const send = (body) => connections[0].onmessage({ data: envelope(body, { schema: 'cygnus.live_frame/3' }) });
+  const base = {
+    expected_interval_s: 2,
+    processed_targets: 5,
+    n_batches: 1,
+    tier_totals: { T0: 4, T2: 1 },
+    current_cycle: 'sweep-1000-v7-b02',
+    recent_batches: [batch('sweep-1000-v7-b01')],
+    workers: [{ lane: 0, target: null, stage: 'deliver', ra_deg: null, dec_deg: null }],
+  };
+  send(frame(1, { ...base, utc: utc(NOW) }));
+  await until(() => engine.getState().stats.accepted === 1);
+  assert.equal(engine.getState().frameCount, 1);
+
+  clock.tick(2000);
+  send(frame(2, { ...base, utc: utc(NOW + 2000) }));
+  await until(() => engine.getState().lastVerifiedUtc === new Date(NOW + 2000).toISOString());
+  assert.equal(engine.getState().connState, 'FRESH');
+  assert.equal(engine.getState().frameCount, 1);
+  assert.equal(engine.getState().stats.accepted, 1);
+
+  engine.selectBatch('sweep-1000-v7-b01');
+  assert.equal(engine.getState().cursorMode, 'PAUSED');
+  assert.equal(engine.getState().activeBatch, 'sweep-1000-v7-b01');
+
+  clock.tick(2000);
+  send(frame(3, {
+    ...base,
+    kind: 'delta',
+    processed_targets: 10,
+    n_batches: 2,
+    current_cycle: 'sweep-1000-v7-b03',
+    utc: utc(NOW + 4000),
+  }));
+  await until(() => engine.getState().stats.accepted === 2);
+  assert.equal(engine.getState().frameCount, 2);
+  assert.equal(engine.getState().cursorMode, 'PAUSED');
+  assert.equal(engine.getState().activeBatch, 'sweep-1000-v7-b01');
+});
