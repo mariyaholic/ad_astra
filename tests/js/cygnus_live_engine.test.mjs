@@ -1198,7 +1198,7 @@ test('full observatory auto-promotes from history to live and punches live batch
   assert.equal(byClass('cl-badge')[0].dataset.mode, 'live');
   assert.equal(byClass('cl-run')[0].firstElementChild.value, 'v7');
   assert.deepEqual(byClass('cl-batch-button').map(b => b.textContent), ['01', '02']);
-  assert.deepEqual(byClass('cl-punch-cell').map(c => c.dataset.outcome), ['T2', 'T0', 'T0', 'T0', 'T0']);
+  assert.deepEqual(byClass('cl-punch-summary').map(c => c.dataset.outcome), ['T2', 'T0', 'T0', 'T0', 'T0']);
 });
 
 test('unchanged heartbeats refresh liveness without incrementing frameCount or stats.accepted, and selecting a recent batch holds the cursor', async (t) => {
@@ -1284,4 +1284,39 @@ test('computes findings/hr and 24h, 7d, and project rollups from verified batche
   assert.equal(values[1], '1 · 5 tgt');
   assert.match(values[2], /^3 · (?:10|14) tgt$/);
   assert.equal(values[3], '7 · 14 tgt');
+});
+
+test('accumulates verified live target coordinates across recent batches while preserving summary cells for older batches', async (t) => {
+  const { byClass, draw, send } = await mountConsole(t);
+  await send(1, {
+    processed_targets: 10,
+    n_batches: 2,
+    tier_totals: { T0: 8, T2: 2 },
+    current_cycle: 'sweep-1000-v7-b02',
+    recent_batches: [
+      { cycle: 'sweep-1000-v7-b01', finished_utc: UTC, counts: { T0: 1, T2: 1 }, elapsed_s: 300 },
+      { cycle: 'sweep-1000-v7-b02', finished_utc: UTC, counts: { T2: 1 }, elapsed_s: 300 },
+    ],
+    targets: [target('sweep-1000-v7-b02', 'toi-b02-01')],
+  });
+  await send(2, {
+    processed_targets: 15,
+    n_batches: 3,
+    tier_totals: { T0: 12, T2: 3 },
+    current_cycle: 'sweep-1000-v7-b03',
+    recent_batches: [
+      { cycle: 'sweep-1000-v7-b01', finished_utc: UTC, counts: { T0: 1, T2: 1 }, elapsed_s: 300 },
+      { cycle: 'sweep-1000-v7-b02', finished_utc: UTC, counts: { T2: 1 }, elapsed_s: 300 },
+      { cycle: 'sweep-1000-v7-b03', finished_utc: UTC, counts: { T2: 1 }, elapsed_s: 300 },
+    ],
+    targets: [target('sweep-1000-v7-b03', 'toi-b03-01')],
+  });
+  draw();
+  assert.equal(byClass('cl-punch-summary').length, 2);
+  assert.equal(byClass('cl-punch-cell').length, 2);
+  const choices = byClass('cl-sky-select')[0].children[1];
+  assert.equal(choices.children.length, 1);
+  byClass('cl-batch-button')[2].dispatchEvent(new Event('click'));
+  draw();
+  assert.equal(choices.children.length, 2);
 });

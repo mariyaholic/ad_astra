@@ -263,13 +263,13 @@ def _signed_envelope(payload: str, key, kid: str, schema: str = _FRAME_SCHEMA) -
 
 def _fit_envelope(body: dict, key, schema: str = _FRAME_SCHEMA) -> bytes:
     compact = dict(body)
-    trim = ("targets", "recent_events", "recent_batches", "workers")
+    trim = ("recent_events", "targets", "recent_batches", "workers")
     for field in trim:
         while compact.get(field):
             envelope = _signed_envelope(_json(compact), key, KEY_ID, schema)
             if len(envelope) <= MAX_ENVELOPE_BYTES:
                 return envelope
-            compact[field] = compact[field][1:] if field in {"recent_batches", "recent_events"} else compact[field][:-1]
+            compact[field] = compact[field][1:] if field in {"recent_batches", "recent_events", "targets"} else compact[field][:-1]
     envelope = _signed_envelope(_json(compact), key, KEY_ID, schema)
     if len(envelope) > MAX_ENVELOPE_BYTES:
         raise ValueError("live telemetry cannot fit in 3500 bytes")
@@ -788,13 +788,23 @@ def _worker_records(records, run: str, now: datetime):
 
 
 def _progress_snapshot(path: Path, run: str, workers_path: Path | None = None, host: str | None = None,
-                       *, include_events: bool = False) -> dict:
+                       *, include_events: bool = False,
+                       extra_progress_paths: tuple[Path, ...] | list[Path] = ()) -> dict:
     snapshot = _empty_snapshot(host)
-    try:
-        progress = _read(path)
-    except FileNotFoundError:
-        progress = {}
-    cycles = _progress_batches(progress, run)
+    cycles: dict[str, dict] = {}
+    target_goal = 1000
+    for idx, progress_path in enumerate((path, *extra_progress_paths)):
+        try:
+            progress = _read(progress_path)
+        except (FileNotFoundError, OSError, ValueError):
+            progress = {}
+        if idx == 0 and isinstance(progress, dict):
+            target_goal = progress.get("target_goal", 1000)
+        for cycle, entry in _progress_batches(progress, run).items():
+            prior = cycles.get(cycle)
+            if prior is None or entry.get("finished_utc", "") >= prior.get("finished_utc", ""):
+                cycles[cycle] = entry
+    cycles = dict(sorted(cycles.items(), key=lambda item: int(item[0].rsplit("-b", 1)[1])))
     totals = Counter()
     for entry in cycles.values():
         totals.update(entry["counts"])
@@ -802,13 +812,26 @@ def _progress_snapshot(path: Path, run: str, workers_path: Path | None = None, h
         _batch(cycle, entry["finished_utc"], entry["counts"], entry["elapsed_s"])
         for cycle, entry in list(cycles.items())[-8:]
     ]
-    snapshot["target_goal"] = progress.get("target_goal", 1000)
+    recent_targets: list[dict] = []
+    for entry in list(cycles.values())[-8:]:
+        raw_targets = entry.get("targets")
+        if not isinstance(raw_targets, list):
+            continue
+        for item in raw_targets:
+            try:
+                _validate_target(item)
+                recent_targets.append(item)
+            except (TypeError, ValueError):
+                continue
+    snapshot["target_goal"] = target_goal
     if recent:
         snapshot.update(
             processed_targets=sum(v for k, v in totals.items() if k != "incomplete"),
             n_batches=len(cycles),
             tier_totals=dict(totals), current_cycle=recent[-1]["cycle"], recent_batches=recent,
         )
+    if recent_targets:
+        snapshot["targets"] = recent_targets[-20:]
     if workers_path is None:
         workers_path = Path(os.environ.get("CYGNUS_LIVE_WORKERS_PATH", str(path.with_name("live_workers.json"))))
     try:
@@ -974,8 +997,10 @@ def _serve(args, seed: bytes) -> int:
     stopped = Event()
 
     def sample():
-        snapshot = _progress_snapshot(args.progress_file, args.run, args.live_workers_file, host,
-                                      include_events=True)
+        snapshot = _progress_snapshot(
+            args.progress_file, args.run, args.live_workers_file, host,
+            include_events=True, extra_progress_paths=args.extra_progress_file,
+        )
         producer.poll(snapshot, datetime.now(timezone.utc), time.monotonic())
 
     def collect():
@@ -1019,6 +1044,8 @@ def _main() -> int:
         command.add_argument("--run", default="v7")
         command.add_argument("--interval", type=int, default=interval)
         command.add_argument("--progress-file", type=Path, default=Path("state/sweep_1000_progress.json"))
+        command.add_argument("--extra-progress-file", type=Path, action="append", default=[],
+                             help="additional runtime progress JSON files to merge into the same run")
         command.add_argument("--live-workers-file", type=Path, help="override CYGNUS_LIVE_WORKERS_PATH")
         command.add_argument("--host", help='public label such as "Cloud CPU (1 vCPU)"')
     args = parser.parse_args()
@@ -1056,7 +1083,10 @@ def _main() -> int:
     previous = producer._snapshot
     try:
         while True:
-            snapshot = _progress_snapshot(args.progress_file, args.run, args.live_workers_file, args.host)
+            snapshot = _progress_snapshot(
+                args.progress_file, args.run, args.live_workers_file, host=args.host,
+                extra_progress_paths=args.extra_progress_file,
+            )
             if snapshot != previous:
                 kind = "batch_done" if snapshot["n_batches"] > previous["n_batches"] else "delta"
                 producer.update(snapshot, kind=kind)
