@@ -619,7 +619,11 @@ def test_fit_envelope_trims_recent_events_before_recent_batches():
     assert len(verified["recent_events"]) < len(events)
 
 
-@pytest.mark.parametrize("origin", ["https://cygnus-sky.pages.dev", "https://cygnus-sky.pages.dev.example"])
+@pytest.mark.parametrize("origin", [
+    "https://cygnus-sky.pages.dev",
+    "https://mariyaholic-group.gitlab.io",
+    "https://cygnus-sky.pages.dev.example",
+])
 def test_sse_handler_headers_health_and_resume_without_socket(origin):
     ring = live._SSERing()
     for seq in range(1, 4):

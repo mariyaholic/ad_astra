@@ -66,7 +66,11 @@ _STAMP_FIELDS = {"run", "seq", "utc", "kind", "expected_interval_s"}
 _WORKER_FIELDS = {"lane", "target", "stage", "ra_deg", "dec_deg"}
 _EVENT_FIELDS = _WORKER_FIELDS | {"slug", "tic", "cycle", "updated_utc"}
 _CYCLE = re.compile(r"sweep-1000-(?:(?P<run>[A-Za-z0-9_-]+)-)?b[0-9]+")
-_SSE_ORIGINS = {"https://cygnus-sky.pages.dev", "https://mariyaholic.github.io"}
+_SSE_ORIGINS = {
+    "https://cygnus-sky.pages.dev",
+    "https://mariyaholic.github.io",
+    "https://mariyaholic-group.gitlab.io",
+}
 
 
 def _fields(value: object, required: set[str], optional: tuple[str, ...] = ()) -> None:
