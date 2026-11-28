@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Cygnus Live v7 Target Radar Dots, Rollups, Heartbeat Coalescing, and Multi-Runtime Sharding
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: (1) Coalesced unchanged `kind: "heartbeat"` frames and held cursor in `selectBatch()` on `recent_batches` (`cygnus-live-engine.js`); (2) added calculated `FINDINGS/HR`, `24H`, `7D`, and `PROJECT` rollups tucked into `.cl-totals` (`cygnus-live-engine.js`, `cygnus-live-diagrams.js`, `cygnus-live.css`); (3) extracted verified public target coordinates (`ra_deg`, `dec_deg`, `tic`, `name`, `depth_ppm`, `period_days`, `tmag`) into `sweep_1000_progress.json` before handback purge (`tools/run_sweep_1000.py`), streamed newest verified targets inside 3,500-byte `/3` SSE frames (`live_stream.py`), accumulated them across `recent_batches` onto the 2D radar and 3D Cupola (`cygnus-live-engine.js`), and separated `.cl-punch-summary` from `.cl-punch-cell` so mixed summary and named batches render cleanly; (4) added deterministic disjoint SHA-256 sharding (`--shard INDEX/TOTAL`, `--start-batch`, `--progress-file`, `CYGNUS_SHARD_INDEX`/`TOTAL`, and `--extra-progress-file` merging) across `cloud.py`, `tools/run_sweep_1000.py`, and `live_stream.py` so Cloud CPU and Colab can run `v7` simultaneously with zero target overlap.
+Next: Squash-merge GitLab MR !2 (`fix/coalesce-live-heartbeats`) into `main`, then update the cloud container and optional Colab worker.
+Files: src/cygnus/{cloud.py,live_stream.py}, tools/run_sweep_1000.py, src/cygnus/publish/static/{cygnus-live-engine.js,cygnus-live-diagrams.js,cygnus-live.css}, tests/{test_live_stream.py,js/cygnus_live_engine.test.mjs}, WORKSTACK.md.
+Verify: `node --test tests/js/cygnus_live_{audio,anim,cupola,engine}.test.mjs`, `.venv/bin/python -m pytest -q tests/test_live_stream.py tests/test_publish_live.py tests/test_cloud_workflow.py`, `uika session check`, and `uika encore lint` passed; no new SIM incident.
+Blockers: none.
+
 ## Cygnus Live GitLab Pages CORS Allowlist
 
 From→To: gemini.tower → gemini.review   model: gemini-pro

@@ -71,6 +71,80 @@ def _purge_handbacks(handback: str | None) -> None:
             print(f"Could not purge {path.relative_to(ROOT)}: {exc}", file=sys.stderr, flush=True)
 
 
+def _parse_shard(spec: str) -> tuple[int, int]:
+    match = re.fullmatch(r"([0-9]+)/([0-9]+)", spec.strip())
+    if not match:
+        raise ValueError("--shard must be formatted as INDEX/TOTAL (for example 0/2 or 1/2)")
+    idx, total = int(match.group(1)), int(match.group(2))
+    if not 1 <= total <= 64 or not 0 <= idx < total:
+        raise ValueError("--shard requires 1 <= TOTAL <= 64 and 0 <= INDEX < TOTAL")
+    return idx, total
+
+
+def _finite_float(value) -> float | None:
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    return num if num == num and abs(num) != float("inf") else None
+
+
+def _extract_public_targets(handback: str | None, cycle: str) -> list[dict]:
+    if not isinstance(handback, str) or not re.fullmatch(r"docs/handbacks/cloud-[0-9a-f]{16}", handback):
+        return []
+    capsule = ROOT / handback
+    hb_path, lin_path = capsule / "HANDBACK.json", capsule / "LINEAGE.json"
+    if not hb_path.is_file() or not lin_path.is_file():
+        return []
+    try:
+        hb = json.loads(hb_path.read_text(encoding="utf-8"))
+        lin = json.loads(lin_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    hb_targets = hb.get("targets") if isinstance(hb, dict) else None
+    lin_targets = lin.get("targets") if isinstance(lin, dict) else None
+    if not isinstance(hb_targets, dict) or not isinstance(lin_targets, dict):
+        return []
+    extracted = []
+    for slug, status_row in hb_targets.items():
+        if not isinstance(status_row, dict) or status_row.get("status") != "completed":
+            continue
+        tier = status_row.get("earned")
+        if tier not in {"T0", "T1", "T2", "T3", "closed"}:
+            continue
+        meta = lin_targets.get(slug)
+        if not isinstance(meta, dict):
+            continue
+        ra = _finite_float(meta.get("ra_deg"))
+        dec = _finite_float(meta.get("dec_deg"))
+        name = meta.get("name")
+        raw_tic = str(meta.get("tic") or "").removeprefix("TIC").strip()
+        if not name or not raw_tic.isdigit() or ra is None or dec is None or not (0 <= ra < 360 and -90 <= dec <= 90):
+            continue
+        tic_int = int(raw_tic)
+        extracted.append({
+            "slug": slug,
+            "name": str(name),
+            "tic": tic_int,
+            "batch": cycle,
+            "ra_deg": round(ra, 6),
+            "dec_deg": round(dec, 6),
+            "frame": "ICRS",
+            "epoch": "J2015.5",
+            "tier": tier,
+            "disposition": None,
+            "time_scale": "BJD_TDB",
+            "loc": None,
+            "source_url": f"https://exofop.ipac.caltech.edu/tess/target.php?id={tic_int}",
+            "depth_ppm": _finite_float(meta.get("depth_ppm")),
+            "depth_err_ppm": None,
+            "event_bjd": _finite_float(meta.get("t0_bjd")),
+            "tmag": _finite_float(meta.get("tmag")),
+            "period_days": _finite_float(meta.get("period_days")),
+        })
+    return extracted
+
+
 def _run_batch(argv: list[str]) -> int:
     from cygnus import cloud, tier
 
@@ -93,10 +167,16 @@ def _run_batch(argv: list[str]) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    global PROGRESS_PATH
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--recipe", default="cloud/sweep_1000_batch.yaml")
     ap.add_argument("--target-goal", type=int, default=1000)
     ap.add_argument("--max-batches", type=int, default=30)
+    ap.add_argument("--start-batch", type=int, default=1,
+                    help="starting batch index (use distinct ranges like 1 vs 101 across simultaneous runtimes)")
+    ap.add_argument("--shard", default="0/1",
+                    help="deterministic disjoint queue shard INDEX/TOTAL (e.g. 0/2 on cloud VM, 1/2 on Colab)")
+    ap.add_argument("--progress-file", type=Path, help="override state/sweep_1000_progress.json path")
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--deliver", default="drive", choices=("drive", "git", "auto"))
     ap.add_argument("--spool-deliver", action="store_true",
@@ -110,26 +190,44 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-consecutive-outages", type=int, default=5,
                     help="stop with exit code 75 after this many consecutive zero-completion batches")
     args = ap.parse_args(argv)
+    try:
+        shard_idx, shard_total = _parse_shard(args.shard)
+    except ValueError as exc:
+        ap.error(str(exc))
+    if args.start_batch < 1:
+        ap.error("--start-batch must be >= 1")
+    if args.progress_file is not None:
+        PROGRESS_PATH = args.progress_file.resolve()
 
     env = os.environ.copy()
     if args.live_workers_file is not None:
         env["CYGNUS_LIVE_WORKERS_PATH"] = str(args.live_workers_file.resolve())
+    if shard_total > 1:
+        env["CYGNUS_SHARD_INDEX"] = str(shard_idx)
+        env["CYGNUS_SHARD_TOTAL"] = str(shard_total)
+    else:
+        env.pop("CYGNUS_SHARD_INDEX", None)
+        env.pop("CYGNUS_SHARD_TOTAL", None)
 
     progress = _load_progress()
     progress["target_goal"] = args.target_goal
+    if shard_total > 1:
+        progress["shard"] = {"index": shard_idx, "total": shard_total}
     done_cycles = {b["cycle"] for b in progress["batches"] if b.get("exit_code") == 0}
 
     py = str(ROOT / ".venv" / "bin" / "python")
     if not Path(py).is_file():
         py = sys.executable
 
-    batch_num = 1
+    batch_num = args.start_batch
+    batches_attempted = 0
     consecutive_outages = 0
-    while progress["processed_targets"] < args.target_goal and batch_num <= args.max_batches:
+    while progress["processed_targets"] < args.target_goal and batches_attempted < args.max_batches:
         cycle = f"{args.prefix}{batch_num:02d}"
         batch_num += 1
         if cycle in done_cycles:
             continue
+        batches_attempted += 1
 
         started = time.monotonic()
         print(
@@ -151,6 +249,7 @@ def main(argv: list[str] | None = None) -> int:
         elapsed_s = round(time.monotonic() - started, 1)
         payload = _extract_json(proc.stdout)
         delivery = (payload or {}).get("delivery") or {}
+        targets = _extract_public_targets((payload or {}).get("handback"), cycle) if proc.returncode == 0 else []
 
         entry = {
             "cycle": cycle,
@@ -164,6 +263,8 @@ def main(argv: list[str] | None = None) -> int:
             "spooled": bool(args.spool_deliver),
             "stderr_tail": proc.stderr[-500:] if proc.returncode != 0 else "",
         }
+        if targets:
+            entry["targets"] = targets
         progress["batches"].append(entry)
 
         if proc.returncode == 0 and payload:

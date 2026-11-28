@@ -161,13 +161,33 @@ def inside(root, rel):
     return path
 
 
+def _shard_bucket(cid: str, total: int) -> int:
+    return int.from_bytes(hashlib.sha256(cid.encode("utf-8")).digest()[:4], "big") % total
+
+
 def normalize_config(config):
     config = deepcopy(config)
     allowed = {"schema", "queue", "limit", "max_tier", "budget", "discriminating_question", "seed",
                "null_params", "t3", "t3_prf_resolution", "source_max_age_hours", "max_source_queries",
-               "retries", "acquisition", "mode", "nss"}
+               "retries", "acquisition", "mode", "nss", "shard"}
     if set(config) - allowed or config.get("schema") != "cygnus.cloud/1":
         raise ValueError("cloud config schema/keys are invalid")
+    if "shard" not in config and (os.environ.get("CYGNUS_SHARD_INDEX") or os.environ.get("CYGNUS_SHARD_TOTAL")):
+        try:
+            idx = int(os.environ.get("CYGNUS_SHARD_INDEX", "0"))
+            total = int(os.environ.get("CYGNUS_SHARD_TOTAL", "1"))
+        except ValueError as exc:
+            raise ValueError("CYGNUS_SHARD_INDEX and CYGNUS_SHARD_TOTAL must be integers") from exc
+        if total > 1:
+            config["shard"] = {"index": idx, "total": total}
+        elif idx != 0 or total != 1:
+            raise ValueError("shard requires 1 <= total <= 64 and 0 <= index < total")
+    if "shard" in config:
+        shard = config["shard"]
+        if (not isinstance(shard, dict) or set(shard) != {"index", "total"}
+                or type(shard["index"]) is not int or type(shard["total"]) is not int
+                or not 1 <= shard["total"] <= 64 or not 0 <= shard["index"] < shard["total"]):
+            raise ValueError("shard requires integer index and total with 1 <= total <= 64 and 0 <= index < total")
     mode = config.setdefault("mode", "toi")
     if mode not in ("toi", "blind_transit", "nss_companion"):
         raise ValueError("cloud mode must be toi, blind_transit or nss_companion")
@@ -373,12 +393,16 @@ def make_plan(root, config, *, refresh=None):
     try:
         for prior in (root / "state/cloud_runs").glob("*/PLAN.json"):
             taken.update(json.loads(prior.read_text())["targets"])
+        shard = config.get("shard")
+        shard_index, shard_total = (shard["index"], shard["total"]) if shard else (0, 1)
         bulk_fetch = None
         if mode == "toi" and refresh is None:
             candidates, tics, candidate_ids = [], set(), set()
             for row in rows:
                 cid = slug_for(row.get("name", ""))
                 if cid in FROZEN or cid in taken or cid in candidate_ids:
+                    continue
+                if shard_total > 1 and _shard_bucket(cid, shard_total) != shard_index:
                     continue
                 candidate_ids.add(cid)
                 tic = _tic_id(row.get("tic"))
@@ -405,6 +429,9 @@ def make_plan(root, config, *, refresh=None):
                 state, reason = "excluded", "frozen/retracted specialist target"
             elif cid in taken or cid in seen:
                 state, reason = "excluded", "already claimed, analysed or duplicated"
+            elif shard_total > 1 and _shard_bucket(cid, shard_total) != shard_index:
+                bucket = _shard_bucket(cid, shard_total)
+                state, reason = "excluded", f"assigned to shard {bucket}/{shard_total} (runner handles {shard_index}/{shard_total})"
             elif len(selected) >= config["limit"]:
                 state, reason = "excluded", "outside this finite batch limit"
             elif uses_query and queries >= config["max_source_queries"]:

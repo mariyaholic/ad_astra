@@ -715,3 +715,108 @@ def test_sweep_reports_real_delivery_even_when_delivery_fails(tmp_path, monkeypa
     state = json.loads(workers.read_text())
     assert state["workers"] == []
     assert [event["stage"] for event in state["recent_events"]] == ["deliver"]
+
+
+@_requires_crypto
+def test_progress_snapshot_merges_runtimes_streams_targets_and_keeps_newest_in_envelope(tmp_path):
+    p1 = tmp_path / "cloud_progress.json"
+    p2 = tmp_path / "colab_progress.json"
+    t1 = dict(_target(), slug="toi-100-01", name="TOI-100.01", tic=1001, batch="sweep-1000-v7-b01",
+              source_url="https://exofop.ipac.caltech.edu/tess/target.php?id=1001")
+    t2 = dict(_target(), slug="toi-200-01", name="TOI-200.01", tic=2002, batch="sweep-1000-v7-b101",
+              source_url="https://exofop.ipac.caltech.edu/tess/target.php?id=2002")
+    p1.write_text(json.dumps({
+        "target_goal": 1000,
+        "batches": [{
+            "cycle": "sweep-1000-v7-b01", "finished_utc": "2026-11-28T12:00:00Z",
+            "elapsed_s": 120.0, "exit_code": 0, "counts": {"T0": 4, "T2": 1}, "targets": [t1],
+        }],
+    }))
+    p2.write_text(json.dumps({
+        "target_goal": 1000,
+        "batches": [{
+            "cycle": "sweep-1000-v7-b101", "finished_utc": "2026-11-28T12:05:00Z",
+            "elapsed_s": 90.0, "exit_code": 0, "counts": {"T0": 3, "T2": 2}, "targets": [t2],
+        }],
+    }))
+    snap = live._progress_snapshot(p1, "v7", extra_progress_paths=[p2])
+    assert snap["n_batches"] == 2
+    assert snap["processed_targets"] == 10
+    assert snap["tier_totals"] == {"T0": 7, "T2": 3}
+    assert [b["cycle"] for b in snap["recent_batches"]] == ["sweep-1000-v7-b01", "sweep-1000-v7-b101"]
+    assert [t["slug"] for t in snap["targets"]] == ["toi-100-01", "toi-200-01"]
+
+    many_targets = [
+        dict(_target(), slug=f"toi-{i}-01", name=f"TOI-{i}.01", tic=1000 + i,
+             batch="sweep-1000-v7-b101", source_url=f"https://exofop.ipac.caltech.edu/tess/target.php?id={1000 + i}")
+        for i in range(12)
+    ]
+    events = [_event(stage="screen", updated_utc=live._utc_text(_NOW + timedelta(seconds=i))) for i in range(10)]
+    body = _body(expected_interval_s=2, recent_batches=snap["recent_batches"], targets=many_targets, recent_events=events)
+    wire = live._fit_envelope(body, _KEY, live._SSE_SCHEMA)
+    assert len(wire) <= live.MAX_ENVELOPE_BYTES
+    verified = live.verify_frame(wire, _PUBKEY, now_utc=_NOW)
+    assert verified["recent_batches"] == snap["recent_batches"]
+    assert verified["targets"]
+    assert verified["targets"][-1]["slug"] == "toi-11-01"
+
+
+def test_sweep_extract_public_targets_and_disjoint_sharding(tmp_path, monkeypatch):
+    from cygnus import cloud
+    from tools import run_sweep_1000 as sweep
+
+    assert sweep._parse_shard("0/2") == (0, 2)
+    assert sweep._parse_shard("1/2") == (1, 2)
+    with pytest.raises(ValueError):
+        sweep._parse_shard("2/2")
+
+    capsule = tmp_path / "docs/handbacks/cloud-0123456789abcdef"
+    capsule.mkdir(parents=True)
+    (capsule / "HANDBACK.json").write_text(json.dumps({
+        "targets": {
+            "toi-100-01": {"earned": "T2", "status": "completed"},
+            "toi-101-01": {"earned": "T0", "status": "incomplete"},
+        },
+    }))
+    (capsule / "LINEAGE.json").write_text(json.dumps({
+        "targets": {
+            "toi-100-01": {
+                "name": "TOI-100.01", "tic": "TIC 123456", "ra_deg": 120.5, "dec_deg": -22.25,
+                "tmag": 11.2, "depth_ppm": 950.0, "t0_bjd": 2459000.5, "period_days": 4.2,
+            },
+        },
+    }))
+    monkeypatch.setattr(sweep, "ROOT", tmp_path)
+    extracted = sweep._extract_public_targets("docs/handbacks/cloud-0123456789abcdef", "sweep-1000-v7-b07")
+    assert len(extracted) == 1
+    assert extracted[0]["slug"] == "toi-100-01"
+    assert extracted[0]["tic"] == 123456
+    assert extracted[0]["ra_deg"] == 120.5 and extracted[0]["dec_deg"] == -22.25
+    assert extracted[0]["tier"] == "T2"
+
+    queue_csv = tmp_path / "queue.csv"
+    header = "name,tic,ra_deg,dec_deg,tmag,depth_ppm,duration_h,t0_bjd,period_days,disposition,rank,rationale\n"
+    rows = [
+        f"TOI-{i}.01,{10000 + i},{10.0 + i},{-5.0},11.0,500,2.5,2459000.0,3.0,PC,{i},test\n"
+        for i in range(1, 21)
+    ]
+    queue_csv.write_text(header + "".join(rows), encoding="utf-8")
+    (tmp_path / "campaigns").mkdir()
+
+    def fake_refresh(row):
+        return {
+            **row,
+            "catalogue_endpoint": "https://exoplanetarchive.ipac.caltech.edu/TAP/sync",
+            "catalogue_query": "SELECT 1",
+            "catalogue_retrieved_utc": "2026-11-28T12:00:00Z",
+        }
+
+    cfg_base = {"schema": "cygnus.cloud/1", "queue": "queue.csv", "limit": 20, "max_tier": "T2", "max_source_queries": 40}
+    p0 = cloud.make_plan(tmp_path, {**cfg_base, "shard": {"index": 0, "total": 2}}, refresh=fake_refresh)
+    p1 = cloud.make_plan(tmp_path, {**cfg_base, "shard": {"index": 1, "total": 2}}, refresh=fake_refresh)
+    s0, s1 = set(p0["targets"]), set(p1["targets"])
+    assert s0 and s1
+    assert s0.isdisjoint(s1)
+    assert len(s0 | s1) == 20
+    assert any("assigned to shard" in r["reason"] for r in p0["selection"] if r["state"] == "excluded")
+
