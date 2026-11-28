@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Cygnus v7 Shard 1/2 Continuous Colab Notebook
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Built deterministic Colab booster notebook `notebooks/cygnus_v7_shard_colab.ipynb` from `notebooks/v7_shard/{01_config,02_setup,03_run,04_readout}.py` via `tools/build_v7_shard_colab_notebook.py` (with unit tests in `tests/test_v7_shard_colab_notebook.py`). Configured for GitLab `mariyaholic-group/ad_astra` `main`, `--shard 1/2`, `--start-batch 101`, continuous single-batch looping, automatic `MyDrive/Cygnus` shared-folder shortcut creation when `CYGNUS_FOLDER_ID` is provided, and Drive state persistence (`Cygnus/colab_runs/shard1_state/`) across Colab disconnects. Authorized the Colab Drive account as writer on Drive `Cygnus/` and uploaded a pre-linked Colab notebook copy there.
+Next: Merge the GitLab MR for `feat/v7-shard-colab-notebook` into `main`.
+Files: notebooks/v7_shard/{01_config,02_setup,03_run,04_readout}.py, tools/build_v7_shard_colab_notebook.py, notebooks/cygnus_v7_shard_colab.ipynb, tests/test_v7_shard_colab_notebook.py, WORKSTACK.md.
+Verify: `.venv/bin/python -m pytest -q tests/test_v7_shard_colab_notebook.py tests/test_autopilot_colab_notebook.py` (83/83 passed), `uika session check`, and `uika encore lint` passed; no new SIM incident.
+Blockers: none.
+
 ## Cygnus Live v7 Target Radar Dots, Rollups, Heartbeat Coalescing, and Multi-Runtime Sharding
 
 From→To: gemini.tower → gemini.review   model: gemini-pro
