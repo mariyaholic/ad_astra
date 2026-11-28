@@ -1243,3 +1243,45 @@ test('unchanged heartbeats refresh liveness without incrementing frameCount or s
   assert.equal(engine.getState().cursorMode, 'PAUSED');
   assert.equal(engine.getState().activeBatch, 'sweep-1000-v7-b01');
 });
+
+test('computes findings/hr and 24h, 7d, and project rollups from verified batches and history', async (t) => {
+  const { fetchFn } = historyFixture();
+  const { byClass, draw, send } = await mountConsole(t, { fetchFn });
+  await until(() => {
+    draw();
+    return byClass('cl-run')[0].firstElementChild.value === 'v6';
+  });
+  const nowMs = Date.now();
+  const fmtUtc = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const recentUtc = fmtUtc(nowMs - 60_000);
+  const twoDaysAgoUtc = fmtUtc(nowMs - 2 * 86_400_000);
+  await send(1, {
+    utc: recentUtc,
+    processed_targets: 10,
+    n_batches: 2,
+    tier_totals: { T0: 7, T2: 3 },
+    current_cycle: 'sweep-1000-v7-b03',
+    recent_batches: [
+      {
+        cycle: 'sweep-1000-v7-b01',
+        finished_utc: twoDaysAgoUtc,
+        counts: { T0: 3, T2: 2 },
+        elapsed_s: 1800,
+      },
+      {
+        cycle: 'sweep-1000-v7-b02',
+        finished_utc: recentUtc,
+        counts: { T0: 4, T2: 1 },
+        elapsed_s: 1800,
+      },
+    ],
+    workers: [],
+    targets: [],
+  });
+  draw();
+  const values = byClass('cl-cadence-value').map(el => el.textContent);
+  assert.equal(values[0], '3.0/hr');
+  assert.equal(values[1], '1 · 5 tgt');
+  assert.match(values[2], /^3 · (?:10|14) tgt$/);
+  assert.equal(values[3], '7 · 14 tgt');
+});

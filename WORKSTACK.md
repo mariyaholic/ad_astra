@@ -2,13 +2,13 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
-## Cygnus Live Heartbeat Coalescing and Punch-Card Inspection Hold
+## Cygnus Live Heartbeat Coalescing, Batch Hold, and Findings/hr Rollups
 
 From→To: gemini.tower → gemini.review   model: gemini-pro
-Done: Updated `accept()` in `src/cygnus/publish/static/cygnus-live-engine.js` to coalesce unchanged `kind: "heartbeat"` frames (verifying Ed25519 signatures and refreshing `lastVerifiedUtc`/`FRESH`/cursor resume without pushing duplicate frames to `liveRing` or incrementing `stats.accepted`), and updated `selectBatch()` to call `hold()` when inspecting a completed batch from `recent_batches`. Added regression test in `tests/js/cygnus_live_engine.test.mjs`.
-Next: Merge GitLab MR for `fix/coalesce-live-heartbeats` into `main` and refresh `site` on GitLab.
-Files: src/cygnus/publish/static/cygnus-live-engine.js, tests/js/cygnus_live_engine.test.mjs, WORKSTACK.md.
-Verify: `node --test tests/js/cygnus_live_{audio,anim,cupola,engine}.test.mjs` passed; `uika session check` and `uika encore lint` passed; no new SIM incident.
+Done: Updated `src/cygnus/publish/static/cygnus-live-engine.js` to coalesce unchanged `kind: "heartbeat"` frames (so `F00N` and `VERIFIED` advance only on real telemetry updates while `FRESH` liveness stays active), hold the cursor in `selectBatch()` when inspecting completed batches from `recent_batches`, and compute real-time `rollups` (`FINDINGS/HR`, `24H`, `7D`, and `PROJECT` totals from verified live + historical batches); rendered the tucked `.cl-cadence` row inside `.cl-totals` in `cygnus-live-diagrams.js` and `cygnus-live.css`. Added regression tests in `tests/js/cygnus_live_engine.test.mjs`.
+Next: Merge GitLab MR !2 (`fix/coalesce-live-heartbeats`) into `main`.
+Files: src/cygnus/publish/static/{cygnus-live-engine.js,cygnus-live-diagrams.js,cygnus-live.css}, tests/js/cygnus_live_engine.test.mjs, WORKSTACK.md.
+Verify: `node --test tests/js/cygnus_live_{audio,anim,cupola,engine}.test.mjs` (95/95 passed); `.venv/bin/python -m pytest -q tests/test_publish_live.py` (15/15 passed); `uika session check` and `uika encore lint` passed; no new SIM incident.
 Blockers: none.
 
 ## Cygnus Live GitLab Pages CORS Allowlist
