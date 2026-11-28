@@ -1,0 +1,16 @@
+schema: cygnus.cloud/1
+queue: campaigns/tess-sweep-1000/target_queue.csv
+limit: 5
+max_tier: T2
+source_max_age_hours: 168
+max_source_queries: 30
+retries: 1
+budget:
+  scratch_mb: 1024
+  min_free_mb: 512
+  stage_seconds: 1200
+  run_seconds: 7200
+null_params:
+  n_null: 300
+  n_inject: 100
+  min_n: 100

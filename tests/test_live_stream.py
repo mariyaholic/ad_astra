@@ -7,10 +7,13 @@ import hashlib
 import json
 import shutil
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 from importlib.util import find_spec
+from io import BytesIO
 from pathlib import Path
+from threading import BoundedSemaphore, Event
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -57,6 +60,11 @@ def _target():
 
 def _worker(stage="screen"):
     return {"lane": 0, "target": "TOI-5633.01", "stage": stage, "ra_deg": None, "dec_deg": None}
+
+
+def _event(**overrides):
+    return {**_worker(), "slug": "toi-5633-01", "tic": 119131709, "cycle": "sweep-1000-v7-b02",
+            "updated_utc": "2026-11-27T16:45:00Z", **overrides}
 
 
 def _batch(cycle="sweep-1000-v7-b01"):
@@ -336,6 +344,27 @@ def test_default_daily_budget(broadcaster):
     assert post.call_count == 220
 
 
+def test_broadcast_journal_compaction_preserves_budget_retry_and_sequence(broadcaster, monkeypatch):
+    producer, clock, post, journal = broadcaster
+    monkeypatch.setattr(live, "_MAX_JOURNAL_BYTES", 4096)
+    broadcast = producer(max_messages_per_day=2)
+    assert broadcast.tick()
+    clock.now += timedelta(seconds=1)
+    post.return_value = SimpleNamespace(status_code=429, headers={"Retry-After": "60"})
+    assert not broadcast.update(_snapshot(), kind="batch_done")
+    for _ in range(30):
+        assert not broadcast.update(_snapshot())
+    assert journal.stat().st_size < 4096
+    before = broadcast._seq
+    restarted = producer(max_messages_per_day=2)
+    assert restarted._seq == before
+    assert restarted._retry_at == clock.now + timedelta(seconds=60)
+    assert not restarted.tick()
+    clock.now += timedelta(seconds=61)
+    assert not restarted.tick()
+    assert post.call_count == 2
+
+
 def test_429_retry_after_and_exponential_backoff(broadcaster):
     producer, clock, post, _ = broadcaster
     retry_date = format_datetime(_NOW + timedelta(seconds=20), usegmt=True)
@@ -480,3 +509,188 @@ def test_complete_progress_retains_all_verified_cycles(report_root, tmp_path):
     chunk = json.loads((out / "v6-001.json").read_bytes())
     assert manifest["runs"][0]["chunks"][0]["n_batches"] == 53
     assert [row["cycle"] for row in chunk["batches"]] == [row["cycle"] for row in observations]
+
+
+@_requires_crypto
+def test_v3_signed_worker_events_and_interval_bounds():
+    version = "cygnus.live_frame/3"
+    body = _body(expected_interval_s=2, recent_events=[_event()])
+    wire = live.sign_frame(body, _SEED, schema=version)
+    assert json.loads(wire)["schema"] == version
+    assert live.verify_frame(wire, _PUBKEY, now_utc=_NOW) == body
+    with pytest.raises(ValueError):
+        live.sign_frame(body, _SEED)
+    for change in ({"expected_interval_s": 1}, {"expected_interval_s": 1801},
+                   {"recent_events": [_event()] * 17}, {"recent_events": [_event(path="/private")]},
+                   {"recent_events": [_event(stage="invalid")]}):
+        with pytest.raises(ValueError):
+            live.validate_frame_body({**body, **change}, schema=version)
+    assert live.validate_frame_body(_body(expected_interval_s=1800), schema=version)
+
+
+def test_worker_snapshot_merges_progress_and_transitions(tmp_path, monkeypatch):
+    from cygnus import cloud
+
+    progress = tmp_path / "sweep_1000_progress.json"
+    progress.write_text(json.dumps({"target_goal": 700, "batches": [_batch()]}))
+    worker_path = tmp_path / "custom-workers.json"
+    monkeypatch.setenv("CYGNUS_LIVE_WORKERS_PATH", str(worker_path))
+    now = datetime.now(timezone.utc)
+    row = {"name": "TOI-5633.01", "tic": "119131709", "ra_deg": "18.2", "dec_deg": "-31.5"}
+    active_cycle = "sweep-1000-v7-b02"
+    cloud._emit_worker_event(tmp_path, 0, active_cycle, "fetch", slug="toi-5633-01", row=row)
+    cloud._emit_worker_event(tmp_path, 0, active_cycle, "screen", slug="toi-5633-01", row=row)
+    with ThreadPoolExecutor(5) as pool:
+        list(pool.map(lambda lane: cloud._emit_worker_event(
+            tmp_path, lane, active_cycle, "null", slug=f"toi-{lane}", row=row), range(1, 6)))
+
+    state = json.loads(worker_path.read_text())
+    state["workers"] += [
+        _event(lane=6, updated_utc=live._utc_text(now - timedelta(seconds=1801))),
+        _event(lane=7, cycle="sweep-1000-v6-b02", updated_utc=live._utc_text(now)),
+        _event(lane=8, target="secret.example", updated_utc=live._utc_text(now)),
+    ]
+    worker_path.write_text(json.dumps(state))
+    snapshot = live._progress_snapshot(progress, "v7", host="Cloud CPU (1 vCPU)", include_events=True)
+    assert snapshot["current_cycle"] == active_cycle
+    assert snapshot["host"] == "Cloud CPU (1 vCPU)"
+    assert snapshot["target_goal"] == 700
+    assert snapshot["processed_targets"] == 2
+    assert [w["lane"] for w in snapshot["workers"]] == list(range(6))
+    assert snapshot["workers"][0] == dict(_worker(), ra_deg=18.2, dec_deg=-31.5)
+    assert [e["stage"] for e in snapshot["recent_events"][:2]] == ["fetch", "screen"]
+
+    cloud._emit_worker_event(tmp_path, 0, active_cycle, None, slug="toi-5633-01")
+    snapshot = live._progress_snapshot(progress, "v7", worker_path)
+    assert [w["lane"] for w in snapshot["workers"]] == list(range(1, 6))
+    assert "recent_events" not in snapshot
+    monkeypatch.setenv("CYGNUS_LIVE_WORKERS_PATH", str(progress / "invalid.json"))
+    cloud._emit_worker_event(tmp_path, 0, active_cycle, "deliver")
+
+
+def test_sse_ring_resume_drops_evicted_backlog():
+    ring = live._SSERing(3)
+    assert ring.next_after(None, timeout=0) is None
+    for seq in range(1, 5):
+        ring.publish(f"v7:{seq}", live._sse_frame("v7", seq, b'{"signed":true}'))
+    head = ("v7:4", b'id: v7:4\ndata: {"signed":true}\n\n')
+    assert ring.next_after(None, timeout=0) == head
+    assert ring.next_after("v7:3", timeout=0) == head
+    assert ring.next_after("v7:2", timeout=0)[0] == "v7:3"
+    assert ring.next_after("v7:1", timeout=0) == head
+    assert ring.next_after("previous-run:3", timeout=0) == head
+    assert ring.next_after("v7:4", timeout=0) is None
+
+
+@_requires_crypto
+def test_sse_producer_coalesces_deltas_and_signs_heartbeats():
+    ring = live._SSERing()
+    producer = live._SSEProducer(_SEED, "v7", 2, ring)
+    assert producer.poll(_snapshot(), _NOW, 0) == "heartbeat"
+    first_id, _ = ring.next_after(None, timeout=0)
+    changed = dict(_snapshot(), workers=[_worker("null")], recent_events=[_event(stage="null")])
+    assert producer.poll(changed, _NOW, 0.5) is None
+    assert producer.poll(changed, _NOW + timedelta(seconds=1), 1) == "delta"
+    second_id, raw = ring.next_after(first_id, timeout=0)
+    body = live.verify_frame(raw.splitlines()[1].removeprefix(b"data: "), _PUBKEY, now_utc=_NOW)
+    assert second_id == f'{body["run"]}:{body["seq"]}'
+    assert body["workers"][0]["stage"] == "null"
+    assert body["recent_events"] == [_event(stage="null")]
+    assert body["expected_interval_s"] == 2
+    assert producer.poll(changed, _NOW + timedelta(seconds=2), 2) == "heartbeat"
+    changed["n_batches"] += 1
+    assert producer.poll(changed, _NOW + timedelta(seconds=3), 3) == "batch_done"
+
+
+@pytest.mark.parametrize("origin", ["https://cygnus-sky.pages.dev", "https://cygnus-sky.pages.dev.example"])
+def test_sse_handler_headers_health_and_resume_without_socket(origin):
+    ring = live._SSERing()
+    for seq in range(1, 4):
+        ring.publish(f"v7:{seq}", live._sse_frame("v7", seq, b"{}"))
+    handler = object.__new__(live._SSEHandler)
+    stopped = Event()
+    handler.server = SimpleNamespace(ring=ring, stopped=stopped, slots=BoundedSemaphore(1),
+                                     allowed_origins=live._SSE_ORIGINS)
+    handler.path = "/events?since=v7%3A2"
+    handler.headers = {"Origin": origin, "Last-Event-ID": "v7:1"}
+    handler.wfile = BytesIO()
+    handler.wfile.flush = stopped.set
+    handler.send_response = Mock()
+    handler.send_header = Mock()
+    handler.end_headers = Mock()
+    handler.do_GET()
+    handler.send_response.assert_called_once_with(200)
+    assert handler.wfile.getvalue() == b"id: v7:2\ndata: {}\n\n"
+    headers = dict(call.args for call in handler.send_header.call_args_list)
+    assert headers["Content-Type"] == "text/event-stream"
+    assert headers["Cache-Control"] == "no-cache, no-transform"
+    assert headers["X-Accel-Buffering"] == "no"
+    assert headers["Vary"] == "Origin"
+    assert headers.get("Access-Control-Allow-Origin") == (origin if origin in live._SSE_ORIGINS else None)
+
+    handler.path = "/healthz"
+    handler.wfile = BytesIO()
+    handler.send_response.reset_mock()
+    handler.do_GET()
+    handler.send_response.assert_called_once_with(200)
+    assert json.loads(handler.wfile.getvalue()) == {"status": "ok"}
+
+
+@pytest.mark.parametrize("exit_code,spool,location,purged", [
+    (0, False, "handbacks/cloud-0123456789abcdef", True),
+    (0, True, "handbacks/cloud-0123456789abcdef", False),
+    (75, False, "handbacks/cloud-0123456789abcdef", False),
+    (0, False, None, False),
+])
+def test_sweep_purges_only_successful_direct_drive_handbacks(tmp_path, monkeypatch, exit_code, spool, location, purged):
+    from tools import run_sweep_1000 as sweep
+
+    monkeypatch.setattr(sweep, "ROOT", tmp_path)
+    monkeypatch.setattr(sweep, "PROGRESS_PATH", tmp_path / "state/sweep_1000_progress.json")
+    monkeypatch.setattr(sweep.time, "sleep", lambda _: None)
+    capsule = "cloud-0123456789abcdef"
+    cycle = "sweep-1000-v7-b01"
+    capsule_paths = [tmp_path / prefix / f"{suffix}{capsule}"
+                     for prefix, suffix in (("docs/handbacks", ""), ("reports", "handback-"))]
+    cycle_paths = [tmp_path / prefix / f"{suffix}{cycle}"
+                   for prefix, suffix in (("docs/handbacks", ""), ("reports", "handback-"))]
+    for path in capsule_paths + cycle_paths:
+        path.mkdir(parents=True)
+    launch = Mock(return_value=SimpleNamespace(returncode=exit_code, stderr="", stdout=json.dumps({
+        "cycle": cycle, "counts": {"T2": 1}, "handback": f"docs/handbacks/{capsule}",
+        "delivery": {"mode": "drive", "location": location},
+    })))
+    monkeypatch.setattr(sweep.subprocess, "run", launch)
+    worker_path = tmp_path / "workers.json"
+    args = ["--prefix", "sweep-1000-v7-b", "--max-batches", "1", "--purge-handbacks",
+            "--live-workers-file", str(worker_path)]
+    assert sweep.main(args + (["--spool-deliver"] if spool else [])) == 0
+    assert all(path.is_dir() != purged for path in capsule_paths)
+    assert all(path.is_dir() for path in cycle_paths)
+    assert launch.call_args.kwargs["env"]["CYGNUS_LIVE_WORKERS_PATH"] == str(worker_path)
+    assert launch.call_args.kwargs["env"]["CYGNUS_LIVE_CYCLE"] == cycle
+    assert json.loads(sweep.PROGRESS_PATH.read_text())["batches"][0]["exit_code"] == exit_code
+
+
+def test_sweep_reports_real_delivery_even_when_delivery_fails(tmp_path, monkeypatch):
+    from cygnus import tier
+    from tools import run_sweep_1000 as sweep
+
+    workers = tmp_path / "state/live_workers.json"
+    cycle = "sweep-1000-v7-b01"
+    monkeypatch.setenv("CYGNUS_LIVE_CYCLE", cycle)
+    monkeypatch.setenv("CYGNUS_LIVE_WORKERS_PATH", str(workers))
+
+    def deliver(root, capsule, *, mode):
+        state = json.loads(workers.read_text())
+        (lane,) = state["workers"]
+        assert lane["lane"] == 0 and lane["stage"] == "deliver" and lane["cycle"] == cycle
+        raise OSError("delivery failed")
+
+    monkeypatch.setattr(tier, "deliver_handback", deliver)
+    monkeypatch.setattr(tier, "main", lambda _: tier.deliver_handback(tmp_path, tmp_path / "capsule", mode="drive"))
+    with pytest.raises(OSError, match="delivery failed"):
+        sweep._run_batch([])
+    state = json.loads(workers.read_text())
+    assert state["workers"] == []
+    assert [event["stage"] for event in state["recent_events"]] == ["deliver"]

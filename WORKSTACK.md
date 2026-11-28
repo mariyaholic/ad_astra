@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Cygnus Live Observatory v7 (3D Cupola, 9-Track MuseScore Catalogue, Real-Time /3 SSE & 4 GB Cloud Suite)
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Built all four pillars via `/squad code codex` (3 parallel `gpt-6.2-sol` workers + `gpt-6.2-astra` audit + fix pass): (1) 9-track MuseScore General SF3 catalogue (`Celestial Lore` + `Frontier Deities`) with lazy manifest loading, zero byte fetch while muted/suspended, 350 ms crossfade, and scale-matched SFX; (2) real-time worker substage telemetry (`cloud.py` with 250 ms bounded non-blocking writer), `cygnus.live_frame/3` loopback Ed25519-signed SSE server (`live_stream.py serve`), direct SSE client + cached WebCrypto key + signed-UTC freshness (`cygnus-live-engine.js`), `cloud/sweep_24x7_small.yaml` for `4 GB RAM / 1 vCPU / 8 GB disk`, `--purge-handbacks` restricted strictly to verified delivered capsules, and `docs/CLOUD_24X7_SETUP.md`; (3) verified 8,404 Yale Bright Stars + 12,288 Gaia DR3 Milky Way binary catalogue (`tools/build_live_sky_catalogue.py`), real-sky backdrop + Braille/depth ASCII shaders (`cygnus-live-anim.js`), and lazy-loaded full-screen 3D floating Space Observatory Cupola (`cygnus-live-cupola.js` with pinned self-hosted Three.js 0.170.0) anchored at a fixed deep-space ICRS vantage facing Cygnus / TESS CVZ.
+Next: Merge `feat/cygnus-live-v7-cupola` into `main` and deploy Cloudflare Pages `site` branch.
+Files: tools/{compose_live_audio.py,build_live_sky_catalogue.py,run_sweep_1000.py}, cloud/sweep_24x7_small.yaml, docs/CLOUD_24X7_SETUP.md, src/cygnus/{cloud.py,live_stream.py}, src/cygnus/publish/templates/live.html.j2, src/cygnus/publish/static/{cygnus-live-engine.js,cygnus-live-anim.js,cygnus-live-audio.js,cygnus-live-cupola.js,cygnus-live-diagrams.js,cygnus-live.css,audio/*,sky/*,vendor/*}, tests/{test_live_stream.py,test_publish_live.py}, tests/js/cygnus_live_{audio,anim,cupola,engine}.test.mjs, WORKSTACK.md.
+Verify: `node --test tests/js/cygnus_live_{audio,anim,cupola,engine}.test.mjs` (92/92 passed); `.venv/bin/python -m pytest -q tests/test_live_stream.py tests/test_publish.py tests/test_publish_live.py` (220/220 passed); Playwright desktop WebGL Cupola + 2D Console + mobile QA passed; `uika session check` and `uika encore lint` passed; no new SIM incident.
+Blockers: none.
+
 ## Cygnus Live Observatory v6 (Audio)
 
 From→To: gemini.tower → gemini.review   model: gemini-pro

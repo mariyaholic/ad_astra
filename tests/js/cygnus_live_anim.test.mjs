@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import * as animation from '../../src/cygnus/publish/static/cygnus-live-anim.js';
+import { parseSkyCatalogue } from '../../src/cygnus/publish/static/cygnus-live-cupola.js';
 
 const {
   createAnimLoop, createAstrolabeFSM, createBackdropFSM, createTransitFSM, createBusFSM,
@@ -214,6 +216,52 @@ test('backdrop anchors GMST to UTC and advances at the sidereal rate during play
   close(backdrop.getState().gmstRad, j2000);
   backdrop.setMotion({ utc: Date.parse(utc) + 86400000 });
   close(backdrop.getState().gmstRad, (280.46061837 + 0.98564736629) * Math.PI / 180);
+});
+
+test('backdrop caches the verified catalogue atlas and rotates it using GMST', async () => {
+  const sky = new URL('../../src/cygnus/publish/static/sky/', import.meta.url);
+  const [header, stars, milkyway] = await Promise.all([
+    readFile(new URL('catalogue.json', sky), 'utf8'),
+    readFile(new URL('stars.bin', sky)),
+    readFile(new URL('milkyway.bin', sky)),
+  ]);
+  const catalogue = parseSkyCatalogue(JSON.parse(header), stars, milkyway);
+  const backdrop = createBackdropFSM();
+  const fallback = paintBackdrop(backdrop);
+  assert.ok(fallback.some(command => command.op === 'label'));
+  backdrop.setCatalogue(catalogue);
+  let atlasCount = 0;
+  const atlas = canvasMock();
+  const ownerDocument = {
+    createElement(tag) {
+      assert.equal(tag, 'canvas');
+      atlasCount++;
+      return { getContext: () => atlas };
+    },
+  };
+  const draw = () => {
+    const ctx = canvasMock({ dpr: 1.5, ownerDocument });
+    backdrop.paint(ctx, 640, 420, { colors });
+    return ctx.commands.filter(command => command.op === 'image');
+  };
+  const [first] = draw();
+  assert.deepEqual(first.args, [0, 0, 640, 420]);
+  assert.equal(first.canvas.width, 960);
+  const stellar = atlas.commands.filter(command => command.op === 'rect');
+  assert.equal(stellar.length, 8404);
+  assert.ok(stellar.at(-1).alpha > stellar[0].alpha * 5);
+  assert.ok(stellar.at(-1).args[2] > stellar[0].args[2]);
+  assert.ok(new Set(stellar.map(command => command.color)).size >= 4);
+  assert.ok(atlas.commands.filter(command => isArc(command, 'fill')).length > 1000);
+  assert.ok(atlas.commands.some(command => command.op === 'stroke' && command.color === colors.cyan));
+  backdrop.setMotion({ utc: '2000-01-01T12:00:00Z' });
+  const [rotated, wrapped] = draw();
+  close(rotated.args[0], -640 * 280.46061837 / 360);
+  close(wrapped.args[0] - rotated.args[0], 640);
+  assert.equal(rotated.canvas, first.canvas);
+  assert.equal(atlasCount, 1);
+  backdrop.setCatalogue(null);
+  assert.deepEqual(draw(), []);
 });
 
 test('backdrop pulses expand from the center, fade and return to the current motion state', () => {
@@ -710,6 +758,46 @@ test('transit paints an 8×8 ordered stipple, sparse ASCII and colored hybrid at
   const rotated = canvasMock({ dpr: 1.5 });
   transit.paint(rotated, 320, 240, { colors });
   assert.notDeepEqual(rotated.commands, stipple.commands);
+});
+
+const rasterGlyph = command => command.op === 'label' && /^[\u2801-\u28ff▀▄▌▐█]$/u.test(command.text);
+
+test('transit Braille uses varied masks and clears the foreground planet silhouette', () => {
+  const transit = createTransitFSM();
+  transit.setRenderMode('ascii');
+  const render = depth_ppm => {
+    transit.setTarget({ ...target, depth_ppm });
+    transit.step(0, true);
+    const ctx = canvasMock();
+    transit.paint(ctx, 320, 240, { colors });
+    return ctx.commands.filter(rasterGlyph);
+  };
+  const covered = render(500_000);
+  const bare = render(null);
+  const stellar = covered.filter(command => command.y < 0.68 * 240);
+  assert.ok(stellar.length > 100);
+  assert.ok(new Set(stellar.map(command => command.text)).size > 25);
+  assert.ok(stellar.some(command => '▀▄▌▐█'.includes(command.text)));
+  assert.ok(stellar.some(command => command.color === colors.cyan));
+  const centralChord = command => Math.abs(command.x - 160) < 14 && command.y >= 86 && command.y <= 102;
+  assert.ok(bare.some(centralChord));
+  assert.equal(covered.filter(centralChord).length, 0);
+  const trail = covered.filter(command => command.y > 185 && command.color === colors.mint);
+  assert.ok(trail.length > 8);
+  assert.ok(new Set(trail.map(command => command.y)).size > 1);
+});
+
+test('astrolabe uses Braille ticks with separate foreground and rear globe tones', () => {
+  const sky = createAstrolabeFSM();
+  sky.setViewMode('globe');
+  sky.step(0, true);
+  const ctx = canvasMock();
+  sky.paint(ctx, 320, 250, { colors });
+  const ticks = ctx.commands.filter(rasterGlyph);
+  assert.ok(ticks.length > 40);
+  assert.ok(ticks.some(command => command.color === colors.grid));
+  assert.ok(ticks.some(command => command.color === colors.muted));
+  assert.ok(ticks.every(command => command.alpha === 0.34));
 });
 
 test('planet radius follows square-root depth clamps and cursor shares planet phase', () => {

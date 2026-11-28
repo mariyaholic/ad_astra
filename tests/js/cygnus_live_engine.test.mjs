@@ -241,6 +241,41 @@ test('fails closed when WebCrypto or its Ed25519 support is unavailable', async 
   });
 });
 
+test('verifies v3 frames and keeps a bounded public stage event list', async () => {
+  const schema = 'cygnus.live_frame/3';
+  const recent = {
+    ...worker(), slug: 'toi-5633-01', tic: 119131709, cycle: 'cycle-1', updated_utc: UTC,
+  };
+  const body = frame(1, { expected_interval_s: 2, recent_events: [{ ...recent, logs: '/private' }] });
+  const verified = await verifySignedEnvelope(envelope(body, { schema }), verifyOptions);
+  assert.equal(verified.ok, true);
+  assert.deepEqual(verified.body.recent_events, [recent]);
+  assert.equal((await verifySignedEnvelope(envelope(body), verifyOptions)).reason, 'schema');
+  assert.equal(validateFrameBody(frame(1, { expected_interval_s: 1 }), { ...verifyOptions, schema }).reason, 'schema');
+  assert.equal(validateFrameBody(frame(1, { expected_interval_s: 1800 }), { ...verifyOptions, schema }).ok, true);
+  assert.equal(validateFrameBody({ ...body, recent_events: Array(16).fill(recent) }, { ...verifyOptions, schema }).ok, true);
+  assert.equal(validateFrameBody({ ...body, recent_events: Array(17).fill(recent) }, { ...verifyOptions, schema }).reason, 'schema');
+  assert.equal(validateFrameBody({ ...body, recent_events: [{ ...recent, updated_utc: 'yesterday' }] },
+    { ...verifyOptions, schema }).reason, 'schema');
+});
+
+test('imports each verification key once across concurrent and later frames', async (t) => {
+  const subtle = globalThis.crypto.subtle;
+  const original = subtle.importKey.bind(subtle);
+  const importer = t.mock.method(subtle, 'importKey', (...args) => original(...args));
+  const results = await Promise.all([
+    verifySignedEnvelope(envelope(frame()), verifyOptions),
+    verifySignedEnvelope(envelope(frame(2, { expected_interval_s: 2 }), { schema: 'cygnus.live_frame/3' }), verifyOptions),
+  ]);
+  assert.ok(results.every((result) => result.ok));
+  assert.equal((await verifySignedEnvelope(envelope(frame(3)), verifyOptions)).ok, true);
+  assert.equal(importer.mock.callCount(), 1);
+  assert.equal((await verifySignedEnvelope(envelope(frame()), {
+    ...verifyOptions, pubkeySpkiB64: PINNED_PUBKEY_SPKI_B64,
+  })).reason, 'invalid_sig');
+  assert.equal(importer.mock.callCount(), 2);
+});
+
 test('accepts monotonic sequences per run and counts schema, freshness and replay drops', async (t) => {
   const { engine, connections } = harness(t);
   engine.start();
@@ -508,6 +543,45 @@ test('discarded in-flight frames cannot make a replacement connection fresh', as
   connections[1].onerror();
   clock.tick(2000);
   assert.equal(new URL(connections[2].url).searchParams.get('since'), 'new');
+});
+
+test('direct SSE resumes using a verified cursor and measures freshness from signed UTC', async (t) => {
+  const streamUrl = 'https://live.example.test/events';
+  const { engine, clock, connections } = harness(t, { streamUrl });
+  engine.start();
+  const schema = 'cygnus.live_frame/3';
+  assert.equal(connections[0].url, streamUrl);
+  const send = (socket, body, version = schema) =>
+    socket.onmessage({ data: envelope(body, { schema: version }), lastEventId: 'untrusted:9999' });
+  send(connections[0], frame(1, { expected_interval_s: 2, utc: utc(NOW - 5000) }));
+  await until(() => engine.getState().stats.accepted === 1);
+  assert.equal(engine.getState().connState, 'STALE');
+  assert.equal(engine.getState().lastVerifiedUtc, new Date(NOW - 5000).toISOString());
+
+  connections[0].onerror();
+  clock.tick(2000);
+  assert.equal(new URL(connections[1].url).searchParams.get('since'), 'v7:1');
+  send(connections[1], frame(2, { expected_interval_s: 2 }));
+  await until(() => engine.getState().stats.accepted === 2);
+  assert.equal(engine.getState().connState, 'FRESH');
+  clock.tick(1999);
+  assert.equal(engine.getState().connState, 'FRESH');
+  clock.tick(1);
+  assert.equal(engine.getState().connState, 'STALE');
+  send(connections[1], frame(3, { utc: utc(clock.nowFn()) }), 'cygnus.live_frame/2');
+  await until(() => engine.getState().stats.accepted === 3);
+  assert.equal(engine.getState().connState, 'FRESH');
+});
+
+test('uses the observatory data-stream-url when no streamUrl option is passed', (t) => {
+  const streamUrl = 'https://live.example.test/events';
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true, value: { querySelector: () => ({ dataset: { streamUrl } }) },
+  });
+  t.after(() => delete globalThis.document);
+  const { engine, connections } = harness(t);
+  engine.start();
+  assert.equal(connections[0].url, streamUrl);
 });
 
 function historyFixture() {

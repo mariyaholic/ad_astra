@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
+import shutil
 import subprocess
 import sys
 import time
@@ -53,6 +56,42 @@ def _extract_json(stdout: str) -> dict | None:
     return None
 
 
+def _purge_handbacks(handback: str | None) -> None:
+    from cygnus.handback import report_slug
+
+    if not isinstance(handback, str) or not re.fullmatch(r"docs/handbacks/cloud-[0-9a-f]{16}", handback):
+        return
+    capsule_id = Path(handback).name
+    for path in (ROOT / "docs/handbacks" / capsule_id, ROOT / "reports" / report_slug(capsule_id)):
+        if path.resolve() != path or not path.is_dir():
+            continue
+        try:
+            shutil.rmtree(path)
+        except OSError as exc:
+            print(f"Could not purge {path.relative_to(ROOT)}: {exc}", file=sys.stderr, flush=True)
+
+
+def _run_batch(argv: list[str]) -> int:
+    from cygnus import cloud, tier
+
+    cycle = os.environ["CYGNUS_LIVE_CYCLE"]
+    deliver = tier.deliver_handback
+
+    def tracked_delivery(root, capsule, **options):
+        cloud._emit_worker_event(root, 0, cycle, "deliver")
+        try:
+            return deliver(root, capsule, **options)
+        finally:
+            cloud._emit_worker_event(root, 0, cycle, None)
+
+    # The tier CLI owns packing, verification and delivery. Observe its actual delivery call.
+    tier.deliver_handback = tracked_delivery
+    try:
+        return tier.main(argv)
+    finally:
+        tier.deliver_handback = deliver
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--recipe", default="cloud/sweep_1000_batch.yaml")
@@ -62,12 +101,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--deliver", default="drive", choices=("drive", "git", "auto"))
     ap.add_argument("--spool-deliver", action="store_true",
                     help="spool verified capsules locally so a separate spool-drain worker uploads to Drive")
+    ap.add_argument("--purge-handbacks", action="store_true",
+                    help="remove local handbacks and imported reports after verified Drive delivery")
+    ap.add_argument("--live-workers-file", type=Path, help="override CYGNUS_LIVE_WORKERS_PATH")
     ap.add_argument("--prefix", default="sweep-1000-b")
     ap.add_argument("--outage-backoff-s", type=int, default=120,
                     help="seconds to sleep after a zero-completion batch before continuing")
     ap.add_argument("--max-consecutive-outages", type=int, default=5,
                     help="stop with exit code 75 after this many consecutive zero-completion batches")
     args = ap.parse_args(argv)
+
+    env = os.environ.copy()
+    if args.live_workers_file is not None:
+        env["CYGNUS_LIVE_WORKERS_PATH"] = str(args.live_workers_file.resolve())
 
     progress = _load_progress()
     progress["target_goal"] = args.target_goal
@@ -91,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
             flush=True,
         )
         cmd = [
-            py, "-m", "cygnus.tier", "auto", args.recipe,
+            py, str(Path(__file__).resolve()), "_batch", "auto", args.recipe,
             "--name", cycle,
             "--workers", str(args.workers),
             "--deliver", args.deliver,
@@ -100,7 +146,8 @@ def main(argv: list[str] | None = None) -> int:
         ]
         if args.spool_deliver:
             cmd.append("--spool-deliver")
-        proc = subprocess.run(cmd, check=False, cwd=ROOT, capture_output=True, text=True)
+        proc = subprocess.run(cmd, check=False, cwd=ROOT, capture_output=True, text=True,
+                              env={**env, "CYGNUS_LIVE_CYCLE": cycle})
         elapsed_s = round(time.monotonic() - started, 1)
         payload = _extract_json(proc.stdout)
         delivery = (payload or {}).get("delivery") or {}
@@ -127,6 +174,9 @@ def main(argv: list[str] | None = None) -> int:
             progress["incomplete_total"] += len(entry["incomplete"])
             done_cycles.add(cycle)
             _save_progress(progress)
+            if (args.purge_handbacks and not args.spool_deliver and delivery.get("location")
+                    and delivery.get("mode", args.deliver) == "drive"):
+                _purge_handbacks(entry["handback"])
             print(
                 f"[{_utc()}] Finished {cycle} in {elapsed_s}s: counts={entry['counts']}, "
                 f"completed={batch_done}, incomplete={len(entry['incomplete'])}, "
@@ -174,4 +224,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["_batch"]:
+        raise SystemExit(_run_batch(sys.argv[2:]))
     raise SystemExit(main())
