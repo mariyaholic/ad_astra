@@ -5,25 +5,27 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import os
 import shutil
 import struct
 import subprocess
 import tempfile
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path
 from xml.sax.saxutils import escape
 
 PPQ = 480
-BARS = 16
+XML_DIVISIONS = 24
+DRUM_CHANNEL = 9
+BEND_CENTER = 8192
 DEFAULT_TRACK_ID = "nocturnus-cygni"
 LYDIAN = (1, 1.12246, 1.25992, 1.49831, 1.88775)
-DORIAN_AEOLIAN = (1, 1.12246, 1.18921, 1.49831, 1.78180)
+DORIAN = (1, 1.12246, 1.18921, 1.49831, 1.78180)
 PHRYGIAN = (1, 1.05946, 1.18921, 1.49831, 1.58740)
 PHRYGIAN_DOMINANT = (1, 1.05946, 1.25992, 1.49831, 1.58740)
+HARMONIC_MINOR = (1, 1.12246, 1.18921, 1.49831, 1.88775)
 GROUPS = [
     {"group_id": "celestial_lore", "label": "Celestial Lore"},
     {"group_id": "frontier_deities", "label": "Frontier Deities"},
@@ -36,10 +38,26 @@ FALLBACK_SFS = [
     Path("/usr/share/sounds/sf2/TimGM6mb.sf2"),
 ]
 
-NOTE_NAMES = [
-    ("C", 0), ("C", 1), ("D", 0), ("D", 1), ("E", 0), ("F", 0),
-    ("F", 1), ("G", 0), ("G", 1), ("A", 0), ("A", 1), ("B", 0),
-]
+# GM note, instrument name, staff position, and notehead for kit notation.
+DRUMS = {
+    35: ("Acoustic Bass Drum", "F", 4, "normal"),
+    36: ("Bass Drum", "F", 4, "normal"),
+    37: ("Side Stick", "C", 5, "x"),
+    38: ("Acoustic Snare", "C", 5, "normal"),
+    39: ("Hand Clap", "D", 5, "x"),
+    40: ("Electric Snare", "C", 5, "normal"),
+    41: ("Low Floor Tom", "A", 4, "normal"),
+    42: ("Closed Hi-Hat", "G", 5, "x"),
+    45: ("Low Tom", "B", 4, "normal"),
+    46: ("Open Hi-Hat", "G", 5, "circle-x"),
+    48: ("Hi-Mid Tom", "E", 5, "normal"),
+    49: ("Crash Cymbal", "A", 5, "x"),
+    51: ("Ride Cymbal", "F", 5, "x"),
+    54: ("Tambourine", "E", 5, "x"),
+    56: ("Cowbell", "D", 5, "triangle"),
+    70: ("Maracas / Shaker", "F", 5, "x"),
+    75: ("Claves", "D", 5, "x"),
+}
 
 
 @dataclass(frozen=True)
@@ -48,43 +66,117 @@ class Note:
     duration_beats: float
     pitch: int
     velocity: int
+    staff: int = 1
+    gate: float = 0.94
+    tuplet: str | None = None
 
 
 @dataclass(frozen=True)
+class ControlChange:
+    beat: float
+    number: int
+    value: int
+
+
+@dataclass(frozen=True)
+class PitchBend:
+    beat: float
+    value: int
+
+
+@dataclass
 class TrackSpec:
-    part_id: str
     name: str
     channel: int
-    program: int  # 0-indexed GM program
-    pan: int
-    volume: int
-    reverb: int
-    chorus: int
-    clef: tuple[str, int]
-    notes: list[Note]
+    program: int  # Zero-indexed GM program
+    pan: int = 64
+    volume: int = 90
+    reverb: int = 34
+    chorus: int = 0
+    clefs: tuple[tuple[str, int], ...] = (("G", 2),)
+    is_drum: bool = False
+    bend_range: int = 2
+    notes: list[Note] = field(default_factory=list)
+    controls: list[ControlChange] = field(default_factory=list)
+    bends: list[PitchBend] = field(default_factory=list)
+
+    def note(self, beat: float, length: float, pitch: int, velocity: int, *,
+             staff: int = 1, gate: float = 0.94, tuplet: str | None = None) -> None:
+        self.notes.append(Note(beat, length, pitch, velocity, staff, gate, tuplet))
+
+    def chord(self, beat: float, length: float, pitches: tuple[int, ...], velocity: int,
+              *, staff: int = 1, gate: float = 0.94) -> None:
+        for pitch in pitches:
+            self.note(beat, length, pitch, velocity, staff=staff, gate=gate)
+
+    def phrase(self, start: float, notes: tuple[tuple[float, float, int, int], ...]) -> None:
+        for offset, length, pitch, velocity in notes:
+            self.note(start + offset, length, pitch, velocity)
+
+    def control(self, number: int, start: float, *points: tuple[float, int]) -> None:
+        self.controls.extend(ControlChange(start + offset, number, value) for offset, value in points)
+
+    def expression(self, start: float, *points: tuple[float, int]) -> None:
+        for (left, low), (right, high) in pairwise(points):
+            steps = round((right - left) * 16)
+            for step in range(steps):
+                fraction = step / steps
+                self.controls.append(ControlChange(start + left + (right - left) * fraction,
+                                                   11, round(low + (high - low) * fraction)))
+        offset, value = points[-1]
+        self.controls.append(ControlChange(start + offset, 11, value))
+
+    def glide(self, start: float, length: float, begin: int, end: int, steps: int = 16) -> None:
+        for step in range(steps + 1):
+            fraction = step / steps
+            self.bends.append(PitchBend(start + length * fraction,
+                                        round(begin + (end - begin) * fraction)))
+
+
+TREBLE = (("G", 2),)
+BASS = (("F", 4),)
+GRAND = TREBLE + BASS
+
+
+def kit(name: str, volume: int, reverb: int) -> TrackSpec:
+    return TrackSpec(name, DRUM_CHANNEL, 0, volume=volume, reverb=reverb,
+                     clefs=(("percussion", 3),), is_drum=True)
 
 
 @dataclass(frozen=True)
 class Score:
     id: str
     title: str
+    genre: str
     mode: str
     bpm: int
     root_hz: float
     scale_ratios: tuple[float, ...]
     group: str
     fifths: int
-    compose: Callable[[], list[TrackSpec]]
-    meters: tuple[int, ...] = (4,) * BARS
-    beat_type: int = 4
+    compose: Callable[[], tuple[TrackSpec, ...]]
+    meter: tuple[int, int]
+    bars: int
+    sections: tuple[int, int, int]  # First bars of B, C, and the turnaround
+    reverb_room: float
+    reverb_damp: float
+    reverb_level: float
+    chorus_level: float
+    gain: float
+    target_lufs: int
 
     @property
     def base(self) -> str:
         return "cygnus-nocturne" if self.id == DEFAULT_TRACK_ID else self.id
 
     @property
-    def loop_beats(self) -> int:
-        return sum(self.meters) * 4 // self.beat_type
+    def bar_ticks(self) -> int:
+        beats, beat_type = self.meter
+        return beats * 4 * PPQ // beat_type
+
+    @property
+    def loop_ticks(self) -> int:
+        return self.bars * self.bar_ticks
 
     @property
     def tempo_us(self) -> int:
@@ -92,436 +184,718 @@ class Score:
 
     @property
     def loop_seconds(self) -> float:
-        return self.loop_beats * self.tempo_us / 1_000_000
+        return self.loop_ticks * self.tempo_us / (PPQ * 1_000_000)
+
+    @property
+    def section_labels(self) -> dict[int, str]:
+        return dict(zip((1, *self.sections), ("A", "B", "C", "Turnaround"), strict=True))
 
     def manifest_entry(self) -> dict:
         return {
-            "id": self.id, "group": self.group, "title": self.title, "mode": self.mode,
-            "bpm": self.bpm, "root_hz": self.root_hz, "scale_ratios": self.scale_ratios,
-            "base": self.base, "midi": f"{self.base}.mid", "musicxml": f"{self.base}.musicxml",
+            "id": self.id, "group": self.group, "title": self.title, "genre": self.genre,
+            "mode": self.mode, "bpm": self.bpm, "root_hz": self.root_hz,
+            "scale_ratios": self.scale_ratios, "base": self.base,
+            "midi": f"{self.base}.mid", "musicxml": f"{self.base}.musicxml",
         }
 
 
+def compose_tracks() -> tuple[TrackSpec, ...]:
+    piano = TrackSpec("Concert Grand Piano", 0, 0, volume=102, reverb=42, clefs=GRAND)
+    cello = TrackSpec("Solo Cello", 1, 42, pan=53, volume=81, reverb=51, clefs=BASS)
+    # Bass, fifth, tenth and two color tones for each bar of the waltz.
+    harmony = (
+        (38, 45, 54, 61, 68), (35, 42, 50, 57, 61), (40, 47, 56, 62, 66), (33, 45, 49, 55, 59),
+        (38, 45, 54, 61, 68), (42, 49, 57, 64, 66), (35, 47, 50, 57, 66), (33, 45, 49, 55, 64),
+        (35, 42, 50, 57, 61), (40, 47, 56, 62, 66), (37, 44, 52, 59, 66), (42, 49, 57, 64, 71),
+        (35, 42, 50, 57, 66), (44, 50, 59, 66, 69), (40, 47, 56, 62, 69), (33, 45, 49, 55, 64),
+        (38, 45, 54, 61, 68), (40, 47, 56, 62, 69), (42, 49, 57, 64, 71), (35, 42, 50, 57, 66),
+        (38, 45, 54, 61, 68), (40, 47, 56, 62, 66), (33, 45, 49, 55, 59), (33, 45, 52, 59, 61),
+    )
+    melody = (
+        (69, 73, 76), (78, 76, 73), (71, 68, 66), (64, 66, 68),
+        (69, 73, 80), (81, 78, 76), (73, 71, 66), (69, 67, 64),
+        (66, 69, 73), (76, 78, 80), (83, 78, 76), (73, 76, 78),
+        (81, 78, 73), (74, 71, 69), (68, 71, 76), (79, 76, 73),
+        (81, 85, 88), (90, 88, 83), (85, 81, 76), (78, 76, 73),
+        (74, 78, 80), (83, 80, 76), (74, 73, 71), (69, 66, 68),
+    )
+    cello_line = (47, 52, 56, 54, 57, 50, 52, 55, 54, 56, 57, 47, 50)
+    for i, (bass, fifth, tenth, color, extension) in enumerate(harmony):
+        t = 3 * i
+        phrase_weight = (0, 3, 6, -2)[i % 4]
+        touch = (50 if i < 8 else 55 if i < 16 else 62 if i < 20 else 48) + phrase_weight
+        piano.note(t, 1, bass, touch - 9, staff=2)
+        piano.note(t + 0.5, 0.5, fifth, touch - 15, staff=2)
+        piano.note(t + 1, 0.5, tenth, touch - 12, staff=2)
+        piano.note(t + 1.5, 0.5, color, touch - 16, staff=2)
+        piano.chord(t + 2, 0.75, (fifth, tenth), touch - 15, staff=2)
+        piano.control(64, t, (0.125, 127), (2.875, 0))
+
+        first, second, third = melody[i]
+        if i % 2 == 0:
+            color_tone = extension - 12 if extension == third else extension
+            piano.note(t + 2.5, 0.5, color_tone, touch - 19, staff=2)
+        if i % 4 == 1:
+            piano.phrase(t, ((0, 1.5, first, touch + 4), (1.5, 0.5, second, touch - 3),
+                             (2, 1, third, touch - 6)))
+        elif i % 4 == 3:
+            piano.phrase(t, ((0, 0.75, first, touch), (1, 1, second, touch - 6),
+                             (2.5, 0.5, third, touch - 11)))
+        else:
+            piano.phrase(t, ((0.5, 0.5, first, touch - 2), (1, 0.5, second, touch + 4),
+                             (1.5, 1.5, third, touch + 1)))
+        if 8 <= i <= 19:
+            low, next_low = cello_line[i - 8:i - 6]
+            cello.phrase(t, ((0.5, 1.5, low, touch - 5), (2, 1, next_low, touch - 7)))
+            cello.expression(t, (0, 83), (1, 104), (2.75, 72))
+        if i >= 16:
+            piano.phrase(t, ((0.25, 0.25, 12 + second, touch - 17),
+                             (0.5, 0.25, 12 + third, touch - 13),
+                             (0.75, 0.25, 12 + first, touch - 20)))
+    return piano, cello
+
+
+def compose_sirius() -> tuple[TrackSpec, ...]:
+    pizz = TrackSpec("Pizzicato Strings", 0, 45, pan=45, volume=94, reverb=48, clefs=BASS)
+    arco = TrackSpec("Arco Strings", 1, 48, pan=50, volume=86, reverb=56, clefs=GRAND)
+    horn = TrackSpec("French Horn", 2, 60, pan=55, volume=94, reverb=57)
+    trumpet = TrackSpec("Trumpet", 3, 56, pan=76, volume=90, reverb=52)
+    harp = TrackSpec("Orchestral Harp", 4, 46, pan=84, volume=81, reverb=60)
+    timpani = TrackSpec("Timpani", 5, 47, pan=60, volume=95, reverb=66, clefs=BASS)
+    bells = TrackSpec("Tubular Bells", 6, 14, pan=76, volume=78, reverb=73)
+    drums = kit("Orchestral Percussion", 83, 44)
+    # E Lydian's A# sets the opening color. B suspensions lead back to E.
+    harmony = (
+        (40, 59, 64, 68), (40, 61, 66, 70), (42, 57, 61, 69), (47, 59, 63, 66),
+        (44, 56, 63, 71), (49, 57, 61, 68), (42, 58, 61, 69), (47, 59, 63, 66),
+        (49, 56, 61, 64), (44, 56, 59, 66), (46, 58, 61, 68), (47, 59, 63, 66),
+        (42, 58, 64, 69), (44, 56, 63, 71), (49, 57, 61, 68), (47, 57, 63, 66),
+        (40, 59, 64, 68), (42, 58, 64, 69), (44, 59, 63, 71), (49, 57, 61, 68),
+        (42, 58, 64, 69), (40, 59, 64, 68), (42, 58, 61, 69), (47, 57, 63, 66),
+    )
+    calls = (
+        (64, 68, 71), (70, 71, 73), (73, 69, 66), (66, 63, 59),
+        (68, 71, 75), (73, 76, 80), (78, 76, 70), (71, 66, 63),
+        (64, 68, 73), (71, 68, 66), (70, 73, 76), (75, 73, 71),
+        (69, 70, 76), (71, 75, 78), (76, 73, 69), (66, 71, 75),
+        (76, 80, 83), (82, 83, 85), (87, 83, 80), (85, 88, 85),
+        (82, 85, 88), (88, 83, 80), (78, 76, 70), (71, 66, 63),
+    )
+    lydian = (64, 66, 68, 70, 71, 73, 75)
+    for i, (root, low, middle, high) in enumerate(harmony):
+        t = 4 * i
+        climax = 16 <= i <= 21
+        force = 13 if climax else 5 if 8 <= i < 16 else 0
+        for j, pitch in enumerate((root, low - 12, root + 12, middle - 12, root, high - 12, middle, low)):
+            pizz.note(t + j * 0.5, 0.5, pitch, (76, 56, 67, 55, 70, 54, 63, 53)[j] + force,
+                      gate=0.62)
+        arco.phrase(t, ((0, 1.5, high, 64 + force), (1.5, 0.5, middle, 57 + force),
+                        (2, 0.5, low, 63 + force), (2.5, 0.5, middle, 58 + force),
+                        (3, 1, high + (12 if climax else 0), 66 + force)))
+        if i >= 4:
+            arco.chord(t + 0.5, 1, (low - 12, middle - 12), 57 + force, staff=2)
+            arco.chord(t + 2, 2, (root, low - 24), 61 + force, staff=2)
+        first, second, third = calls[i]
+        horn.phrase(t, ((0, 1.5, first - (12 if i >= 16 else 0), 75 + force),
+                        (1.5, 0.5, second - (12 if i >= 16 else 0), 66 + force),
+                        (2, 1.5, third - (12 if i >= 16 else 0), 80 + force)))
+        if climax or i in (3, 7, 12, 14, 15, 22, 23):
+            trumpet.phrase(t, ((0.5, 0.5, first, 78 + force), (1, 0.25, first, 66 + force),
+                               (1.25, 0.25, second, 72 + force), (1.5, 1.5, third, 84 + force),
+                               (3.5, 0.5, second, 68 + force)))
+        if i in (0, 5, 8, 12, 15, 16, 18, 20, 21, 23):
+            gliss = tuple(pitch + octave for octave in (-12, 0, 12) for pitch in lydian)
+            if i in (8, 18, 21):
+                gliss = gliss[::-1]
+            for j, pitch in enumerate(gliss):
+                harp.note(t + 1 + j / 8, 0.125, pitch, 47 + j + force)
+        if i in (0, 4, 8, 12, 16, 18, 20, 21):
+            bells.note(t, 2, high, 63 + force)
+            drums.note(t, 1, 49, 73 + force)
+        if i % 4 == 3 or climax:
+            for j in range(8):
+                timpani.note(t + 2 + j / 4, 0.25, root, 49 + 4 * j + force)
+                drums.note(t + 2 + j / 4, 0.25, 38, 43 + 4 * j + force)
+        elif i % 2 == 0:
+            timpani.note(t, 0.75, root, 75 + force)
+            timpani.note(t + 2.5, 0.5, root + 7, 59 + force)
+    return pizz, arco, horn, trumpet, harp, timpani, bells, drums
+
+
+def compose_pleiades() -> tuple[TrackSpec, ...]:
+    box = TrackSpec("Music Box", 0, 10, pan=55, volume=77, reverb=14)
+    glass = TrackSpec("Crystal", 1, 98, pan=78, volume=63, reverb=20, chorus=9)
+    flute = TrackSpec("Solo Flute", 2, 73, pan=57, volume=70, reverb=22)
+    pizz = TrackSpec("Pizzicato Heartbeat", 3, 45, pan=49, volume=78, reverb=12, clefs=BASS)
+    tremolo = TrackSpec("Tremolo Strings", 4, 44, volume=85, reverb=40)
+    figures = (
+        (78, 81, 83, 85, 87, 85), (81, 83, 88, 87, 85, 81),
+        (85, 88, 90, 87, 85, 83), (87, 85, 83, 81, 80, 78),
+        (90, 88, 87, 85, 81, 78), (78, 80, 81, 85, 83, 81),
+    )
+    for bar, pitches in zip((1, 3, 6, 8, 10, 14), figures, strict=True):
+        t = (bar - 1) * 3.5
+        for slot, pitch in enumerate(pitches):
+            part = glass if (slot + bar) % 3 == 0 else box
+            part.note(t + slot * 0.5, 0.25, pitch, (34, 27, 31, 35, 25, 19)[slot], gate=0.60)
+    for bar, pitch in ((2, 42), (5, 49), (7, 47), (10, 45), (12, 42), (15, 42)):
+        t = (bar - 1) * 3.5
+        pizz.phrase(t, ((0.5, 0.25, pitch, 37), (1, 0.25, pitch, 24)))
+    for bar, first, second, third in ((2, 76, 75, 73), (7, 81, 80, 76), (9, 83, 81, 80), (15, 75, 73, 66)):
+        t = (bar - 1) * 3.5
+        flute.phrase(t, ((1.25, 0.5, first, 39), (1.75, 0.75, second, 32), (2.5, 0.5, third, 23)))
+        flute.expression(t, (1.25, 92), (2, 70), (2.75, 41))
+    # Collapse from a single tremolo into a close F#–G#–A cluster and cut out.
+    t = 10 * 3.5
+    tremolo.note(t + 1, 2.5, 66, 68)
+    tremolo.chord(t + 3.5, 2, (66, 68, 69, 75), 82)
+    tremolo.expression(t, (0, 24), (1, 31), (2, 65), (3, 111), (3.75, 124), (5, 76), (5.5, 0))
+    box.note(15 * 3.5 + 1.5, 0.25, 73, 18)
+    return box, glass, flute, pizz, tremolo
+
+
+def compose_betelgeuse() -> tuple[TrackSpec, ...]:
+    bass = TrackSpec("Collapsing Contrabass", 0, 43, pan=53, volume=99, reverb=82,
+                     clefs=BASS, bend_range=5)
+    sub = TrackSpec("Seismic Synth Bass", 1, 38, volume=98, reverb=35, clefs=BASS, bend_range=12)
+    strings = TrackSpec("Tremolo Cluster", 2, 44, pan=74, volume=83, reverb=103, chorus=20)
+    horn = TrackSpec("Distant French Horn", 3, 60, pan=42, volume=83, reverb=101, clefs=BASS)
+    timpani = TrackSpec("Muffled Timpani", 4, 47, pan=59, volume=99, reverb=82, clefs=BASS)
+    echoes = TrackSpec("Alien Echoes", 5, 102, pan=86, volume=68, reverb=102, chorus=45,
+                       bend_range=7)
+    metal = kit("Metallic Percussion", 65, 98)
+    # Irregular collapses leave exposed beats before the next attack.
+    for bar, pitch, length, depth, weight in (
+        (1, 36, 3.5, 4400, 55), (2, 37, 2.5, 4850, 49), (4, 31, 3.5, 2100, 59),
+        (5, 36, 2.5, 2900, 65), (7, 30, 3.5, 2000, 69), (8, 37, 3.5, 1700, 72),
+        (9, 36, 3.75, 820, 93), (10, 37, 3.5, 330, 97), (11, 36, 2.75, 550, 89),
+        (12, 42, 3.75, 250, 93), (13, 36, 3, 1300, 78), (15, 31, 2.75, 3400, 51),
+    ):
+        t = (bar - 1) * 4
+        bass.note(t, length, pitch, weight)
+        bass.glide(t + 0.5, length - 0.75, BEND_CENTER, depth // 2 + 3800)
+        bass.bends.append(PitchBend(t + length, BEND_CENTER))
+        if bar >= 4 and bar != 15:
+            sub.note(t + 0.25, length - 0.25, pitch - 5, weight - 5)
+            sub.glide(t + 0.5, length - 0.75, BEND_CENTER, depth, steps=32)
+            sub.bends.append(PitchBend(t + length, BEND_CENTER))
+    for bar, pitches in (
+        (2, (60, 61)), (5, (54, 61, 67)), (6, (60, 66, 67)), (8, (61, 66)),
+        (9, (60, 61, 66, 67)), (10, (60, 61, 66, 67)), (11, (61, 67, 72)),
+        (12, (60, 61, 66, 67)), (13, (54, 60, 61)), (15, (60, 61)),
+    ):
+        t = (bar - 1) * 4
+        peak = 122 if 9 <= bar <= 12 else 81
+        strings.chord(t + 0.75, 3, pitches, 72 if peak > 100 else 56)
+        strings.expression(t, (0, 24), (0.75, 40), (1.5, 65), (2.5, peak), (3.75, 28))
+    for bar, first, second in ((3, 48, 49), (6, 54, 53), (8, 49, 48), (10, 55, 49), (12, 54, 48), (16, 49, 48)):
+        t = (bar - 1) * 4
+        horn.phrase(t, ((0.5, 1.5, first, 52), (2.25, 1, second, 62 if bar >= 8 else 47)))
+    for bar, pulses in (
+        (1, (0, 0.75)), (3, (2.5, 3)), (5, (0.5, 1.25)), (6, (3,)),
+        (7, (0, 1.5, 2)), (8, (2.25, 2.75, 3.5)), (9, (0, 0.75, 2.5)),
+        (10, (0, 1.25, 1.75, 3.25)), (11, (0, 2.5, 3)), (12, (0, 0.75, 1.75, 3.5)),
+        (13, (0.5, 1)), (16, (2.5, 3.25)),
+    ):
+        t = (bar - 1) * 4
+        for j, offset in enumerate(pulses):
+            timpani.note(t + offset, 0.5, 36 if j % 2 == 0 else 37,
+                         (86 if 9 <= bar <= 12 else 63) - j * 8)
+    for bar, pitch in ((3, 73), (6, 78), (8, 79), (10, 85), (12, 78), (14, 73), (16, 66)):
+        t = (bar - 1) * 4
+        echoes.note(t + 1, 2.5, pitch, 54 if 8 <= bar <= 12 else 36)
+        echoes.glide(t + 1, 2, 9900, 5100)
+        echoes.bends.append(PitchBend(t + 3.5, BEND_CENTER))
+        metal.phrase(t, ((1.75, 0.5, 51, 39), (2.5, 0.25, 56, 29), (3.25, 0.5, 49, 33)))
+    return bass, sub, strings, horn, timpani, echoes, metal
+
+
+def compose_andromeda() -> tuple[TrackSpec, ...]:
+    bass = TrackSpec("Rolling Analog Bass", 0, 39, volume=93, reverb=30, clefs=BASS)
+    brass = TrackSpec("Analog Synth Brass", 1, 62, pan=58, volume=91, reverb=66, chorus=38,
+                      bend_range=3)
+    lead = TrackSpec("Saw Lead", 2, 81, pan=71, volume=84, reverb=52, chorus=19)
+    choir = TrackSpec("Celestial Choir", 3, 52, pan=46, volume=84, reverb=74, chorus=18)
+    drums = kit("Cinematic Percussion", 90, 58)
+    harmony = (
+        (43, 58, 62, 69), (43, 57, 62, 65), (48, 55, 64, 70), (48, 55, 62, 64),
+        (46, 57, 62, 65), (53, 57, 64, 72), (48, 55, 64, 69), (50, 57, 60, 65),
+        (43, 58, 62, 69), (48, 64, 67, 70), (46, 57, 62, 65), (50, 53, 60, 69),
+        (43, 58, 65, 69), (48, 64, 67, 74), (46, 62, 65, 72), (53, 64, 67, 69),
+        (48, 58, 64, 67), (50, 60, 65, 69), (46, 57, 62, 65), (50, 57, 60, 65),
+    )
+    replies = (
+        (74, 77, 76), (77, 76, 74), (79, 81, 82), (81, 79, 76),
+        (82, 81, 77), (74, 77, 81), (79, 84, 82), (81, 77, 74),
+        (77, 81, 82), (84, 82, 79), (86, 84, 81), (84, 81, 77),
+        (86, 89, 93), (88, 91, 94), (93, 89, 86), (88, 93, 91),
+        (88, 86, 84), (81, 84, 86), (82, 81, 77), (77, 76, 74),
+    )
+    for i, (root, low, middle, high) in enumerate(harmony):
+        t = i * 5
+        peak = 12 <= i < 18
+        lift = 13 if peak else 6 if i >= 8 else 0
+        arp = (root, root + 12, low - 12, middle - 12, root + 12, high - 12,
+               root, middle - 12, low - 12, root + 12)
+        for j, pitch in enumerate(arp):
+            bass.note(t + j * 0.5, 0.5, pitch, (73, 53, 60, 58, 62, 54, 71, 54, 63, 57)[j] + lift)
+        if i % 2 == 0 or peak:
+            brass.chord(t, 2.75, (root + 12, low, middle, high), 66 + lift)
+            brass.glide(t, 0.5, 6290 if peak else 6870, BEND_CENTER, steps=12)
+            brass.expression(t, (0, 57), (0.5, 75), (1, 97), (1.75, 116), (2.5, 87))
+        else:
+            brass.chord(t + 3, 1.75, (low, middle, high), 60 + lift)
+            brass.glide(t + 3, 0.375, 6900, BEND_CENTER, steps=12)
+            brass.expression(t, (3, 65), (3.5, 99), (4.5, 79))
+        first, second, third = replies[i]
+        if i in (0, 2, 4, 6):
+            lead.phrase(t, ((2.5, 0.5, first, 67), (3, 1, second, 76), (4, 0.75, third, 64)))
+        elif i >= 8:
+            lead.phrase(t, ((0.5, 1.5, first, 72 + lift), (2, 0.5, second, 66 + lift),
+                            (2.5, 2, third, 78 + lift), (4.5, 0.5, second, 63 + lift)))
+        if i % 2 or peak:
+            choir.chord(t + (0 if peak else 0.5), 3, (low, middle), 52 + lift)
+            choir.phrase(t, ((1, 1.75, high, 58 + lift), (3, 1.5, high + 5, 52 + lift)))
+        drums.phrase(t, ((0, 0.75, 35, 77 + lift), (3, 0.75, 41, 67 + lift)))
+        if i % 2 or peak:
+            drums.phrase(t, ((2.5, 0.5, 45, 63 + lift), (4.5, 0.5, 48, 68 + lift)))
+        if i in (0, 8, 12, 16):
+            drums.note(t, 2, 49, 72 + lift)
+    return bass, brass, lead, choir, drums
+
+
+def compose_neon() -> tuple[TrackSpec, ...]:
+    bass = TrackSpec("Octave Synth Bass", 0, 38, volume=103, reverb=5, clefs=BASS)
+    lead = TrackSpec("Neon Sawtooth", 1, 81, pan=63, volume=91, reverb=24, chorus=15)
+    square = TrackSpec("Square-Wave Arpeggio", 2, 80, pan=79, volume=72, reverb=14, chorus=16)
+    polysynth = TrackSpec("Polysynth Chords", 3, 90, pan=50, volume=84, reverb=16, chorus=24)
+    drums = kit("Synthwave Drum Kit", 108, 10)
+    tonic = (38, 57, 60, 62, 64)
+    subdominant = (43, 59, 62, 66, 69)
+    relative = (41, 57, 60, 64, 67)
+    dominant = (45, 61, 64, 67, 71)
+    lydian = (38, 57, 61, 66, 68)
+    harmony = (
+        tonic, tonic, subdominant, subdominant, relative, subdominant, tonic, dominant,
+        relative, relative, subdominant, subdominant, dominant, dominant, tonic, dominant,
+        lydian, subdominant, relative, dominant, lydian, subdominant, relative, dominant,
+        lydian, subdominant, tonic, dominant, tonic, relative, subdominant, dominant,
+    )
+    hook = ((74, 77, 81, 79), (81, 84, 83, 81), (77, 76, 74, 72), (76, 79, 81, 73),
+            (78, 80, 85, 81), (83, 86, 85, 83), (84, 81, 79, 76), (88, 85, 83, 81))
+    for i, (root, low, middle, upper, top) in enumerate(harmony):
+        t = 4 * i
+        drop = 16 <= i < 28
+        lift = 10 if drop else 0
+        for beat in range(4):
+            drums.note(t + beat, 0.5, 36, (110, 99, 104, 102)[beat])
+        for beat in (1, 3):
+            drums.note(t + beat, 0.25, 40 if drop else 38, 101 + lift)
+            if drop:
+                drums.note(t + beat + 0.25, 0.25, 38, 56)
+        for slot in range(16):
+            open_hat = slot in ((6, 14) if drop else (14,))
+            drums.note(t + slot * 0.25, 0.25, 46 if open_hat else 42,
+                       (54, 44, 72, 49)[slot % 4] + lift)
+        if i % 8 == 7:
+            for j, tom in enumerate((48, 45, 41, 45, 48, 41)):
+                drums.note(t + 2.5 + j * 0.25, 0.25, tom, 76 + 4 * j)
+        if i in (0, 8, 16, 24, 28):
+            drums.note(t, 1, 49, 87 + lift)
+        for j, octave in enumerate((0, 12, 0, 12, 0, 12, 7 if i % 4 == 3 else 0, 12)):
+            bass.note(t + j * 0.5, 0.5, root + octave,
+                      (92, 72, 86, 78, 91, 74, 85, 73)[j] + lift, gate=0.72)
+        if i not in (8, 9, 14, 15, 31):
+            pool = (low, middle, upper, top, low + 12, middle + 12, upper + 12, top + 12)
+            order = (0, 2, 4, 3, 1, 3, 5, 4, 2, 4, 6, 5, 3, 5, 7, 6)
+            if i % 4 == 3:
+                order = order[:8] + order[8:][::-1]
+            for j, index in enumerate(order):
+                square.note(t + j * 0.25, 0.25, pool[index], (53, 59, 66, 50)[j % 4] + lift,
+                            gate=0.65)
+        for offset in ((0, 1.5, 2.5, 3.5) if drop else (0.5, 2.5)):
+            polysynth.chord(t + offset, 0.5 if drop else 1, (low, middle, upper, top), 65 + lift)
+        if i in (1, 3, 5, 7, 10, 12, 13, 15) or 16 <= i <= 30:
+            first, second, third, fourth = hook[i % 4 + (4 if drop else 0)]
+            if i in (12, 13):
+                first, second, third, fourth = (pitch - 12 for pitch in (first, second, third, fourth))
+            lead.phrase(t, ((0, 0.75, first, 81 + lift), (1, 0.5, second, 75 + lift),
+                            (1.5, 1.25, third, 89 + lift), (3, 0.75, fourth, 74 + lift)))
+        if i == 31:
+            lead.phrase(t, ((0.5, 0.5, 76, 72), (1.5, 0.5, 73, 64), (3.5, 0.5, 69, 68)))
+    return bass, lead, square, polysynth, drums
+
+
+def compose_opus() -> tuple[TrackSpec, ...]:
+    organ = TrackSpec("Church Organ", 0, 19, volume=99, reverb=94, clefs=GRAND)
+    aahs = TrackSpec("Choir Aahs", 1, 52, pan=47, volume=86, reverb=99, chorus=17)
+    oohs = TrackSpec("Voice Oohs", 2, 53, pan=78, volume=86, reverb=101, chorus=20, clefs=BASS)
+    brass = TrackSpec("Brass Section", 3, 61, pan=54, volume=82, reverb=90, clefs=BASS)
+    strings = TrackSpec("Low Strings", 4, 48, pan=72, volume=87, reverb=92, clefs=BASS)
+    bells = TrackSpec("Cathedral Bells", 5, 14, pan=44, volume=88, reverb=109)
+    timpani = TrackSpec("Timpani", 6, 47, volume=90, reverb=97, clefs=BASS)
+    # Pedal, tenor, alto, and soprano for the chorale, with G# at the cadences.
+    harmony = (
+        (33, 52, 60, 69), (40, 52, 59, 68), (33, 57, 60, 72), (44, 56, 59, 74),
+        (41, 53, 60, 69), (38, 57, 62, 77), (35, 53, 62, 71), (40, 56, 62, 76),
+        (45, 57, 64, 72), (41, 57, 60, 77), (38, 53, 62, 74), (40, 56, 59, 68),
+        (33, 52, 60, 81), (36, 55, 64, 79), (41, 57, 60, 77), (38, 57, 62, 81),
+        (35, 53, 62, 83), (40, 56, 59, 80), (33, 57, 60, 76), (40, 56, 62, 71),
+    )
+    scale = (57, 59, 60, 62, 64, 65, 68, 69, 71, 72, 74, 76, 77, 80, 81, 83)
+    entry = (7, 6, 9, 10, 7, 12, 8, 11, 9, 12, 10, 6, 14, 13, 12, 14, 15, 13, 11, 8)
+    for i, (pedal, tenor, alto, soprano) in enumerate(harmony):
+        t = 4 * i
+        peak = 12 <= i < 18
+        weight = 16 if peak else 7 if i >= 8 else 0
+        organ.note(t, 2.5, pedal - 12, 75 + weight, staff=2)
+        organ.note(t + 2.5, 1.5, pedal - 5, 61 + weight, staff=2)
+        subject = (0, -1, -2, 0, 2, 1) if i % 4 < 2 else (0, 1, -1, -2, -3, -1)
+        if i % 4 == 3 or i == 19:
+            subject = (0, -1, -2, -3, -1, 0)
+        if peak:
+            rhythm = ((0, 0.75), (0.75, 0.25), (1, 0.25), (1.25, 0.25), (1.5, 0.5), (2, 0.5))
+        else:
+            rhythm = ((0, 1), (1, 0.5), (1.5, 0.5), (2, 0.5), (2.5, 0.5), (3, 1))
+        for j, ((offset, length), interval) in enumerate(zip(rhythm, subject, strict=True)):
+            degree = entry[i] + interval
+            pitch = scale[degree % len(scale)] + (12 if degree >= len(scale) else 0)
+            organ.note(t + offset, length, pitch, (79, 67, 70, 76, 81, 73)[j] + weight)
+        for j, pitch in enumerate((tenor, alto, tenor + 2, tenor, alto - 2, tenor - 2)):
+            organ.note(t + 1 + j * 0.5, 0.5, pitch, (57, 64, 59, 65, 62, 57)[j] + weight, staff=2)
+        if peak:
+            organ.chord(t + 2.75, 1.25, (alto, soprano), 88 + weight)
+        if i >= 4:
+            aahs.note(t + 0.5, 2.25, soprano, 63 + weight)
+            aahs.note(t + 2.75, 1.25, soprano - 2, 55 + weight)
+            aahs.note(t, 3.5, alto, 59 + weight)
+            oohs.note(t, 3.5, tenor, 59 + weight)
+            oohs.note(t, 3.5, pedal, 62 + weight)
+        if i in (7, 11, 13, 15, 17, 19) or peak:
+            brass.chord(t, 1.5, (pedal, tenor, alto - 12), 66 + weight)
+            strings.chord(t, 3.5, (pedal + 12, alto - 24), 65 + weight)
+        if i in (0, 4, 8, 12, 14, 16, 17, 19):
+            bells.note(t, 3, pedal + 24, 68 + weight)
+        if i % 4 == 3 or peak:
+            timpani.phrase(t, ((0, 0.75, pedal + 12, 71 + weight),
+                               (2.5, 0.5, pedal + 7, 69 + weight),
+                               (3.5, 0.5, pedal + 12, 84 + weight)))
+    return organ, aahs, oohs, brass, strings, bells, timpani
+
+
+def compose_astra() -> tuple[TrackSpec, ...]:
+    bass = TrackSpec("Syncopated Synth Bass", 0, 39, volume=99, reverb=8, clefs=BASS)
+    matrix = TrackSpec("Bass + Lead Arpeggios", 1, 87, pan=46, volume=75, reverb=12, chorus=10)
+    celesta = TrackSpec("Celesta Arpeggios", 2, 8, pan=84, volume=82, reverb=14)
+    keys = TrackSpec("Electric Piano", 3, 4, pan=63, volume=86, reverb=16, chorus=19)
+    lead = TrackSpec("Calliope Lead", 4, 82, pan=66, volume=88, reverb=27, chorus=12)
+    drums = kit("Matrix Drum Kit", 104, 6)
+    tonic = (43, 59, 62, 66, 73)
+    second = (45, 57, 61, 64, 71)
+    submediant = (40, 55, 59, 62, 66)
+    mediant = (47, 59, 62, 66, 69)
+    dominant = (38, 57, 62, 64, 73)
+    harmony = (
+        tonic, tonic, second, tonic, submediant, second, dominant, tonic,
+        mediant, submediant, second, second, mediant, dominant, submediant, dominant,
+        tonic, second, mediant, dominant, submediant, second, tonic, dominant,
+        tonic, mediant, submediant, second, tonic, submediant, second, dominant,
+    )
+    themes = (
+        (79, 83, 85, 90), (88, 85, 83, 81), (83, 86, 90, 93), (93, 90, 85, 81),
+        (83, 86, 91, 95), (93, 90, 88, 85), (91, 90, 85, 83), (86, 83, 81, 78),
+        (91, 95, 97, 102), (100, 98, 95, 90), (95, 98, 102, 100), (97, 95, 90, 88),
+    )
+    for i, (root, low, middle, high, color) in enumerate(harmony):
+        t = 4 * i
+        peak = 16 <= i < 28
+        level = 9 if peak else 0
+        kick_slots = ((0, 6, 10, 13) if i % 2 == 0 else (0, 3, 8, 11, 14))
+        if i in (7, 15, 23, 31):
+            kick_slots = (0, 7, 10)
+        for j, slot in enumerate(kick_slots):
+            drums.note(t + slot / 4, 0.25, 36, (105, 88, 99, 90, 94)[j])
+        for slot in ((4, 7, 12, 15) if peak else (4, 12)):
+            drums.note(t + slot / 4, 0.25, 39 if slot in (4, 12) and i >= 8 else 37,
+                       (98 if slot in (4, 12) else 61) + level)
+        for slot in range(16):
+            if (slot + i) % 5 != 2:
+                drums.note(t + slot / 4, 0.25, 42 if slot % 2 == 0 else 70,
+                           (70 if (slot + i * 2) % 5 == 0 else 45) + level)
+        bass_pattern = ((0, 0), (3, 12), (5, 0), (6, 7), (9, 0), (11, 12), (14, 7), (15, 12))
+        if i % 2:
+            bass_pattern = ((0, 0), (2, 0), (4, 12), (7, 7), (8, 0), (11, 12), (13, 7))
+        for j, (slot, interval) in enumerate(bass_pattern):
+            bass.note(t + slot / 4, 0.25, root + interval, (92, 65, 80, 72)[j % 4] + level, gate=0.74)
+        pool = (low, middle, high, color, middle + 12)
+        for slot in range(16):
+            phase = (slot + i * 2) % 5
+            if (slot + i) % 4 in (0, 1):
+                matrix.note(t + slot / 4, 0.25, pool[phase], 70 + level - phase * 4, gate=0.56)
+            elif i < 8 or peak or i % 2:
+                pitch = pool[(slot * 2 + i) % 5] + 12
+                celesta.note(t + slot / 4, 0.25, pitch, 57 + level + phase * 3, gate=0.70)
+        for offset in ((0.75, 2, 3.25) if peak else (0.75, 2.75)):
+            keys.chord(t + offset, 0.5, (low, middle, high, color), 69 + level)
+        if peak:
+            a, b, c, d = themes[i - 16]
+            lead.phrase(t, ((0.25, 0.5, a, 81), (0.75, 0.25, b, 74),
+                            (1.25, 0.75, c, 86), (2, 1.25, d, 92), (3.5, 0.5, c, 71)))
+        elif i in (7, 11, 15, 29, 31):
+            lead.phrase(t, ((1.5, 0.5, high + 12, 67), (2.25, 0.75, color + 12, 74)))
+    return bass, matrix, celesta, keys, lead, drums
+
+
+def compose_s1() -> tuple[TrackSpec, ...]:
+    halo = TrackSpec("Veiled Halo", 0, 94, pan=49, volume=80, reverb=77, chorus=34)
+    sweep = TrackSpec("Sweep Pad", 1, 95, pan=77, volume=83, reverb=83, chorus=38, bend_range=7)
+    scifi = TrackSpec("Sci-Fi Tones", 2, 103, pan=88, volume=73, reverb=87, chorus=19, bend_range=5)
+    bells = TrackSpec("Recursive Tubular Bells", 3, 14, pan=40, volume=91, reverb=68)
+    bell_answer = TrackSpec("Tubular Bells, Canon Answer", 4, 14, pan=88, volume=79, reverb=78)
+    sub = TrackSpec("Pitch-Bent Sub Bass", 5, 38, volume=104, reverb=23, clefs=BASS, bend_range=12)
+    choir = TrackSpec("Dissonant Choir", 6, 52, volume=90, reverb=91, chorus=25)
+    drums = kit("Mechanical Percussion", 88, 25)
+    for i in range(16):
+        t = 4 * i
+        if i not in (1, 13):
+            drums.note(t + (0.75 if i % 2 else 0), 0.25, 75, 41 + 3 * (i % 4))
+        if i in (0, 4, 7, 9, 10, 11, 12, 14):
+            drums.note(t, 0.5, 35, 91 if 10 <= i <= 12 else 52)
+        if 10 <= i <= 12:
+            drums.phrase(t, ((1.75, 0.5, 41, 76), (3, 0.25, 35, 82), (3.5, 0.25, 75, 60)))
+    for bar, dyad in ((1, (61, 65)), (3, (62, 68)), (6, (61, 69)), (8, (59, 65)), (10, (62, 65)), (16, (61, 62))):
+        halo.chord((bar - 1) * 4 + 0.75, 2.5, dyad, 42 if bar < 6 or bar == 16 else 52)
+    for bar, pitch in ((2, 50), (5, 53), (8, 56), (10, 62), (13, 50)):
+        t = (bar - 1) * 4
+        sweep.note(t + 0.25, 3.5, pitch, 60 if bar in (10, 13) else 44)
+        sweep.glide(t + 0.25, 3, 6010, 12220, steps=24)
+        sweep.bends.append(PitchBend(t + 3.75, BEND_CENTER))
+        sweep.expression(t, (0.25, 44), (1.75, 82), (3, 107), (3.75, 35))
+    for bar, pitch in ((3, 74), (7, 77), (10, 85), (12, 86), (15, 68)):
+        t = (bar - 1) * 4
+        scifi.note(t + 1.5, 2, pitch, 47)
+        scifi.glide(t + 1.5, 1.75, 10500, 5800)
+        scifi.bends.append(PitchBend(t + 3.5, BEND_CENTER))
+    subject = (61, 62, 65, 68, 69, 68, 65, 62)
+    # The answer enters late and echoes the head of the subject an octave away.
+    for i, count in enumerate((1, 2, 3, 4, 6, 8)):
+        t = (4 + i) * 4
+        spacing = 4 / count
+        triplets = count in (3, 6)
+        duration = spacing if triplets else min(spacing, 1)
+        for j in range(count):
+            tuplet = ("start", "continue", "stop")[j % 3] if triplets else None
+            bells.note(t + j * spacing, duration, subject[j] + (12 if i >= 3 else 0),
+                       60 + i * 5 + (j % 3) * 4, tuplet=tuplet)
+        if count in (2, 3, 4):
+            for j in range(count - 1):
+                bell_answer.note(t + 1.5 + j, 0.5, subject[j] + 12, 48 + 4 * i)
+        if count in (6, 8):
+            for j in range(count - 2):
+                bell_answer.note(t + 1 + j * 0.5, 0.5, subject[j] - 12, 61 + 3 * i)
+    for i, (pitch, cluster) in enumerate(((37, (49, 50, 53, 56)), (38, (50, 53, 57, 61)), (37, (49, 50, 53, 59)))):
+        t = (10 + i) * 4
+        sub.note(t, 3.5, pitch, 105 - 3 * i)
+        sub.glide(t + 0.25, 3, BEND_CENTER, 520 + i * 390, steps=32)
+        sub.bends.append(PitchBend(t + 3.5, BEND_CENTER))
+        choir.chord(t + 0.5, 3, cluster, 86 - i * 4)
+        choir.expression(t, (0, 69), (0.5, 100), (1.5, 122), (3.25, 50), (3.5, 0))
+        if i == 0:
+            bells.chord(t, 2, (49, 61, 62), 96)
+    return halo, sweep, scifi, bells, bell_answer, sub, choir, drums
+
+
+CELESTIAL, FRONTIER = (group["group_id"] for group in GROUPS)
+SCORES = [
+    Score(DEFAULT_TRACK_ID, "Nocturnus Cygni", "Solo Piano", "D Lydian",
+          66, 587.33, LYDIAN, CELESTIAL, 3, compose_tracks, (3, 4), 24, (9, 17, 21),
+          reverb_room=0.64, reverb_damp=0.42, reverb_level=0.46, chorus_level=0.0,
+          gain=0.62, target_lufs=-22),
+    Score("sirius-light-of-heaven", "Sirius, Light of Heaven", "Symphonic Orchestra", "E Lydian",
+          112, 659.25, LYDIAN, CELESTIAL, 5, compose_sirius, (4, 4), 24, (9, 17, 23),
+          reverb_room=0.77, reverb_damp=0.37, reverb_level=0.53, chorus_level=0.0,
+          gain=0.40, target_lufs=-20),
+    Score("pleiades-seven-sisters", "Pleiades, the Seven Weeping Sisters", "Silent Suspense", "F# Dorian",
+          62, 739.99, DORIAN, CELESTIAL, 4, compose_pleiades, (7, 8), 16, (6, 11, 13),
+          reverb_room=0.49, reverb_damp=0.60, reverb_level=0.31, chorus_level=0.18,
+          gain=0.43, target_lufs=-27),
+    Score("betelgeuse-dying-ember", "Betelgeuse, Ember of the Hunter", "Cosmic Horror", "C Phrygian/Locrian",
+          58, 523.25, PHRYGIAN, CELESTIAL, -4, compose_betelgeuse, (4, 4), 16, (5, 9, 13),
+          reverb_room=0.97, reverb_damp=0.48, reverb_level=0.80, chorus_level=0.50,
+          gain=0.32, target_lufs=-22),
+    Score("andromeda-chained-void", "Andromeda, the Chained Princess", "Futuristic Sci-Fi", "G Dorian",
+          92, 783.99, DORIAN, CELESTIAL, -1, compose_andromeda, (5, 4), 20, (9, 13, 19),
+          reverb_room=0.84, reverb_damp=0.29, reverb_level=0.58, chorus_level=0.65,
+          gain=0.42, target_lufs=-20),
+    Score("neon-endless-dreamer", "Neon, the Endless Dreamer", "Cyberpunk", "D Dorian/Lydian",
+          118, 587.33, LYDIAN, FRONTIER, 0, compose_neon, (4, 4), 32, (9, 17, 29),
+          reverb_room=0.24, reverb_damp=0.59, reverb_level=0.20, chorus_level=0.34,
+          gain=0.39, target_lufs=-18),
+    Score("opus-vaulted-choir", "Opus, Sovereign of the Vaulted Choir", "Cathedral Organ", "A Harmonic Minor",
+          84, 440.00, HARMONIC_MINOR, FRONTIER, 0, compose_opus, (4, 4), 20, (5, 13, 19),
+          reverb_room=0.99, reverb_damp=0.28, reverb_level=0.84, chorus_level=0.35,
+          gain=0.31, target_lufs=-21),
+    Score("astra-zenith-throne", "Astra, Weaver of the Zenith Throne", "Cyber Matrix", "G Lydian",
+          128, 783.99, LYDIAN, FRONTIER, 2, compose_astra, (4, 4), 32, (9, 17, 29),
+          reverb_room=0.19, reverb_damp=0.52, reverb_level=0.16, chorus_level=0.24,
+          gain=0.40, target_lufs=-18),
+    Score("s1-veiled-deity", "S-1, the Veiled Recursive Deity", "Cyber Horror", "C# Phrygian Dominant",
+          76, 554.37, PHRYGIAN_DOMINANT, FRONTIER, 3, compose_s1, (4, 4), 16, (5, 11, 14),
+          reverb_room=0.87, reverb_damp=0.41, reverb_level=0.64, chorus_level=0.52,
+          gain=0.38, target_lufs=-22),
+]
+
+
+def note_ticks(note: Note) -> tuple[int, int]:
+    return (round(note.start_beat * PPQ),
+            round((note.start_beat + note.duration_beats * note.gate) * PPQ))
+
+
+def validate_score(score: Score, tracks: tuple[TrackSpec, ...]) -> None:
+    first_b, first_c, turnaround = score.sections
+    if not 1 < first_b < first_c < turnaround <= score.bars:
+        raise ValueError(f"{score.id}: invalid section starts")
+    channels = set()
+    for spec in tracks:
+        part = f"{score.id}/{spec.name}"
+        if (not 0 <= spec.channel < 16 or spec.channel in channels or
+                spec.is_drum != (spec.channel == DRUM_CHANNEL)):
+            raise ValueError(f"{part}: invalid MIDI channel assignment")
+        channels.add(spec.channel)
+        pitch_ends: dict[int, int] = {}
+        if not spec.notes:
+            raise ValueError(f"{part}: empty instrument part")
+        for note in sorted(spec.notes, key=lambda item: item.start_beat):
+            start, end = note_ticks(note)
+            if not 0 <= start < end <= score.loop_ticks or not 0 < note.gate <= 1:
+                raise ValueError(f"{part}: invalid note timing at beat {note.start_beat}")
+            if not 0 <= note.pitch <= 127 or not 1 <= note.velocity <= 127:
+                raise ValueError(f"{part}: invalid MIDI note at beat {note.start_beat}")
+            if spec.is_drum and note.pitch not in DRUMS:
+                raise ValueError(f"{part}: unknown percussion pitch {note.pitch}")
+            if not 1 <= note.staff <= len(spec.clefs):
+                raise ValueError(f"{part}: invalid staff {note.staff}")
+            if start < pitch_ends.get(note.pitch, 0):
+                raise ValueError(f"{part}: overlapping pitch {note.pitch} at beat {note.start_beat}")
+            pitch_ends[note.pitch] = end
+            if round((note.start_beat + note.duration_beats) * PPQ) > score.loop_ticks:
+                raise ValueError(f"{part}: notation crosses the loop boundary")
+        for change in spec.controls:
+            if not (0 <= change.beat * PPQ <= score.loop_ticks and
+                    0 <= change.number <= 127 and 0 <= change.value <= 127):
+                raise ValueError(f"{part}: invalid control change {change}")
+        for bend in spec.bends:
+            if not (0 <= bend.beat * PPQ <= score.loop_ticks and 0 <= bend.value <= 16383):
+                raise ValueError(f"{part}: invalid pitch bend {bend}")
+
+
 def _vlq(value: int) -> bytes:
+    if not 0 <= value <= 0x0FFFFFFF:
+        raise ValueError(f"MIDI variable-length value out of range: {value}")
     out = [value & 0x7F]
     value >>= 7
     while value:
         out.append((value & 0x7F) | 0x80)
         value >>= 7
-    out.reverse()
-    return bytes(out)
+    return bytes(reversed(out))
 
 
 def _meta(meta_type: int, payload: bytes) -> bytes:
     return bytes([0xFF, meta_type]) + _vlq(len(payload)) + payload
 
 
-def _encode_track(events: list[tuple[int, int, bytes]]) -> bytes:
-    events.sort(key=lambda item: (item[0], item[1]))
+def _encode_track(events: list[tuple[int, int, bytes]], end_tick: int) -> bytes:
     body = bytearray()
     last_tick = 0
-    for tick, _, payload in events:
-        delta = max(0, tick - last_tick)
-        body.extend(_vlq(delta))
+    for tick, _, payload in sorted(events, key=lambda item: (item[0], item[1])):
+        body.extend(_vlq(tick - last_tick))
         body.extend(payload)
         last_tick = tick
-    body.extend(_vlq(0))
+    body.extend(_vlq(end_tick - last_tick))
     body.extend(_meta(0x2F, b""))
     return b"MTrk" + struct.pack(">I", len(body)) + bytes(body)
 
 
-def compose_tracks() -> list[TrackSpec]:
-    """Compose a 16-bar D Lydian nocturne (64s at 60 BPM) for MuseScore General."""
-    # Four 4-bar harmonic plates: Dmaj9(#11) -> Bm9 -> Gmaj7(#11) -> A6/9sus4
-    string_notes: list[Note] = [
-        # Bars 1-4: Dmaj9(#11)
-        Note(0.0, 16.0, 38, 52),   # D2
-        Note(0.0, 15.8, 45, 46),   # A2
-        Note(2.0, 13.8, 52, 42),   # E3
-        # Bars 5-8: Bm9
-        Note(16.0, 16.0, 35, 52),  # B1
-        Note(16.0, 15.8, 42, 46),  # F#2
-        Note(18.0, 13.8, 50, 42),  # D3
-        # Bars 9-12: Gmaj7(#11)
-        Note(32.0, 16.0, 31, 50),  # G1
-        Note(32.0, 15.8, 43, 46),  # G2
-        Note(34.0, 13.8, 50, 42),  # D3
-        # Bars 13-16: A6/9sus4
-        Note(48.0, 16.0, 33, 50),  # A1
-        Note(48.0, 15.8, 45, 45),  # A2
-        Note(50.0, 13.8, 52, 40),  # E3
-    ]
-
-    warm_pad_notes: list[Note] = [
-        # Bars 1-4: D2/F#3/A3/E4
-        Note(0.0, 16.0, 54, 46),   # F#3
-        Note(0.0, 16.0, 57, 44),   # A3
-        Note(4.0, 12.0, 64, 40),   # E4
-        # Bars 5-8: Bm9
-        Note(16.0, 16.0, 54, 46),  # F#3
-        Note(16.0, 16.0, 59, 44),  # B3
-        Note(20.0, 12.0, 61, 40),  # C#4
-        # Bars 9-12: Gmaj7(#11)
-        Note(32.0, 16.0, 55, 46),  # G3
-        Note(32.0, 16.0, 59, 44),  # B3
-        Note(36.0, 12.0, 66, 40),  # F#4
-        # Bars 13-16: A6/9sus4
-        Note(48.0, 16.0, 57, 46),  # A3
-        Note(48.0, 16.0, 59, 42),  # B3
-        Note(52.0, 12.0, 64, 40),  # E4
-    ]
-
-    bowed_glass_notes: list[Note] = [
-        # High crystalline sustained overtones (Lydian #11 color)
-        Note(1.0, 14.0, 66, 36),   # F#4
-        Note(5.0, 10.5, 68, 30),   # G#4 (#11)
-        Note(8.0, 7.5, 73, 32),    # C#5
-        Note(17.0, 14.0, 69, 36),  # A4
-        Note(21.0, 10.5, 73, 32),  # C#5
-        Note(25.0, 6.5, 78, 28),   # F#5
-        Note(33.0, 14.0, 71, 36),  # B4
-        Note(37.0, 10.5, 73, 32),  # C#5 (#11 over G)
-        Note(41.0, 6.5, 76, 30),   # E5
-        Note(49.0, 14.0, 69, 34),  # A4
-        Note(53.0, 10.5, 73, 32),  # C#5
-        Note(57.0, 6.5, 74, 28),   # D5 (anticipating Dmaj9)
-    ]
-
-    harp_notes: list[Note] = [
-        # Sparse plucked constellation figures
-        Note(0.5, 3.5, 62, 46),    # D4
-        Note(2.0, 3.5, 69, 48),    # A4
-        Note(3.5, 4.0, 76, 44),    # E5
-        Note(8.0, 3.5, 66, 46),    # F#4
-        Note(9.5, 3.5, 73, 44),    # C#5
-        Note(11.5, 4.0, 78, 42),   # F#5
-        Note(16.5, 3.5, 59, 46),   # B3
-        Note(18.0, 3.5, 66, 48),   # F#4
-        Note(19.5, 4.0, 73, 44),   # C#5
-        Note(24.0, 3.5, 69, 46),   # A4
-        Note(26.0, 4.0, 74, 42),   # D5
-        Note(28.5, 3.5, 78, 40),   # F#5
-        Note(32.5, 3.5, 55, 46),   # G3
-        Note(34.0, 3.5, 62, 48),   # D4
-        Note(35.5, 4.0, 71, 44),   # B4
-        Note(40.0, 3.5, 66, 46),   # F#4
-        Note(42.0, 3.5, 73, 44),   # C#5
-        Note(44.5, 3.5, 76, 40),   # E5
-        Note(48.5, 3.5, 57, 46),   # A3
-        Note(50.0, 3.5, 64, 46),   # E4
-        Note(52.0, 4.0, 71, 44),   # B4
-        Note(56.0, 3.5, 66, 44),   # F#4
-        Note(58.5, 3.5, 73, 42),   # C#5
-        Note(61.0, 3.0, 74, 40),   # D5
-    ]
-
-    celesta_notes: list[Note] = [
-        # High star-like chimes spaced thinly across bars
-        Note(6.0, 2.5, 81, 36),    # A5
-        Note(7.5, 3.0, 85, 32),    # C#6
-        Note(13.0, 2.5, 80, 30),   # G#5
-        Note(14.5, 2.5, 78, 34),   # F#5
-        Note(22.0, 2.5, 85, 34),   # C#6
-        Note(23.5, 3.0, 83, 32),   # B5
-        Note(29.0, 2.5, 81, 34),   # A5
-        Note(38.0, 2.5, 85, 36),   # C#6
-        Note(39.5, 3.0, 86, 32),   # D6
-        Note(45.0, 2.5, 83, 30),   # B5
-        Note(54.0, 2.5, 88, 34),   # E6
-        Note(55.5, 3.0, 85, 32),   # C#6
-        Note(60.0, 3.5, 81, 32),   # A5
-    ]
-
-    return [
-        TrackSpec("P1", "String Ensemble", 0, 48, 48, 86, 108, 28, ("F", 4), string_notes),
-        TrackSpec("P2", "Warm Pad", 1, 89, 54, 78, 112, 42, ("G", 2), warm_pad_notes),
-        TrackSpec("P3", "Bowed Glass", 2, 92, 78, 66, 118, 56, ("G", 2), bowed_glass_notes),
-        TrackSpec("P4", "Orchestral Harp", 3, 46, 38, 76, 98, 18, ("G", 2), harp_notes),
-        TrackSpec("P5", "Celesta", 4, 8, 88, 64, 116, 22, ("G", 2), celesta_notes),
-    ]
+def _bend_bytes(channel: int, value: int) -> bytes:
+    return bytes([0xE0 | channel, value & 0x7F, value >> 7])
 
 
-def chord(notes: list[Note], start: float, length: float, pitches: tuple[int, ...], velocity: int) -> None:
-    notes.extend(Note(start, length, pitch, velocity) for pitch in pitches)
-
-
-def figure(notes: list[Note], start: float, spacing: float, length: float,
-           pitches: tuple[int, ...], velocities: tuple[int, ...]) -> None:
-    notes.extend(Note(start + index * spacing, length, pitch, velocity)
-                 for index, (pitch, velocity) in enumerate(zip(pitches, velocities, strict=True)))
-
-
-def orchestra(*parts: tuple[str, int, int, int, list[Note]]) -> list[TrackSpec]:
-    return [
-        TrackSpec(f"P{i + 1}", name, i, program, pan, volume, 106, 24,
-                  ("F", 4) if min(note.pitch for note in notes) < 48 else ("G", 2), notes)
-        for i, (name, program, pan, volume, notes) in enumerate(parts)
-    ]
-
-
-def compose_sirius() -> list[TrackSpec]:
-    harp, bells, strings, celesta = [], [], [], []
-    tides = [
-        (40, (59, 63, 66, 70, 71, 76), (52, 56, 59, 66)),
-        (47, (54, 59, 63, 68, 70, 75), (54, 59, 63, 68)),
-        (44, (56, 59, 63, 66, 71, 80), (52, 56, 59, 63)),
-        (42, (58, 61, 64, 68, 70, 78), (54, 58, 61, 68)),
-    ]
-    for phrase, (bass, tide, harmony) in enumerate(tides):
-        beat = 18 * phrase
-        chord(strings, beat, 9, (bass, *harmony[:2]), 47)
-        chord(strings, beat + 9, 9, (bass, *harmony[2:]), 43)
-        for bar in (0, 9):
-            figure(harp, beat + bar + 0.5, 0.5, 1, tide, (44, 49, 55, 61, 54, 46))
-        figure(harp, beat + 13, 0.75, 1.25, tide[::-1], (56, 53, 48, 43, 39, 34))
-        figure(celesta, beat + 5, 1.25, 1.5, tide[-3:], (41, 46, 36))
-        bells.extend([Note(beat + 4, 2.5, bass + 24, 43),
-                      Note(beat + 12, 3.0, tide[-2], 36)])
-    return orchestra(("Rising Tide Harp", 46, 42, 86, harp), ("Temple Bells", 14, 83, 65, bells),
-                     ("Radiant Strings", 48, 61, 78, strings), ("Dawn Celesta", 8, 88, 65, celesta))
-
-
-def compose_pleiades() -> list[TrackSpec]:
-    celesta, harp, pad = [], [], []
-    sisters = [
-        ((78, 81, 83, 85, 88, 92, 90), (42, 57, 61, 64)),
-        ((76, 81, 83, 87, 90, 93, 88), (47, 54, 63, 69)),
-        ((81, 83, 85, 88, 90, 95, 93), (51, 57, 61, 66)),
-        ((80, 83, 85, 88, 90, 92, 78), (49, 56, 59, 64)),
-    ]
-    for phrase, (stars, harmony) in enumerate(sisters):
-        beat = 16 * phrase
-        chord(pad, beat, 16, harmony, 40)
-        for offset, pitches in ((1, stars), (9, (*stars[:6][::-1], stars[-1]))):
-            # Six clear attacks and Merope's quiet, shorter seventh.
-            figure(celesta, beat + offset, 0.5, 1.5, pitches[:6], (45, 47, 51, 53, 48, 41))
-            celesta.append(Note(beat + offset + 3, 0.5, pitches[-1], 19))
-            figure(harp, beat + offset + 0.25, 0.5, 1.25,
-                   tuple(pitch - 12 for pitch in pitches), (36, 39, 40, 38, 34, 31, 15))
-    return orchestra(("Seven Sisters Celesta", 8, 83, 80, celesta),
-                     ("Seven Sisters Harp", 46, 39, 70, harp), ("Warm Pad", 89, 64, 81, pad))
-
-
-def compose_betelgeuse() -> list[TrackSpec]:
-    bass, horn, strings, pad = [], [], [], []
-    embers = [
-        (24, (48, 55, 58), (55, 56, 55)),
-        (25, (49, 56, 60), (53, 55, 49)),
-        (32, (48, 51, 56), (60, 58, 56)),
-        (31, (43, 49, 58), (55, 49, 48)),
-    ]
-    for phrase, (pedal, harmony, calls) in enumerate(embers):
-        beat = 14 * phrase
-        bass.extend([Note(beat, 7, pedal, 56), Note(beat + 7, 7, pedal, 49)])
-        chord(strings, beat, 14, harmony, 45)
-        chord(pad, beat + 2, 11, (harmony[0] - 12, harmony[1]), 34)
-        for offset, length, pitch, velocity in zip((1, 5, 9), (4, 3, 5), calls, (43, 56, 38), strict=True):
-            horn.append(Note(beat + offset, length, pitch, velocity))
-    return orchestra(("Volcanic Contrabass", 43, 57, 91, bass), ("Hunter's Horn", 60, 76, 77, horn),
-                     ("Slow Strings", 49, 43, 81, strings), ("Ember Pad", 89, 63, 72, pad))
-
-
-def compose_andromeda() -> list[TrackSpec]:
-    glass, choir, harp, horn = [], [], [], []
-    arms = [
-        ((43, 55, 58, 62), (62, 67, 70, 74, 79), 50),
-        ((48, 55, 60, 64), (64, 67, 72, 76, 79), 55),
-        ((46, 53, 58, 65), (65, 70, 74, 77, 82), 53),
-        ((50, 57, 60, 65), (65, 69, 72, 74, 77), 50),
-    ]
-    for phrase, (harmony, spiral, distant) in enumerate(arms):
-        beat = 16 * phrase
-        chord(choir, beat, 16, harmony[:3], 43)
-        choir.append(Note(beat + 6, 9, harmony[-1], 39))
-        figure(glass, beat + 1, 2.75, 3.75, spiral, (33, 38, 43, 37, 32))
-        figure(harp, beat + 2, 2.25, 2.5, tuple(pitch - 12 for pitch in spiral[::-1]),
-               (42, 40, 45, 38, 35))
-        horn.append(Note(beat + (10 - phrase), 5.5, distant, 36 + 3 * phrase))
-    return orchestra(("Spiral Bowed Glass", 92, 88, 75, glass), ("Coastal Choir", 52, 61, 82, choir),
-                     ("Chain Harp", 46, 34, 75, harp), ("Distant Horn", 60, 72, 64, horn))
-
-
-def compose_neon() -> list[TrackSpec]:
-    glass, crystal, celesta = [], [], []
-    dreams = [
-        ((42, 57, 61, 64, 68), (69, 73, 80), (85, 88, 92)),
-        ((38, 54, 57, 61, 64), (68, 74, 81), (80, 85, 90)),
-        ((42, 52, 57, 61, 68), (73, 76, 81), (92, 88, 85)),
-        ((38, 54, 57, 61, 64), (68, 73, 78), (90, 85, 80)),
-    ]
-    for phrase, (harmony, harmonics, lights) in enumerate(dreams):
-        beat = 16 * phrase
-        chord(crystal, beat, 16, harmony[:3], 41)
-        chord(crystal, beat + 4, 11.5, harmony[3:], 37)
-        figure(glass, beat + 0.5, 3, 9, harmonics, (41, 37, 32))
-        figure(celesta, beat + 7.5, 1.75, 2.5, lights, (37, 42, 31))
-    return orchestra(("Glass Harmonics", 92, 82, 79, glass),
-                     ("Crystal Pad", 98, 58, 82, crystal), ("Dream Celesta", 8, 41, 68, celesta))
-
-
-def compose_opus() -> list[TrackSpec]:
-    organ, choir, strings, bells = [], [], [], []
-    verses = [
-        ((33, 52, 57, 60), (64, 67, 69, 67)),
-        ((41, 48, 57, 60), (65, 64, 60, 62)),
-        ((36, 55, 60, 64), (67, 72, 71, 67)),
-        ((43, 50, 55, 59), (62, 65, 64, 59)),
-    ]
-    for phrase, (pedals, chant) in enumerate(verses):
-        beat = 15 * phrase
-        chord(organ, beat, 8, pedals, 45)
-        chord(organ, beat + 8, 7, (pedals[0], pedals[2], chant[-1]), 43)
-        chord(strings, beat, 15, (pedals[0] + 12, pedals[1] - 12), 44)
-        figure(choir, beat + 1, 3, 3, chant, (45, 49, 54, 44))
-        choir.append(Note(beat + 5, 9, pedals[-1] - 12, 36))
-        bells.extend([Note(beat, 4, pedals[0] + 24, 45), Note(beat + 12, 3, chant[-1] + 12, 32)])
-    return orchestra(("Vaulted Church Organ", 19, 61, 80, organ), ("Liturgical Choir", 52, 76, 85, choir),
-                     ("Deep Strings", 48, 44, 77, strings), ("Processional Bells", 14, 85, 62, bells))
-
-
-def compose_astra() -> list[TrackSpec]:
-    voices, celesta, left, right, viola = [], [], [], [], []
-    threads = [
-        ((55, 59, 62, 66), (79, 81, 83, 85, 86)),
-        ((57, 61, 64, 67), (81, 83, 85, 88, 90)),
-        ((52, 55, 59, 66), (83, 86, 88, 90, 93)),
-        ((54, 57, 61, 69), (81, 85, 86, 90, 85)),
-    ]
-    for phrase, (harmony, motif) in enumerate(threads):
-        beat = 18 * phrase
-        chord(voices, beat, 9, harmony[1:], 41)
-        chord(voices, beat + 9, 9, (harmony[0], *harmony[2:]), 38)
-        figure(viola, beat, 4.5, 4.5, harmony, (47, 43, 46, 41))
-        for bar, harp in enumerate((left, right, left, right)):
-            start = beat + bar * 4.5
-            figure(celesta, start + (0.5 if bar % 2 else 1), 0.5, 1, motif, (41, 44, 49, 46, 38))
-            figure(harp, start, 0.75, 1.5, (*harmony[:3], harmony[3] + 12), (44, 47, 41, 37))
-    return orchestra(("Zenith Voices", 53, 64, 82, voices), ("Five-Note Celesta", 8, 73, 70, celesta),
-                     ("Left Harp", 46, 27, 76, left), ("Right Harp", 46, 102, 76, right),
-                     ("Viola", 41, 57, 75, viola))
-
-
-def compose_s1() -> list[TrackSpec]:
-    halo, choir, bells, bass = [], [], [], []
-    invocations = [
-        (25, (49, 53, 56, 59), (73, 74, 77)),
-        (26, (50, 54, 57, 61), (74, 77, 80)),
-        (33, (49, 53, 57, 59), (80, 81, 85)),
-        (32, (44, 47, 50, 56), (80, 74, 73)),
-    ]
-    for phrase, (pedal, harmony, call) in enumerate(invocations):
-        beat = 14 * phrase
-        bass.extend([Note(beat, 7, pedal, 49), Note(beat + 8, 6, pedal, 43)])
-        chord(halo, beat, 14, harmony[1:], 41)
-        chord(choir, beat + 2, 10, (harmony[0], harmony[2]), 35)
-        for offset, interval, octave, velocities in (
-            (0.5, 2, -12, (48, 42, 45)),
-            (5.5, 1, 0, (40, 35, 37)),
-            (8, 0.5, 12, (32, 28, 29)),
-            (9.25, 0.25, 24, (22, 20, 18)),
-        ):
-            figure(bells, beat + offset, interval, 2, tuple(pitch + octave for pitch in call), velocities)
-    return orchestra(("Veiled Halo", 94, 74, 82, halo), ("Hidden Choir", 52, 56, 74, choir),
-                     ("Recursive Tubular Bells", 14, 86, 74, bells), ("Contrabass", 43, 48, 89, bass))
-
-
-CELESTIAL, FRONTIER = (group["group_id"] for group in GROUPS)
-SCORES = [
-    Score(DEFAULT_TRACK_ID, "Nocturnus Cygni · Deneb, Watcher on the Cross",
-          "D Lydian", 60, 587.33, LYDIAN, CELESTIAL, 2, compose_tracks),
-    Score("sirius-light-of-heaven", "Sirius, Light of Heaven",
-          "E Lydian", 74, 659.25, LYDIAN, CELESTIAL, 5, compose_sirius, (4, 5) * 8),
-    Score("pleiades-seven-sisters", "Pleiades, the Seven Weeping Sisters",
-          "F# Dorian", 68, 739.99, DORIAN_AEOLIAN, CELESTIAL, 4, compose_pleiades),
-    Score("betelgeuse-dying-ember", "Betelgeuse, Ember of the Hunter",
-          "C Phrygian", 54, 523.25, PHRYGIAN, CELESTIAL, -4, compose_betelgeuse, (4, 3) * 8),
-    Score("andromeda-chained-void", "Andromeda, the Chained Princess",
-          "G Dorian", 62, 783.99, DORIAN_AEOLIAN, CELESTIAL, -1, compose_andromeda),
-    Score("neon-endless-dreamer", "Neon, the Endless Dreamer",
-          "D Lydian", 66, 587.33, LYDIAN, FRONTIER, 3, compose_neon),
-    Score("opus-vaulted-choir", "Opus, Sovereign of the Vaulted Choir",
-          "A Aeolian", 58, 440.00, DORIAN_AEOLIAN, FRONTIER, 0, compose_opus, (4, 4, 4, 3) * 4),
-    Score("astra-zenith-throne", "Astra, Weaver of the Zenith Throne",
-          "G Lydian", 72, 783.99, LYDIAN, FRONTIER, 2, compose_astra, (9,) * BARS, 8),
-    Score("s1-veiled-deity", "S-1, the Veiled Recursive Deity",
-          "C# Phrygian Dominant", 56, 554.37, PHRYGIAN_DOMINANT, FRONTIER, 3, compose_s1, (4, 3) * 8),
-]
-
-
-def write_midi(score: Score, tracks: list[TrackSpec], path: Path, passes: int = 1) -> None:
-    """Write a Standard MIDI File (Type 1) with optional loop repetition for tail-wrapped rendering."""
-    default = score.id == DEFAULT_TRACK_ID
-    title = "Nocturnus Cygni" if default else score.title
-    conductor_events: list[tuple[int, int, bytes]] = [
-        (0, 0, _meta(0x03, title.encode("utf-8"))),
-        (0, 2, _meta(0x59, struct.pack("bb", score.fifths, int(score.mode.endswith("Aeolian"))))),
+def write_midi(score: Score, tracks: tuple[TrackSpec, ...], path: Path, passes: int = 1) -> None:
+    """Write a Type 1 MIDI file with an exact end tick on every track."""
+    numerator, denominator = score.meter
+    end_tick = score.loop_ticks * passes
+    minor = score.mode.endswith("Harmonic Minor")
+    conductor = [
+        (0, 0, _meta(0x03, score.title.encode("utf-8"))),
+        (0, 1, _meta(0x58, bytes([numerator, denominator.bit_length() - 1, 96 // denominator, 8]))),
+        (0, 2, _meta(0x59, struct.pack("bb", score.fifths, minor))),
         (0, 3, _meta(0x51, score.tempo_us.to_bytes(3, "big"))),
+        (end_tick, 99, _meta(0x06, b"loop_end")),
     ]
-    tick = 0
-    prior_meter = None
-    phrase_ticks = []
-    for bar, numerator in enumerate(score.meters * passes):
-        if numerator != prior_meter:
-            denominator = score.beat_type.bit_length() - 1
-            conductor_events.append((tick, 1, _meta(0x58, bytes([numerator, denominator, 24, 8]))))
-            prior_meter = numerator
-        if bar % 4 == 0:
-            phrase_ticks.append(tick)
-        tick += numerator * 4 * PPQ // score.beat_type
-    total_ticks = tick
-    phrase_ticks.append(total_ticks)
-    conductor_events.append((total_ticks, 99, _meta(0x01, b"loop_end")))
-    chunks = [_encode_track(conductor_events)]
+    for repeat in range(passes):
+        base_tick = repeat * score.loop_ticks
+        for bar, label in score.section_labels.items():
+            conductor.append((base_tick + (bar - 1) * score.bar_ticks, 4, _meta(0x06, label.encode("ascii"))))
+    chunks = [_encode_track(conductor, end_tick)]
 
     for spec in tracks:
         ch = spec.channel
-        ev: list[tuple[int, int, bytes]] = [
-            (0, 0, _meta(0x03, spec.name.encode("ascii"))),
+        cc = 0xB0 | ch
+        events = [
+            (0, 0, _meta(0x03, spec.name.encode("utf-8"))),
             (0, 1, bytes([0xC0 | ch, spec.program])),
-            (0, 2, bytes([0xB0 | ch, 7, spec.volume])),   # channel volume
-            (0, 3, bytes([0xB0 | ch, 10, spec.pan])),     # stereo pan
-            (0, 4, bytes([0xB0 | ch, 91, spec.reverb])),  # reverb send
-            (0, 5, bytes([0xB0 | ch, 93, spec.chorus])),  # chorus send
+            (0, 2, bytes([cc, 7, spec.volume])),
+            (0, 2, bytes([cc, 10, spec.pan])),
+            (0, 2, bytes([cc, 91, spec.reverb])),
+            (0, 2, bytes([cc, 93, spec.chorus])),
         ]
-        # Shared slow expression across each four-bar phrase.
-        for start, end in pairwise(phrase_ticks):
-            for tick in range(start, end, PPQ // 2):
-                phase = (tick - start) / (end - start)
-                expr = round(92 + 24 * math.sin(math.pi * phase))
-                ev.append((tick, 6, bytes([0xB0 | ch, 11, expr])))
-        for p in range(passes):
-            base_beat = p * score.loop_beats
+        if spec.bends:
+            # RPN 0 sets bend sensitivity in semitones. Null RPN after setting it.
+            for controller, value in ((101, 0), (100, 0), (6, spec.bend_range), (38, 0), (101, 127), (100, 127)):
+                events.append((0, 3, bytes([cc, controller, value])))
+        for repeat in range(passes):
+            base_tick = repeat * score.loop_ticks
+            if spec.bends:
+                events.append((base_tick, 12, _bend_bytes(ch, BEND_CENTER)))
+            for bend in spec.bends:
+                events.append((base_tick + round(bend.beat * PPQ), 14, _bend_bytes(ch, bend.value)))
+            for change in spec.controls:
+                events.append((base_tick + round(change.beat * PPQ), 13, bytes([cc, change.number, change.value])))
             for note in spec.notes:
-                start_tick = round((base_beat + note.start_beat) * PPQ)
-                end_tick = round((base_beat + note.start_beat + note.duration_beats) * PPQ)
-                ev.append((start_tick, 20, bytes([0x90 | ch, note.pitch, note.velocity])))
-                ev.append((end_tick, 10, bytes([0x80 | ch, note.pitch, 0])))
-        chunks.append(_encode_track(ev))
+                start, end = note_ticks(note)
+                events.append((base_tick + start, 20, bytes([0x90 | ch, note.pitch, note.velocity])))
+                events.append((base_tick + end, 10, bytes([0x80 | ch, note.pitch, 0])))
+        chunks.append(_encode_track(events, end_tick))
 
     header = b"MThd" + struct.pack(">IHHH", 6, 1, len(chunks), PPQ)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(header + b"".join(chunks))
 
 
-XML_DIVISIONS = 4
-NOTE_LENGTHS = [
-    (24, "whole", True), (16, "whole", False), (12, "half", True), (8, "half", False),
-    (6, "quarter", True), (4, "quarter", False), (3, "eighth", True), (2, "eighth", False),
-    (1, "16th", False),
-]
+NOTE_LENGTHS = (
+    (96, "whole", False), (72, "half", True), (48, "half", False),
+    (36, "quarter", True), (24, "quarter", False), (18, "eighth", True),
+    (12, "eighth", False), (9, "16th", True), (6, "16th", False), (3, "32nd", False),
+)
+SHARP_PITCHES = (
+    ("C", 0), ("C", 1), ("D", 0), ("D", 1), ("E", 0), ("F", 0),
+    ("F", 1), ("G", 0), ("G", 1), ("A", 0), ("A", 1), ("B", 0),
+)
 FLAT_PITCHES = {1: ("D", -1), 3: ("E", -1), 6: ("G", -1), 8: ("A", -1), 10: ("B", -1)}
 
+Chord = tuple[int, int, list[Note]]  # Start, end, and notes in MusicXML divisions.
 
-def xml_voices(notes: list[Note]) -> list[list[tuple[int, int, list[Note]]]]:
-    """Group equal-length chords and give overlapping events separate voices."""
+
+def xml_voices(notes: list[Note], staff: int) -> list[list[Chord]]:
+    """Group equal-length chords and give overlapping events separate voices on each staff."""
     chords: dict[tuple[int, int], list[Note]] = {}
     for note in notes:
-        # The original nocturne uses eighth-note notation with slight MIDI releases.
-        start = round(note.start_beat * XML_DIVISIONS)
-        end = round((note.start_beat + note.duration_beats) * XML_DIVISIONS)
-        chords.setdefault((start, end), []).append(note)
+        if note.staff == staff:
+            start = round(note.start_beat * XML_DIVISIONS)
+            end = round((note.start_beat + note.duration_beats) * XML_DIVISIONS)
+            chords.setdefault((start, end), []).append(note)
 
-    voices: list[list[tuple[int, int, list[Note]]]] = []
+    voices: list[list[Chord]] = []
     for (start, end), notes_at_start in sorted(chords.items()):
         for voice in voices:
             if voice[-1][1] <= start:
@@ -533,49 +907,144 @@ def xml_voices(notes: list[Note]) -> list[list[tuple[int, int, list[Note]]]]:
     return voices
 
 
-def xml_duration(lines: list[str], score: Score, voice: int, start: int, end: int,
-                 notes: list[Note], note_start: int, note_end: int) -> None:
-    """Write a rest or chord using ordinary durations and visible ties."""
+def xml_pitch(score: Score, pitch: int) -> str:
+    pitch_class = pitch % 12
+    step, alter = SHARP_PITCHES[pitch_class]
+    if score.fifths < 0:
+        step, alter = FLAT_PITCHES.get(pitch_class, (step, alter))
+    elif score.mode == "C# Phrygian Dominant" and pitch_class == 5:
+        step, alter = "E", 1
+    accidental = f"<alter>{alter}</alter>" if alter else ""
+    return f"<pitch><step>{step}</step>{accidental}<octave>{pitch // 12 - 1}</octave></pitch>"
+
+
+def xml_duration(lines: list[str], score: Score, spec: TrackSpec, part_id: str, voice: int, staff: int,
+                 start: int, end: int, notes: list[Note], note_start: int, note_end: int) -> None:
+    """Write a rest or chord using ordinary durations, ties, and triplets."""
     cursor = start
-    for duration, name, dotted in NOTE_LENGTHS:
+    tuplet = notes[0].tuplet if notes else None
+    lengths = NOTE_LENGTHS
+    if tuplet:
+        lengths = ((32, "half", False),) if notes[0].duration_beats > 1 else ((16, "quarter", False),)
+    for duration, name, dotted in lengths:
         while end - cursor >= duration:
             ties = []
-            if notes:
-                if cursor > note_start:
-                    ties.append("stop")
-                if cursor + duration < note_end:
-                    ties.append("start")
+            if notes and cursor > note_start:
+                ties.append("stop")
+            if notes and cursor + duration < note_end:
+                ties.append("start")
+
             for index, note in enumerate(notes or [None]):
                 dynamics = f' dynamics="{note.velocity * 100 / 90:.1f}"' if note else ""
                 lines.append(f"      <note{dynamics}>")
                 if index:
                     lines.append("        <chord/>")
-                if note:
-                    pitch_class = note.pitch % 12
-                    step, alter = NOTE_NAMES[pitch_class]
-                    if score.fifths < 0:
-                        step, alter = FLAT_PITCHES.get(pitch_class, (step, alter))
-                    elif score.mode == "C# Phrygian Dominant" and pitch_class == 5:
-                        step, alter = "E", 1
-                    accidental = f"<alter>{alter}</alter>" if alter else ""
-                    lines.append(f"        <pitch><step>{step}</step>{accidental}"
-                                 f"<octave>{note.pitch // 12 - 1}</octave></pitch>")
-                else:
+                if note is None:
                     lines.append("        <rest/>")
+                elif spec.is_drum:
+                    _, step, octave, notehead = DRUMS[note.pitch]
+                    lines.append(f"        <unpitched><display-step>{step}</display-step>"
+                                 f"<display-octave>{octave}</display-octave></unpitched>")
+                else:
+                    lines.append(f"        {xml_pitch(score, note.pitch)}")
                 lines.append(f"        <duration>{duration}</duration>")
                 lines.extend(f'        <tie type="{tie}"/>' for tie in ties)
+                if note and spec.is_drum:
+                    lines.append(f'        <instrument id="{part_id}-D{note.pitch}"/>')
                 lines.extend([f"        <voice>{voice}</voice>", f"        <type>{name}</type>"])
                 if dotted:
                     lines.append("        <dot/>")
-                if ties:
-                    tied = "".join(f'<tied type="{tie}"/>' for tie in ties)
-                    lines.append(f"        <notations>{tied}</notations>")
+                if tuplet:
+                    lines.append("        <time-modification><actual-notes>3</actual-notes>"
+                                 "<normal-notes>2</normal-notes></time-modification>")
+                if note and spec.is_drum and notehead != "normal":
+                    lines.append(f"        <notehead>{notehead}</notehead>")
+                if len(spec.clefs) > 1:
+                    lines.append(f"        <staff>{staff}</staff>")
+                notations = [f'<tied type="{tie}"/>' for tie in ties]
+                if tuplet in ("start", "stop"):
+                    notations.append(f'<tuplet type="{tuplet}"/>')
+                if notations:
+                    lines.append(f"        <notations>{''.join(notations)}</notations>")
                 lines.append("      </note>")
             cursor += duration
+    if cursor != end:
+        raise ValueError(f"{score.id}/{spec.name}: unnotatable duration at division {cursor}")
 
 
-def write_musicxml(score: Score, tracks: list[TrackSpec], path: Path) -> None:
-    """Write a MusicXML 4.0 score with one editable part per MIDI instrument."""
+def xml_part_list(lines: list[str], tracks: tuple[TrackSpec, ...]) -> None:
+    for number, spec in enumerate(tracks, 1):
+        part_id = f"P{number}"
+        name = escape(spec.name)
+        instruments = [(f"{part_id}-I1", name, None)]
+        if spec.is_drum:
+            instruments = [(f"{part_id}-D{pitch}", escape(DRUMS[pitch][0]), pitch)
+                           for pitch in sorted({note.pitch for note in spec.notes})]
+        lines.extend([f'    <score-part id="{part_id}">', f"      <part-name>{name}</part-name>"])
+        for instrument, label, _ in instruments:
+            lines.append(f'      <score-instrument id="{instrument}">'
+                         f"<instrument-name>{label}</instrument-name></score-instrument>")
+        for instrument, _, pitch in instruments:
+            lines.extend([
+                f'      <midi-instrument id="{instrument}">',
+                f"        <midi-channel>{spec.channel + 1}</midi-channel>",
+                f"        <midi-program>{spec.program + 1}</midi-program>",
+            ])
+            if pitch is not None:
+                lines.append(f"        <midi-unpitched>{pitch + 1}</midi-unpitched>")
+            lines.extend([
+                f"        <volume>{spec.volume * 100 / 127:.1f}</volume>",
+                f"        <pan>{(spec.pan - 64) * 90 / 64:.1f}</pan>",
+                "      </midi-instrument>",
+            ])
+        lines.append("    </score-part>")
+
+
+def xml_attributes(lines: list[str], score: Score, spec: TrackSpec) -> None:
+    numerator, denominator = score.meter
+    lines.extend(["      <attributes>", f"        <divisions>{XML_DIVISIONS}</divisions>"])
+    if not spec.is_drum:
+        lines.append(f"        <key><fifths>{score.fifths}</fifths></key>")
+    lines.append(f"        <time><beats>{numerator}</beats><beat-type>{denominator}</beat-type></time>")
+    if len(spec.clefs) > 1:
+        lines.append(f"        <staves>{len(spec.clefs)}</staves>")
+    for staff, (sign, line) in enumerate(spec.clefs, 1):
+        number = f' number="{staff}"' if len(spec.clefs) > 1 else ""
+        staff_line = f"<line>{line}</line>" if not spec.is_drum else ""
+        lines.append(f"        <clef{number}><sign>{sign}</sign>{staff_line}</clef>")
+    lines.append("      </attributes>")
+
+
+def xml_directions(lines: list[str], score: Score, bar: int, spec: TrackSpec,
+                   bar_start: int, bar_length: int, first_part: bool) -> None:
+    if first_part and bar == 1:
+        lines.extend([
+            '      <direction placement="above">',
+            ("        <direction-type><metronome>"
+             f"<beat-unit>quarter</beat-unit><per-minute>{score.bpm}</per-minute>"
+             "</metronome></direction-type>"),
+            f'        <sound tempo="{score.bpm}"/>',
+            "      </direction>",
+        ])
+    label = score.section_labels.get(bar)
+    if first_part and label:
+        lines.append(f'      <direction placement="above"><direction-type><rehearsal>{label}'
+                     "</rehearsal></direction-type></direction>")
+    for change in spec.controls:
+        offset = round(change.beat * XML_DIVISIONS) - bar_start
+        if change.number == 64 and 0 <= offset < bar_length:
+            pedal = "start" if change.value >= 64 else "stop"
+            staff = 2 if len(spec.clefs) > 1 else 1
+            lines.extend([
+                '      <direction placement="below">',
+                f'        <direction-type><pedal type="{pedal}" line="yes"/></direction-type>',
+                f"        <offset>{offset}</offset><staff>{staff}</staff>",
+                "      </direction>",
+            ])
+
+
+def write_musicxml(score: Score, tracks: tuple[TrackSpec, ...], path: Path) -> None:
+    """Write an editable MusicXML score with grand staves and mapped drum notation."""
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         ('<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" '
@@ -588,76 +1057,56 @@ def write_musicxml(score: Score, tracks: list[TrackSpec], path: Path) -> None:
         "  </identification>",
         "  <part-list>",
     ]
-    for spec in tracks:
-        instrument = f"{spec.part_id}-I1"
-        name = escape(spec.name)
-        lines.extend([
-            f'    <score-part id="{spec.part_id}">',
-            f"      <part-name>{name}</part-name>",
-            f'      <score-instrument id="{instrument}"><instrument-name>{name}</instrument-name></score-instrument>',
-            f'      <midi-instrument id="{instrument}">',
-            f"        <midi-channel>{spec.channel + 1}</midi-channel>",
-            f"        <midi-program>{spec.program + 1}</midi-program>",
-            f"        <volume>{spec.volume * 100 / 127:.1f}</volume>",
-            f"        <pan>{(spec.pan - 64) * 90 / 64:.1f}</pan>",
-            "      </midi-instrument>",
-            "    </score-part>",
-        ])
+    xml_part_list(lines, tracks)
     lines.append("  </part-list>")
+    bar_length = score.bar_ticks * XML_DIVISIONS // PPQ
 
-    for spec in tracks:
-        voices = xml_voices(spec.notes)
-        lines.append(f'  <part id="{spec.part_id}">')
-        bar_start = 0
-        for bar, numerator in enumerate(score.meters):
-            bar_length = numerator * 4 * XML_DIVISIONS // score.beat_type
+    for number, spec in enumerate(tracks, 1):
+        part_id = f"P{number}"
+        staves = [xml_voices(spec.notes, staff) for staff in range(1, len(spec.clefs) + 1)]
+        lines.append(f'  <part id="{part_id}">')
+        for bar in range(1, score.bars + 1):
+            bar_start = (bar - 1) * bar_length
             bar_end = bar_start + bar_length
-            lines.append(f'    <measure number="{bar + 1}">')
-            if bar == 0 or numerator != score.meters[bar - 1]:
-                lines.append("      <attributes>")
-                if bar == 0:
-                    lines.extend([
-                        f"        <divisions>{XML_DIVISIONS}</divisions>",
-                        f"        <key><fifths>{score.fifths}</fifths></key>",
-                    ])
-                lines.append(f"        <time><beats>{numerator}</beats><beat-type>{score.beat_type}</beat-type></time>")
-                if bar == 0:
-                    sign, line = spec.clef
-                    lines.append(f"        <clef><sign>{sign}</sign><line>{line}</line></clef>")
-                lines.append("      </attributes>")
-            if bar == 0 and spec is tracks[0]:
-                lines.extend([
-                    '      <direction placement="above">',
-                    ("        <direction-type><metronome>"
-                     f"<beat-unit>quarter</beat-unit><per-minute>{score.bpm}</per-minute>"
-                     "</metronome></direction-type>"),
-                    f'        <sound tempo="{score.bpm}"/>',
-                    "      </direction>",
-                ])
+            lines.append(f'    <measure number="{bar}">')
+            if bar == 1:
+                xml_attributes(lines, score, spec)
+                lines.append('      <barline location="left"><repeat direction="forward"/></barline>')
+            xml_directions(lines, score, bar, spec, bar_start, bar_length, first_part=number == 1)
 
             voices_written = 0
-            for index, voice in enumerate(voices, 1):
-                events = [(start, end, notes) for start, end, notes in voice
-                          if start < bar_end and end > bar_start]
-                if not events:
-                    continue
-                if voices_written:
-                    lines.append(f"      <backup><duration>{bar_length}</duration></backup>")
-                voices_written += 1
-                cursor = bar_start
-                for start, end, notes in events:
-                    segment_start = max(start, bar_start)
-                    segment_end = min(end, bar_end)
-                    xml_duration(lines, score, index, cursor, segment_start, [], 0, 0)
-                    xml_duration(lines, score, index, segment_start, segment_end, notes, start, end)
-                    cursor = segment_end
-                xml_duration(lines, score, index, cursor, bar_end, [], 0, 0)
-
-            if not voices_written:
-                lines.append(f'      <note><rest measure="yes"/><duration>{bar_length}</duration>'
-                             '<voice>1</voice></note>')
+            voice_base = 1
+            for staff, voices in enumerate(staves, 1):
+                staff_written = False
+                for index, voice in enumerate(voices, voice_base):
+                    events = [(start, end, notes) for start, end, notes in voice
+                              if start < bar_end and end > bar_start]
+                    if not events:
+                        continue
+                    if voices_written:
+                        lines.append(f"      <backup><duration>{bar_length}</duration></backup>")
+                    voices_written += 1
+                    staff_written = True
+                    cursor = bar_start
+                    for start, end, notes in events:
+                        segment_start = max(start, bar_start)
+                        segment_end = min(end, bar_end)
+                        xml_duration(lines, score, spec, part_id, index, staff, cursor, segment_start, [], 0, 0)
+                        xml_duration(lines, score, spec, part_id, index, staff, segment_start, segment_end,
+                                     notes, start, end)
+                        cursor = segment_end
+                    xml_duration(lines, score, spec, part_id, index, staff, cursor, bar_end, [], 0, 0)
+                if not staff_written:
+                    if voices_written:
+                        lines.append(f"      <backup><duration>{bar_length}</duration></backup>")
+                    staff_tag = f"<staff>{staff}</staff>" if len(spec.clefs) > 1 else ""
+                    lines.append(f'      <note><rest measure="yes"/><duration>{bar_length}</duration>'
+                                 f"<voice>{voice_base}</voice>{staff_tag}</note>")
+                    voices_written += 1
+                voice_base += max(len(voices), 1)
+            if bar == score.bars:
+                lines.append('      <barline location="right"><repeat direction="backward"/></barline>')
             lines.append("    </measure>")
-            bar_start = bar_end
         lines.append("  </part>")
 
     lines.append("</score-partwise>")
@@ -676,7 +1125,7 @@ def pick_soundfont(explicit: Path | None) -> Path:
     raise FileNotFoundError("No MuseScore or General MIDI SoundFont found.")
 
 
-def render_audio(score: Score, tracks: list[TrackSpec], out_dir: Path, soundfont: Path) -> None:
+def render_audio(score: Score, tracks: tuple[TrackSpec, ...], out_dir: Path, soundfont: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="cygnus_audio_") as tmp:
         tmp_dir = Path(tmp)
         render_mid = tmp_dir / "render_2pass.mid"
@@ -693,13 +1142,14 @@ def render_audio(score: Score, tracks: list[TrackSpec], out_dir: Path, soundfont
                 "-T", "wav",
                 "-F", str(raw_wav),
                 "-r", "48000",
-                "-g", "0.52",
+                "-g", str(score.gain),
                 "-R", "1",
-                "-C", "1",
-                "-o", "synth.reverb.room-size=0.88",
-                "-o", "synth.reverb.damp=0.25",
+                "-C", str(int(score.chorus_level > 0)),
+                "-o", f"synth.reverb.room-size={score.reverb_room}",
+                "-o", f"synth.reverb.damp={score.reverb_damp}",
                 "-o", "synth.reverb.width=0.95",
-                "-o", "synth.reverb.level=0.72",
+                "-o", f"synth.reverb.level={score.reverb_level}",
+                "-o", f"synth.chorus.level={score.chorus_level}",
                 "-o", "synth.dynamic-sample-loading=1",
                 str(soundfont),
                 str(render_mid),
@@ -709,7 +1159,7 @@ def render_audio(score: Score, tracks: list[TrackSpec], out_dir: Path, soundfont
         )
 
         # Use a sample-accurate second pass with the preceding 20 ms wrapped into its tail.
-        # Leave spectral space for telemetry and match the Nocturnus loudness target.
+        # Leave spectral space for telemetry and apply the score's loudness target.
         frames = round(score.loop_seconds * 48000)
         seam = 960
         filter_chain = (
@@ -717,7 +1167,7 @@ def render_audio(score: Score, tracks: list[TrackSpec], out_dir: Path, soundfont
             "asetpts=PTS-STARTPTS,"
             "highpass=f=32,"
             "equalizer=f=1800:width_type=q:w=1.2:g=-2.5,"
-            "loudnorm=I=-22:TP=-2.0:LRA=9,"
+            f"loudnorm=I={score.target_lufs}:TP=-2.0:LRA=9,"
             "aresample=48000,"
             "asplit=3[headsrc][b1src][b2src];"
             f"[headsrc]atrim=end_sample={seam},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.02[head];"
@@ -791,6 +1241,7 @@ def main() -> None:
         if args.track and args.track != score.id:
             continue
         tracks = score.compose()
+        validate_score(score, tracks)
         write_midi(score, tracks, args.out_dir / f"{score.base}.mid")
         write_musicxml(score, tracks, args.out_dir / f"{score.base}.musicxml")
         if soundfont:

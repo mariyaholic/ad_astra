@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Cygnus Live Observatory v8 (Multi-Genre Soundtrack Overhaul)
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Rebuilt all 9 MuseScore MIDI/MusicXML compositions in `tools/compose_live_audio.py` with distinct genres, tempos, meters, General MIDI Channel 9 drums (1,609 hits), piano sustain pedal (48 CC64), pitch bends (1,237 bends), and per-track reverb/loudness mastering rendered via `MuseScore_General_Full.sf3` (Solo Piano, Symphonic Orchestra, 7/8 Silent Suspense, Cosmic Horror, 5/4 Futuristic Sci-Fi, 118 BPM Cyberpunk, Cathedral Organ, 128 BPM Cyber Matrix, Cyber Horror), and displayed each track's `[Genre]` in the toolbar selector.
+Next: Merge `feat/cygnus-live-v8-music` into `main` and deploy Cloudflare Pages `site` branch.
+Files: tools/compose_live_audio.py, src/cygnus/publish/static/audio/*, src/cygnus/publish/static/{cygnus-live-audio.js,cygnus-live-diagrams.js}, WORKSTACK.md.
+Verify: `node --test tests/js/cygnus_live_{audio,anim,cupola,engine}.test.mjs` (92/92 passed); `.venv/bin/python -m pytest -q tests/test_publish_live.py` (15/15 passed); acoustic RMS/peak/dynamic-range/seam audit passed across all 9 rendered `.ogg`/`.m4a` tracks; `uika session check` and `uika encore lint` passed; no new SIM incident.
+Blockers: none.
+
 ## Cygnus Live Observatory v7 (3D Cupola, 9-Track MuseScore Catalogue, Real-Time /3 SSE & 4 GB Cloud Suite)
 
 From→To: gemini.tower → gemini.review   model: gemini-pro
