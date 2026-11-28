@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Cygnus Live Observatory v6 (Audio)
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Composed `Nocturnus Cygni` in D Lydian as MIDI and MuseScore-editable MusicXML (`tools/compose_live_audio.py`), rendered a seamless 64-second loop with FluidSynth (`MuseScore_General_Full.sf3`) and FFmpeg (`-22 LUFS / -2 dBTP`), and added an ON-by-default Web Audio engine (`cygnus-live-audio.js`) with a one-click `AUDIO ON / OFF` toolbar toggle (`M` shortcut), first-interaction autoplay unlock, throughput-coupled low-pass filtering, and calculation-driven D Lydian SFX for verified/dropped frames, stage advances, transit depth dips, and hardware switches.
+Next: Merge `feat/cygnus-live-v6-audio` into `main` and deploy Cloudflare Pages `site` branch.
+Files: tools/compose_live_audio.py, src/cygnus/publish/static/audio/cygnus-nocturne.{mid,musicxml,ogg,m4a}, src/cygnus/publish/static/{cygnus-live-audio.js,cygnus-live-diagrams.js,cygnus-live.css}, src/cygnus/publish/templates/live.html.j2, tests/js/cygnus_live_audio.test.mjs, tests/test_publish_live.py, WORKSTACK.md.
+Verify: `node --test tests/js/cygnus_live_audio.test.mjs tests/js/cygnus_live_anim.test.mjs tests/js/cygnus_live_engine.test.mjs` (71/71 passed); `.venv/bin/python -m pytest -q tests/test_publish_live.py` (15/15 passed); Playwright desktop/mobile audio toggle and HTTP 200 verification passed (0 console errors); no new SIM incident.
+Blockers: none.
+
 ## Cygnus Live Observatory v5
 
 From→To: codex.impl → codex.review   model: codex
