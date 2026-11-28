@@ -186,3 +186,12 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Rationale:** Supporting verified in-memory FITS bytes when scratch is read-only lets calibrated PRF analysis complete without blocking on cache writes, while host runs with writable scratch save the same verified bytes.
 - **Predicted vs observed:** Predicted caching four official UPDATED_2.0 PRF FITS files to scratch before fitting; observed `EROFS` in the sandbox and completed the fit from verified in-memory bytes, while astroquery 0.4.11's default Gaia cone queried `Mast.Catalogs.GaiaDR2.Cone`.
 - **Provenance:** `feat/t3-t4-disposition`, 2026-11-25, Stage 1 archive receipts and gate audits (`reports/t3-t4-disposition-2026-11-25/`).
+
+### Debian 12 rclone 1.60.1 fails `rclone hashsum sha256` on Google Drive with `hash type not supported`
+
+- **Area:** data
+- **Problem cluster:** Cloud handback delivery on the Debian 12 container finished uploading files via `rclone copy --checksum`, then failed verification in `storage.remote_hashes` with `rclone hashsum failed ... hash type not supported`, blocking location receipts and subsequent batches.
+- **Root cause:** `storage.remote_hashes` invoked `rclone hashsum sha256` without `--download`. Older rclone releases shipped by Debian 12 (1.60.1) only expose MD5 and SHA-1 natively on Google Drive remotes, whereas SHA-256 support requires rclone 1.65+ or explicit `--download` streaming verification.
+- **Rationale:** Falling back to `rclone hashsum sha256 --download` only when `rclone hashsum sha256` exits non-zero with `hash type not supported` preserves zero-download native SHA-256 verification on modern rclone while restoring verified read-back SHA-256 checks on Debian 12 rclone.
+- **Predicted vs observed:** Predicted `rclone hashsum sha256` worked across all Google Drive rclone routes; observed `hash type not supported` on batch `cloud-e4e80ab293158136` on the Debian 12 container and added a unit-tested `--download` fallback in `src/cygnus/storage.py`.
+- **Provenance:** `feat/live-sse-and-rclone-hash`, 2026-11-28, live 24/7 cloud container batch `cloud-e4e80ab293158136` (`src/cygnus/storage.py:562`, `tests/test_storage.py:328`).

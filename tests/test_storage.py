@@ -325,6 +325,23 @@ def test_upload_through_rclone_uses_immutable_copy_hashsum_and_the_parent_listin
     assert calls == ["copy", "hashsum", "lsjson", "copyto"]
 
 
+def test_remote_hashes_falls_back_to_download_when_sha256_unsupported():
+    seen_cmds = []
+
+    def run(cmd, **kw):
+        seen_cmds.append(cmd)
+        if "--download" not in cmd:
+            return _cp(rc=1, err="Failed to hashsum: hash type not supported")
+        return _cp(out=f"{'a' * 64}  MANIFEST.sha256\n")
+
+    hashes = S.remote_hashes(S.Route("rclone", "cygnus:", "rclone"), "handbacks/b1", run=run)
+    assert hashes == {"MANIFEST.sha256": "a" * 64}
+    assert seen_cmds == [
+        ["rclone", "hashsum", "sha256", "cygnus:/handbacks/b1"],
+        ["rclone", "hashsum", "sha256", "--download", "cygnus:/handbacks/b1"],
+    ]
+
+
 def test_each_area_has_one_writer_kind_so_no_duplicate_folders_appear(tmp_path):
     local = _tree(tmp_path / "l")
     with pytest.raises(S.StorageError, match="only through a path route"):

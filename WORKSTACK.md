@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Cygnus Live Cloud SSE Wiring and Rclone SHA-256 Fallback
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Wired `data-stream-url="https://d6c4b80a4762861813d7.agent37.app/events"` and CSP `connect-src 'self' https://ntfy.sh https://d6c4b80a4762861813d7.agent37.app` in `live.html.j2`, `tools/build_pages_bundle.py`, `src/cygnus/publish/serve.py`, and `tests/test_publish_live.py`; added `rclone hashsum sha256 --download` fallback in `src/cygnus/storage.py` (with unit test in `tests/test_storage.py` and SIM entry in `LEARNINGS.md`) to unblock Drive delivery on Debian 12 rclone 1.60.1.
+Next: Merge `feat/live-sse-and-rclone-hash` into `main`, deploy Cloudflare Pages `site`, and have the cloud container pull `main` so batch `cloud-e4e80ab293158136` finishes verified delivery.
+Files: src/cygnus/storage.py, src/cygnus/publish/templates/live.html.j2, src/cygnus/publish/serve.py, tools/build_pages_bundle.py, tests/test_storage.py, tests/test_publish_live.py, LEARNINGS.md, WORKSTACK.md.
+Verify: `.venv/bin/python -m pytest -q tests/test_storage.py tests/test_publish_live.py` passed; live `curl` check confirmed `HTTP/2 200`, `text/event-stream`, CORS headers for both `cygnus-sky.pages.dev` and `mariyaholic.github.io`, and 2-second signed `cygnus.live_frame/3` frames; `uika session check` and `uika encore lint` passed.
+Blockers: none.
+
 ## Cygnus Live Cloud Signing Key Pin
 
 From→To: gemini.tower → gemini.review   model: gemini-pro

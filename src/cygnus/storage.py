@@ -560,6 +560,8 @@ def remote_hashes(route: Route, path: str, run: Runner = subprocess.run) -> dict
         folder = _drive_folder(route, logical(path), run, {})
         return {rel: _drive_hash(item, run) for rel, item in _drive_tree(folder, run)}
     out = _rclone(["hashsum", "sha256", route.join(path)], run, timeout=900)
+    if out.returncode != 0 and "hash type not supported" in (out.stderr or "").lower():
+        out = _rclone(["hashsum", "sha256", "--download", route.join(path)], run, timeout=900)
     if out.returncode != 0:
         raise StorageError(f"rclone hashsum failed for {route.join(path)}: {out.stderr.strip()[-300:]}")
     rows = (ln.split(None, 1) for ln in out.stdout.splitlines() if ln.strip())

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' https://ntfy.sh; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' https://ntfy.sh https://d6c4b80a4762861813d7.agent37.app; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="Follow the Cygnus TESS sweep and replay its recorded observations.">
   <title>Live Observatory · {{ site.title }}</title>
@@ -26,7 +26,7 @@
       <a href="{{ url('campaigns/') }}">CAMPAIGNS</a>
     </nav>
   </header>
-  <main id="main" tabindex="-1" data-cygnus-live data-mode="full" data-history-url="{{ url('data/live-history/manifest.json') }}" data-audio-url="{{ url('static/audio/cygnus-nocturne') }}" data-audio-manifest="{{ url('static/audio/manifest.json') }}">
+  <main id="main" tabindex="-1" data-cygnus-live data-mode="full" data-stream-url="https://d6c4b80a4762861813d7.agent37.app/events" data-history-url="{{ url('data/live-history/manifest.json') }}" data-audio-url="{{ url('static/audio/cygnus-nocturne') }}" data-audio-manifest="{{ url('static/audio/manifest.json') }}">
     <noscript>Enable JavaScript to use live telemetry and replay.</noscript>
   </main>
 </body>
