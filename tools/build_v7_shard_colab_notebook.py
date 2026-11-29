@@ -1,0 +1,82 @@
+"""Assemble the Cygnus v7 shard Colab notebook from reviewable Python cell files."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PARTS = ROOT / 'notebooks/v7_shard'
+OUTPUT = ROOT / 'notebooks/cygnus_v7_shard_colab.ipynb'
+
+
+def build(output: Path = OUTPUT, *, cygnus_folder_id: str = '') -> Path:
+    sections = [
+        ('Configuration', '01_config.py',
+         'Configure repository ref, shard assignment (`1/2`), starting batch (`101`), and Drive state path.'),
+        ('Drive mount and setup', '02_setup.py',
+         ('Mount Google Drive, link `MyDrive/Cygnus` when needed, check out `ad_astra`, prepare `.venv`, '
+          'and restore saved `PLAN.json` files and progress JSON from `Cygnus/colab_runs/shard1_state/`.')),
+        ('Continuous shard sweep', '03_run.py',
+         ('Run shard `1/2` batches continuously via `tools/run_sweep_1000.py`, delivering verified capsules '
+          'to `Cygnus/colab_runs/` and syncing progress and `PLAN.json` files to Drive after every batch.')),
+        ('Shard readout', '04_readout.py',
+         'Print cumulative shard totals, tier counts, and the latest delivered Drive handback locations.'),
+    ]
+    payloads = [(PARTS / filename).read_bytes().replace(b'\r\n', b'\n').replace(b'\r', b'\n')
+                for _, filename, _ in sections]
+    revision = 'v7-shard-v1-' + hashlib.sha256(b''.join(payloads)).hexdigest()[:12]
+    cells = [{'cell_type': 'markdown', 'id': 'intro', 'metadata': {}, 'source': (
+        '# Cygnus v7 Shard 1/2 Booster on Colab\n\n'
+        'Select a **CPU** runtime and click **Runtime → Run all**. '
+        'This notebook runs deterministic shard `1/2` starting at batch `101` (`sweep-1000-v7-b101` onward), '
+        'disjoint from the cloud container (`--shard 0/2`, batch `01` onward).\n\n'
+        'Completed `PLAN.json` files and `sweep_1000_progress_colab.json` sync to '
+        '`Cygnus/colab_runs/shard1_state/` after every batch so restarting after a Colab disconnect resumes '
+        'without repeating completed targets.\n\n'
+        f'Notebook build `{revision}`.\n'
+    ).splitlines(keepends=True)}]
+    for number, ((title, filename, description), raw) in enumerate(zip(sections, payloads, strict=True), 1):
+        payload = (
+            raw.decode('utf-8')
+            .replace('V7_SHARD_WORKFLOW_REVISION', revision)
+            .replace('CYGNUS_SHARED_FOLDER_ID', cygnus_folder_id)
+        )
+        compile(payload, filename, 'exec')
+        identifier = f'cell-{number}'
+        definition = f'### {title}\n\n{description}\n'
+        cells.extend([
+            {'cell_type': 'markdown', 'id': identifier + '-definition', 'metadata': {},
+             'source': definition.splitlines(keepends=True)},
+            {'cell_type': 'code', 'id': identifier, 'execution_count': None,
+             'metadata': {'title': title}, 'outputs': [], 'source': payload.splitlines(keepends=True)},
+        ])
+    output = Path(output)
+    notebook = {
+        'nbformat': 4,
+        'nbformat_minor': 5,
+        'cells': cells,
+        'metadata': {
+            'kernelspec': {'display_name': 'Python 3', 'language': 'python', 'name': 'python3'},
+            'language_info': {'name': 'python'},
+            'colab': {'name': output.name, 'provenance': []},
+            'cygnus': {'revision': revision, 'kind': 'v7_shard'},
+        },
+    }
+    data = (json.dumps(notebook, indent=1, ensure_ascii=False) + '\n').encode('utf-8')
+    output.write_bytes(data)
+    print(f'{output.name} has {len(sections)} code cells and SHA-256 {hashlib.sha256(data).hexdigest()}')
+    return output
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--output', type=Path, default=OUTPUT)
+    ap.add_argument('--cygnus-folder-id', default='')
+    args = ap.parse_args(argv)
+    build(args.output, cygnus_folder_id=args.cygnus_folder_id)
+
+
+if __name__ == '__main__':
+    main()

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import hmac
 import json
 import math
 import os
@@ -19,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import BoundedSemaphore, Condition, Event, Lock, Thread
 from urllib.parse import parse_qs, urlsplit
+from urllib.request import Request, urlopen
 
 TOPIC = "cygnus-astraea-live-v7-m98"
 KEY_ID = "cygnus-live-2026-11-27"
@@ -26,6 +28,8 @@ PINNED_PUBKEY_RAW_B64U = "b5_bQEAnvnzHPS_oge7ib8Au7rX3jTVDiElduTtUFro"
 PINNED_PUBKEY_SPKI_B64 = "MCowBQYDK2VwAyEAb5/bQEAnvnzHPS/oge7ib8Au7rX3jTVDiElduTtUFro="
 MAX_ENVELOPE_BYTES = 3500
 _MAX_JOURNAL_BYTES = 2 * 1024**2
+_MAX_INGEST_BYTES = 131072
+_PEER_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,23}")
 
 _FRAME_SCHEMA = "cygnus.live_frame/2"
 _SSE_SCHEMA = "cygnus.live_frame/3"
@@ -787,13 +791,145 @@ def _worker_records(records, run: str, now: datetime):
             continue
 
 
+def load_ingest_token(path: Path) -> str:
+    """Read a shared bearer token (>= 16 printable non-space chars) for POST /ingest."""
+    token = path.read_text(encoding="utf-8").strip()
+    if len(token) < 16 or len(token) > 256 or re.search(r"[\s\x00-\x1f\x7f]", token):
+        raise ValueError("ingest token must be 16-256 printable non-whitespace characters")
+    return token
+
+
+def _atomic_write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n")
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+    os.replace(tmp, path)
+
+
+def _sanitize_peer_payload(raw: object, run: str) -> tuple[str, dict | None, dict | None]:
+    """Validate and strip an untrusted peer snapshot down to the public telemetry allowlist."""
+    if not isinstance(raw, dict):
+        raise ValueError("ingest payload must be a JSON object")
+    unknown = set(raw) - {"peer", "progress", "workers", "recent_events"}
+    if unknown or "peer" not in raw:
+        raise ValueError("ingest payload contains missing or forbidden fields")
+    peer = raw["peer"]
+    if not isinstance(peer, str) or not _PEER_ID.fullmatch(peer):
+        raise ValueError("invalid peer identifier")
+
+    now = datetime.now(timezone.utc)
+    clean_progress = None
+    if "progress" in raw and raw["progress"] is not None:
+        if not isinstance(raw["progress"], dict):
+            raise ValueError("progress must be an object")
+        clean_batches = []
+        for cycle, entry in _progress_batches(raw["progress"], run).items():
+            row = {
+                "cycle": cycle,
+                "exit_code": 0,
+                "finished_utc": entry["finished_utc"],
+                "counts": entry["counts"],
+                "elapsed_s": entry["elapsed_s"],
+            }
+            valid_targets = []
+            raw_targets = entry.get("targets")
+            if isinstance(raw_targets, list):
+                for item in raw_targets[:40]:
+                    try:
+                        _validate_target(item)
+                        valid_targets.append({key: item[key] for key in _TARGET_FIELDS})
+                    except (TypeError, ValueError, KeyError):
+                        continue
+            if valid_targets:
+                row["targets"] = valid_targets
+            clean_batches.append(row)
+        clean_progress = {"schema": "cygnus.sweep_progress/1", "batches": clean_batches}
+
+    clean_workers = None
+    if "workers" in raw or "recent_events" in raw:
+        workers = list(_worker_records(raw.get("workers"), run, now))[:16]
+        events = list(_worker_records(raw.get("recent_events"), run, now))[-16:]
+        clean_workers = {"workers": workers, "recent_events": events}
+
+    return peer, clean_progress, clean_workers
+
+
+def _write_peer_snapshot(ingest_dir: Path, peer: str, progress: dict | None, workers_state: dict | None) -> None:
+    if not _PEER_ID.fullmatch(peer):
+        raise ValueError("invalid peer identifier")
+    if progress is not None:
+        _atomic_write_json(ingest_dir / f"{peer}.progress.json", progress)
+    if workers_state is not None:
+        _atomic_write_json(ingest_dir / f"{peer}.workers.json", workers_state)
+
+
+def push_peer_snapshot(url: str, token: str, peer: str, *, progress_path: Path | None = None,
+                       workers_path: Path | None = None, run: str = "v7", timeout: float = 10.0) -> bool:
+    """Push sanitized local progress and live worker state to a live_stream serve /ingest endpoint."""
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"https", "http"} or not parsed.hostname:
+        raise ValueError("relay URL must be an HTTP(S) URL")
+    if parsed.scheme == "http" and parsed.hostname not in {"127.0.0.1", "localhost"}:
+        raise ValueError("non-local relay URL must use HTTPS")
+    raw: dict[str, object] = {"peer": peer}
+    if progress_path is not None and progress_path.is_file():
+        try:
+            raw["progress"] = _read(progress_path)
+        except (OSError, ValueError):
+            pass
+    if workers_path is not None and workers_path.is_file():
+        try:
+            wstate = _read(workers_path)
+            if isinstance(wstate, dict):
+                raw["workers"] = wstate.get("workers", [])
+                raw["recent_events"] = wstate.get("recent_events", [])
+            elif isinstance(wstate, list):
+                raw["workers"] = wstate
+        except (OSError, ValueError):
+            pass
+    _, clean_progress, clean_workers = _sanitize_peer_payload(raw, run)
+    body: dict[str, object] = {"peer": peer}
+    if clean_progress is not None:
+        body["progress"] = clean_progress
+    if clean_workers is not None:
+        body["workers"] = clean_workers["workers"]
+        body["recent_events"] = clean_workers["recent_events"]
+    encoded = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    if len(encoded) > _MAX_INGEST_BYTES:
+        if isinstance(body.get("progress"), dict):
+            batches = body["progress"].get("batches", [])
+            while len(encoded) > _MAX_INGEST_BYTES and len(batches) > 1:
+                batches = batches[1:]
+                body["progress"]["batches"] = batches
+                encoded = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    req = Request(
+        url,
+        data=encoded,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+        },
+    )
+    with urlopen(req, timeout=timeout) as resp:  # noqa: S310 - scheme/host validated above
+        return 200 <= resp.status < 300
+
+
 def _progress_snapshot(path: Path, run: str, workers_path: Path | None = None, host: str | None = None,
                        *, include_events: bool = False,
-                       extra_progress_paths: tuple[Path, ...] | list[Path] = ()) -> dict:
+                       extra_progress_paths: tuple[Path, ...] | list[Path] = (),
+                       ingest_dir: Path | None = None) -> dict:
     snapshot = _empty_snapshot(host)
     cycles: dict[str, dict] = {}
     target_goal = 1000
-    for idx, progress_path in enumerate((path, *extra_progress_paths)):
+    peer_progress_paths = sorted(ingest_dir.glob("*.progress.json")) if (ingest_dir and ingest_dir.is_dir()) else []
+    for idx, progress_path in enumerate((path, *extra_progress_paths, *peer_progress_paths)):
         try:
             progress = _read(progress_path)
         except (FileNotFoundError, OSError, ValueError):
@@ -804,7 +940,10 @@ def _progress_snapshot(path: Path, run: str, workers_path: Path | None = None, h
             prior = cycles.get(cycle)
             if prior is None or entry.get("finished_utc", "") >= prior.get("finished_utc", ""):
                 cycles[cycle] = entry
-    cycles = dict(sorted(cycles.items(), key=lambda item: int(item[0].rsplit("-b", 1)[1])))
+    cycles = dict(sorted(
+        cycles.items(),
+        key=lambda item: (item[1].get("finished_utc", ""), int(item[0].rsplit("-b", 1)[1])),
+    ))
     totals = Counter()
     for entry in cycles.values():
         totals.update(entry["counts"])
@@ -834,24 +973,54 @@ def _progress_snapshot(path: Path, run: str, workers_path: Path | None = None, h
         snapshot["targets"] = recent_targets[-20:]
     if workers_path is None:
         workers_path = Path(os.environ.get("CYGNUS_LIVE_WORKERS_PATH", str(path.with_name("live_workers.json"))))
-    try:
-        state = _read(workers_path)
-    except (OSError, ValueError):
-        return snapshot
+    peer_worker_paths = sorted(ingest_dir.glob("*.workers.json")) if (ingest_dir and ingest_dir.is_dir()) else []
     now = datetime.now(timezone.utc)
-    rows = state.get("workers", state) if isinstance(state, dict) else state
-    active = sorted(_worker_records(rows, run, now), key=lambda row: row["updated_utc"])
-    if active:
-        cycle = active[-1]["cycle"]
-        lanes = {row["lane"]: row for row in active if row["cycle"] == cycle}
+    merged_workers: list[dict] = []
+    merged_events: list[dict] = []
+    used_lanes: set[int] = set()
+    latest_worker_utc = ""
+    latest_worker_cycle = None
+    for source_idx, wpath in enumerate((workers_path, *peer_worker_paths)):
+        try:
+            state = _read(wpath)
+        except (OSError, ValueError):
+            continue
+        rows = state.get("workers", state) if isinstance(state, dict) else state
+        active = sorted(_worker_records(rows, run, now), key=lambda row: row["updated_utc"])
+        lane_map: dict[int, int] = {}
+        if active:
+            cycle = active[-1]["cycle"]
+            if active[-1]["updated_utc"] >= latest_worker_utc:
+                latest_worker_utc = active[-1]["updated_utc"]
+                latest_worker_cycle = cycle
+            lanes = {row["lane"]: row for row in active if row["cycle"] == cycle}
+            for orig_lane in sorted(lanes):
+                if len(merged_workers) >= 16:
+                    break
+                assigned = orig_lane if (source_idx == 0 and orig_lane not in used_lanes) else None
+                if assigned is None:
+                    assigned = next((cand for cand in range(16) if cand not in used_lanes), None)
+                if assigned is None:
+                    break
+                used_lanes.add(assigned)
+                lane_map[orig_lane] = assigned
+                row = {key: lanes[orig_lane][key] for key in _WORKER_FIELDS}
+                row["lane"] = assigned
+                merged_workers.append(row)
+        if include_events and isinstance(state, dict):
+            for ev in _worker_records(state.get("recent_events"), run, now):
+                copied = dict(ev)
+                if copied["lane"] in lane_map:
+                    copied["lane"] = lane_map[copied["lane"]]
+                merged_events.append(copied)
+    if merged_workers:
         snapshot.update(
-            current_cycle=cycle,
-            workers=[{key: lanes[lane][key] for key in _WORKER_FIELDS} for lane in sorted(lanes)[:16]],
+            current_cycle=latest_worker_cycle or snapshot["current_cycle"],
+            workers=sorted(merged_workers, key=lambda row: row["lane"])[:16],
         )
-    if include_events and isinstance(state, dict):
-        events = list(_worker_records(state.get("recent_events"), run, now))[-16:]
-        if events:
-            snapshot["recent_events"] = events
+    if include_events and merged_events:
+        merged_events.sort(key=lambda row: row["updated_utc"])
+        snapshot["recent_events"] = merged_events[-16:]
     return snapshot
 
 
@@ -973,6 +1142,42 @@ class _SSEHandler(BaseHTTPRequestHandler):
             finally:
                 self.server.slots.release()
 
+    def do_POST(self):
+        url = urlsplit(self.path)
+        token = getattr(self.server, "ingest_token", None)
+        ingest_dir = getattr(self.server, "ingest_dir", None)
+        if url.path != "/ingest" or not token or ingest_dir is None:
+            self.send_error(404)
+            return
+        auth = self.headers.get("Authorization") or ""
+        if not auth.startswith("Bearer ") or not hmac.compare_digest(auth[7:].strip(), token):
+            self.send_error(401)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self.send_error(400)
+            return
+        if length <= 0:
+            self.send_error(400)
+            return
+        if length > _MAX_INGEST_BYTES:
+            self.send_error(413)
+            return
+        try:
+            raw = _parse_json(self.rfile.read(length).decode("utf-8"))
+            peer, clean_progress, clean_workers = _sanitize_peer_payload(raw, self.server.run_name)
+            _write_peer_snapshot(ingest_dir, peer, clean_progress, clean_workers)
+            sample_now = getattr(self.server, "sample_now", None)
+            if sample_now is not None:
+                sample_now()
+        except (UnicodeDecodeError, ValueError, OSError):
+            self.send_error(400)
+            return
+        body = b'{"status":"ok"}\n'
+        self._send_headers("application/json", len(body))
+        self.wfile.write(body)
+
     def _stream(self, query: str):
         self.close_connection = True
         self._send_headers("text/event-stream")
@@ -995,13 +1200,20 @@ def _serve(args, seed: bytes) -> int:
     producer = _SSEProducer(seed, args.run, args.interval, ring)
     host = args.host if args.host is not None else _host_label()
     stopped = Event()
+    sample_lock = Lock()
+    ingest_token = load_ingest_token(args.ingest_token_file) if args.ingest_token_file else None
+    ingest_dir = args.ingest_dir or (args.progress_file.parent / "live_peers" if ingest_token else None)
+    if ingest_dir is not None:
+        ingest_dir.mkdir(parents=True, exist_ok=True)
 
     def sample():
-        snapshot = _progress_snapshot(
-            args.progress_file, args.run, args.live_workers_file, host,
-            include_events=True, extra_progress_paths=args.extra_progress_file,
-        )
-        producer.poll(snapshot, datetime.now(timezone.utc), time.monotonic())
+        with sample_lock:
+            snapshot = _progress_snapshot(
+                args.progress_file, args.run, args.live_workers_file, host,
+                include_events=True, extra_progress_paths=args.extra_progress_file,
+                ingest_dir=ingest_dir,
+            )
+            producer.poll(snapshot, datetime.now(timezone.utc), time.monotonic())
 
     def collect():
         while not stopped.wait(0.5):
@@ -1016,6 +1228,10 @@ def _serve(args, seed: bytes) -> int:
         server.slots = BoundedSemaphore(32)
         server.allowed_origins = _SSE_ORIGINS | set(args.allow_origin)
         server.stopped = stopped
+        server.run_name = args.run
+        server.ingest_token = ingest_token
+        server.ingest_dir = ingest_dir
+        server.sample_now = sample
         collector = Thread(target=collect, daemon=True)
         collector.start()
         try:
@@ -1039,6 +1255,17 @@ def _main() -> int:
     serve.add_argument("--bind", choices=("127.0.0.1",), default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8765)
     serve.add_argument("--allow-origin", action="append", default=[])
+    serve.add_argument("--ingest-token-file", type=Path,
+                       help="shared bearer token file enabling authenticated POST /ingest for peer runtimes")
+    serve.add_argument("--ingest-dir", type=Path,
+                       help="directory for validated peer runtime snapshots (defaults to <progress-dir>/live_peers)")
+    push = commands.add_parser("push")
+    push.add_argument("--url", required=True, help="HTTPS /ingest endpoint URL")
+    push.add_argument("--token-file", type=Path, help="file containing the shared bearer token")
+    push.add_argument("--peer", required=True, help="short peer slug (e.g. colab-shard1)")
+    push.add_argument("--run", default="v7")
+    push.add_argument("--progress-file", type=Path, default=Path("state/sweep_1000_progress_colab.json"))
+    push.add_argument("--live-workers-file", type=Path, help="override CYGNUS_LIVE_WORKERS_PATH")
     for command, interval in ((broadcast, 360), (serve, 2)):
         command.add_argument("--key-file", type=Path, required=True, help="32-byte or base64url Ed25519 seed")
         command.add_argument("--run", default="v7")
@@ -1052,6 +1279,15 @@ def _main() -> int:
     if args.command == "export-history":
         export_live_history(Path(__file__).resolve().parents[2], args.out)
         return 0
+    if args.command == "push":
+        token = load_ingest_token(args.token_file) if args.token_file else os.environ.get("CYGNUS_LIVE_INGEST_TOKEN", "").strip()
+        if len(token) < 16:
+            parser.error("push requires --token-file or CYGNUS_LIVE_INGEST_TOKEN (>= 16 chars)")
+        ok = push_peer_snapshot(
+            args.url, token, args.peer,
+            progress_path=args.progress_file, workers_path=args.live_workers_file, run=args.run,
+        )
+        return 0 if ok else 1
     try:
         _integer(args.interval, 2 if args.command == "serve" else 30, 1800)
         if args.host is not None:
@@ -1063,6 +1299,8 @@ def _main() -> int:
                 if (parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None
                         or origin != f"{parsed.scheme}://{parsed.netloc}" or re.search(r"\s", origin)):
                     raise ValueError("--allow-origin needs an exact HTTP(S) origin without a path")
+            if args.ingest_token_file is not None:
+                load_ingest_token(args.ingest_token_file)
     except ValueError as exc:
         parser.error(str(exc))
 
