@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Cloudflare Pages `data/sky.json` Deduplication & 25 MiB Bundle Guard
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Diagnosed why `cygnus-sky.pages.dev` failed to rebuild (`deploy-site` run `46233773374` rejected `data/sky.json` at `42.7 MiB > 25 MiB` because multi-target records like `t2-t3-triage-2026-11-25` were duplicated inline per target, and `site` branch had not been rebuilt since `f0696d23b6`). On `fix/cloudflare-sky-json-dedup`: (1) added `deduplicate_records()` in `design-system/mockups/build_explorer.py` so `data/sky.json` stores each unique record once in top-level `records` with per-target `record_refs`, shrinking `data/sky.json` from `42.7 MiB` to `5.43 MiB` (`5,698,396` bytes); (2) hydrated `t.records` from `t.record_refs` on boot in `design-system/mockups/explorer/explorer.js` and bumped `explorer.js?v=14` in `design-system/mockups/explorer/index.html`; (3) added a `25 MiB` per-file ceiling check (`find_oversized_files`) to `tools/build_pages_bundle.py`; (4) added unit tests in `tests/test_explorer.py` and logged the SIM incident in `LEARNINGS.md`.
+Next: Review and squash-merge PR into `main`, then rebuild `build/pages/` from `main` and run `python tools/push_site_branch.py` to trigger `deploy-site` onto Cloudflare Pages (`cygnus-sky.pages.dev`).
+Files: design-system/mockups/{build_explorer.py,explorer/{explorer.js,index.html}}, tools/build_pages_bundle.py, tests/test_explorer.py, LEARNINGS.md, WORKSTACK.md.
+Verify: `.venv/bin/python -m pytest -q tests/test_explorer.py tests/test_publish.py tests/test_publish_live.py` (134 passed), `node --test tests/js/cygnus_live_{audio,anim,cupola,engine,fuzz}.test.mjs` (205/205 passed), full `build_explorer.py` + `cygnus.publish build` + `build_pages_bundle.py` (`3529 files, 228.0 MB`, largest file `5.43 MiB`), headless Firefox smoke check on `/` (`#toi-2629-01`) and `/live/`, `uika session check`, `uika encore lint LEARNINGS.md`.
+Blockers: none.
+
 ## Compact Organon Sonorum, Expanded Transitus Lucis, Instrumental Rubato, Themed Ko-fi & XO Audio Help
 
 From→To: gemini.tower → gemini.review   model: gemini-pro
