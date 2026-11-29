@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Organon Sonorum Audio Synthesizer, Cohesive Radio, 21 Reworked Rubato Themes & Ko-fi Top-Right Badge
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Delivered the full music deck, cohesive radio, reworked catalog, and toolbar layout upgrade on `feat/audio-synth-radio-themes`: (1) moved audio controls out of the top-right toolbar into a dedicated `Organon Sonorum` synthesizer & radio panel stacked directly beneath `Sphaera Caelestis` (`.cl-hero-left`, filling the gap above `Sweep Telemetry`), complete with live Web Audio 3-band EQ presets (`FLAT`, `DEEP SPACE`, `WARM`, `CRISP`, `SUB BASS`, `NIGHT`), live FFT spectrum + EQ response visualizer, `FILTER`/`RESO`/`RATE` synth sliders, `RADIO ON`/`LOOP 1`, `FULL`/`CUT` mix toggle, and `CUT NEXT ⏭`; (2) built `createCohesiveRadio()` and `trackCohesionScore()` in `cygnus-live-audio.js` chaining harmonically/tempo/energy cohesive themes while tracking directed transitions so no shuffle successor repeats until all combination paths are exhausted; (3) reworked all themes in `tools/compose_live_audio.py` with continuous MIDI rubato tempo curves, experimental polymetric spectral countervoices, and drier phrase-locked clean-cut versions (`*-cut.{ogg,m4a}`), shortened Sol (`Sol, Solar Loom`) & Terra (`Terra, Silent Lattice`), renamed Flash to `DS4.1, Glass Meridian` (`ds41-glass-meridian`, with legacy storage alias), and added 6 new experimental themes (21 total: `Altair`, `Lyra`, `Draco`, `Cygnus Event Horizon`, `Kepler`, `Aether`); (4) placed the Ko-fi support badge (`https://ko-fi.com/O5O5YFZ0W`) in the freed top-right toolbar slot and scoped `img-src 'self' data: https://storage.ko-fi.com` to the `/live` CSP.
+Next: Review and squash-merge into `main` in `ad_astra` and `mariyaholic.github.io`.
+Files: tools/compose_live_audio.py, src/cygnus/publish/static/{cygnus-live-audio.js,cygnus-live-diagrams.js,cygnus-live.css,audio/*}, src/cygnus/publish/{templates/live.html.j2,serve.py}, tools/build_pages_bundle.py, tests/js/cygnus_live_{audio,engine}.test.mjs, tests/test_publish_live.py, WORKSTACK.md.
+Verify: `node --test tests/js/cygnus_live_{audio,anim,cupola,engine,fuzz}.test.mjs` (205/205 passed), `.venv/bin/python -m pytest -q tests/test_live_stream.py tests/test_publish_live.py` (127 passed, 7 skipped), `uika session check`, and `uika encore lint` passed; no new SIM incident.
+Blockers: none.
+
 ## Epoch-ms Frame Count Fix & Sphaera Caelestis 2D/3D Switch, Zoom, and Reset
 
 From→To: gemini.tower → gemini.review   model: gemini-pro

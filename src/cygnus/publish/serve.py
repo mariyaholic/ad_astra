@@ -57,6 +57,7 @@ class Handler(SimpleHTTPRequestHandler):
         is_live = path == live_prefix.rstrip("/") or path.startswith(live_prefix)
         for k, v in SECURITY_HEADERS.items():
             if is_live and k == "Content-Security-Policy":
+                v = v.replace("img-src 'self' data:;", "img-src 'self' data: https://storage.ko-fi.com;", 1)
                 v = v.replace("connect-src 'self';", "connect-src 'self' https://ntfy.sh https://d6c4b80a4762861813d7.agent37.app;", 1)
             self.send_header(k, v)
         super().end_headers()

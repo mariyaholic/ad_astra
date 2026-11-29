@@ -88,7 +88,11 @@ def test_live_page_build(built_live):
         assert (out / font).read_bytes().startswith(b"wOF2")
     assert all(tag != "style" and (tag != "script" or attrs.get("src")) and "style" not in attrs
                for tag, attrs in live.tags)
-    assert live.csp.split("; ") == home.csp.split("; ")[:4] + [
+    assert live.csp.split("; ") == [
+        "default-src 'self'",
+        "img-src 'self' data: https://storage.ko-fi.com",
+        "style-src 'self'",
+        "script-src 'self'",
         "connect-src 'self' https://ntfy.sh https://d6c4b80a4762861813d7.agent37.app", "base-uri 'none'", "form-action 'none'",
     ]
     assert home.csp == ("default-src 'self'; img-src 'self' data:; style-src 'self'; "
@@ -135,8 +139,11 @@ def test_live_connection_policy_is_path_scoped(built_live, path, base, status, l
     assert response.status == status
     strict = SECURITY_HEADERS["Content-Security-Policy"]
     expected = "connect-src 'self' https://ntfy.sh https://d6c4b80a4762861813d7.agent37.app" if live else "connect-src 'self'"
+    expected_policy = strict.replace("connect-src 'self'", expected, 1)
+    if live:
+        expected_policy = expected_policy.replace("img-src 'self' data:;", "img-src 'self' data: https://storage.ko-fi.com;", 1)
     policies = response.headers.get_all("Content-Security-Policy")
-    assert policies == [strict.replace("connect-src 'self'", expected, 1)]
+    assert policies == [expected_policy]
     assert [directive for directive in policies[0].split("; ") if directive.startswith("connect-src")] == [expected]
 
 
@@ -150,7 +157,10 @@ def test_pages_routes_replace_the_default_connection_policy_for_live():
 
     strict = SECURITY_HEADERS["Content-Security-Policy"]
     assert f"Content-Security-Policy: {strict}" in blocks["/*"]
-    live = strict.replace("connect-src 'self'", "connect-src 'self' https://ntfy.sh https://d6c4b80a4762861813d7.agent37.app", 1)
+    live = (
+        strict.replace("img-src 'self' data:;", "img-src 'self' data: https://storage.ko-fi.com;", 1)
+              .replace("connect-src 'self'", "connect-src 'self' https://ntfy.sh https://d6c4b80a4762861813d7.agent37.app", 1)
+    )
     assert blocks["/live"] == blocks["/live/*"] == [
         "! Content-Security-Policy", f"Content-Security-Policy: {live}",
     ]

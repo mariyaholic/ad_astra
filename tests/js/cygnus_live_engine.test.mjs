@@ -1160,6 +1160,7 @@ test('full observatory uses Latin panel headings with bilingual accessible names
     section.firstElementChild.firstElementChild.textContent, section.getAttribute('aria-label'),
   ]), [
     ['Sphaera Caelestis', 'Sphaera Caelestis — Celestial Astrolabe'],
+    ['Organon Sonorum', 'Organon Sonorum — Observatory Audio Synthesizer & Radio'],
     ['Transitus Lucis', 'Transitus Lucis — Transit Simulator'],
     ['Tabula Stellarum', 'Tabula Stellarum — Batch Punch Card'],
     ['Ductus Sidereus', 'Ductus Sidereus — ASCII Instrument Bus'],
@@ -2561,6 +2562,50 @@ test('Sphaera Caelestis exposes segmented 2D/3D switch, container wheel zoom in 
   assert.equal(zoomOutBtn.disabled, true);
   assert.equal(hint.textContent, 'Scroll to zoom · Drag to orbit');
 });
+
+test('Organon Sonorum synthesizer and EQ controls sit below Sphaera Caelestis and Ko-fi badge occupies top-right toolbar', async (t) => {
+  const manifest = new URL('../../src/cygnus/publish/static/audio/manifest.json', import.meta.url);
+  const catalogue = JSON.parse(readFileSync(manifest, 'utf8'));
+  const { byClass, draw } = await mountConsole(t, {
+    reduced: true, audioManifest: '/static/audio/manifest.json',
+    fetchFn: async url => new URL(url).pathname === '/static/audio/manifest.json'
+      ? new Response(JSON.stringify(catalogue)) : new Response(null, { status: 404 }),
+  });
+  const [select] = byClass('cl-track-select');
+  await until(() => !select.hidden);
+  draw();
+
+  // Left hero column stacks Sphaera Caelestis directly above Organon Sonorum (above Sweep Telemetry).
+  const [heroLeft] = byClass('cl-hero-left');
+  assert.equal(heroLeft.children.length, 2);
+  assert.equal(heroLeft.children[0].firstElementChild.firstElementChild.textContent, 'Sphaera Caelestis');
+  assert.equal(heroLeft.children[1].firstElementChild.firstElementChild.textContent, 'Organon Sonorum');
+
+  // Top-right toolbar health area holds the Ko-fi badge and no longer holds audio controls.
+  const [health] = byClass('cl-health');
+  assert.equal(descendants(health, el => el.hasClass('cl-audio-toggle')).length, 0);
+  assert.equal(descendants(health, el => el.hasClass('cl-track-select')).length, 0);
+  const [kofi] = descendants(health, el => el.hasClass('cl-kofi-link'));
+  assert.equal(kofi.getAttribute('href'), 'https://ko-fi.com/O5O5YFZ0W');
+  assert.equal(kofi.getAttribute('target'), '_blank');
+  const [kofiImg] = descendants(kofi, el => el.tag === 'img');
+  assert.equal(kofiImg.getAttribute('src'), 'https://storage.ko-fi.com/cdn/kofi6.png?v=6');
+  assert.equal(kofiImg.getAttribute('height'), '36');
+  assert.equal(kofiImg.getAttribute('alt'), 'Buy Me a Coffee at ko-fi.com');
+
+  // Equalizer preset buttons and radio/cut controls are interactive inside Organon Sonorum.
+  const [synthPanel] = byClass('cl-synth');
+  const eqButtons = descendants(synthPanel, el => el.getAttribute('data-eq') != null);
+  assert.equal(eqButtons.length, 6);
+  const warmBtn = eqButtons.find(el => el.getAttribute('data-eq') === 'warm');
+  warmBtn.dispatchEvent(new Event('click'));
+  assert.equal(warmBtn.getAttribute('aria-pressed'), 'true');
+  const [radioBtn] = byClass('cl-radio-toggle');
+  assert.equal(radioBtn.getAttribute('aria-pressed'), 'true');
+  radioBtn.dispatchEvent(new Event('click'));
+  assert.equal(radioBtn.getAttribute('aria-pressed'), 'false');
+});
+
 
 
 
