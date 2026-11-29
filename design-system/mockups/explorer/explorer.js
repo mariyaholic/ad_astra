@@ -1536,6 +1536,9 @@
     SKY.mw = SKY.mw.map(([ra, dec, n]) => ({ v: vec(ra * D, dec * D), a: 0.30 * Math.pow((Math.log(n) - lo) / (hi - lo), 1.7) }));
     for (const t of SKY.targets) {
       t.v = vec(t.ra * D, t.dec * D);
+      if (!t.records && Array.isArray(t.record_refs) && Array.isArray(SKY.records)) {
+        t.records = t.record_refs.map(i => SKY.records[i]).filter(Boolean);
+      }
       for (const p of t.patches) p.path = patchPath(p);
       if (t.image) t.image.short = /PanSTARRS|Pan-STARRS/.test(t.image.source) ? 'Pan-STARRS1 DR1 colour' : '2MASS J H Ks colour';
       const recProducts = new Set((t.records || []).flatMap(r => (r.products || []).map(p => p.id)));

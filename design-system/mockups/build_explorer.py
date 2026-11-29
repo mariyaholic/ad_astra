@@ -514,6 +514,25 @@ def record_for_site(r: dict) -> dict:
     return out
 
 
+def deduplicate_records(by_target: dict[str, list[dict]]) -> tuple[list[dict], dict[str, list[int]]]:
+    """Pool site-formatted records once so multi-target campaigns are not duplicated per target."""
+    pool: list[dict] = []
+    index_by_key: dict[tuple, int] = {}
+    refs_by_target: dict[str, list[int]] = {}
+    for target_name, recs in by_target.items():
+        refs: list[int] = []
+        for r in recs:
+            key = (r.get("_path"), r.get("spec"), r.get("id"))
+            idx = index_by_key.get(key)
+            if idx is None:
+                idx = len(pool)
+                index_by_key[key] = idx
+                pool.append(record_for_site(r))
+            refs.append(idx)
+        refs_by_target[target_name] = refs
+    return pool, refs_by_target
+
+
 # ------------------------------------------------------------------ build
 def map_metadata(root: Path) -> tuple[dict, dict]:
     """Public active dossiers and newest dated tier audit, never a confidence rank."""
@@ -605,6 +624,7 @@ def build() -> None:
         anchors[n] = (pos["ra_deg"], pos["dec_deg"])
     field_prov = {k: v for k, v in prov.items() if k.startswith("field_")}
     featured, tiers = map_metadata(WT)
+    records_pool, refs_by_target = deduplicate_records(col["by_target"])
     out_targets = []
     for n, T in targets.items():
         T["patches"] = sorted(T["patches"].values(), key=lambda p: -(p.get("r") or p.get("w") or 0))
@@ -630,7 +650,7 @@ def build() -> None:
             T["system_note"] = f"The NASA Exoplanet Archive pscomppars query returned zero planets for host name “{host}” on the fetch date."
         recs = col["by_target"].get(n, [])
         if recs:
-            T["records"] = [record_for_site(r) for r in recs]
+            T["record_refs"] = refs_by_target[n]
         st = T["counts"]
         done = any(r["status"] == "completed" for r in recs)
         T["status"] = "analysed" if done else "planned" if recs else ("retrieved" if st.get("drive_only") else ("failed" if st else "resolved"))
@@ -650,6 +670,7 @@ def build() -> None:
                        for k, v in prov.items() if not k.startswith(("field_", "fields/", "FAILED"))},
         "manifest_rows": len(rows), "unassigned": unassigned,
         "campaigns": [record_for_site(r) for r in col["records"] if not r["targets"]] ,
+        "records": records_pool,
         "record_count": len(col["records"]),
         "services": SVC, "stars": stars, "consts": consts, "const_lines": const_lines, "mw": load_density(), "targets": out_targets,
     }

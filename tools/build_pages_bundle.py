@@ -53,6 +53,17 @@ REDIRECTS = """/preview/explorer/ / 301
 """
 
 
+MAX_PAGES_FILE_BYTES = 25 * 1024 * 1024  # Cloudflare Pages per-file upload limit (25 MiB)
+
+
+def find_oversized_files(root: Path, limit: int = MAX_PAGES_FILE_BYTES) -> list[tuple[str, int]]:
+    return sorted(
+        (p.relative_to(root).as_posix(), p.stat().st_size)
+        for p in root.rglob("*")
+        if p.is_file() and p.stat().st_size > limit
+    )
+
+
 def main() -> int:
     if not (SITE / "index.html").is_file():
         print("build the site first: python -m cygnus.publish build", file=sys.stderr)
@@ -77,6 +88,12 @@ def main() -> int:
     if leaks:
         shutil.rmtree(tmp)
         print("LEAK SCAN FAILED — nothing written:\n  " + "\n  ".join(leaks), file=sys.stderr)
+        return 1
+    oversized = find_oversized_files(tmp)
+    if oversized:
+        shutil.rmtree(tmp)
+        lines = [f"{rel} ({sz / (1024 * 1024):.1f} MiB > 25.0 MiB)" for rel, sz in oversized]
+        print("FILE SIZE CHECK FAILED — Cloudflare Pages rejects files > 25 MiB:\n  " + "\n  ".join(lines), file=sys.stderr)
         return 1
     shutil.rmtree(OUT, ignore_errors=True)
     tmp.rename(OUT)
