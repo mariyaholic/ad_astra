@@ -1403,10 +1403,12 @@ test('Astrolabe tier buttons filter plotted radar and globe targets even while p
   assert.equal(dots(), 2);
   assert.equal(byClass('cl-inspector')[0].children[2].children[1].textContent, 'Candidate');
 
-  const mode = sky.parentNode.firstElementChild.children[1].firstElementChild;
-  mode.dispatchEvent(new Event('click'));
+  const modeSwitch = sky.parentNode.firstElementChild.children[1].firstElementChild;
+  const globeBtn = modeSwitch.children[1];
+  globeBtn.dispatchEvent(new Event('click'));
   draw();
-  assert.equal(mode.textContent, '3D GLOBE');
+  assert.equal(globeBtn.textContent, '3D GLOBE');
+  assert.equal(globeBtn.getAttribute('aria-pressed'), 'true');
   toggle('closed');
   assert.deepEqual(plotted(), ['null-source']);
   assert.equal(dots(), 1);
@@ -2010,13 +2012,15 @@ test('the observatory paints static control changes in reduced motion and resume
   const { byClass, draw, paints, destroy, intervalClock } = await mountConsole(t, { reduced: true });
   draw();
   assert.equal(paints.size, 0);
-  const skyMode = descendants(byClass('cl-hero-deck')[0], el => el.textContent === '2D RADAR')[0];
+  const radarMode = descendants(byClass('cl-hero-deck')[0], el => el.textContent === '2D RADAR')[0];
+  const globeMode = descendants(byClass('cl-hero-deck')[0], el => el.textContent === '3D GLOBE')[0];
   const transitMode = descendants(byClass('cl-inspector')[0], el => el.textContent === 'HYBRID')[0];
-  skyMode.dispatchEvent(new Event('click'));
+  globeMode.dispatchEvent(new Event('click'));
   transitMode.dispatchEvent(new Event('click'));
   draw();
-  assert.equal(skyMode.textContent, '3D GLOBE');
-  assert.equal(skyMode.getAttribute('aria-pressed'), 'true');
+  assert.equal(globeMode.textContent, '3D GLOBE');
+  assert.equal(globeMode.getAttribute('aria-pressed'), 'true');
+  assert.equal(radarMode.getAttribute('aria-pressed'), 'false');
   assert.equal(transitMode.textContent, 'ASCII 3D');
   assert.equal(paints.size, 0);
 
@@ -2497,4 +2501,66 @@ test('Tabula Stellarum reserves fixed preview and sticky header dimensions in th
   assert.match(header, /top: 0;/);
   assert.match(header, /z-index: 2;/);
 });
+
+test('epoch-ms seq watermarks from live_stream serve are not displayed as frame or verification counts', async (t) => {
+  const { byClass, draw, send } = await mountConsole(t, { reduced: true });
+  await send(1_795_958_606_233, {
+    processed_targets: 480,
+    tier_totals: { T0: 480 },
+    current_cycle: 'sweep-1000-v7-b24',
+    n_batches: 24,
+    recent_batches: [batch('sweep-1000-v7-b24')],
+  });
+  draw();
+  const [readout] = byClass('cl-frame');
+  assert.equal(readout.textContent, 'FRAME 24 / 24');
+  const cell = byClass('cl-stat').find(el => el.firstElementChild.textContent === 'VERIFIED / DROPPED');
+  assert.equal(cell.lastElementChild.firstElementChild.textContent, '24 / 0');
+});
+
+test('Sphaera Caelestis exposes segmented 2D/3D switch, container wheel zoom in both modes, and RESET', async (t) => {
+  const { byClass, draw } = await mountConsole(t, { reduced: true });
+  draw();
+  const [sky] = byClass('cl-sky');
+  const [modeSwitch] = byClass('cl-sky-mode-switch');
+  const [radarBtn, globeBtn] = modeSwitch.children;
+  const [zoomGroup] = byClass('cl-sky-zoom');
+  const [zoomOutBtn, zoomInBtn, resetBtn] = zoomGroup.children;
+  const [hint] = byClass('cl-sky-hint');
+
+  assert.equal(radarBtn.textContent, '2D RADAR');
+  assert.equal(globeBtn.textContent, '3D GLOBE');
+  assert.equal(radarBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(globeBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(zoomOutBtn.disabled, true);
+  assert.equal(resetBtn.textContent, 'RESET');
+
+  // Wheel zoom inside container in 2D Radar mode prevents page scroll and zooms in
+  let prevented = false;
+  const wheelIn = new Event('wheel');
+  wheelIn.deltaY = -120;
+  wheelIn.preventDefault = () => { prevented = true; };
+  sky.dispatchEvent(wheelIn);
+  draw();
+  assert.equal(prevented, true);
+  assert.equal(zoomOutBtn.disabled, false);
+  assert.match(hint.textContent, /× · Scroll to zoom · Drag to rotate/);
+
+  // Switch to 3D Globe and zoom further via + button and wheel
+  globeBtn.dispatchEvent(new Event('click'));
+  zoomInBtn.dispatchEvent(new Event('click'));
+  draw();
+  assert.equal(modeSwitch.dataset.view, 'globe');
+  assert.equal(globeBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(radarBtn.getAttribute('aria-pressed'), 'false');
+  assert.match(hint.textContent, /× · Scroll to zoom · Drag to orbit/);
+
+  // Reset restores 1.0x zoom cleanly
+  resetBtn.dispatchEvent(new Event('click'));
+  draw();
+  assert.equal(zoomOutBtn.disabled, true);
+  assert.equal(hint.textContent, 'Scroll to zoom · Drag to orbit');
+});
+
+
 

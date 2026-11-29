@@ -670,6 +670,50 @@ test('astrolabe sweep integrates measured throughput and the rim spans the proce
   assert.deepEqual(captureRim(), [track]);
 });
 
+test('astrolabe zooms smoothly in both 2D radar and 3D globe modes and resetView restores home', () => {
+  const sky = createAstrolabeFSM();
+  const sample = { ...target, ra_deg: 60, dec_deg: 20 };
+  for (const mode of ['polar', 'globe']) {
+    sky.setViewMode(mode);
+    sky.resetView();
+    sky.step(0, true);
+    sky.paint(canvasMock(), 320, 280, { colors, targets: [sample] });
+    const [basePt] = sky.getProjectedPoints();
+    const baseDist = Math.hypot(basePt.x - 160, basePt.y - 140);
+
+    sky.zoomBy(2);
+    sky.step(0, true);
+    assert.equal(sky.getState().zoom, 2);
+    sky.paint(canvasMock(), 320, 280, { colors, targets: [sample] });
+    const [zoomedPt] = sky.getProjectedPoints();
+    const zoomedDist = Math.hypot(zoomedPt.x - 160, zoomedPt.y - 140);
+    close(zoomedDist, baseDist * 2, 0.5);
+    assert.equal(sky.pickTarget(zoomedPt.x, zoomedPt.y), sample);
+
+    sky.setZoom(99);
+    sky.step(0, true);
+    assert.equal(sky.getState().zoom, 4.5);
+    sky.setZoom(0.1);
+    sky.step(0, true);
+    assert.equal(sky.getState().zoom, 1);
+  }
+
+  sky.setViewMode('globe');
+  sky.pointerDown(160, 140);
+  sky.pointerMove(210, 110);
+  sky.pointerUp();
+  sky.setZoom(2.5);
+  sky.step(0, true);
+  assert.notEqual(sky.getState().yaw, 0);
+  assert.equal(sky.getState().zoom, 2.5);
+
+  sky.resetView();
+  sky.step(0, true);
+  assert.equal(sky.getState().yaw, 0);
+  assert.equal(sky.getState().zoom, 1);
+  assert.equal(sky.getState().goalZoom, 1);
+});
+
 const hotTarget = { ...target, slug: 'toi-hot', tic: 12423815, tmag: 6.5 };
 const coolTarget = { ...target, slug: 'toi-cool', tic: 12423816, tmag: 14 };
 

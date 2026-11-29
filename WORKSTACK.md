@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Epoch-ms Frame Count Fix & Sphaera Caelestis 2D/3D Switch, Zoom, and Reset
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Fixed two live observatory UX issues on `fix/epoch-seq-frame-count`: (1) in `cygnus-live-engine.js`, detected epoch-ms `seq` watermarks (`>= 1_000_000_000`) emitted by `cygnus.live_stream serve` so `FRAME` and `VERIFIED / DROPPED` display actual signed batch counts instead of Unix timestamps (`1,795,958,606,233`); (2) in `cygnus-live-anim.js`, `cygnus-live-diagrams.js`, and `cygnus-live.css`, upgraded `Sphaera Caelestis` with a high-contrast segmented `2D RADAR | 3D GLOBE` projection switch, smooth cursor-in-container wheel zoom (`1.0×`–`4.5×`, calling `preventDefault()` to avoid page scroll) plus `−`/`+` zoom buttons working in both 2D Radar and 3D Globe modes with viewport-clamped tick rasterization and accurate hit-testing, and a `RESET` button restoring `1.0×` zoom and home orientation. Added regression tests in `tests/js/cygnus_live_{anim,engine}.test.mjs`.
+Next: Review and squash-merge into `main` in `ad_astra` and `mariyaholic.github.io`.
+Files: src/cygnus/publish/static/{cygnus-live-engine.js,cygnus-live-anim.js,cygnus-live-diagrams.js,cygnus-live.css}, tests/js/cygnus_live_{anim,engine}.test.mjs, WORKSTACK.md.
+Verify: `node --test tests/js/cygnus_live_{audio,anim,cupola,engine,fuzz}.test.mjs` (196/196 passed), `.venv/bin/python -m pytest -q tests/test_live_stream.py tests/test_publish_live.py` (127 passed, 7 skipped), `uika session check`, and `uika encore lint` passed; no new SIM incident.
+Blockers: none.
+
 ## Run-Wide Frame & Verification Totals and Batch History Hover/Progress Marks
 
 From→To: gemini.tower → gemini.review   model: gemini-pro
