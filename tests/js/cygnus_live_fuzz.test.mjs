@@ -66,6 +66,8 @@ class Element extends EventTarget {
   attributes = new Map();
   dataset = {};
   style = {};
+  clientLeft = 0;
+  clientTop = 0;
   scrollLeft = 0;
   scrollTop = 0;
   value = '';
@@ -147,7 +149,7 @@ class Element extends EventTarget {
     if (type !== '2d') return null;
     return Object.fromEntries([
       'setTransform', 'fillRect', 'beginPath', 'arc', 'stroke', 'moveTo', 'lineTo', 'fillText',
-      'save', 'restore', 'fill', 'strokeRect', 'clearRect', 'drawImage', 'clip', 'setLineDash',
+      'save', 'restore', 'fill', 'strokeRect', 'clearRect', 'drawImage', 'rect', 'clip', 'setLineDash',
     ].map(method => [method, (...args) => {
       for (const value of args) {
         if (typeof value === 'number' && !Number.isFinite(value)) {
@@ -388,6 +390,10 @@ async function runScenario(t, seed, overflow) {
     }
     for (const id of counts.keys()) assert.ok(v.buttons.some(button => button.title === id), id);
     if (s.activeRun === 'v7') {
+      const expectedCycles = groups.map(group => group.batch.cycle).filter(cycle => counts.has(cycle));
+      assert.deepEqual(s.batches.map(batch => batch.cycle), expectedCycles, 'Engine batch order changed');
+      assert.deepEqual(v.buttons.map(button => button.title).filter(cycle => counts.has(cycle)), expectedCycles,
+        'Rendered batch order changed');
       const keys = new Set(s.targets.map(keyOf));
       for (const id of fromSse) assert.ok(keys.has(id), 'Lost SSE target ' + id);
     }
@@ -856,6 +862,126 @@ async function runScenario(t, seed, overflow) {
 for (const [index, seed] of [0x17c0a, 0xa57a1, 0xc09b5].entries()) {
   test('Live viewer state-machine seed ' + seed, t => runScenario(t, seed, index === 0));
 }
+
+function watchPunchCardScroll(h) {
+  const [scroll] = h.ui('cl-card-scroll');
+  const grid = scroll.firstElementChild;
+  const cellWidth = 34;
+  const cellHeight = 24;
+  const rect = (left, top, width, height) => ({left, top, width, height, right: left + width, bottom: top + height});
+  scroll.getBoundingClientRect = () => rect(0, 0, 3 * cellWidth, 3 * cellHeight);
+  scroll.scrollWidth = grid.childElementCount * cellWidth;
+  scroll.scrollHeight = (1 + Math.max(...grid.children.map(col => col.lastElementChild.childElementCount))) * cellHeight;
+  const moves = [];
+  for (const axis of ['scrollLeft', 'scrollTop']) {
+    let position = 0;
+    Object.defineProperty(scroll, axis, {
+      get: () => position,
+      set(value) {
+        if (value !== position) moves.push([axis, position, value]);
+        position = value;
+      },
+    });
+  }
+  const position = () => [scroll.scrollLeft, scroll.scrollTop];
+  for (const col of grid.children) {
+    const [header, cells] = col.children;
+    const left = () => grid.children.indexOf(col) * cellWidth - scroll.scrollLeft;
+    header.getBoundingClientRect = () => rect(left(), 0, cellWidth, cellHeight);
+    for (const cell of cells.children) {
+      cell.getBoundingClientRect = () => rect(left(), (cells.children.indexOf(cell) + 1) * cellHeight - scroll.scrollTop,
+        cellWidth, cellHeight);
+    }
+  }
+  return {
+    moves, position,
+    show(col, control) {
+      const isHeader = control === col.firstElementChild;
+      scroll.scrollLeft = Math.min(Math.max(0, grid.children.indexOf(col) - 1) * cellWidth,
+        scroll.scrollWidth - scroll.clientWidth);
+      if (!isHeader) scroll.scrollTop = Math.min(col.lastElementChild.children.indexOf(control) * cellHeight,
+        scroll.scrollHeight - scroll.clientHeight);
+      dispatch(scroll, 'scroll');
+      h.draw();
+      const {left, right, top, bottom} = control.getBoundingClientRect();
+      assert.ok(left >= 0 && right <= scroll.clientWidth && top >= (isHeader ? 0 : cellHeight) &&
+        bottom <= scroll.clientHeight, `${control.title} must be fully visible before the click`);
+      moves.length = 0;
+    },
+  };
+}
+
+test('Interleaved Cloud and Colab punch-card clicks preserve columns and scroll position', async t => {
+  const h = await mount(t);
+  const state = h.engine.getState;
+  const order = [9, 101, 10, 11, 12, 102, 13, 14, 15];
+  const batches = new Map(order.map((n, i) => [n, {
+    cycle: cycle(n), finished_utc: utc(START - (order.length - i + Number(n === 102)) * 1000),
+    elapsed_s: 30, counts: {T2: 1, T0: 1, closed: 3},
+  }]));
+  const shuffled = [102, 15, 9, 14, 101, 13, 12, 11];
+  const targets = [...shuffled, 10].flatMap(n => [target(n, 0, () => 1), target(n, 1, () => 1)]);
+  const unfinished = [16, 103].map(cycle);
+  const stamped = utc(h.clock.nowFn());
+  const workers = unfinished.map((_, lane) => ({lane, target: null, stage: 'fetch', ra_deg: null, dec_deg: null}));
+  const raw = wire({
+    run: 'v7', seq: 1, utc: stamped, kind: 'delta', expected_interval_s: 2, session: 'cygnus-v7',
+    host: 'Cloud CPU (1 vCPU)', processed_targets: 45, spoc_sectors: 98, target_goal: 1000, n_batches: order.length,
+    tier_totals: {T2: 9, T0: 9, closed: 27}, current_cycle: unfinished[0], workers,
+    recent_events: [...workers].reverse().map(worker => ({...worker, slug: null, tic: null,
+      cycle: unfinished[worker.lane], updated_utc: stamped})),
+    recent_batches: shuffled.map(n => batches.get(n)), targets: targets.slice(0, 1),
+  });
+  assert.ok(Buffer.byteLength(raw) <= MAX_ENVELOPE_BYTES);
+  h.links[0].send(raw);
+  await waitFor(() => state().stats.accepted === 1, 'interleaved shard frame');
+  assert.equal(state().batches.length, 8);
+  h.requests[0].answer(200, {
+    schema: 'cygnus.live_targets/1', run: 'v7', utc: stamped, n_batches: order.length,
+    batches: [...shuffled, 10].map(n => batches.get(n)), targets,
+  });
+  await waitFor(() => state().targets.length === targets.length, 'interleaved shard catalog');
+  h.draw();
+
+  const completed = order.map(cycle);
+  const expectedColumns = [...completed, ...unfinished];
+  const renderedColumns = () => view(h).buttons.map(button => button.title);
+  const expectedTargets = state().targets.map(keyOf);
+  const [grid] = h.ui('cl-punch-grid');
+  assert.deepEqual(renderedColumns(), expectedColumns);
+  assert.equal(view(h).cells.length, 18);
+  assert.equal(view(h).summaries.length, 27);
+  const viewport = watchPunchCardScroll(h);
+  for (const column of [...grid.children]) {
+    h.engine.goLive();
+    h.draw();
+    const [header, rows] = column.children;
+    const cells = [...rows.children];
+    for (const control of [...cells, header, ...cells]) {
+      const before = state();
+      const label = `${column.dataset.key} ${control === header ? 'header' : control.dataset.key} in ${before.cursorMode}`;
+      viewport.show(column, control);
+      const position = viewport.position();
+      control.focus();
+      dispatch(control, 'click', {detail: 1});
+      h.draw();
+      h.draw();
+      const after = state();
+      if (control === header) {
+        assert.equal(after.activeBatch, before.activeBatch === header.title ? null : header.title, label);
+      } else {
+        assert.equal(control.getAttribute('aria-pressed'), 'true', label);
+      }
+      assert.deepEqual(after.batches.map(batch => batch.cycle), completed, label);
+      assert.deepEqual(after.activeCycles, unfinished, label);
+      assert.deepEqual(after.targets.map(keyOf), expectedTargets, label);
+      assert.deepEqual(renderedColumns(), expectedColumns, label);
+      assert.deepEqual(viewport.moves, [], label);
+      assert.deepEqual(viewport.position(), position, label);
+    }
+  }
+  assert.deepEqual(h.document.errors, []);
+});
 
 test('History run selector remains usable when LIVE has no frames', async t => {
   const h = await mount(t);

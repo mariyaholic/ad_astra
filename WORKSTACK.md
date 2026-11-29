@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Tabula Stellarum Column Ordering & Sticky-Seam Jitter Fix
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Executed `/squad code codex` (`gpt-6.2-sol xhigh fast` workers + Flash State-Machine Auditor + `gpt-6.2-astra medium` re-verifier, 16/16 VERIFIED). Fixed both `Tabula Stellarum` live UI bugs: (1) removed focus-first sorting in `cygnus-live-engine.js` `getState().batches` and selection-dependent column insertion in `cygnus-live-diagrams.js` `modelFor()` so clicking any cell or batch header across interleaved Cloud (`09..15`) and Colab (`C1`, `C2`) columns preserves exact column order; (2) eliminated the sticky-header seam and vertical jitter by adding `box-sizing: border-box`, shared `--cl-cell-height`, `scroll-padding-top`, fixed single-line `.cl-preview`, pointer `preventScroll: true` focus, 1px `reveal()` tolerance, direct-click `revealed` suppression with synchronous `card.resetReveal()` on unpin, DPR-aware canvas geometry cache invalidation, and idle/`/targets` `activeCycles` pruning. Added regression tests in `tests/js/cygnus_live_engine.test.mjs` and `tests/js/cygnus_live_fuzz.test.mjs`, and logged the SIM entry in `LEARNINGS.md`.
+Next: Review and squash-merge the GitHub PR (`fix/tabula-stellarum-order-jitter`) in `ad_astra` and `mariyaholic.github.io`, then proceed to the immersive 3D Cupola deck + right-hand target briefer PR.
+Files: src/cygnus/publish/static/{cygnus-live-engine.js,cygnus-live-diagrams.js,cygnus-live.css}, tests/js/{cygnus_live_engine.test.mjs,cygnus_live_fuzz.test.mjs}, LEARNINGS.md, WORKSTACK.md.
+Verify: `node --test tests/js/cygnus_live_{audio,anim,cupola,engine,fuzz}.test.mjs` (116/116 passed), `.venv/bin/python -m pytest -q tests/test_live_stream.py tests/test_publish_live.py` (127 passed, 7 skipped), `gpt-6.2-astra` 16/16 VERIFIED, `uika session check`, and `uika encore lint` passed.
+Blockers: GitLab SSH remote is not configured in this VM; GitHub PR opened on `fix/tabula-stellarum-order-jitter`.
+
 ## Cygnus Live Viewer, /targets Catalog, UI/UX Polish & Brute-Force State-Machine Hardening
 
 From→To: gemini.tower → gemini.review   model: gemini-pro
