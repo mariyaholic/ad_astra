@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Colab Stale-Plan Restart Recovery and Completed-Only Plan Sync
+
+From→To: gemini.impl → gemini.review   model: gemini-pro
+Done: Fixed mid-batch Colab timeout restarts failing `cloud.load_plan` with `source/runtime version changed` (`fix/stale-plan-restart`): (1) added `_retire_stale_cycle` in `tools/run_sweep_1000.py` (`_run_batch`) to archive undelivered local cycles and their stale `PLAN.json`/partial handbacks to `state/interrupted_stale/` whenever `cloud.load_plan` rejects them for code/runtime or queue drift while preserving resumable, delivered, located, and spooled cycles; (2) updated `notebooks/v7_shard/03_run.py` (`sync_state_to_drive`) and `02_setup.py` (`restore_state_from_drive`) to sync and restore only `PLAN.json` files whose `run_id` belongs to a completed (`exit_code == 0`) batch handback so unfinished plans like `cloud-05f85caf2e42dc6a` never skip undelivered targets; (3) rebuilt `notebooks/cygnus_v7_shard_colab.ipynb`, added regression tests in `tests/test_v7_shard_colab_notebook.py`, and logged the SIM entry in `LEARNINGS.md`.
+Next: Review and squash-merge `fix/stale-plan-restart` into `main` (and mirror to GitLab `main`), optionally update `Cygnus/cygnus_v7_shard_colab.ipynb` on Drive, and clear the stale local/Drive `b134` (`cloud-05f85caf2e42dc6a`) artifacts on Colab so `b134` runs cleanly with its 20 targets.
+Files: tools/run_sweep_1000.py, notebooks/v7_shard/{02_setup,03_run}.py, notebooks/cygnus_v7_shard_colab.ipynb, tests/test_v7_shard_colab_notebook.py, LEARNINGS.md, WORKSTACK.md.
+Verify: `PYTHONPATH=src:. /opt/pipx/bin/pytest -q tests/test_v7_shard_colab_notebook.py tests/test_live_stream.py` passed; `uika session check` and `uika encore lint` passed.
+Blockers: GitLab remote is not configured in this VM; GitHub PR targets `main`.
+
 ## Cloudflare Pages `data/sky.json` Deduplication & 25 MiB Bundle Guard
 
 From→To: gemini.tower → gemini.review   model: gemini-pro

@@ -106,10 +106,38 @@ def ensure_checkout(work_dir, repo_url, git_ref, run=subprocess.run):
     return work_dir
 
 
+def _completed_plan_ids(progress):
+    ids = set()
+    for row in progress.get('batches', []):
+        if not isinstance(row, dict) or row.get('exit_code') != 0:
+            continue
+        handback = row.get('handback')
+        if isinstance(handback, str) and re.fullmatch(r'docs/handbacks/cloud-[0-9a-f]{16}', handback):
+            ids.add(Path(handback).name)
+    return ids
+
+
 def restore_state_from_drive(repo_dir, drive_state_dir):
-    """Restore persisted shard PLAN.json files and progress JSON from Google Drive."""
+    """Restore persisted shard progress JSON and completed PLAN.json files from Google Drive."""
     repo_dir = Path(repo_dir)
     drive_state_dir = Path(drive_state_dir)
+    local_progress = repo_dir / 'state' / 'sweep_1000_progress_colab.json'
+    drive_progress = drive_state_dir / 'sweep_1000_progress_colab.json'
+    progress_data = None
+    processed = 0
+    if drive_progress.is_file():
+        local_progress.parent.mkdir(parents=True, exist_ok=True)
+        if not local_progress.is_file() or drive_progress.stat().st_mtime > local_progress.stat().st_mtime:
+            shutil.copy2(drive_progress, local_progress)
+    if local_progress.is_file():
+        try:
+            progress_data = json.loads(local_progress.read_text(encoding='utf-8'))
+            processed = int(progress_data.get('processed_targets') or 0)
+        except (OSError, ValueError):
+            progress_data = None
+            processed = 0
+
+    completed_ids = _completed_plan_ids(progress_data) if isinstance(progress_data, dict) else None
     plans_src = drive_state_dir / 'plans'
     plans_dst = repo_dir / 'state' / 'cloud_runs'
     restored_plans = 0
@@ -118,25 +146,109 @@ def restore_state_from_drive(repo_dir, drive_state_dir):
             run_id = src.parent.name
             if not re.fullmatch(r'[A-Za-z0-9._-]+', run_id):
                 continue
+            if completed_ids is not None and run_id not in completed_ids:
+                continue
             dst = plans_dst / run_id / 'PLAN.json'
             if not dst.is_file():
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dst)
                 restored_plans += 1
 
+    return restored_plans, processed
+
+
+def retire_stale_local_cycles(repo_dir, *, run=subprocess.run):
+    """Archive undelivered local cycles/plans that cannot resume after checkout or runtime drift."""
+    repo_dir = Path(repo_dir).resolve()
+    venv_py = repo_dir / '.venv' / 'bin' / 'python'
+    if not venv_py.is_file():
+        return []
+    retired = []
+    stamp = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
+    spool_dir = repo_dir / 'state' / 'delivery_spool'
+    spooled_names = [p.name for p in spool_dir.iterdir()] if spool_dir.is_dir() else []
+
+    active_plan_ids = set()
+    cycles_root = repo_dir / 'state' / 'tier_cycles'
+    if cycles_root.is_dir():
+        for cycle_json in sorted(cycles_root.glob('*/CYCLE.json')):
+            cycle_dir = cycle_json.parent
+            try:
+                state = json.loads(cycle_json.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            steps = state.get('steps') if isinstance(state, dict) else None
+            if not isinstance(steps, dict):
+                continue
+            plan_rel = (steps.get('plan') or {}).get('plan')
+            if not isinstance(plan_rel, str) or not plan_rel:
+                continue
+            plan_path = (repo_dir / plan_rel).resolve()
+            if not plan_path.is_relative_to(repo_dir):
+                continue
+            plan_id = plan_path.parent.name
+            if not re.fullmatch(r'cloud-[0-9a-f]{16}', plan_id):
+                continue
+            handback_dir = repo_dir / 'docs' / 'handbacks' / plan_id
+            if ((steps.get('deliver') or {}).get('state') == 'done'
+                    or (handback_dir / 'LOCATION.json').is_file()
+                    or any(name.startswith(plan_id) for name in spooled_names)):
+                active_plan_ids.add(plan_id)
+                continue
+
+            stale = not plan_path.is_file()
+            if not stale:
+                probe = run(
+                    [str(venv_py), '-c',
+                     'import sys; from pathlib import Path; from cygnus import cloud; '
+                     'cloud.load_plan(Path(sys.argv[1]), Path(sys.argv[2]))',
+                     str(repo_dir), str(plan_path)],
+                    cwd=repo_dir, check=False, capture_output=True, text=True,
+                )
+                err = (probe.stderr or '') + (probe.stdout or '')
+                stale = probe.returncode != 0 and ('version changed' in err or 'queue changed' in err)
+            if not stale:
+                active_plan_ids.add(plan_id)
+                continue
+
+            archive = repo_dir / 'state' / 'interrupted_stale' / f'{cycle_dir.name}-{stamp}'
+            suffix = 1
+            while archive.exists():
+                suffix += 1
+                archive = repo_dir / 'state' / 'interrupted_stale' / f'{cycle_dir.name}-{stamp}-{suffix}'
+            archive.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(cycle_dir), str(archive / 'cycle'))
+            run_dir = repo_dir / 'state' / 'cloud_runs' / plan_id
+            if run_dir.is_dir():
+                shutil.move(str(run_dir), str(archive / plan_id))
+            if handback_dir.is_dir() and not (handback_dir / 'LOCATION.json').is_file():
+                shutil.move(str(handback_dir), str(archive / 'handback'))
+            retired.append(f'{cycle_dir.name} ({plan_id})')
+
     local_progress = repo_dir / 'state' / 'sweep_1000_progress_colab.json'
-    drive_progress = drive_state_dir / 'sweep_1000_progress_colab.json'
-    processed = 0
-    if drive_progress.is_file():
-        local_progress.parent.mkdir(parents=True, exist_ok=True)
-        if not local_progress.is_file() or drive_progress.stat().st_mtime > local_progress.stat().st_mtime:
-            shutil.copy2(drive_progress, local_progress)
     if local_progress.is_file():
         try:
-            processed = int(json.loads(local_progress.read_text(encoding='utf-8')).get('processed_targets') or 0)
+            completed_ids = _completed_plan_ids(json.loads(local_progress.read_text(encoding='utf-8')))
         except (OSError, ValueError):
-            processed = 0
-    return restored_plans, processed
+            completed_ids = None
+        if completed_ids is not None:
+            for plan_file in sorted((repo_dir / 'state' / 'cloud_runs').glob('*/PLAN.json')):
+                plan_id = plan_file.parent.name
+                if not re.fullmatch(r'cloud-[0-9a-f]{16}', plan_id):
+                    continue
+                if plan_id in completed_ids or plan_id in active_plan_ids:
+                    continue
+                handback_dir = repo_dir / 'docs' / 'handbacks' / plan_id
+                if (handback_dir / 'LOCATION.json').is_file() or any(n.startswith(plan_id) for n in spooled_names):
+                    continue
+                archive = repo_dir / 'state' / 'interrupted_stale' / f'orphan-{plan_id}-{stamp}'
+                archive.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(plan_file.parent), str(archive / plan_id))
+                if handback_dir.is_dir() and not (handback_dir / 'LOCATION.json').is_file():
+                    shutil.move(str(handback_dir), str(archive / 'handback'))
+                retired.append(f'orphan ({plan_id})')
+
+    return retired
 
 
 def _run_streamed(argv, cwd, *, popen=subprocess.Popen, env=None):
@@ -207,6 +319,9 @@ if __name__ == '__main__' and not globals().get('CYGNUS_TEST_MODE'):
 
     run_setup(REPO_DIR)
     restored_plans, processed_targets = restore_state_from_drive(REPO_DIR, DRIVE_STATE_DIR)
+    retired = retire_stale_local_cycles(REPO_DIR)
+    if retired:
+        print(f'Retired stale interrupted state: {", ".join(retired)}', flush=True)
     print(
         f'Ready: restored {restored_plans} prior PLAN.json files '
         f'({processed_targets} completed targets so far on shard {config["SHARD"]}).',

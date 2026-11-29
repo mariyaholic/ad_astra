@@ -145,10 +145,85 @@ def _extract_public_targets(handback: str | None, cycle: str) -> list[dict]:
     return extracted
 
 
+def _retire_stale_cycle(root: Path, cycle: str) -> bool:
+    """Archive an undelivered cycle whose saved PLAN.json fails code/queue checks on restart."""
+    from cygnus import cloud, handback
+
+    try:
+        safe_cycle = handback.safe_id(cycle)
+    except ValueError:
+        return False
+    cycle_dir = root / "state" / "tier_cycles" / safe_cycle
+    cycle_json = cycle_dir / "CYCLE.json"
+    if not cycle_json.is_file():
+        return False
+    try:
+        state = json.loads(cycle_json.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    steps = state.get("steps") if isinstance(state, dict) else None
+    if not isinstance(steps, dict):
+        return False
+    if (steps.get("deliver") or {}).get("state") == "done":
+        return False
+    plan_rel = (steps.get("plan") or {}).get("plan")
+    if not isinstance(plan_rel, str) or not plan_rel:
+        return False
+    try:
+        plan_path = cloud.inside(root, plan_rel)
+    except ValueError:
+        return False
+    reason = None
+    if not plan_path.is_file():
+        reason = "saved PLAN.json is missing"
+    else:
+        try:
+            cloud.load_plan(root, plan_path)
+        except ValueError as exc:
+            msg = str(exc)
+            if "version changed" in msg or "queue changed" in msg:
+                reason = msg
+            else:
+                return False
+    if reason is None:
+        return False
+    plan_id = plan_path.parent.name
+    if not re.fullmatch(r"cloud-[0-9a-f]{16}", plan_id):
+        return False
+    handback_dir = root / "docs" / "handbacks" / plan_id
+    if (handback_dir / "LOCATION.json").is_file():
+        return False
+    spool_dir = root / "state" / "delivery_spool"
+    if spool_dir.is_dir() and any(p.name.startswith(plan_id) for p in spool_dir.iterdir()):
+        return False
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    archive = root / "state" / "interrupted_stale" / f"{safe_cycle}-{stamp}"
+    suffix = 1
+    while archive.exists():
+        suffix += 1
+        archive = root / "state" / "interrupted_stale" / f"{safe_cycle}-{stamp}-{suffix}"
+    archive.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(cycle_dir), str(archive / "cycle"))
+    run_dir = root / "state" / "cloud_runs" / plan_id
+    if run_dir.is_dir():
+        shutil.move(str(run_dir), str(archive / plan_id))
+    if handback_dir.is_dir() and not (handback_dir / "LOCATION.json").is_file():
+        shutil.move(str(handback_dir), str(archive / "handback"))
+    print(
+        f"[{_utc()}] Retired stale interrupted cycle {safe_cycle} ({plan_id}: {reason}) "
+        f"to {archive.relative_to(root).as_posix()}; starting a fresh plan.",
+        file=sys.stderr,
+        flush=True,
+    )
+    return True
+
+
 def _run_batch(argv: list[str]) -> int:
     from cygnus import cloud, tier
 
     cycle = os.environ["CYGNUS_LIVE_CYCLE"]
+    _retire_stale_cycle(ROOT, cycle)
     deliver = tier.deliver_handback
 
     def tracked_delivery(root, capsule, **options):
