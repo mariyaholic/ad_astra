@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## 24/7 Cloud T1 Recovery Lane & `/live/` Integration
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Executed `/squad code codex` (3 parallel `gpt-6.2-sol xhigh fast` worktree workers + Flash Implicit State-Machine Auditor 18 checks + 2 `gpt-6.2-sol` fix workers + `gpt-6.2-astra medium` re-verifier + final 3-check fix pass) on `feat/t1-recovery-lane`: (1) added strict boolean `allow_prior_plans` (default `False`) in `src/cygnus/cloud.py`, created 1-vCPU `cloud/t1_recovery_small.yaml`, and built `src/cygnus/t1_recovery.py` (ledger, BOM-safe queue staging, sparse-checkout/frozen re-sync, exit-75 partial discovery, retry backoff/exhaustion); (2) built 24/7 daemon + `--once` driver `tools/run_t1_recovery.py` polling `sweep_1000_progress.json` + `--ingest-dir` for Colab `T1` targets, retiring mismatched/empty cycles while preserving nested spool jobs (also fixed in `tools/run_sweep_1000.py`), forwarding `SIGTERM` to child process groups, and clearing stale worker lanes; (3) extended `src/cygnus/live_stream.py` (`t1-recovery-*` cycles, `--extra-workers-file`, capped `T1` upgrade transfers with zero double-counting, cycle-scoped worker events, exit-75 partial delivery parity) and `/live/` UI (`R1` mint badges across punch card, history, and 3D Cupola + non-inflating `24H`/`7D`/`PROJECT` rollups); (4) added regression suites in `tests/test_t1_recovery.py`, `tests/test_run_t1_recovery.py`, `tests/test_live_stream.py`, and `tests/js/cygnus_live_{engine,cupola}.test.mjs`.
+Next: Open PR for `feat/t1-recovery-lane`, wait for GitHub Actions `test-and-build` CI green, squash-merge into `main`, and deploy `tools/run_t1_recovery.py` on the 24/7 cloud container with `--extra-progress-file state/t1_recovery_progress.json --extra-workers-file state/live_workers_t1.json` on `cygnus.live_stream serve`.
+Files: src/cygnus/{cloud,t1_recovery,live_stream}.py, cloud/t1_recovery_small.yaml, tools/{run_t1_recovery,run_sweep_1000}.py, src/cygnus/publish/static/{cygnus-live-engine.js,cygnus-live-diagrams.js,cygnus-live-cupola.js,cygnus-live.css}, tests/{test_t1_recovery,test_run_t1_recovery,test_live_stream}.py, tests/js/cygnus_live_{engine,cupola}.test.mjs, LEARNINGS.md, WORKSTACK.md.
+Verify: Python suite (`test_t1_recovery`, `test_run_t1_recovery`, `test_live_stream`, `test_publish_live`, `test_v7_shard_colab_notebook`), all 5 Node suites (`cygnus_live_{audio,anim,cupola,engine,fuzz}.test.mjs`), Ruff, `git diff --check`, and GitHub Actions `ci`.
+Blockers: none.
+
 ## Silent Empty-Plan Exit, Shard `0/4`+`2/4` Peer-Plan Handoff, `push_site_branch.py` Fetch, and `test_vet_suite.py` Sync
 
 From→To: gemini.impl → gemini.review   model: gemini-pro

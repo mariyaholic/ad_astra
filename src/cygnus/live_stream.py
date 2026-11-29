@@ -72,7 +72,7 @@ _BODY_FIELDS = {
 _STAMP_FIELDS = {"run", "seq", "utc", "kind", "expected_interval_s"}
 _WORKER_FIELDS = {"lane", "target", "stage", "ra_deg", "dec_deg"}
 _EVENT_FIELDS = _WORKER_FIELDS | {"slug", "tic", "cycle", "updated_utc"}
-_CYCLE = re.compile(r"sweep-1000-(?:(?P<run>[A-Za-z0-9_-]+)-)?b[0-9]+")
+_CYCLE = re.compile(r"(?:sweep-1000|t1-recovery)-(?:(?P<run>[A-Za-z0-9_-]+)-)?b[0-9]+")
 _SSE_ORIGINS = {
     "https://cygnus-sky.pages.dev",
     "https://mariyaholic.github.io",
@@ -395,6 +395,10 @@ def _batch(cycle: str, utc: str, counts: dict, elapsed_s: float = 0.0) -> dict:
     return batch
 
 
+def _is_recovery_cycle(cycle: str) -> bool:
+    return cycle.startswith("t1-recovery-")
+
+
 def _completed_progress_rows(progress: object, run: str):
     rows = progress.get("batches") if isinstance(progress, dict) else None
     if not isinstance(rows, list):
@@ -402,12 +406,23 @@ def _completed_progress_rows(progress: object, run: str):
     for row in rows:
         cycle = row.get("cycle") if isinstance(row, dict) else None
         match = _CYCLE.fullmatch(cycle) if isinstance(cycle, str) and len(cycle) <= 48 else None
-        if match and (match["run"] or "v7") == run and row.get("exit_code", 0) == 0:
+        if not match or (match["run"] or "v7") != run:
+            continue
+        exit_code = row.get("exit_code", 0)
+        if exit_code == 0:
             yield cycle, row
+        elif exit_code == 75 and row.get("handback"):
+            counts = row.get("counts")
+            try:
+                _counts(counts)
+            except ValueError:
+                continue
+            if sum(count for tier, count in counts.items() if tier != "incomplete") > 0:
+                yield cycle, row
 
 
 def _progress_batches(progress: dict, run: str) -> dict:
-    """Use the last successful row for each cycle."""
+    """Use the last row with completed progress for each cycle."""
     batches = dict(_completed_progress_rows(progress, run))
     return dict(sorted(batches.items(), key=lambda item: int(item[0].rsplit("-b", 1)[1])))
 
@@ -973,7 +988,9 @@ def _merged_progress(path: Path, run: str, extra_progress_paths: Sequence[Path],
         rows.sort(key=lambda row: row[0]["finished_utc"])
     batches = sorted(
         (rows[-1][0] for rows in cycles.values()),
-        key=lambda batch: (batch["finished_utc"], int(batch["cycle"].rsplit("-b", 1)[1])),
+        key=lambda batch: (
+            batch["finished_utc"], _is_recovery_cycle(batch["cycle"]), int(batch["cycle"].rsplit("-b", 1)[1]),
+        ),
     )
     return target_goal, batches, cycles
 
@@ -1061,20 +1078,52 @@ def _progress_catalog(path: Path, run: str, extra_progress_paths: Sequence[Path]
 def _progress_snapshot(path: Path, run: str, workers_path: Path | None = None, host: str | None = None,
                        *, include_events: bool = False,
                        extra_progress_paths: Sequence[Path] = (),
+                       extra_workers_paths: Sequence[Path] = (),
                        ingest_dir: Path | None = None, merged_progress: tuple | None = None) -> dict:
     snapshot = _empty_snapshot(host)
     if merged_progress is None:
         merged_progress = _merged_progress(path, run, extra_progress_paths, ingest_dir)
     target_goal, batches, cycles = merged_progress
     totals = Counter()
+    recovery_batches = []
     for batch in batches:
-        totals.update(batch["counts"])
+        if _is_recovery_cycle(batch["cycle"]):
+            recovery_batches.append(batch)
+        else:
+            totals.update(batch["counts"])
+    processed_targets = sum(v for k, v in totals.items() if k != "incomplete")
+    if recovery_batches:
+        recovery_targets = _public_progress_targets(recovery_batches, cycles)
+        named_cycles = {target["batch"] for target in recovery_targets}
+        latest_tiers = {target["slug"]: target["tier"] for target in recovery_targets}
+        upgrades = Counter(tier for tier in latest_tiers.values() if tier in {"T0", "T2", "T3", "closed"})
+        remaining_t1 = totals.get("T1", 0)
+        for tier, count in upgrades.items():
+            transfer = min(remaining_t1, count)
+            if transfer:
+                totals[tier] += transfer
+                remaining_t1 -= transfer
+        # Named results take priority over transfers from the anonymous T1 balance.
+        for batch in recovery_batches:
+            if batch["cycle"] in named_cycles:
+                continue
+            for tier, count in batch["counts"].items():
+                if tier in {"T1", "incomplete"}:
+                    continue
+                transfer = min(remaining_t1, count)
+                if transfer:
+                    totals[tier] += transfer
+                    remaining_t1 -= transfer
+        if remaining_t1:
+            totals["T1"] = remaining_t1
+        else:
+            totals.pop("T1", None)
     recent = batches[-8:]
     recent_targets = _public_progress_targets(recent, cycles)
     snapshot["target_goal"] = target_goal
     if recent:
         snapshot.update(
-            processed_targets=sum(v for k, v in totals.items() if k != "incomplete"),
+            processed_targets=processed_targets,
             n_batches=len(batches),
             tier_totals=dict(totals), current_cycle=recent[-1]["cycle"], recent_batches=recent,
         )
@@ -1088,15 +1137,15 @@ def _progress_snapshot(path: Path, run: str, workers_path: Path | None = None, h
     merged_events: list[dict] = []
     used_lanes: set[int] = set()
     primary_worker_cycle = None
-    for source_idx, wpath in enumerate((workers_path, *peer_worker_paths)):
+    for source_idx, wpath in enumerate((workers_path, *extra_workers_paths, *peer_worker_paths)):
         try:
             state = _read(wpath)
         except (OSError, ValueError):
             continue
         rows = state.get("workers", state) if isinstance(state, dict) else state
         active = sorted(_worker_records(rows, run, now), key=lambda row: row["updated_utc"])
-        lane_map: dict[int, int] = {}
         if active:
+            lane_map: dict[int, int] = {}
             cycle = active[-1]["cycle"]
             if primary_worker_cycle is None:
                 primary_worker_cycle = cycle
@@ -1114,10 +1163,10 @@ def _progress_snapshot(path: Path, run: str, workers_path: Path | None = None, h
                 row = {key: lanes[orig_lane][key] for key in _WORKER_FIELDS}
                 row["lane"] = assigned
                 merged_workers.append(row)
-        if include_events and isinstance(state, dict):
-            for ev in _worker_records(state.get("recent_events"), run, now):
-                if ev["lane"] in lane_map:
-                    merged_events.append(dict(ev, lane=lane_map[ev["lane"]]))
+            if include_events and isinstance(state, dict):
+                for ev in _worker_records(state.get("recent_events"), run, now):
+                    if ev["cycle"] == cycle and ev["lane"] in lane_map:
+                        merged_events.append(dict(ev, lane=lane_map[ev["lane"]]))
     if merged_workers:
         snapshot.update(
             current_cycle=primary_worker_cycle,
@@ -1328,7 +1377,8 @@ def _serve(args, seed: bytes) -> int:
             progress = _merged_progress(args.progress_file, args.run, args.extra_progress_file, ingest_dir)
             snapshot = _progress_snapshot(
                 args.progress_file, args.run, args.live_workers_file, host,
-                include_events=True, ingest_dir=ingest_dir, merged_progress=progress,
+                include_events=True, extra_workers_paths=args.extra_workers_file,
+                ingest_dir=ingest_dir, merged_progress=progress,
             )
             catalog = _progress_catalog(
                 args.progress_file, args.run, args.extra_progress_file, ingest_dir, merged_progress=progress,
@@ -1382,6 +1432,8 @@ def _main() -> int:
                        help="shared bearer token file enabling authenticated POST /ingest for peer runtimes")
     serve.add_argument("--ingest-dir", type=Path,
                        help="directory for validated peer runtime snapshots (defaults to <progress-dir>/live_peers)")
+    serve.add_argument("--extra-workers-file", type=Path, action="append", default=[],
+                       help="additional runtime worker JSON file to merge into the same run")
     push = commands.add_parser("push")
     push.add_argument("--url", required=True, help="HTTPS /ingest endpoint URL")
     push.add_argument("--token-file", type=Path, help="file containing the shared bearer token")

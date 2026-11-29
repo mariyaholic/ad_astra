@@ -831,6 +831,50 @@ test('history series merges archived and live batches by run and cycle', async (
   assert.equal(series()[0].ratePerHr, null);
   assert.equal(series().at(-1).cumulativeTargets, 7);
   assert.equal(series().at(-1).cumulativeFindings, 1);
+  assert.deepEqual(series().map(row => row.runCumulativeFindings), [1, 0, 0, 1, 1]);
+});
+
+test('keeps recovery visible with its own batch counts while rollups count each target and finding once', async (t) => {
+  const { engine, connections } = harness(t, {
+    streamUrl: 'https://offline.test/events', fetchFn: async () => new Response(null, { status: 404 }),
+  });
+  const sweep = { ...batch('sweep-1000-v7-b01'), counts: { T0: 1, T1: 2 } };
+  const recovery = { ...batch('t1-recovery-v7-b01'), counts: { T2: 2 } };
+  const nextSweep = { ...batch('sweep-1000-v7-b02'), finished_utc: utc(NOW + 1000), counts: { T3: 1 } };
+  const recoveryWorker = { ...worker(), lane: 1 };
+  engine.start();
+  const source = connections[0];
+  source.sendDirect(1, {
+    current_cycle: sweep.cycle, workers: [worker(), recoveryWorker], recent_batches: [],
+    recent_events: [{
+      ...recoveryWorker, cycle: recovery.cycle, updated_utc: UTC, slug: 'toi-5633-01', tic: 119131709,
+    }],
+    processed_targets: 0, n_batches: 0,
+  });
+  await until(() => engine.getState().stats.accepted === 1);
+  assert.deepEqual(engine.getState().activeCycles, [sweep.cycle, recovery.cycle]);
+
+  source.sendDirect(2, {
+    utc: nextSweep.finished_utc, current_cycle: 'idle', kind: 'batch_done',
+    processed_targets: 4, n_batches: 3, tier_totals: { T0: 1, T2: 2, T3: 1 },
+    recent_batches: [recovery, nextSweep, sweep], targets: [target(sweep.cycle), target(recovery.cycle)],
+  });
+  await until(() => engine.getState().stats.accepted === 2);
+  const state = engine.getState();
+  assert.deepEqual(state.activeCycles, []);
+  assert.deepEqual(state.targets.map(row => row.batch), [sweep.cycle, recovery.cycle]);
+  const series = state.rollups.historySeries;
+  assert.deepEqual(series.map(row => row.cycle), [sweep.cycle, recovery.cycle, nextSweep.cycle]);
+  assert.equal(series[1].shard, 'recovery');
+  assert.equal(series[1].targets, 2);
+  assert.equal(series[1].findings, 2);
+  assert.deepEqual(series.map(row => row.cumulativeTargets), [3, 3, 4]);
+  assert.deepEqual(series.map(row => row.runCumulativeTargets), [3, 3, 4]);
+  assert.deepEqual(series.map(row => row.cumulativeFindings), [2, 2, 3]);
+  assert.deepEqual(series.map(row => row.runCumulativeFindings), [2, 2, 3]);
+  assert.deepEqual(state.rollups.day, { targets: 4, findings: 3, batches: 3 });
+  assert.deepEqual(state.rollups.week, { targets: 4, findings: 3, batches: 3 });
+  assert.deepEqual(state.rollups.project, { targets: 4, findings: 3, batches: 3, runs: 1 });
 });
 
 test('rejects history when the SHA-256 digest is unavailable', async (t) => {
@@ -1285,6 +1329,40 @@ test('batch history disables zoom for empty, single-point and same-time plots', 
   assert.equal(markers().length, 2);
   assert.ok(markers().every(el => el.style.left === '50%'));
   assert.equal(zoomIn.disabled, true);
+});
+
+test('renders R1 for T1 recovery in the punch card and history with its own batch delta', async (t) => {
+  const { byClass, send } = await mountConsole(t, { reduced: true });
+  const sweep = { ...batch('sweep-1000-v7-b01'), counts: { T0: 2, T1: 1 } };
+  const recovery = { ...batch('t1-recovery-v7-b01'), counts: { T2: 1 } };
+  await send(1, {
+    processed_targets: 3, target_goal: 10, n_batches: 2, tier_totals: { T0: 2, T2: 1 },
+    current_cycle: recovery.cycle, recent_batches: [sweep, recovery],
+  });
+  const [sweepHeader, recoveryHeader] = byClass('cl-batch-button');
+  assert.equal(sweepHeader.textContent, '01');
+  assert.equal(recoveryHeader.textContent, 'R1');
+  assert.equal(recoveryHeader.dataset.shard, 'recovery');
+  assert.equal(recoveryHeader.getAttribute('aria-label'), `T1 recovery batch 1 · ${recovery.cycle}`);
+
+  byClass('cl-history-bar')[0].dispatchEvent(new Event('click'));
+  const [sweepPoint, recoveryPoint] = byClass('cl-history-point');
+  assert.equal(recoveryPoint.dataset.shard, 'recovery');
+  assert.equal(recoveryPoint.style.top, sweepPoint.style.top);
+  recoveryPoint.dispatchEvent(new Event('pointerenter'));
+  const [tooltip] = byClass('cl-history-tooltip');
+  assert.equal(tooltip.hidden, false);
+  assert.match(tooltip.textContent, /^\[R1\].*PROCESSED · 3 tgt.*3 \/ 10 · 30%.*\+1 tgt · \+1 findings$/);
+
+  for (const metric of ['24H', '7D']) {
+    const metricBtn = byClass('cl-history-metric').find(el => el.textContent === metric);
+    assert.ok(metricBtn, `missing ${metric} metric button`);
+    metricBtn.dispatchEvent(new Event('click'));
+    const [sPt, rPt] = byClass('cl-history-point');
+    assert.equal(rPt.style.top, sPt.style.top, `${metric} chart should not double-count recovery findings`);
+    rPt.dispatchEvent(new Event('pointerenter'));
+    assert.match(tooltip.textContent, new RegExp(`${metric} · 1\\b`));
+  }
 });
 
 test('batch history snaps pointer and keyboard highlights to shard points and shows progress marks', async (t) => {

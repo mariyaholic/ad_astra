@@ -4,6 +4,15 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### T1 Recovery Lane state-machine audit and re-verifier catches (nested spool guard, sparse claims, 24H/7D chart rollup)
+
+- **Area:** state-machines
+- **Problem cluster:** During `/squad code codex` on `feat/t1-recovery-lane`, the Flash Implicit State-Machine Auditor flagged 9 findings (including partial `exit 75` telemetry drops, uncapped named `T1` transfers, BOM CSV headers, and `SIGTERM` process-group forwarding), and the post-fix `gpt-6.2-astra` re-verifier caught 3 remaining defects (`CHECK-08`, `CHECK-09`, `CHECK-16`): `run_sweep_1000._retire_stale_cycle` checked only top-level `delivery_spool` filenames while real spool jobs live under `jobs/*/JOB.json`; `t1_recovery.discover_t1_targets` checked only on-disk `campaigns/` files and missed sparse-checkout tracked claims; and `cygnus-live-diagrams.js` `historyValues()` summed raw `findings` across recovery batches for `24H` and `7D` charts (`[1, 2]` instead of `[1, 1]`).
+- **Root cause:** Spool job persistence migrated to nested `jobs/*/JOB.json` receipts without updating `run_sweep_1000._retire_stale_cycle`; sparse-checkout exclusion lived only in `cloud.make_plan`; and `cygnus-live-diagrams.js` re-computed rolling window sums from raw `row.findings` independently of `cygnus-live-engine.js` cumulative rollups.
+- **Rationale:** Mirroring nested `jobs/*/JOB.json` + `delivered/*.json` checks in `run_sweep_1000._retire_stale_cycle`, querying `git ls-files -- campaigns/` under `core.sparseCheckout=true` in `t1_recovery.discover_t1_targets`, and zeroing recovery rows inside `historyValues()` aligns parent/child retirement, sparse cloud checkouts, and all `/live/` charts.
+- **Predicted vs observed:** Predicted the first fix pass closed all 9 auditor findings after 245 Python and 207 JS tests passed; observed `gpt-6.2-astra` reproducing a child archive of a nested spooled job, a sparse-checkout claim miss, and `[1, 2]` on the `24H`/`7D` charts until all three targeted fixes and regressions were added.
+- **Provenance:** `feat/t1-recovery-lane`, 2026-11-29, Flash State-Machine Auditor (`CHECK-01`..`CHECK-18`), `gpt-6.2-astra` (`medium`) re-verifier, `tools/run_sweep_1000.py:212`, `src/cygnus/t1_recovery.py:118`, `src/cygnus/publish/static/cygnus-live-diagrams.js:1408`.
+
 ### `push_site_branch.git()` bound `cwd=ROOT` at import time, ignoring test `monkeypatch.setattr(psb, "ROOT", ...)`
 
 - **Area:** deploy

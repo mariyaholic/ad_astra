@@ -881,6 +881,7 @@ body.cl-page .skip:focus {
 .cl-console .cl-history-point:hover:not(:disabled),
 .cl-console .cl-history-point[aria-pressed="true"] { background: transparent; }
 .cl-history-point[data-shard="colab"] { --cl-history-shard: var(--cl-cyan); }
+.cl-history-point[data-shard="recovery"] { --cl-history-shard: var(--cl-mint); }
 .cl-history-point::before {
   display: block;
   inline-size: .5rem;
@@ -1076,6 +1077,10 @@ body.cl-page .skip:focus {
   font-size: .6875rem;
 }
 .cl-console .cl-batch-button[data-shard="colab"] { color: var(--cl-cyan); }
+.cl-console .cl-batch-button[data-shard="recovery"] {
+  color: var(--cl-mint);
+  border-bottom-color: rgba(78, 230, 176, .35);
+}
 .cl-console .cl-batch-button[data-current="true"] { color: var(--cl-mint); border-bottom-color: var(--cl-mint); }
 .cl-console .cl-batch-button:hover:not(:disabled),
 .cl-console .cl-batch-button[aria-pressed="true"] { color: var(--cl-amber); background: #292117; }
@@ -1256,6 +1261,12 @@ body.cl-page .skip:focus {
   color: var(--cl-cupola-cyan);
   background: #102a32;
   border-color: #428995;
+}
+
+.cl-cupola-briefer-badge[data-shard="recovery"] {
+  color: var(--cl-cupola-mint);
+  background: rgba(78, 230, 176, .09);
+  border-color: rgba(160, 235, 212, .4);
 }
 
 .cl-cupola-briefer-coords,

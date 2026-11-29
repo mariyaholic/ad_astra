@@ -169,9 +169,12 @@ def normalize_config(config):
     config = deepcopy(config)
     allowed = {"schema", "queue", "limit", "max_tier", "budget", "discriminating_question", "seed",
                "null_params", "t3", "t3_prf_resolution", "source_max_age_hours", "max_source_queries",
-               "retries", "acquisition", "mode", "nss", "shard"}
+               "retries", "acquisition", "mode", "nss", "shard", "allow_prior_plans"}
     if set(config) - allowed or config.get("schema") != "cygnus.cloud/1":
         raise ValueError("cloud config schema/keys are invalid")
+    config.setdefault("allow_prior_plans", False)
+    if type(config["allow_prior_plans"]) is not bool:
+        raise ValueError("allow_prior_plans must be a boolean")
     if "shard" not in config and (os.environ.get("CYGNUS_SHARD_INDEX") or os.environ.get("CYGNUS_SHARD_TOTAL")):
         try:
             idx = int(os.environ.get("CYGNUS_SHARD_INDEX", "0"))
@@ -391,8 +394,9 @@ def make_plan(root, config, *, refresh=None):
     lock = LedgerLock(lock_path)
     lock.acquire()
     try:
-        for prior in (root / "state/cloud_runs").glob("*/PLAN.json"):
-            taken.update(json.loads(prior.read_text())["targets"])
+        if not config.get("allow_prior_plans", False):
+            for prior in (root / "state/cloud_runs").glob("*/PLAN.json"):
+                taken.update(json.loads(prior.read_text())["targets"])
         shard = config.get("shard")
         shard_index, shard_total = (shard["index"], shard["total"]) if shard else (0, 1)
         bulk_fetch = None
