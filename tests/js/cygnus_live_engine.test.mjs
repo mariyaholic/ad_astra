@@ -2593,13 +2593,15 @@ test('Organon Sonorum synthesizer and EQ controls sit below Sphaera Caelestis an
   assert.equal(kofiImg.getAttribute('height'), '36');
   assert.equal(kofiImg.getAttribute('alt'), 'Buy Me a Coffee at ko-fi.com');
 
-  // Equalizer preset buttons and radio/cut controls are interactive inside Organon Sonorum.
+  // Compact Organon Sonorum uses an EQ preset dropdown with no sliders or DJ mix toggles.
   const [synthPanel] = byClass('cl-synth');
-  const eqButtons = descendants(synthPanel, el => el.getAttribute('data-eq') != null);
-  assert.equal(eqButtons.length, 6);
-  const warmBtn = eqButtons.find(el => el.getAttribute('data-eq') === 'warm');
-  warmBtn.dispatchEvent(new Event('click'));
-  assert.equal(warmBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(descendants(synthPanel, el => el.tag === 'input' && el.getAttribute('type') === 'range').length, 0);
+  assert.equal(descendants(synthPanel, el => el.hasClass('cl-mix-switch')).length, 0);
+  const [eqSelect] = byClass('cl-eq-select');
+  assert.equal(descendants(eqSelect, el => el.tag === 'option').length, 6);
+  eqSelect.value = 'warm';
+  eqSelect.dispatchEvent(new Event('change'));
+  assert.equal(eqSelect.value, 'warm');
   const [radioBtn] = byClass('cl-radio-toggle');
   assert.equal(radioBtn.getAttribute('aria-pressed'), 'true');
   radioBtn.dispatchEvent(new Event('click'));

@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Compact Organon Sonorum Deck, EQ Dropdown & Hero Column Alignment
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Compacted `Organon Sonorum` on `fix/compact-audio-synth-deck` so `Sphaera Caelestis` + `Organon Sonorum` align flush with `Transitus Lucis` without creating empty space on either column: (1) replaced the 6 EQ preset buttons and 3 range sliders with a single `EQ · <PRESET>` dropdown next to the track selector; (2) removed the manual `FULL | CUT` / `CUT NEXT` DJ controls so clean-cut transitions run automatically inside the built-in cohesive radio engine (`AUDIO ON`, `RADIO ON`, `⏭`); (3) tightened `.cl-sky-tools` so `Sphaera Caelestis` header controls and `?` stay on one single line and tuned `.cl-sky` height to `400px` with compact `.cl-synth` spacing, visually verified in headless Firefox at `1440×1050`.
+Next: Review and squash-merge into `main` in `ad_astra` and `mariyaholic.github.io`.
+Files: src/cygnus/publish/static/{cygnus-live-audio.js,cygnus-live-diagrams.js,cygnus-live.css}, tests/js/cygnus_live_engine.test.mjs, WORKSTACK.md.
+Verify: `node --test tests/js/cygnus_live_{audio,anim,cupola,engine,fuzz}.test.mjs` (205/205 passed), `.venv/bin/python -m pytest -q tests/test_live_stream.py tests/test_publish_live.py` (127 passed, 7 skipped), headless Firefox screenshot at `1440×1050`, `uika session check`, and `uika encore lint` passed; no new SIM incident.
+Blockers: none.
+
 ## Organon Sonorum Audio Synthesizer, Cohesive Radio, 21 Reworked Rubato Themes & Ko-fi Top-Right Badge
 
 From→To: gemini.tower → gemini.review   model: gemini-pro
