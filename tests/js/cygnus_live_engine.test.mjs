@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import test from 'node:test';
 import {
@@ -588,6 +589,36 @@ test('direct SSE resumes using a verified cursor and measures freshness from sig
   assert.equal(engine.getState().connState, 'FRESH');
 });
 
+test('removes completed cycles from active cycles after an idle frame and catalog hydration', async (t) => {
+  const cloud = batch('sweep-1000-v7-b09');
+  const colab = batch('sweep-1000-v7-b101');
+  const hydration = Promise.withResolvers();
+  const { engine, connections } = harness(t, {
+    streamUrl: 'https://offline.test/events',
+    fetchFn: async () => Response.json(await hydration.promise),
+  });
+  engine.start();
+  async function send(seq, overrides) {
+    connections[0].sendDirect(seq, { n_batches: 0, processed_targets: 0, recent_batches: [], ...overrides });
+    await until(() => engine.getState().stats.accepted === seq);
+  }
+
+  await send(1, { current_cycle: cloud.cycle, workers: [worker()] });
+  await send(2, { current_cycle: colab.cycle, workers: [worker()] });
+  assert.deepEqual(engine.getState().activeCycles, [cloud.cycle, colab.cycle]);
+
+  await send(3, { current_cycle: 'idle', workers: [], n_batches: 1, processed_targets: 1, recent_batches: [cloud] });
+  assert.deepEqual(engine.getState().batches, [cloud]);
+  assert.deepEqual(engine.getState().activeCycles, [colab.cycle]);
+
+  hydration.resolve({
+    schema: 'cygnus.live_targets/1', run: 'v7', utc: UTC, n_batches: 2, batches: [cloud, colab], targets: [],
+  });
+  await until(() => engine.getState().batches.length === 2);
+  assert.deepEqual(engine.getState().batches, [cloud, colab]);
+  assert.deepEqual(engine.getState().activeCycles, []);
+});
+
 test('bounds live catalog JSON by Content-Length, text length and UTF-8 bytes before parsing', async (t) => {
   const limit = 2 * 1024 * 1024;
   const cycle = 'catalog-only';
@@ -820,6 +851,10 @@ class Element extends EventTarget {
   dataset = {};
   attributes = new Map();
   parentNode = null;
+  scrollLeft = 0;
+  scrollTop = 0;
+  clientLeft = 0;
+  clientTop = 0;
 
   constructor(tag) {
     super();
@@ -891,7 +926,7 @@ class Element extends EventTarget {
 
   getContext() {
     const methods = ['setTransform', 'fillRect', 'beginPath', 'arc', 'stroke', 'moveTo', 'lineTo', 'fillText',
-      'save', 'restore', 'fill', 'strokeRect', 'clearRect', 'drawImage', 'clip', 'setLineDash'];
+      'save', 'restore', 'fill', 'strokeRect', 'clearRect', 'drawImage', 'rect', 'clip', 'setLineDash'];
     return Object.fromEntries(methods.map(name => [name, () => {}]));
   }
 }
@@ -972,6 +1007,67 @@ async function mountConsole(t, { compact = false, fullUrl = '/live/', hash = '',
   }
 
   return { window, clock, connections, paints, draw, byClass, send, destroy, resize, intervalClock };
+}
+
+function punchCardViewport(t, byClass) {
+  const [scroll] = byClass('cl-card-scroll');
+  const [grid] = byClass('cl-punch-grid');
+  const layer = scroll.parentNode.firstElementChild;
+  const rect = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
+  const bounds = rect(23.75, 50.375, 185, 94);
+  const columnWidth = 34.4;
+  const rowHeight = 24.6;
+  const writes = [];
+  Object.assign(scroll, { clientLeft: 16, clientTop: 2 });
+  t.mock.getter(scroll, 'clientWidth', () => 168);
+  t.mock.getter(scroll, 'clientHeight', () => 90);
+  t.mock.method(scroll, 'getBoundingClientRect', () => bounds);
+  t.mock.method(layer, 'getBoundingClientRect', () => bounds);
+  for (const axis of ['scrollLeft', 'scrollTop']) {
+    let offset = 0;
+    Object.defineProperty(scroll, axis, {
+      get: () => offset,
+      set(value) { writes.push([axis, value]); offset = value; },
+    });
+  }
+  const controls = grid.children.flatMap(column => [column.firstElementChild, ...column.lastElementChild.children]);
+  for (const control of controls) {
+    const header = control.hasClass('cl-batch-button');
+    const column = header ? control.parentNode : control.parentNode.parentNode;
+    t.mock.method(control, 'getBoundingClientRect', () => {
+      const col = grid.children.indexOf(column);
+      const row = header ? 0 : control.parentNode.children.indexOf(control) + 1;
+      const left = bounds.left + scroll.clientLeft + 3 + col * columnWidth - scroll.scrollLeft;
+      const top = bounds.top + scroll.clientTop + row * rowHeight - (header ? 0 : scroll.scrollTop);
+      return rect(left, top, columnWidth, rowHeight);
+    });
+    t.mock.method(control, 'focus', options => {
+      if (!options?.preventScroll) {
+        scroll.scrollLeft = Math.round(scroll.scrollLeft);
+        scroll.scrollTop = Math.round(scroll.scrollTop);
+      }
+      if (document.activeElement === control) return;
+      document.activeElement?.dispatchEvent(new Event('blur'));
+      document.activeElement = control;
+      control.dispatchEvent(new Event('focus'));
+    });
+  }
+  return { scroll, grid, layer, columnWidth, writes };
+}
+
+function punchCardEvent(grid, control, type, properties) {
+  const event = Object.assign(new Event(type, { cancelable: true }), properties);
+  Object.defineProperty(event, 'target', { value: control });
+  grid.dispatchEvent(event);
+  return event;
+}
+
+function punchCardClick(grid, control) {
+  const down = punchCardEvent(grid, control, 'pointerdown', { isPrimary: true, button: 0 });
+  if (!down.defaultPrevented) control.focus();
+  control.dispatchEvent(new Event('click'));
+  assert.equal(document.activeElement, control);
+  assert.equal(down.defaultPrevented, true);
 }
 
 test('full observatory mounts one backdrop, resizes it and removes it on destroy', async (t) => {
@@ -1499,5 +1595,203 @@ test('formats Colab shard headers as C1/C2, fills remaining cells in partial nam
   assert.match(lanes[0].children[1].textContent, /capsule/i);
   assert.equal(lanes[1].children[0].textContent, 'L01 · SCREEN');
   assert.match(lanes[1].children[1].textContent, /TOI-427\.01.*64\.7°.*-17\.4°/);
+});
+
+test('Tabula Stellarum keeps interleaved Cloud and Colab columns in place during selection', async (t) => {
+  const { byClass, draw, send } = await mountConsole(t, { reduced: true });
+  const cycles = ['09', '10', '101', '11', '12', '102', '13', '14', '15'].map(id => `sweep-1000-v7-b${id}`);
+  const completed = cycles.slice(0, 6).map((cycle, index) => ({
+    ...batch(cycle), finished_utc: utc(NOW + index * 1000), counts: { T2: 2 },
+  }));
+  const targets = cycles.slice(0, -1).map(cycle => target(cycle));
+  await send(1, {
+    current_cycle: cycles.at(-1), workers: [worker()], recent_batches: completed.reverse(),
+  });
+  await send(2, { current_cycle: cycles.at(-1), recent_batches: [], targets: targets.slice(0, 4) });
+  await send(3, { current_cycle: cycles.at(-1), recent_batches: [], targets: targets.slice(4) });
+  const headers = byClass('cl-batch-button');
+  const labels = ['09', '10', 'C1', '11', '12', 'C2', '13', '14', '15'];
+  assert.deepEqual(headers.map(header => header.textContent), labels);
+  const { scroll, grid, columnWidth, writes } = punchCardViewport(t, byClass);
+  const insert = t.mock.method(grid, 'insertBefore');
+
+  for (const [index, header] of headers.entries()) {
+    const column = header.parentNode;
+    scroll.scrollLeft = Math.max(0, 3 + (index + 1) * columnWidth - scroll.clientWidth - .75);
+    scroll.dispatchEvent(new Event('scroll'));
+    writes.length = 0;
+    const left = header.getBoundingClientRect().left;
+    for (const control of [header, ...column.lastElementChild.children, header]) {
+      const pressed = control !== header || header.getAttribute('aria-pressed') !== 'true';
+      punchCardClick(grid, control);
+      draw();
+      assert.equal(control.getAttribute('aria-pressed'), String(pressed));
+      assert.deepEqual(byClass('cl-batch-button').map(button => button.textContent), labels);
+      assert.equal(grid.children[index].firstElementChild, header);
+      assert.equal(header.getBoundingClientRect().left, left);
+      assert.deepEqual(writes, []);
+    }
+  }
+  assert.equal(insert.mock.callCount(), 0);
+
+  scroll.scrollLeft = 0;
+  writes.length = 0;
+  assert.equal(punchCardEvent(grid, headers[3], 'keydown', { key: 'ArrowRight' }).defaultPrevented, true);
+  assert.equal(document.activeElement, headers[4]);
+  assert.deepEqual(writes.map(([axis]) => axis), ['scrollLeft']);
+  assert.ok(scroll.scrollLeft > 1);
+});
+
+test('Tabula Stellarum keeps the sticky seam still through hover, pointer focus and arrow focus', async (t) => {
+  const { byClass, draw, send, paints, window } = await mountConsole(t, { reduced: true });
+  const namedBatch = 'sweep-1000-v7-b09';
+  const summaryBatch = 'sweep-1000-v7-b101';
+  const name = 'TOI-5633.01 with a long public display name for the narrow punch card';
+  await send(1, {
+    current_cycle: namedBatch,
+    recent_batches: [batch(namedBatch), { ...batch(summaryBatch), counts: { T0: 8 } }],
+    targets: [{ ...target(namedBatch), name }],
+  });
+  const [header, summaryHeader] = byClass('cl-batch-button');
+  const [cell] = byClass('cl-punch-cell');
+  const [summary] = byClass('cl-punch-summary');
+  const [preview] = byClass('cl-preview');
+  const { scroll, grid, layer, writes } = punchCardViewport(t, byClass);
+  const ctx = layer.getContext();
+  const clips = t.mock.method(ctx, 'rect');
+  t.mock.method(layer, 'getContext', () => ctx);
+  window.devicePixelRatio = 1.25;
+  scroll.scrollTop = .75;
+  writes.length = 0;
+  byClass('cl-mode-switch')[0].lastElementChild.dispatchEvent(new Event('click'));
+  draw();
+  assert.equal(preview.textContent, '—');
+  const seam = header.getBoundingClientRect().bottom;
+  assert.equal(seam - cell.getBoundingClientRect().top, .75);
+  const reads = scroll.getBoundingClientRect.mock;
+  const geometryReads = reads.callCount();
+
+  for (let input = 0; input < 8; input += 1) {
+    cell.dispatchEvent(new Event('pointerenter'));
+    draw();
+    assert.ok(preview.textContent.startsWith(name));
+    assert.equal(preview.title, preview.textContent);
+    cell.dispatchEvent(new Event('pointerleave'));
+    header.dispatchEvent(new Event('pointerenter'));
+    draw();
+    assert.equal(preview.textContent, '—');
+    assert.deepEqual(writes, []);
+  }
+  assert.equal(reads.callCount(), geometryReads);
+
+  for (const [head, row] of [[header, cell], [summaryHeader, summary]]) {
+    for (const control of [head, row, head, row]) {
+      punchCardClick(grid, control);
+      draw();
+      assert.equal(scroll.scrollTop, .75);
+      assert.equal(head.getBoundingClientRect().bottom, seam);
+      assert.deepEqual(writes, []);
+    }
+    assert.equal(punchCardEvent(grid, row, 'keydown', { key: 'ArrowUp' }).defaultPrevented, true);
+    assert.equal(document.activeElement, head);
+    assert.equal(punchCardEvent(grid, head, 'keydown', { key: 'ArrowDown' }).defaultPrevented, true);
+    assert.equal(document.activeElement, row);
+    draw();
+    assert.deepEqual(writes, []);
+  }
+
+  scroll.scrollTop = 4;
+  writes.length = 0;
+  const beforeScroll = reads.callCount();
+  scroll.dispatchEvent(new Event('scroll'));
+  scroll.dispatchEvent(new Event('scroll'));
+  assert.equal(reads.callCount(), beforeScroll);
+  assert.equal(paints.size, 1);
+  draw();
+  assert.equal(reads.callCount(), beforeScroll + 1);
+  const [, clipTop] = clips.mock.calls.at(-1).arguments;
+  const layerBounds = layer.getBoundingClientRect();
+  const sy = layer.height / layerBounds.height;
+  assert.equal(clipTop, Math.ceil((seam - layerBounds.top) * sy) / sy);
+  assert.deepEqual(writes, []);
+
+  scroll.scrollTop = 2;
+  scroll.scrollLeft = 7;
+  writes.length = 0;
+  punchCardClick(grid, cell);
+  draw();
+  assert.equal(scroll.scrollTop, 2);
+  assert.equal(scroll.scrollLeft, 7);
+  assert.deepEqual(writes, []);
+
+  // Unpinning and externally reselecting the same clipped cell before the next paint still reveals it.
+  const [follow] = byClass('cl-follow');
+  const nextBtn = byClass('cl-step')[0].lastElementChild;
+  assert.ok(follow && nextBtn);
+  follow.dispatchEvent(new Event('click'));
+  nextBtn.dispatchEvent(new Event('click'));
+  draw();
+  assert.equal(scroll.scrollTop, 0);
+  assert.equal(scroll.scrollLeft, 3);
+
+  scroll.scrollTop = 4;
+  scroll.scrollLeft = 0;
+  writes.length = 0;
+  punchCardEvent(grid, summaryHeader, 'keydown', { key: 'ArrowDown' });
+  assert.equal(document.activeElement, summary);
+  assert.deepEqual(writes, [['scrollTop', 0]]);
+});
+
+test('Tabula Stellarum remeasures its clip and canvas when DPR changes between paints', async (t) => {
+  const { byClass, draw, send, window, intervalClock } = await mountConsole(t, { reduced: true });
+  window.devicePixelRatio = 1.25;
+  await send(1);
+  const { scroll, layer } = punchCardViewport(t, byClass);
+  const [header] = byClass('cl-batch-button');
+  const ctx = layer.getContext();
+  const clips = t.mock.method(ctx, 'rect');
+  const transforms = t.mock.method(ctx, 'setTransform');
+  t.mock.method(layer, 'getContext', () => ctx);
+  const bounds = layer.getBoundingClientRect();
+  const seam = header.getBoundingClientRect().bottom - bounds.top;
+  scroll.dispatchEvent(new Event('scroll'));
+  draw();
+  const reads = layer.getBoundingClientRect.mock;
+  const initialReads = reads.callCount();
+  const initialClipTop = clips.mock.calls.at(-1).arguments[1];
+
+  window.devicePixelRatio = 3;
+  intervalClock.tick(1000);
+  draw();
+  assert.equal(reads.callCount(), initialReads + 1);
+  assert.deepEqual([layer.width, layer.height], [bounds.width * 2, bounds.height * 2]);
+  assert.deepEqual(transforms.mock.calls.at(-1).arguments, [2, 0, 0, 2, 0, 0]);
+  const clipTop = clips.mock.calls.at(-1).arguments[1];
+  assert.equal(clipTop, Math.ceil(seam * 2) / 2);
+  assert.notEqual(clipTop, initialClipTop);
+
+  window.devicePixelRatio = 4;
+  intervalClock.tick(1000);
+  draw();
+  assert.equal(reads.callCount(), initialReads + 1);
+});
+
+test('Tabula Stellarum reserves fixed preview and sticky header dimensions in the stylesheet', () => {
+  const css = readFileSync(new URL('../../src/cygnus/publish/static/cygnus-live.css', import.meta.url), 'utf8');
+  const preview = css.match(/^\.cl-preview\s*\{([^}]+)\}/m)[1];
+  assert.match(preview, /block-size: 1\.5em;/);
+  assert.match(preview, /line-height: 1\.5;/);
+  assert.match(preview, /white-space: nowrap;/);
+  assert.match(preview, /text-overflow: ellipsis;/);
+  const scroll = css.match(/^\.cl-card-scroll\s*\{([^}]+)\}/m)[1];
+  assert.match(scroll, /padding: 0 3px 3px;/);
+  assert.match(scroll, /scroll-padding-top: var\(--cl-cell-height\);/);
+  const controls = css.match(/^\.cl-console \.cl-punch-cell,.*\.cl-batch-button\s*\{([^}]+)\}/m)[1];
+  assert.match(controls, /box-sizing: border-box;/);
+  assert.match(controls, /height: var\(--cl-cell-height\);/);
+  const header = css.match(/^\.cl-console \.cl-batch-button\s*\{([^}]+)\}/m)[1];
+  assert.match(header, /position: sticky;/);
+  assert.match(header, /top: 0;/);
+  assert.match(header, /z-index: 2;/);
 });
 

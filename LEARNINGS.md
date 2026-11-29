@@ -4,6 +4,15 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### Completed cycles and punch-card pixel ratio
+
+- **Area:** state-machines
+- **Problem cluster:** An idle frame or `/targets` hydration could leave a completed batch in the active cycle list. A device pixel ratio change could leave the punch card using its previous backing dimensions and clip edge until a layout event.
+- **Root cause:** The catalog merge left active cycle cleanup to worker processing. The punch card cached its canvas geometry without checking the pixel ratio used to measure it.
+- **Rationale:** Prune completed cycles during catalog merge and filter them again in the public state. Store the effective pixel ratio with the canvas geometry and compare it on every paint so the card measures layout only when its cached geometry needs replacement.
+- **Predicted vs observed:** Before the fix, the idle-frame test still reported `b09` as active, and the next paint after a pixel ratio change made zero new geometry reads. After the fix, the completed cycle disappeared and the paint resized the backing canvas and updated the clip edge.
+- **Provenance:** `fix/tabula-stellarum-order-jitter`, 2026-11-29, Flash State-Machine Auditor CHECK-02 and CHECK-12, `tests/js/cygnus_live_engine.test.mjs`.
+
 ### Observatory v5 loopback test in the managed workspace
 
 - **Area:** cli
