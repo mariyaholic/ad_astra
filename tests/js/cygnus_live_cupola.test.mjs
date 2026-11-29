@@ -3,8 +3,20 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import {
-  bvToRgb, createCupolaState, icrsToUnitVector, loadSkyCatalogue, parseSkyCatalogue,
+  bvToRgb, createCupolaState, cupolaMarkers, icrsToUnitVector, loadSkyCatalogue, parseSkyCatalogue,
 } from '../../src/cygnus/publish/static/cygnus-live-cupola.js';
+
+test('Cupola preserves batch identities and treats active scans as separate markers', () => {
+  const target = { slug: 'toi-427-01', name: 'TOI-427.01', ra_deg: 64, dec_deg: -17 };
+  const cloud = { ...target, batch: 'sweep-1000-v7-b14' };
+  const colab = { ...target, batch: 'sweep-1000-v7-b102' };
+  const worker = { lane: 1, stage: 'screen', target: 'TOI-427.01', ra_deg: 64, dec_deg: -17 };
+  const idle = { ...worker, lane: 2, stage: 'idle' };
+  const unlocated = { ...worker, lane: 3, dec_deg: null };
+  assert.deepEqual(cupolaMarkers([cloud, colab, {summary: true}], [worker, idle, unlocated]), [
+    {target: cloud}, {target: colab}, {worker},
+  ]);
+});
 
 const sky = new URL('../../src/cygnus/publish/static/sky/', import.meta.url);
 const close = (a, b, tolerance = 1e-9) => assert.ok(Math.abs(a - b) <= tolerance, `${a} differs from ${b}`);

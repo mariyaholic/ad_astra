@@ -12,7 +12,7 @@ import os
 import re
 import time
 from collections import Counter, defaultdict, deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
@@ -30,9 +30,12 @@ MAX_ENVELOPE_BYTES = 3500
 _MAX_JOURNAL_BYTES = 2 * 1024**2
 _MAX_INGEST_BYTES = 131072
 _PEER_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,23}")
+_PEER_WRITE_LOCK = Lock()
+_HANDBACK_PATH = re.compile(r"docs/handbacks/cloud-[0-9a-f]{16}")
 
 _FRAME_SCHEMA = "cygnus.live_frame/2"
 _SSE_SCHEMA = "cygnus.live_frame/3"
+_TARGETS_SCHEMA = "cygnus.live_targets/1"
 _INTERVAL_MIN = {_FRAME_SCHEMA: 30, _SSE_SCHEMA: 2}
 _TIERS = {"T0", "T1", "T2", "T3", "closed", "incomplete"}
 _KINDS = {"heartbeat", "delta", "batch_done"}
@@ -202,7 +205,8 @@ def validate_frame_body(body: dict, *, schema: str = _FRAME_SCHEMA) -> dict:
     _integer(body["expected_interval_s"], _INTERVAL_MIN[schema], 1800)
     _label(body["session"], 40)
     _label(body["host"], 40, _HOST)
-    _label(body["current_cycle"], 48)
+    if body["current_cycle"] != "":
+        _label(body["current_cycle"], 48, _ID)
     _integer(body["processed_targets"], 0, 100000)
     _integer(body["target_goal"], 1, 100000)
     _integer(body["n_batches"], 0, 10000)
@@ -391,14 +395,20 @@ def _batch(cycle: str, utc: str, counts: dict, elapsed_s: float = 0.0) -> dict:
     return batch
 
 
+def _completed_progress_rows(progress: object, run: str):
+    rows = progress.get("batches") if isinstance(progress, dict) else None
+    if not isinstance(rows, list):
+        return
+    for row in rows:
+        cycle = row.get("cycle") if isinstance(row, dict) else None
+        match = _CYCLE.fullmatch(cycle) if isinstance(cycle, str) and len(cycle) <= 48 else None
+        if match and (match["run"] or "v7") == run and row.get("exit_code", 0) == 0:
+            yield cycle, row
+
+
 def _progress_batches(progress: dict, run: str) -> dict:
-    """Use the latest successful row for each cycle and project public batch fields."""
-    batches = {}
-    for row in progress.get("batches", []):
-        cycle = row["cycle"]
-        match = _CYCLE.fullmatch(cycle)
-        if row.get("exit_code", 0) == 0 and match and (match["run"] or "v7") == run:
-            batches[cycle] = row
+    """Use the last successful row for each cycle."""
+    batches = dict(_completed_progress_rows(progress, run))
     return dict(sorted(batches.items(), key=lambda item: int(item[0].rsplit("-b", 1)[1])))
 
 
@@ -863,10 +873,31 @@ def _sanitize_peer_payload(raw: object, run: str) -> tuple[str, dict | None, dic
 def _write_peer_snapshot(ingest_dir: Path, peer: str, progress: dict | None, workers_state: dict | None) -> None:
     if not _PEER_ID.fullmatch(peer):
         raise ValueError("invalid peer identifier")
-    if progress is not None:
-        _atomic_write_json(ingest_dir / f"{peer}.progress.json", progress)
-    if workers_state is not None:
-        _atomic_write_json(ingest_dir / f"{peer}.workers.json", workers_state)
+    with _PEER_WRITE_LOCK:
+        if progress is not None:
+            path = ingest_dir / f"{peer}.progress.json"
+            try:
+                previous = _read(path)
+            except (FileNotFoundError, ValueError):
+                previous = None
+            earlier = previous.get("batches") if isinstance(previous, dict) else None
+            batches = {}
+            for rows in (earlier, progress["batches"]):
+                if not isinstance(rows, list):
+                    continue
+                for row in rows:
+                    if not isinstance(row, dict) or row.get("exit_code", 0) != 0:
+                        continue
+                    try:
+                        cycle, finished = row["cycle"], row["finished_utc"]
+                        _batch(cycle, finished, row["counts"], row["elapsed_s"])
+                    except (KeyError, ValueError):
+                        continue
+                    if cycle not in batches or finished >= batches[cycle]["finished_utc"]:
+                        batches[cycle] = row
+            _atomic_write_json(path, dict(progress, batches=list(batches.values())))
+        if workers_state is not None:
+            _atomic_write_json(ingest_dir / f"{peer}.workers.json", workers_state)
 
 
 def push_peer_snapshot(url: str, token: str, peer: str, *, progress_path: Path | None = None,
@@ -921,52 +952,130 @@ def push_peer_snapshot(url: str, token: str, peer: str, *, progress_path: Path |
         return 200 <= resp.status < 300
 
 
-def _progress_snapshot(path: Path, run: str, workers_path: Path | None = None, host: str | None = None,
-                       *, include_events: bool = False,
-                       extra_progress_paths: tuple[Path, ...] | list[Path] = (),
-                       ingest_dir: Path | None = None) -> dict:
-    snapshot = _empty_snapshot(host)
-    cycles: dict[str, dict] = {}
+def _merged_progress(path: Path, run: str, extra_progress_paths: Sequence[Path], ingest_dir: Path | None):
+    cycles = defaultdict(list)
     target_goal = 1000
     peer_progress_paths = sorted(ingest_dir.glob("*.progress.json")) if (ingest_dir and ingest_dir.is_dir()) else []
     for idx, progress_path in enumerate((path, *extra_progress_paths, *peer_progress_paths)):
         try:
             progress = _read(progress_path)
-        except (FileNotFoundError, OSError, ValueError):
-            progress = {}
+        except (OSError, ValueError):
+            continue
         if idx == 0 and isinstance(progress, dict):
             target_goal = progress.get("target_goal", 1000)
-        for cycle, entry in _progress_batches(progress, run).items():
-            prior = cycles.get(cycle)
-            if prior is None or entry.get("finished_utc", "") >= prior.get("finished_utc", ""):
-                cycles[cycle] = entry
-    cycles = dict(sorted(
-        cycles.items(),
-        key=lambda item: (item[1].get("finished_utc", ""), int(item[0].rsplit("-b", 1)[1])),
-    ))
-    totals = Counter()
-    for entry in cycles.values():
-        totals.update(entry["counts"])
-    recent = [
-        _batch(cycle, entry["finished_utc"], entry["counts"], entry["elapsed_s"])
-        for cycle, entry in list(cycles.items())[-8:]
-    ]
-    recent_targets: list[dict] = []
-    for entry in list(cycles.values())[-8:]:
-        raw_targets = entry.get("targets")
-        if not isinstance(raw_targets, list):
-            continue
-        for item in raw_targets:
+        for cycle, entry in _completed_progress_rows(progress, run):
             try:
-                _validate_target(item)
-                recent_targets.append(item)
-            except (TypeError, ValueError):
+                batch = _batch(cycle, entry["finished_utc"], entry["counts"], entry["elapsed_s"])
+            except (KeyError, ValueError):
                 continue
+            cycles[cycle].append((batch, entry))
+    for rows in cycles.values():
+        rows.sort(key=lambda row: row[0]["finished_utc"])
+    batches = sorted(
+        (rows[-1][0] for rows in cycles.values()),
+        key=lambda batch: (batch["finished_utc"], int(batch["cycle"].rsplit("-b", 1)[1])),
+    )
+    return target_goal, batches, cycles
+
+
+def _handback_targets(root: Path, handback: object, cycle: str):
+    if not isinstance(handback, str) or not _HANDBACK_PATH.fullmatch(handback):
+        return
+    capsule = root / handback
+    manifest, lineage = capsule / "HANDBACK.json", capsule / "LINEAGE.json"
+    try:
+        if any(file.resolve(strict=True) != file or not file.is_file() for file in (manifest, lineage)):
+            return
+        manifest_data, lineage_data = _read(manifest), _read(lineage)
+    except (OSError, ValueError, RuntimeError):
+        return
+    status_rows = manifest_data.get("targets") if isinstance(manifest_data, dict) else None
+    metadata = lineage_data.get("targets") if isinstance(lineage_data, dict) else None
+    if not isinstance(status_rows, dict) or not isinstance(metadata, dict):
+        return
+
+    def number(value):
+        if isinstance(value, bool):
+            return None
+        try:
+            parsed = float(value)
+            return parsed if math.isfinite(parsed) else None
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+    for slug, status in status_rows.items():
+        meta = metadata.get(slug)
+        if not isinstance(status, dict) or status.get("status") != "completed" or not isinstance(meta, dict):
+            continue
+        tier = status.get("earned")
+        if tier not in ("T0", "T1", "T2", "T3", "closed"):
+            continue
+        try:
+            tic = int(str(meta.get("tic")).removeprefix("TIC").strip())
+        except ValueError:
+            continue
+        yield {
+            "slug": slug, "name": meta.get("name"), "tic": tic, "batch": cycle,
+            "ra_deg": number(meta.get("ra_deg")), "dec_deg": number(meta.get("dec_deg")),
+            "frame": "ICRS", "epoch": "J2015.5", "tier": tier, "disposition": None,
+            "time_scale": "BJD_TDB", "loc": None,
+            "source_url": f"https://exofop.ipac.caltech.edu/tess/target.php?id={tic}",
+            "depth_ppm": number(meta.get("depth_ppm")), "depth_err_ppm": None,
+            "event_bjd": number(meta.get("t0_bjd")), "tmag": number(meta.get("tmag")),
+            "period_days": number(meta.get("period_days")),
+        }
+
+
+def _public_progress_targets(batches: list[dict], cycles: dict, *, handback_root: Path | None = None) -> list[dict]:
+    targets = {}
+    for batch in batches:
+        cycle = batch["cycle"]
+        for _, entry in cycles[cycle]:
+            raw_targets = entry.get("targets")
+            if not isinstance(raw_targets, list):
+                if handback_root is None:
+                    continue
+                raw_targets = _handback_targets(handback_root, entry.get("handback"), cycle)
+            for item in raw_targets:
+                try:
+                    _validate_target(item)
+                except ValueError:
+                    continue
+                if item["batch"] == cycle:
+                    targets[cycle, item["slug"]] = item
+    return list(targets.values())
+
+
+def _progress_catalog(path: Path, run: str, extra_progress_paths: Sequence[Path], ingest_dir: Path | None,
+                      *, merged_progress: tuple | None = None) -> dict:
+    if merged_progress is None:
+        merged_progress = _merged_progress(path, run, extra_progress_paths, ingest_dir)
+    _, batches, cycles = merged_progress
+    return {
+        "schema": _TARGETS_SCHEMA, "run": run, "utc": _utc_text(datetime.now(timezone.utc)),
+        "n_batches": len(batches), "batches": batches,
+        "targets": _public_progress_targets(batches, cycles, handback_root=path.parent.parent.resolve()),
+    }
+
+
+def _progress_snapshot(path: Path, run: str, workers_path: Path | None = None, host: str | None = None,
+                       *, include_events: bool = False,
+                       extra_progress_paths: Sequence[Path] = (),
+                       ingest_dir: Path | None = None, merged_progress: tuple | None = None) -> dict:
+    snapshot = _empty_snapshot(host)
+    if merged_progress is None:
+        merged_progress = _merged_progress(path, run, extra_progress_paths, ingest_dir)
+    target_goal, batches, cycles = merged_progress
+    totals = Counter()
+    for batch in batches:
+        totals.update(batch["counts"])
+    recent = batches[-8:]
+    recent_targets = _public_progress_targets(recent, cycles)
     snapshot["target_goal"] = target_goal
     if recent:
         snapshot.update(
             processed_targets=sum(v for k, v in totals.items() if k != "incomplete"),
-            n_batches=len(cycles),
+            n_batches=len(batches),
             tier_totals=dict(totals), current_cycle=recent[-1]["cycle"], recent_batches=recent,
         )
     if recent_targets:
@@ -978,8 +1087,7 @@ def _progress_snapshot(path: Path, run: str, workers_path: Path | None = None, h
     merged_workers: list[dict] = []
     merged_events: list[dict] = []
     used_lanes: set[int] = set()
-    latest_worker_utc = ""
-    latest_worker_cycle = None
+    primary_worker_cycle = None
     for source_idx, wpath in enumerate((workers_path, *peer_worker_paths)):
         try:
             state = _read(wpath)
@@ -990,9 +1098,8 @@ def _progress_snapshot(path: Path, run: str, workers_path: Path | None = None, h
         lane_map: dict[int, int] = {}
         if active:
             cycle = active[-1]["cycle"]
-            if active[-1]["updated_utc"] >= latest_worker_utc:
-                latest_worker_utc = active[-1]["updated_utc"]
-                latest_worker_cycle = cycle
+            if primary_worker_cycle is None:
+                primary_worker_cycle = cycle
             lanes = {row["lane"]: row for row in active if row["cycle"] == cycle}
             for orig_lane in sorted(lanes):
                 if len(merged_workers) >= 16:
@@ -1009,13 +1116,11 @@ def _progress_snapshot(path: Path, run: str, workers_path: Path | None = None, h
                 merged_workers.append(row)
         if include_events and isinstance(state, dict):
             for ev in _worker_records(state.get("recent_events"), run, now):
-                copied = dict(ev)
-                if copied["lane"] in lane_map:
-                    copied["lane"] = lane_map[copied["lane"]]
-                merged_events.append(copied)
+                if ev["lane"] in lane_map:
+                    merged_events.append(dict(ev, lane=lane_map[ev["lane"]]))
     if merged_workers:
         snapshot.update(
-            current_cycle=latest_worker_cycle or snapshot["current_cycle"],
+            current_cycle=primary_worker_cycle,
             workers=sorted(merged_workers, key=lambda row: row["lane"])[:16],
         )
     if include_events and merged_events:
@@ -1121,6 +1226,7 @@ class _SSEHandler(BaseHTTPRequestHandler):
             self.send_header("X-Accel-Buffering", "no")
             self.send_header("Connection", "close")
         else:
+            self.send_header("Cache-Control", "no-cache")
             self.send_header("Content-Length", str(length))
         self.end_headers()
 
@@ -1130,13 +1236,24 @@ class _SSEHandler(BaseHTTPRequestHandler):
             body = b'{"status":"ok"}\n'
             self._send_headers("application/json", len(body))
             self.wfile.write(body)
-        elif url.path != "/events":
+        elif url.path not in {"/events", "/targets"}:
             self.send_error(404)
         elif not self.server.slots.acquire(blocking=False):
             self.send_error(503)
         else:
             try:
-                self._stream(url.query)
+                if url.path == "/events":
+                    self._stream(url.query)
+                else:
+                    body = getattr(self.server, "cached_targets_json", None)
+                    if body is None:
+                        catalog = _progress_catalog(
+                            self.server.progress_file, self.server.run_name,
+                            self.server.extra_progress_paths, self.server.ingest_dir,
+                        )
+                        body = _json(catalog).encode("utf-8")
+                    self._send_headers("application/json", len(body))
+                    self.wfile.write(body)
             except OSError:
                 pass
             finally:
@@ -1208,11 +1325,15 @@ def _serve(args, seed: bytes) -> int:
 
     def sample():
         with sample_lock:
+            progress = _merged_progress(args.progress_file, args.run, args.extra_progress_file, ingest_dir)
             snapshot = _progress_snapshot(
                 args.progress_file, args.run, args.live_workers_file, host,
-                include_events=True, extra_progress_paths=args.extra_progress_file,
-                ingest_dir=ingest_dir,
+                include_events=True, ingest_dir=ingest_dir, merged_progress=progress,
             )
+            catalog = _progress_catalog(
+                args.progress_file, args.run, args.extra_progress_file, ingest_dir, merged_progress=progress,
+            )
+            server.cached_targets_json = _json(catalog).encode("utf-8")
             producer.poll(snapshot, datetime.now(timezone.utc), time.monotonic())
 
     def collect():
@@ -1222,16 +1343,18 @@ def _serve(args, seed: bytes) -> int:
             except (OSError, ValueError, TypeError, KeyError, AttributeError):
                 continue
 
-    sample()
     with ThreadingHTTPServer((args.bind, args.port), _SSEHandler) as server:
         server.ring = ring
         server.slots = BoundedSemaphore(32)
         server.allowed_origins = _SSE_ORIGINS | set(args.allow_origin)
         server.stopped = stopped
         server.run_name = args.run
+        server.progress_file = args.progress_file
+        server.extra_progress_paths = args.extra_progress_file
         server.ingest_token = ingest_token
         server.ingest_dir = ingest_dir
         server.sample_now = sample
+        sample()
         collector = Thread(target=collect, daemon=True)
         collector.start()
         try:

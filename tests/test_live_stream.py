@@ -8,6 +8,7 @@ import json
 import shutil
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 from importlib.util import find_spec
@@ -223,6 +224,21 @@ def test_freshness_boundaries(offset, valid):
 def test_body_rejection(change):
     with pytest.raises(ValueError):
         live.validate_frame_body(_body(**change))
+
+
+def test_cycle_ids_share_the_frame_target_batch_and_event_contract():
+    event = dict(_worker(), slug="toi-5633-01", tic=119131709, updated_utc=live._utc_text(_NOW))
+    for cycle in ("sweep-1000-v7-b105", "cycle_1", "cycle.1", "cycle 1", "cycle-1\n", "x" * 49):
+        for fields in (
+            {"current_cycle": cycle}, {"recent_events": [dict(event, cycle=cycle)]},
+            {"recent_batches": [_batch(cycle)]}, {"targets": [dict(_target(), batch=cycle)]},
+        ):
+            if cycle in {"sweep-1000-v7-b105", "cycle_1"}:
+                live.validate_frame_body(_body(**fields), schema=live._SSE_SCHEMA)
+            else:
+                with pytest.raises(ValueError):
+                    live.validate_frame_body(_body(**fields), schema=live._SSE_SCHEMA)
+    live.validate_frame_body(_body(current_cycle=""))
 
 
 @_requires_crypto
@@ -657,6 +673,230 @@ def test_sse_handler_headers_health_and_resume_without_socket(origin):
     assert json.loads(handler.wfile.getvalue()) == {"status": "ok"}
 
 
+def _targets_handler(server, origin=None):
+    handler = object.__new__(live._SSEHandler)
+    handler.server = server
+    handler.path = "/targets?run=v6"
+    handler.headers = {"Origin": origin} if origin is not None else {}
+    handler.wfile = BytesIO()
+    handler.send_error = Mock()
+    handler.send_response = Mock()
+    handler.send_header = Mock()
+    handler.end_headers = Mock()
+    return handler
+
+
+def _get_targets(progress_file, *, origin=None, extra_progress_paths=(), ingest_dir=None):
+    handler = _targets_handler(SimpleNamespace(
+        allowed_origins=live._SSE_ORIGINS, run_name="v7", progress_file=progress_file,
+        extra_progress_paths=extra_progress_paths, ingest_dir=ingest_dir, slots=BoundedSemaphore(1),
+    ), origin)
+    handler.do_GET()
+    handler.send_response.assert_called_once_with(200)
+    headers = dict(call.args for call in handler.send_header.call_args_list)
+    return handler.wfile.getvalue(), headers
+
+
+@pytest.mark.parametrize("origin, allowed", [
+    ("https://cygnus-sky.pages.dev", True),
+    ("https://mariyaholic.github.io", True),
+    ("https://mariyaholic-group.gitlab.io", True),
+    ("https://mariyaholic-group.gitlab.io.example", False),
+    (None, False),
+])
+def test_sse_targets_cors_and_empty_catalog(tmp_path, origin, allowed):
+    body, headers = _get_targets(tmp_path / "missing.json", origin=origin)
+    catalog = json.loads(body)
+    live._utc(catalog.pop("utc"))
+    assert catalog == {
+        "schema": "cygnus.live_targets/1", "run": "v7", "n_batches": 0, "batches": [], "targets": [],
+    }
+    assert body == live._json(json.loads(body)).encode()
+    assert headers == {
+        "Content-Type": "application/json", "Content-Length": str(len(body)),
+        "Vary": "Origin", "Cache-Control": "no-cache",
+        **({"Access-Control-Allow-Origin": origin} if allowed else {}),
+    }
+
+
+def test_sse_targets_merges_all_public_batches_and_targets(tmp_path):
+    def row(number, minute):
+        cycle = f"sweep-1000-v7-b{number:02d}"
+        return dict(
+            _batch(cycle), finished_utc=live._utc_text(_NOW + timedelta(minutes=minute)), exit_code=0,
+            handback="/private/handback", stderr_tail="private-trace", targets=[
+                dict(_target(), batch=cycle),
+                dict(_target(), batch=cycle, slug=f"toi-{number}-01"),
+            ],
+        )
+
+    cloud = [row(i, i) for i in range(1, 16)]
+    older_target = cloud[0]["targets"][0]
+    cloud[0]["targets"].extend([
+        dict(older_target, slug="extra-field", log="/private/target"),
+        dict(older_target, slug="private-url", source_url="https://example.test/private?token=secret"),
+        dict(older_target, slug="invalid-position", dec_deg=91),
+        dict(older_target, slug="wrong-batch", batch="sweep-1000-v6-b01"),
+        None,
+    ])
+    colab = [row(101, 2), row(102, 3)]
+    updated_target = dict(cloud[1]["targets"][0], depth_ppm=450)
+    updated_batch = dict(cloud[1], targets=[updated_target], elapsed_s=82.5)
+    extra = [row(103, 4), updated_batch, dict(row(104, 5), exit_code=1)]
+    second_peer = [row(201, 5), dict(row(202, 6), counts={"private-token": 1})]
+    invalid = [None, {}, dict(row(2, 100), counts={"invalid": 1}),
+               dict(row(250, 100), cycle="sweep-1000-v6-b250")]
+    ingest_dir = tmp_path / "peers"
+    ingest_dir.mkdir()
+    progress_file = tmp_path / "cloud.json"
+    extra_file = tmp_path / "extra.json"
+    for path, rows in (
+        (progress_file, [*reversed(cloud), *invalid]),
+        (extra_file, extra),
+        (ingest_dir / "colab.progress.json", colab),
+        (ingest_dir / "other.progress.json", second_peer),
+        (ingest_dir / "ignored.workers.json", [row(999, 100)]),
+    ):
+        path.write_text(json.dumps({"batches": rows, "token": "private-token"}), encoding="utf-8")
+    (ingest_dir / "unreadable.progress.json").write_text("{", encoding="utf-8")
+
+    body, _ = _get_targets(progress_file, extra_progress_paths=[extra_file], ingest_dir=ingest_dir)
+    catalog = json.loads(body)
+    ordered = [cloud[0], updated_batch, colab[0], cloud[2], colab[1],
+               cloud[3], extra[0], cloud[4], second_peer[0], *cloud[5:]]
+    assert catalog["n_batches"] == len(ordered) == 19
+    assert catalog["batches"] == [
+        {field: entry[field] for field in ("cycle", "finished_utc", "elapsed_s", "counts")}
+        for entry in ordered
+    ]
+    expected_targets = [*cloud[0]["targets"][:2], updated_target, cloud[1]["targets"][1]]
+    expected_targets.extend(target for entry in ordered[2:] for target in entry["targets"])
+    assert catalog["targets"] == expected_targets
+    assert len(catalog["targets"]) == 38
+    assert len(body) > live.MAX_ENVELOPE_BYTES
+    for private in (b"/private", b"private-trace", b"private-token", b"token=secret"):
+        assert private not in body
+
+    snapshot = live._progress_snapshot(progress_file, "v7", extra_progress_paths=[extra_file], ingest_dir=ingest_dir)
+    assert snapshot["n_batches"] == catalog["n_batches"]
+    assert snapshot["recent_batches"] == catalog["batches"][-8:]
+    assert snapshot["targets"] == catalog["targets"][-16:]
+
+
+def test_peer_progress_keeps_batches_omitted_by_trimmed_pushes(tmp_path):
+    ingest_dir = tmp_path / "peers"
+    cycles = [f"sweep-1000-v7-b{i}" for i in (101, 102, 103)]
+    first, second, third = (
+        dict(_batch(cycle), targets=[dict(_target(), batch=cycle)]) for cycle in cycles
+    )
+    updated = dict(second, finished_utc=live._utc_text(_NOW + timedelta(minutes=1)), elapsed_s=99,
+                   targets=[dict(_target(), batch=cycles[1], depth_ppm=450)])
+
+    def push(*rows):
+        peer, progress, workers = live._sanitize_peer_payload({
+            "peer": "colab-shard1", "progress": {"batches": list(rows)},
+        }, "v7")
+        live._write_peer_snapshot(ingest_dir, peer, progress, workers)
+
+    push(first, second)
+    push(updated, third)
+    push(second)
+    body, _ = _get_targets(tmp_path / "cloud.json", ingest_dir=ingest_dir)
+    catalog = json.loads(body)
+    assert catalog["n_batches"] == 3
+    by_cycle = {batch["cycle"]: batch for batch in catalog["batches"]}
+    assert by_cycle.keys() == set(cycles)
+    assert by_cycle[cycles[1]]["finished_utc"] == updated["finished_utc"]
+    assert by_cycle[cycles[1]]["elapsed_s"] == 99
+    assert {target["batch"]: target for target in catalog["targets"]} == {
+        row["cycle"]: row["targets"][0] for row in (first, updated, third)
+    }
+
+
+def test_sse_targets_falls_back_to_local_handbacks(tmp_path):
+    handback = "docs/handbacks/cloud-0123456789abcdef"
+    capsule = tmp_path / handback
+    capsule.mkdir(parents=True)
+    expected = dict(_target(), depth_ppm=950, period_days=4.2, event_bjd=2459000.5)
+    meta = {field: expected[field] for field in ("name", "ra_deg", "dec_deg", "tmag", "period_days", "depth_ppm")}
+    meta.update(tic=f"TIC {expected['tic']}", t0_bjd=expected["event_bjd"], local_path="/private/product")
+    status = {"status": "completed", "earned": expected["tier"]}
+    (capsule / "HANDBACK.json").write_text(json.dumps({"targets": {
+        expected["slug"]: status, "bad-name": status, "bad-coords": status,
+        "incomplete": {**status, "status": "incomplete"},
+    }}))
+    (capsule / "LINEAGE.json").write_text(json.dumps({"targets": {
+        expected["slug"]: meta, "bad-name": dict(meta, name="/private/name"),
+        "bad-coords": dict(meta, ra_deg=360), "incomplete": meta,
+    }}))
+    purged = "docs/handbacks/cloud-1111111111111111"
+    missing_lineage = "docs/handbacks/cloud-2222222222222222"
+    (tmp_path / missing_lineage).mkdir()
+    shutil.copyfile(capsule / "HANDBACK.json", tmp_path / missing_lineage / "HANDBACK.json")
+    progress_file = tmp_path / "state/progress.json"
+    progress_file.parent.mkdir()
+    progress_file.write_text(json.dumps({"batches": [
+        dict(_batch(), handback=handback),
+        dict(_batch("sweep-1000-v7-b02"), handback=purged),
+        dict(_batch("sweep-1000-v7-b03"), handback=missing_lineage),
+        dict(_batch("sweep-1000-v7-b04"), handback=f"docs/../{handback}"),
+        dict(_batch("sweep-1000-v7-b05"), handback=handback, targets=[]),
+    ]}))
+
+    body, _ = _get_targets(progress_file)
+    catalog = json.loads(body)
+    assert catalog["n_batches"] == 5
+    assert catalog["targets"] == [expected]
+    assert b"docs/handbacks" not in body and b"/private" not in body
+
+
+@_requires_crypto
+def test_serve_caches_targets_until_next_sample_and_uses_slots(tmp_path, monkeypatch):
+    progress_file = tmp_path / "progress.json"
+    server = SimpleNamespace()
+    monkeypatch.setattr(live, "ThreadingHTTPServer", lambda *_: nullcontext(server))
+    monkeypatch.setattr(live, "Thread", Mock())
+    read_progress = Mock(wraps=live._merged_progress)
+    serialize = Mock(wraps=live._json)
+    monkeypatch.setattr(live, "_merged_progress", read_progress)
+    monkeypatch.setattr(live, "_json", serialize)
+
+    def serve_forever():
+        assert read_progress.call_count == 1
+        before = server.cached_targets_json
+        assert json.loads(before)["n_batches"] == 0
+        progress_file.write_text(json.dumps({"batches": [_batch()]}))
+        server.slots = BoundedSemaphore(1)
+        serialized = serialize.call_count
+        handler = _targets_handler(server)
+        handler.do_GET()
+        assert handler.wfile.getvalue() == before
+        assert serialize.call_count == serialized
+        assert read_progress.call_count == 1
+
+        server.sample_now()
+        assert read_progress.call_count == 2
+        after = server.cached_targets_json
+        assert json.loads(after)["batches"] == [_batch()]
+        with server.slots:
+            busy = _targets_handler(server)
+            busy.do_GET()
+            busy.send_error.assert_called_once_with(503)
+            assert busy.wfile.getvalue() == b""
+        handler = _targets_handler(server)
+        handler.do_GET()
+        assert handler.wfile.getvalue() == after
+        assert read_progress.call_count == 2
+
+    server.serve_forever = serve_forever
+    args = SimpleNamespace(
+        run="v7", interval=2, host="Cloud CPU (1 vCPU)", ingest_token_file=None, ingest_dir=None,
+        progress_file=progress_file, live_workers_file=None, extra_progress_file=[],
+        bind="127.0.0.1", port=8765, allow_origin=[],
+    )
+    assert live._serve(args, _SEED) == 0
+
+
 @pytest.mark.parametrize("exit_code,spool,location,purged", [
     (0, False, "handbacks/cloud-0123456789abcdef", True),
     (0, True, "handbacks/cloud-0123456789abcdef", False),
@@ -822,12 +1062,7 @@ def test_sweep_extract_public_targets_and_disjoint_sharding(tmp_path, monkeypatc
 
 
 @_requires_crypto
-def test_sse_post_ingest_authenticates_merges_peer_workers_and_batches(tmp_path):
-    from http.server import ThreadingHTTPServer
-    from threading import BoundedSemaphore, Event, Thread
-    from urllib.error import HTTPError
-    from urllib.request import Request, urlopen
-
+def test_sse_post_ingest_authenticates_merges_peer_workers_and_batches(tmp_path, monkeypatch):
     now = datetime.now(timezone.utc)
     now_iso = live._utc_text(now)
     earlier_iso = live._utc_text(now - timedelta(minutes=10))
@@ -846,9 +1081,13 @@ def test_sse_post_ingest_authenticates_merges_peer_workers_and_batches(tmp_path)
         "workers": [{
             "lane": 0, "target": "TOI-111.01", "slug": "toi-111-01", "tic": 1111,
             "ra_deg": 45.0, "dec_deg": 10.0, "stage": "screen",
-            "cycle": "sweep-1000-v7-b12", "updated_utc": now_iso,
+            "cycle": "sweep-1000-v7-b15", "updated_utc": latest_iso,
         }],
-        "recent_events": [],
+        "recent_events": [{
+            "lane": 0, "target": "TOI-111.01", "slug": "toi-111-01", "tic": 1111,
+            "ra_deg": 45.0, "dec_deg": 10.0, "stage": "screen",
+            "cycle": "sweep-1000-v7-b15", "updated_utc": latest_iso,
+        }],
     }), encoding="utf-8")
 
     peer_prog = tmp_path / "colab_progress.json"
@@ -865,14 +1104,18 @@ def test_sse_post_ingest_authenticates_merges_peer_workers_and_batches(tmp_path)
     peer_workers = tmp_path / "colab_workers.json"
     peer_workers.write_text(json.dumps({
         "workers": [{
-            "lane": 0, "target": "TOI-333.01", "slug": "toi-333-01", "tic": 3333,
+            "lane": 2, "target": "TOI-333.01", "slug": "toi-333-01", "tic": 3333,
             "ra_deg": 120.0, "dec_deg": -20.0, "stage": "t2_vet",
-            "cycle": "sweep-1000-v7-b102", "updated_utc": now_iso,
+            "cycle": "sweep-1000-v7-b105", "updated_utc": now_iso,
         }],
         "recent_events": [{
-            "lane": 0, "target": "TOI-333.01", "slug": "toi-333-01", "tic": 3333,
+            "lane": 2, "target": "TOI-333.01", "slug": "toi-333-01", "tic": 3333,
             "ra_deg": 120.0, "dec_deg": -20.0, "stage": "t2_vet",
-            "cycle": "sweep-1000-v7-b102", "updated_utc": now_iso,
+            "cycle": "sweep-1000-v7-b105", "updated_utc": now_iso,
+        }, {
+            "lane": 0, "target": "TOI-222.01", "slug": "toi-222-01", "tic": 2222,
+            "ra_deg": 45.0, "dec_deg": 10.0, "stage": "deliver",
+            "cycle": "sweep-1000-v7-b101", "updated_utc": now_iso,
         }],
     }), encoding="utf-8")
 
@@ -881,40 +1124,44 @@ def test_sse_post_ingest_authenticates_merges_peer_workers_and_batches(tmp_path)
     token = "cygnus_test_shared_relay_token_2026"
     samples = []
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), live._SSEHandler) as server:
-        port = server.server_address[1]
-        server.ring = live._SSERing()
-        server.slots = BoundedSemaphore(4)
-        server.allowed_origins = set(live._SSE_ORIGINS)
-        server.stopped = Event()
-        server.run_name = "v7"
-        server.ingest_token = token
-        server.ingest_dir = ingest_dir
-        server.sample_now = lambda: samples.append(1)
-        thread = Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            url = f"http://127.0.0.1:{port}/ingest"
-            # Missing auth -> 401
-            with pytest.raises(HTTPError) as exc:
-                urlopen(Request(url, data=b'{"peer":"colab-shard1"}', method="POST"))
-            assert exc.value.code == 401
-            # Bad payload -> 400
-            with pytest.raises(HTTPError) as exc:
-                urlopen(Request(
-                    url, data=b'{"peer":"colab-shard1","extra":"nope"}', method="POST",
-                    headers={"Authorization": f"Bearer {token}"},
-                ))
-            assert exc.value.code == 400
-            # Valid push via push_peer_snapshot -> 200 and strips private fields
-            assert live.push_peer_snapshot(
-                url, token, "colab-shard1",
-                progress_path=peer_prog, workers_path=peer_workers, run="v7",
-            ) is True
-            assert len(samples) == 1
-        finally:
-            server.shutdown()
-            thread.join(timeout=2)
+    server = SimpleNamespace(
+        run_name="v7", ingest_token=token, ingest_dir=ingest_dir, sample_now=lambda: samples.append(1),
+        allowed_origins=live._SSE_ORIGINS,
+    )
+
+    def post(data, auth=""):
+        handler = object.__new__(live._SSEHandler)
+        handler.server = server
+        handler.path = "/ingest"
+        handler.headers = {"Content-Length": str(len(data)), "Authorization": auth}
+        handler.rfile = BytesIO(data)
+        handler.wfile = BytesIO()
+        handler.send_error = Mock()
+        handler.send_response = Mock()
+        handler.send_header = Mock()
+        handler.end_headers = Mock()
+        handler.do_POST()
+        response = handler.send_error.call_args or handler.send_response.call_args
+        return response.args[0], handler.wfile.getvalue()
+
+    assert post(b'{"peer":"colab-shard1"}')[0] == 401
+    assert post(b'{"peer":"colab-shard1","extra":"nope"}', f"Bearer {token}")[0] == 400
+
+    def send_request(request, timeout):
+        assert request.get_method() == "POST"
+        status, body = post(request.data, request.get_header("Authorization"))
+        assert json.loads(body) == {"status": "ok"}
+        response = Mock(status=status)
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        return response
+
+    monkeypatch.setattr(live, "urlopen", send_request)
+    assert live.push_peer_snapshot(
+        "http://127.0.0.1/ingest", token, "colab-shard1",
+        progress_path=peer_prog, workers_path=peer_workers, run="v7",
+    ) is True
+    assert len(samples) == 1
 
     persisted = (ingest_dir / "colab-shard1.progress.json").read_text(encoding="utf-8")
     assert "/private/colab/secret.log" not in persisted
@@ -927,12 +1174,13 @@ def test_sse_post_ingest_authenticates_merges_peer_workers_and_batches(tmp_path)
     assert snap["processed_targets"] == 10
     assert [b["cycle"] for b in snap["recent_batches"]] == ["sweep-1000-v7-b11", "sweep-1000-v7-b101"]
     assert [t["slug"] for t in snap["targets"]] == ["toi-222-01"]
-    # Both local Cloud CPU lane 0 and Colab peer worker (remapped to lane 1) appear live simultaneously
+    assert snap["current_cycle"] == "sweep-1000-v7-b15"
     assert [(w["lane"], w["stage"], w["target"]) for w in snap["workers"]] == [
         (0, "screen", "TOI-111.01"),
         (1, "t2_vet", "TOI-333.01"),
     ]
-    assert snap["recent_events"][0]["lane"] == 1
-    assert snap["recent_events"][0]["cycle"] == "sweep-1000-v7-b102"
+    assert [(event["lane"], event["cycle"]) for event in snap["recent_events"]] == [
+        (0, "sweep-1000-v7-b15"), (1, "sweep-1000-v7-b105"),
+    ]
 
 

@@ -611,6 +611,35 @@ test('radar energizes a target at its right ascension and rim packets decay', ()
   assert.ok(!texts(painted).includes('◆'));
 });
 
+test('the sky keeps a pinned reticle during hover and keeps worker beacons out of target hit tests', () => {
+  const sky = createAstrolabeFSM();
+  const past = { ...target, batch: 'sweep-1000-v7-b14' };
+  const current = { ...target, batch: 'sweep-1000-v7-b102', ra_deg: 65 };
+  const workers = [
+    { lane: 1, stage: 'screen', target: 'TOI-427.01', ra_deg: 150, dec_deg: 20 },
+    { lane: 2, stage: 'idle', target: 'TOI-999.01', ra_deg: 190, dec_deg: 25 },
+  ];
+  sky.setLockedTarget(past);
+
+  for (const mode of ['polar', 'globe']) {
+    const ctx = canvasMock();
+    sky.setViewMode(mode);
+    sky.step(0, true);
+    sky.paint(ctx, 320, 280, { colors, targets: [past, current], workers, hovered: current, selectedLane: 1 });
+    assert.equal(sky.getState().state, 'LOCKED_ON');
+    assert.equal(ctx.commands.filter(command => command.op === 'stroke' && command.dash.join() === '3,4').length, 2);
+    for (const {x, y, target} of sky.getProjectedPoints()) assert.equal(sky.pickTarget(x, y), target);
+    assert.equal(sky.pickTarget(-100, -100), null);
+    assert.equal(ctx.commands.find(command => command.text === 'L1 TOI-427.01')?.color, colors.amber);
+    assert.ok(!texts(ctx).includes('L2 TOI-999.01'));
+  }
+
+  const overlap = { ...past, batch: current.batch };
+  sky.paint(canvasMock(), 320, 280, { colors, targets: [past, overlap] });
+  const [{x, y}] = sky.getProjectedPoints();
+  assert.equal(sky.pickTarget(x, y), overlap);
+});
+
 test('astrolabe sweep integrates measured throughput and the rim spans the processed fraction', () => {
   const sky = createAstrolabeFSM();
   const turn = 2 * Math.PI;
@@ -1092,6 +1121,21 @@ test('punch card eases hover and pin locks, resumes underlying effects, and snap
   assert.equal(card.getState().state, 'BATCH_ARRIVAL_WAVE');
   card.step(0, true);
   assert.equal(card.getState().state, 'IDLE_BREATHE');
+});
+
+test('alternating known shard cycles does not restart a punch card arrival wave', () => {
+  const card = createPunchCardFSM();
+  const local = 'sweep-1000-v7-b15';
+  const peer = 'sweep-1000-v7-b105';
+  card.onBatchChange(local, false, true);
+  card.step(2);
+  for (const cycle of [peer, local, peer, local]) {
+    card.onBatchChange(cycle, false, false);
+    assert.equal(card.getState().batchCycle, cycle);
+    assert.equal(card.getState().state, 'IDLE_BREATHE');
+  }
+  card.onBatchChange(local, false, true);
+  assert.equal(card.getState().state, 'BATCH_ARRIVAL_WAVE');
 });
 
 test('telemetry updates all seven counters with integer springs and reduced-motion snaps', () => {
