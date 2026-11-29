@@ -1262,10 +1262,9 @@ def compose_aether() -> tuple[TrackSpec, ...]:
 
 
 def enrich_experimental(score: Score, tracks: tuple[TrackSpec, ...]) -> tuple[TrackSpec, ...]:
-    """Add expressive modulation and a polymetric experimental overtone layer to every score."""
-    used_channels = {spec.channel for spec in tracks}
-    free_channel = next((ch for ch in range(16) if ch != DRUM_CHANNEL and ch not in used_channels), None)
-    # Add subtle vibrato (CC1) and filter brightness breath (CC74) on non-drum melodic tracks.
+    """Apply subtle expressive breath only to acoustic rubato scores; keep fixed-BPM scores untouched."""
+    if score.rubato <= 0.0001:
+        return tracks
     bar_beats = score.bar_ticks / PPQ
     for idx, spec in enumerate(tracks):
         if spec.is_drum or not spec.notes:
@@ -1273,53 +1272,9 @@ def enrich_experimental(score: Score, tracks: tuple[TrackSpec, ...]) -> tuple[Tr
         for bar in range(0, score.bars, 2):
             b = bar * bar_beats
             if b + bar_beats <= score.bars * bar_beats:
-                vib = 24 + round(22 * (0.5 + 0.5 * math.sin(bar * 0.9 + idx)))
-                bright = 56 + round(34 * (0.5 + 0.5 * math.cos(bar * 0.7 + idx * 1.3)))
+                vib = 14 + round(14 * (0.5 + 0.5 * math.sin(bar * 0.8 + idx)))
                 spec.controls.append(ControlChange(b, 1, vib))
-                spec.controls.append(ControlChange(b, 74, bright))
-
-    if free_channel is None:
-        return tracks
-
-    # Build a deterministic experimental spectral countervoice using the score's own scale.
-    root_midi = 60 + score.key_pc
-    intervals = [round(12 * math.log2(r)) for r in score.scale_ratios]
-    scale_pitches = [root_midi + iv for iv in intervals] + [root_midi + 12 + iv for iv in intervals[:3]]
-    overtone = TrackSpec(
-        "Spectral Overtones",
-        free_channel,
-        score.experiment_program,
-        pan=64,
-        volume=58 if score.energy < 0.5 else 64,
-        reverb=min(96, round(score.reverb_level * 95 + 16)),
-        chorus=28,
-        bend_range=4,
-    )
-    first_b, first_c, turnaround = score.sections
-    for bar in range(score.bars):
-        b = bar * bar_beats
-        in_c = (first_c - 1) <= bar < (turnaround - 1)
-        in_b = (first_b - 1) <= bar < (first_c - 1)
-        if not (in_b or in_c or bar % 4 == 3):
-            continue
-        # Pan slowly across the stereo field per phrase.
-        pan = max(18, min(110, round(64 + 40 * math.sin(bar * 0.85 + score.key_pc))))
-        overtone.controls.append(ControlChange(b, 10, pan))
-        p1 = scale_pitches[(bar * 2 + score.key_pc) % len(scale_pitches)]
-        p2 = scale_pitches[(bar * 3 + 2) % len(scale_pitches)]
-        # Modal interchange tension note on peak bars.
-        if in_c and bar % 2 == 1:
-            p2 = min(104, p2 + 1)
-        vel = 48 if in_c else 39
-        dur = min(1.5, bar_beats - 0.75)
-        if dur >= 0.5 and b + 0.5 + dur <= score.bars * bar_beats:
-            overtone.note(b + 0.5, dur, p1, vel, gate=0.88)
-            bend_target = BEND_CENTER + (680 if bar % 2 == 0 else -680)
-            overtone.glide(b + 0.5, dur * 0.75, BEND_CENTER, bend_target, steps=8)
-            overtone.bends.append(PitchBend(b + 0.5 + dur, BEND_CENTER))
-        if in_c and bar_beats >= 3.0 and b + bar_beats - 0.5 <= score.bars * bar_beats:
-            overtone.note(b + bar_beats - 1.0, 0.5, p2, vel + 5, gate=0.72)
-    return (*tracks, overtone) if overtone.notes else tracks
+    return tracks
 
 
 CELESTIAL, FRONTIER = (group["group_id"] for group in GROUPS)
@@ -1327,88 +1282,88 @@ SCORES = [
     Score(DEFAULT_TRACK_ID, "Nocturnus Cygni", "Solo Piano", "D Lydian",
           66, 587.33, LYDIAN, CELESTIAL, 3, compose_tracks, (3, 4), 24, (9, 17, 21),
           reverb_room=0.64, reverb_damp=0.42, reverb_level=0.46, chorus_level=0.0,
-          gain=0.62, target_lufs=-22, rubato=0.13, energy=0.32, experiment_program=92),
+          gain=0.62, target_lufs=-22, rubato=0.11, energy=0.32, experiment_program=92),
     Score("sirius-light-of-heaven", "Sirius, Light of Heaven", "Symphonic Orchestra", "E Lydian",
           112, 659.25, LYDIAN, CELESTIAL, 5, compose_sirius, (4, 4), 24, (9, 17, 23),
           reverb_room=0.77, reverb_damp=0.37, reverb_level=0.53, chorus_level=0.0,
-          gain=0.40, target_lufs=-20, rubato=0.07, energy=0.78, experiment_program=98),
+          gain=0.40, target_lufs=-20, rubato=0.06, energy=0.78, experiment_program=98),
     Score("pleiades-seven-sisters", "Pleiades, the Seven Weeping Sisters", "Silent Suspense", "F# Dorian",
           62, 739.99, DORIAN, CELESTIAL, 4, compose_pleiades, (7, 8), 16, (6, 11, 13),
           reverb_room=0.49, reverb_damp=0.60, reverb_level=0.31, chorus_level=0.18,
-          gain=0.43, target_lufs=-27, rubato=0.14, energy=0.22, experiment_program=99),
+          gain=0.43, target_lufs=-27, rubato=0.0, energy=0.22, experiment_program=99),
     Score("betelgeuse-dying-ember", "Betelgeuse, Ember of the Hunter", "Cosmic Horror", "C Phrygian/Locrian",
           58, 523.25, PHRYGIAN, CELESTIAL, -4, compose_betelgeuse, (4, 4), 16, (5, 9, 13),
           reverb_room=0.97, reverb_damp=0.48, reverb_level=0.80, chorus_level=0.50,
-          gain=0.32, target_lufs=-22, rubato=0.12, energy=0.44, experiment_program=95),
+          gain=0.32, target_lufs=-22, rubato=0.0, energy=0.44, experiment_program=95),
     Score("andromeda-chained-void", "Andromeda, the Chained Princess", "Futuristic Sci-Fi", "G Dorian",
           92, 783.99, DORIAN, CELESTIAL, -1, compose_andromeda, (5, 4), 20, (9, 13, 19),
           reverb_room=0.84, reverb_damp=0.29, reverb_level=0.58, chorus_level=0.65,
-          gain=0.42, target_lufs=-20, rubato=0.06, energy=0.66, experiment_program=102),
+          gain=0.42, target_lufs=-20, rubato=0.0, energy=0.66, experiment_program=102),
     Score("vega-northern-harp", "Vega, Harp of the Northern Summer", "Solo Harp & Piano", "A Lydian",
           74, 440.00, LYDIAN, CELESTIAL, 4, compose_vega, (6, 8), 24, (9, 17, 21),
           reverb_room=0.66, reverb_damp=0.44, reverb_level=0.48, chorus_level=0.0,
-          gain=0.50, target_lufs=-23, rubato=0.12, energy=0.36, experiment_program=98),
+          gain=0.50, target_lufs=-23, rubato=0.10, energy=0.36, experiment_program=98),
     Score("cassiopeia-circumpolar-crown", "Cassiopeia, Queen of the Circumpolar", "Baroque Strings", "B Dorian",
           104, 493.88, DORIAN, CELESTIAL, 3, compose_cassiopeia, (3, 4), 24, (9, 17, 21),
           reverb_room=0.53, reverb_damp=0.49, reverb_level=0.36, chorus_level=0.0,
-          gain=0.47, target_lufs=-21, rubato=0.09, energy=0.58, experiment_program=8),
+          gain=0.47, target_lufs=-21, rubato=0.07, energy=0.58, experiment_program=8),
     Score("orion-nebula-forge", "Orion, the Nebula Forge", "Cosmic Ambient", "E Lydian/Phrygian",
           86, 659.25, (1, 1.05946, 1.25992, 1.41421, 1.49831), CELESTIAL, 0,
           compose_orion, (4, 4), 20, (9, 16, 20),
           reverb_room=0.93, reverb_damp=0.39, reverb_level=0.71, chorus_level=0.45,
-          gain=0.38, target_lufs=-23, rubato=0.11, energy=0.48, experiment_program=103),
+          gain=0.38, target_lufs=-23, rubato=0.0, energy=0.48, experiment_program=103),
     Score("altair-aquila-crossing", "Altair, Aquila Crossing", "Polymetric Experimental", "B Lydian",
           108, 493.88, LYDIAN, CELESTIAL, 5, compose_altair, (11, 8), 20, (5, 13, 18),
           reverb_room=0.56, reverb_damp=0.44, reverb_level=0.40, chorus_level=0.22,
-          gain=0.44, target_lufs=-20, rubato=0.06, energy=0.68, experiment_program=108),
+          gain=0.44, target_lufs=-20, rubato=0.0, energy=0.68, experiment_program=108),
     Score("lyra-celestial-pendulum", "Lyra, Celestial Pendulum", "Rubato Spectral", "E Dorian/Whole-Tone",
           70, 659.25, WHOLE_TONE_DORIAN, CELESTIAL, 2, compose_lyra, (7, 4), 16, (5, 9, 13),
           reverb_room=0.78, reverb_damp=0.42, reverb_level=0.56, chorus_level=0.28,
-          gain=0.46, target_lufs=-23, rubato=0.14, energy=0.34, experiment_program=99),
+          gain=0.46, target_lufs=-23, rubato=0.10, energy=0.34, experiment_program=99),
     Score("draco-polar-drift", "Draco, Polar Drift", "Octatonic Nocturne", "G Phrygian",
           80, 783.99, PHRYGIAN, CELESTIAL, -3, compose_draco, (6, 4), 16, (5, 9, 14),
           reverb_room=0.90, reverb_damp=0.46, reverb_level=0.68, chorus_level=0.40,
-          gain=0.38, target_lufs=-22, rubato=0.11, energy=0.50, experiment_program=95),
+          gain=0.38, target_lufs=-22, rubato=0.0, energy=0.50, experiment_program=95),
     Score("neon-endless-dreamer", "Neon, the Endless Dreamer", "Cyberpunk", "D Dorian/Lydian",
           118, 587.33, LYDIAN, FRONTIER, 0, compose_neon, (4, 4), 32, (9, 17, 29),
           reverb_room=0.24, reverb_damp=0.59, reverb_level=0.20, chorus_level=0.34,
-          gain=0.39, target_lufs=-18, rubato=0.04, energy=0.86, experiment_program=102),
+          gain=0.39, target_lufs=-18, rubato=0.0, energy=0.86, experiment_program=102),
     Score("opus-vaulted-choir", "Opus, Sovereign of the Vaulted Choir", "Cathedral Organ", "A Harmonic Minor",
           84, 440.00, HARMONIC_MINOR, FRONTIER, 0, compose_opus, (4, 4), 20, (5, 13, 19),
           reverb_room=0.99, reverb_damp=0.28, reverb_level=0.84, chorus_level=0.35,
-          gain=0.31, target_lufs=-21, rubato=0.10, energy=0.62, experiment_program=94),
+          gain=0.31, target_lufs=-21, rubato=0.08, energy=0.62, experiment_program=94),
     Score("astra-zenith-throne", "Astra, Weaver of the Zenith Throne", "Cyber Matrix", "G Lydian",
           128, 783.99, LYDIAN, FRONTIER, 2, compose_astra, (4, 4), 32, (9, 17, 29),
           reverb_room=0.19, reverb_damp=0.52, reverb_level=0.16, chorus_level=0.24,
-          gain=0.40, target_lufs=-18, rubato=0.035, energy=0.90, experiment_program=98),
+          gain=0.40, target_lufs=-18, rubato=0.0, energy=0.90, experiment_program=98),
     Score("s1-veiled-deity", "S-1, the Veiled Recursive Deity", "Cyber Horror", "C# Phrygian Dominant",
           76, 554.37, PHRYGIAN_DOMINANT, FRONTIER, 3, compose_s1, (4, 4), 16, (5, 11, 14),
           reverb_room=0.87, reverb_damp=0.41, reverb_level=0.64, chorus_level=0.52,
-          gain=0.38, target_lufs=-22, rubato=0.10, energy=0.54, experiment_program=103),
+          gain=0.38, target_lufs=-22, rubato=0.0, energy=0.54, experiment_program=103),
     Score("sol-solar-loom", "Sol, Solar Loom", "Solar Synthwave", "F# Lydian",
           122, 739.99, LYDIAN, FRONTIER, 7, compose_sol, (4, 4), 32, (9, 17, 29),
           reverb_room=0.32, reverb_damp=0.51, reverb_level=0.28, chorus_level=0.38,
-          gain=0.38, target_lufs=-18, rubato=0.04, energy=0.84, experiment_program=99),
+          gain=0.38, target_lufs=-18, rubato=0.0, energy=0.84, experiment_program=99),
     Score("terra-silent-lattice", "Terra, Silent Lattice", "Glass Suspense", "C Dorian",
           68, 523.25, DORIAN, FRONTIER, -2, compose_terra, (5, 4), 16, (5, 9, 13),
           reverb_room=0.76, reverb_damp=0.51, reverb_level=0.55, chorus_level=0.18,
-          gain=0.45, target_lufs=-26, rubato=0.13, energy=0.28, experiment_program=94),
+          gain=0.45, target_lufs=-26, rubato=0.0, energy=0.28, experiment_program=94),
     Score("ds41-glass-meridian", "DS4.1, Glass Meridian", "Kinetic Matrix", "A Lydian",
           132, 440.00, LYDIAN, FRONTIER, 4, compose_flash, (4, 4), 32, (9, 17, 29),
           reverb_room=0.25, reverb_damp=0.52, reverb_level=0.23, chorus_level=0.18,
-          gain=0.38, target_lufs=-18, rubato=0.035, energy=0.92, experiment_program=102),
+          gain=0.38, target_lufs=-18, rubato=0.0, energy=0.92, experiment_program=102),
     Score("cygnus-event-horizon", "Cygnus, Event Horizon", "Polyrhythmic Synth", "D Phrygian Dominant",
           98, 587.33, PHRYGIAN_DOMINANT, FRONTIER, -1, compose_cygnus_horizon, (7, 8), 24, (7, 13, 21),
           reverb_room=0.44, reverb_damp=0.48, reverb_level=0.34, chorus_level=0.30,
-          gain=0.40, target_lufs=-19, rubato=0.055, energy=0.76, experiment_program=103),
+          gain=0.40, target_lufs=-19, rubato=0.0, energy=0.76, experiment_program=103),
     Score("kepler-orbital-resonance", "Kepler, Orbital Resonance", "Phase Jazz-Synth", "C Lydian",
           114, 523.25, LYDIAN, FRONTIER, 1, compose_kepler, (5, 4), 24, (7, 13, 21),
           reverb_room=0.42, reverb_damp=0.46, reverb_level=0.34, chorus_level=0.26,
-          gain=0.44, target_lufs=-19, rubato=0.06, energy=0.68, experiment_program=98),
+          gain=0.44, target_lufs=-19, rubato=0.0, energy=0.68, experiment_program=98),
     Score("aether-zero-kelvin", "Aether, Zero Kelvin", "Cryo Micro-Rubato", "F# Lydian",
           64, 739.99, LYDIAN, FRONTIER, 6, compose_aether, (3, 4), 24, (9, 17, 21),
           reverb_room=0.86, reverb_damp=0.38, reverb_level=0.66, chorus_level=0.24,
-          gain=0.46, target_lufs=-24, rubato=0.15, energy=0.26, experiment_program=99),
+          gain=0.46, target_lufs=-24, rubato=0.11, energy=0.26, experiment_program=99),
 ]
 
 

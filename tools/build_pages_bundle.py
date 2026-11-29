@@ -26,10 +26,7 @@ OUT = ROOT / "build" / "pages"
 
 _CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
         "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-_LIVE_CSP = (
-    _CSP.replace("img-src 'self' data:;", "img-src 'self' data: https://storage.ko-fi.com;", 1)
-        .replace("connect-src 'self';", "connect-src 'self' https://ntfy.sh https://d6c4b80a4762861813d7.agent37.app;", 1)
-)
+_LIVE_CSP = _CSP.replace("connect-src 'self';", "connect-src 'self' https://ntfy.sh https://d6c4b80a4762861813d7.agent37.app;", 1)
 
 HEADERS = f"""/*
   Content-Security-Policy: {_CSP}
