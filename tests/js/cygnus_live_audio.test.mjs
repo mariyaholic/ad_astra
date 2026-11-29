@@ -165,6 +165,44 @@ test('computeFilterCutoff and computeTransitDipHz derive strictly from telemetry
   assert.ok(shallow > 0 && deep > shallow, `expected deep dip ${deep} > shallow ${shallow}`);
 });
 
+test('voice ducking preserves the music baseline and restores it on teardown', () => {
+  const { FakeAudioContext, instances } = createFakeAudioContext();
+  const audio = createObservatoryAudio({ AudioContextCtor: FakeAudioContext });
+  audio.setVoiceDucking(true);
+  audio.start();
+  const ctx = instances[0];
+  const [master, bgm, sfx] = ctx.gains.map(node => node.gain);
+  const normal = 0.56;
+  const ducked = normal * 0.53;
+  assert.equal(bgm.value, ducked);
+
+  const masterValue = master.value;
+  const sfxValue = sfx.value;
+  audio.setVoiceDucking(false);
+  assert.equal(bgm.value, normal);
+  assert.deepEqual(bgm.calls.slice(-2), [['cancel', 1], ['target', normal, 1, 0.35 / 3]]);
+  audio.setVoiceDucking(true);
+  assert.equal(bgm.value, ducked);
+  assert.deepEqual(bgm.calls.slice(-2), [['cancel', 1], ['target', ducked, 1, 0.18 / 3]]);
+  assert.equal(master.value, masterValue);
+  assert.equal(sfx.value, sfxValue);
+
+  bgm.setTargetAtTime = undefined;
+  audio.setVoiceDucking(false);
+  assert.equal(bgm.value, normal);
+  audio.setVoiceDucking(true);
+  assert.equal(bgm.value, ducked);
+  audio.destroy();
+  assert.equal(bgm.value, normal);
+  audio.setVoiceDucking(true);
+  audio.destroy();
+  assert.equal(bgm.value, normal);
+
+  const silent = createObservatoryAudio({ AudioContextCtor: null });
+  silent.setVoiceDucking(true);
+  silent.destroy();
+});
+
 test('audio starts enabled by default, loads MuseScore loop, and supports one-click OFF toggle', async () => {
   const { FakeAudioContext, instances } = createFakeAudioContext({ initialState: 'running' });
   const storage = createFakeStorage();
@@ -334,6 +372,24 @@ test('calculation-driven SFX rate-limit pings, skip zero-depth transits, and duc
 
 const audioDir = new URL('../../src/cygnus/publish/static/audio/', import.meta.url);
 const shippedCatalog = JSON.parse(readFileSync(new URL('manifest.json', audioDir)));
+
+test('Ava ships seven voiced briefings in both formats with 10 fps envelopes', () => {
+  const voiceDir = new URL('xo/', audioDir);
+  const manifest = JSON.parse(readFileSync(new URL('manifest.json', voiceDir)));
+  assert.equal(manifest.schema, 'cygnus.xo_voice/1');
+  assert.equal(manifest.fps, 10);
+  assert.deepEqual(manifest.clips.map(clip => clip.id).sort(),
+    ['astrolabe', 'bus', 'counters', 'cupola', 'inspector', 'punchcard', 'welcome']);
+  for (const { id, base, envelope, duration_s, text } of manifest.clips) {
+    assert.equal(base, `ava-${id}`);
+    assert.ok(duration_s > 0);
+    assert.ok(text.trim());
+    assert.ok(envelope.length > 0 && envelope.every(level => Number.isFinite(level) && level >= 0 && level <= 1));
+    for (const extension of ['ogg', 'm4a']) {
+      assert.ok(readFileSync(new URL(`${base}.${extension}`, voiceDir)).length > 0);
+    }
+  }
+});
 const originBase = 'https://cygnus-sky.pages.dev/live/';
 const manifestUrl = 'static/audio/manifest.json';
 const nocturnus = 'nocturnus-cygni';

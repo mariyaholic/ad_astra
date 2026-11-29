@@ -9,6 +9,7 @@ import {
   base64urlToBytes, bytesToBase64url, verifySignedEnvelope, validateFrameBody,
   createLiveEngine, parseDeepLink, formatDeepLink,
 } from '../../src/cygnus/publish/static/cygnus-live-engine.js';
+import { createXoVoice } from '../../src/cygnus/publish/static/cygnus-live-xo.js';
 
 const UTC = '2026-11-27T16:45:00Z';
 const NOW = Date.parse(UTC);
@@ -872,7 +873,7 @@ function descendants(parent, matches) {
 class Element extends EventTarget {
   children = [];
   dataset = {};
-  style = {};
+  style = { setProperty(name, value) { this[name] = value; } };
   text = '';
   attributes = new Map();
   parentNode = null;
@@ -974,13 +975,15 @@ class Element extends EventTarget {
 }
 
 async function mountConsole(t, {
-  compact = false, fullUrl = '/live/', hash = '', fetchFn, reduced = false, audioManifest,
+  compact = false, fullUrl = '/live/', hash = '', fetchFn, reduced = false,
+  audioManifest, audioUrl, AudioCtor, AudioContextCtor,
 } = {}) {
   const root = new Element('div');
   root.connected = true;
   if (compact) Object.assign(root.dataset, { mode: 'compact', fullUrl });
   if (audioManifest) root.dataset.audioManifest = audioManifest;
   else if (fetchFn) root.dataset.historyUrl = historyFixture().url;
+  if (audioUrl) root.dataset.audioUrl = audioUrl;
   const window = new EventTarget();
   const clock = fakeClock();
   const intervalClock = fakeClock();
@@ -991,6 +994,7 @@ async function mountConsole(t, {
   let nextPaint = 0;
   let resize;
   Object.assign(window, {
+    Audio: AudioCtor,
     innerWidth: 1024, innerHeight: 768, devicePixelRatio: 1,
     location, history: { replaceState: (_state, _title, hash) => { location.hash = hash; } },
     localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
@@ -1020,6 +1024,7 @@ async function mountConsole(t, {
     reportError: error => { throw error; },
   };
   if (fetchFn) globals.fetch = fetchFn;
+  if (AudioContextCtor) globals.AudioContext = AudioContextCtor;
   const originals = new Map();
   for (const [key, value] of Object.entries(globals)) {
     originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
@@ -1344,8 +1349,16 @@ test('Ava Crescentia welcome can be dismissed and reopened, and each deck panel 
   const click = node => node.dispatchEvent(new Event('click'));
   const [welcome] = byClass('cl-xo-welcome');
   const [xo] = byClass('cl-xo-toggle');
+  const assertPortrait = parent => {
+    const [avatar] = descendants(parent, el => el.tag === 'img' && el.hasClass('cl-xo-avatar'));
+    assert.match(avatar.src, /\/img\/ava-xo-px\.png$/);
+    assert.equal(avatar.width, 104);
+    assert.equal(avatar.height, 104);
+    assert.equal(avatar.alt, 'Ava Crescentia, Executive Officer');
+  };
   assert.equal(welcome.hidden, false);
   assert.match(welcome.textContent, /Ava Crescentia/);
+  assertPortrait(welcome);
   click(byClass('cl-xo-begin')[0]);
   assert.equal(welcome.hidden, true);
   assert.equal(storage.size, 1);
@@ -1370,6 +1383,7 @@ test('Ava Crescentia welcome can be dismissed and reopened, and each deck panel 
     assert.equal(help.getAttribute('aria-expanded'), 'true');
     assert.equal(card.hidden, false);
     assert.match(card.textContent, /Ava Crescentia/);
+    assertPortrait(card);
     if (help === helps[0]) {
       consoleEl.dispatchEvent(Object.assign(new Event('keydown', {cancelable: true}), {key: 'Escape'}));
     } else {
@@ -1382,6 +1396,192 @@ test('Ava Crescentia welcome can be dismissed and reopened, and each deck panel 
   destroy();
   assert.equal(welcome.isConnected, false);
   assert.ok(helps.every(el => !el.isConnected));
+});
+
+test('Ava voice buttons play a shared briefing stream and restore music when a card closes', async t => {
+  const players = [];
+  const gains = [];
+  const voiceRequests = [];
+  class Audio {
+    currentTime = 0;
+    paused = true;
+    constructor() { players.push(this); }
+    canPlayType(type) { return type === 'audio/ogg; codecs="vorbis"' ? 'probably' : ''; }
+    async play() { this.paused = false; }
+    pause() { this.paused = true; }
+  }
+  class AudioContext {
+    state = 'running';
+    currentTime = 1;
+    createGain() {
+      const gain = { value: 1, setTargetAtTime(value) { this.value = value; } };
+      gains.push(gain);
+      return { gain, connect() {} };
+    }
+    createBiquadFilter() { return { frequency: {}, Q: {}, connect() {} }; }
+  }
+  const { byClass, intervalClock, destroy } = await mountConsole(t, {
+    reduced: true, AudioCtor: Audio, AudioContextCtor: AudioContext,
+    audioUrl: '/observatory/static/audio/cygnus-nocturne',
+    audioManifest: '/observatory/static/audio/manifest.json',
+    fetchFn: async url => {
+      if (!url.includes('/audio/xo/')) return { ok: false };
+      voiceRequests.push(url);
+      return { ok: true, json: async () => ({ schema: 'cygnus.xo_voice/1', clips: [{
+        id: 'welcome', envelope: [0.2, 0.8],
+      }] }) };
+    },
+  });
+  const click = control => control.dispatchEvent(new Event('click'));
+  const [welcome] = byClass('cl-xo-welcome');
+  const [voiceButton] = byClass('cl-xo-speak-btn');
+  const [portrait] = byClass('cl-xo-portrait');
+  const [avatar] = byClass('cl-xo-avatar');
+  const [, bgm] = gains;
+  const normalGain = bgm.value;
+  const initialIntervals = intervalClock.size();
+  assert.equal(avatar.src, 'https://offline.test/observatory/static/img/ava-xo-px.png');
+  assert.equal(voiceButton.textContent, 'Voice Briefing');
+  assert.equal(voiceButton.getAttribute('aria-pressed'), 'false');
+  await nextTurn();
+  assert.equal(players.length, 0);
+  assert.deepEqual(voiceRequests, []);
+
+  click(voiceButton);
+  const [briefing] = players;
+  const lateEnd = briefing.onended;
+  assert.equal(briefing.src, 'https://offline.test/observatory/static/audio/xo/ava-welcome.ogg');
+  assert.equal(briefing.paused, false);
+  await nextTurn();
+  assert.equal(bgm.value, normalGain * 0.53);
+  assert.equal(voiceButton.textContent, 'Stop Voice');
+  assert.equal(voiceButton.getAttribute('aria-pressed'), 'true');
+  assert.equal(portrait.dataset.speaking, 'true');
+  briefing.currentTime = 0.1;
+  intervalClock.tick(100);
+  assert.equal(portrait.style['--cl-xo-level'], '0.8');
+
+  click(byClass('cl-xo-begin')[0]);
+  assert.equal(welcome.hidden, true);
+  assert.equal(briefing.paused, true);
+  assert.equal(bgm.value, normalGain);
+  assert.equal(portrait.dataset.speaking, 'false');
+  assert.equal(portrait.style['--cl-xo-level'], '0');
+  assert.equal(voiceButton.getAttribute('aria-pressed'), 'false');
+  assert.equal(intervalClock.size(), initialIntervals);
+
+  const [help] = byClass('cl-xo-help-btn');
+  const [popover] = byClass('cl-xo-popover');
+  const [panelVoice] = descendants(popover, el => el.hasClass('cl-xo-speak-btn'));
+  click(help);
+  assert.equal(panelVoice.textContent, 'Voice');
+  click(panelVoice);
+  await nextTurn();
+  const panelClip = players[1];
+  assert.match(panelClip.src, /\/audio\/xo\/ava-astrolabe\.ogg$/);
+  assert.equal(panelVoice.textContent, 'Stop');
+  assert.equal(bgm.value, normalGain * 0.53);
+  lateEnd();
+  assert.equal(bgm.value, normalGain * 0.53);
+  assert.deepEqual(voiceRequests, ['https://offline.test/observatory/static/audio/xo/manifest.json']);
+  click(panelVoice);
+  assert.equal(panelClip.paused, true);
+  assert.equal(bgm.value, normalGain);
+  click(panelVoice);
+  await nextTurn();
+  click(descendants(popover, el => el.hasClass('cl-xo-popover-close'))[0]);
+  assert.equal(popover.hidden, true);
+  assert.equal(players[2].paused, true);
+  assert.equal(panelVoice.getAttribute('aria-pressed'), 'false');
+  assert.equal(bgm.value, normalGain);
+  destroy();
+  assert.equal(intervalClock.size(), 0);
+});
+
+test('Ava falls back to browser speech on media rejection and stops stale playback', async () => {
+  const clock = fakeClock();
+  const players = [];
+  const utterances = [];
+  const ducks = [];
+  const states = [];
+  let requests = 0;
+  let cancellations = 0;
+  const voice = createXoVoice({
+    voiceBase: '/static/audio/xo/', audio: { setVoiceDucking: active => ducks.push(active) },
+    win: {
+      location: new URL('https://offline.test/live/'),
+      fetch: async () => { requests++; throw new Error('Unavailable'); },
+      setInterval: clock.setIntervalFn, clearInterval: clock.clearIntervalFn,
+      Audio: class {
+        constructor() { players.push(this); }
+        canPlayType() { return ''; }
+        async play() {
+          if (!this.src.endsWith('ava-inspector.m4a')) throw new Error('Playback rejected');
+        }
+        pause() { this.paused = true; }
+      },
+      SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
+      speechSynthesis: {
+        speak(utterance) { utterances.push(utterance); },
+        cancel() { cancellations++; },
+      },
+    },
+  });
+  voice.speak('welcome', 'Welcome', state => states.push(state));
+  voice.speak('cupola', 'ICRS UTC BJD T0 T1 T2 T3 T4 ppm XO 3D 2D.', state => states.push(state));
+  await nextTurn();
+  assert.equal(requests, 1);
+  assert.equal(players.length, 2);
+  assert.ok(players.every(player => player.paused && player.src.endsWith('.m4a')));
+  assert.equal(utterances.length, 1);
+  const [speech] = utterances;
+  assert.equal(speech.text, 'I C R S U T C B J D T zero T one T two T three T four parts per million X O three D two D.');
+  assert.ok(voice.isSpeaking('cupola'));
+  speech.onstart();
+  clock.tick(100);
+  assert.deepEqual(ducks, [true]);
+  assert.equal(states.at(-1).speaking, true);
+  assert.ok(states.at(-1).level > 0);
+  const lateSpeechEnd = speech.onend;
+  voice.speak('inspector', 'Inspect the record', state => states.push(state));
+  await nextTurn();
+  lateSpeechEnd();
+  assert.ok(voice.isSpeaking('inspector'));
+  assert.deepEqual(ducks, [true, false, true]);
+
+  const inspector = players[2];
+  const lateMediaEnd = inspector.onended;
+  inspector.onerror();
+  assert.equal(inspector.paused, true);
+  assert.deepEqual(states.at(-1), { speaking: false, level: 0 });
+  assert.deepEqual(ducks, [true, false, true, false]);
+  const fallback = utterances[1];
+  fallback.onstart();
+  lateMediaEnd();
+  assert.ok(voice.isSpeaking('inspector'));
+  voice.destroy();
+  assert.equal(cancellations, 2);
+  assert.equal(voice.isSpeaking('inspector'), false);
+  assert.equal(clock.size(), 0);
+  assert.deepEqual(ducks, [true, false, true, false, true, false]);
+  assert.deepEqual(states.at(-1), { speaking: false, level: 0 });
+});
+
+test('Ava rejects cross-origin voice URLs and clip IDs with path separators', async () => {
+  const attempts = [];
+  const win = {
+    location: new URL('https://offline.test/live/'),
+    fetch: async url => { attempts.push(url); },
+    Audio: class { constructor() { attempts.push('Audio'); } },
+  };
+  const foreign = createXoVoice({ voiceBase: 'https://elsewhere.test/voice/', win });
+  foreign.speak('welcome');
+  const local = createXoVoice({ voiceBase: '/voice/', win });
+  local.speak('../welcome');
+  await nextTurn();
+  assert.deepEqual(attempts, []);
+  assert.equal(foreign.isSpeaking('welcome'), false);
+  assert.equal(local.isSpeaking('../welcome'), false);
 });
 
 test('deck help cards are mutually exclusive and dismiss on outside pointerdown without taking focus', async (t) => {
