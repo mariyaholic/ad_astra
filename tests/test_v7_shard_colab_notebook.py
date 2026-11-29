@@ -369,3 +369,45 @@ def test_retire_stale_cycle_preserves_resumable_or_delivered_cycles(tmp_path, mo
         c_dir, r_dir, _ = _seed_cycle(tmp_path, name, pid, **kwargs)
         assert sweep._retire_stale_cycle(tmp_path, name) is False
         assert c_dir.is_dir() and r_dir.is_dir()
+
+
+def test_cell2_retire_stale_local_cycles_clears_mismatched_cycle_and_orphan(cells, tmp_path):
+    venv_py = tmp_path / '.venv/bin/python'
+    venv_py.parent.mkdir(parents=True)
+    venv_py.write_text('', encoding='utf-8')
+
+    # Completed plan stays intact.
+    done_plan = tmp_path / 'state/cloud_runs/cloud-1111222233334444/PLAN.json'
+    done_plan.parent.mkdir(parents=True)
+    done_plan.write_text('{"id": "cloud-1111222233334444"}', encoding='utf-8')
+    # Orphan unfinished plan (no cycle) gets archived.
+    orphan_plan = tmp_path / 'state/cloud_runs/cloud-aaaa1111bbbb2222/PLAN.json'
+    orphan_plan.parent.mkdir(parents=True)
+    orphan_plan.write_text('{"id": "cloud-aaaa1111bbbb2222"}', encoding='utf-8')
+    # Stale interrupted cycle fails load_plan version check and gets archived.
+    stale_c, stale_r, stale_hb = _seed_cycle(tmp_path, 'sweep-1000-v7-b134', 'cloud-05f85caf2e42dc6a')
+    # Resumable cycle passes load_plan and stays intact.
+    ok_c, ok_r, _ = _seed_cycle(tmp_path, 'sweep-1000-v7-b135', 'cloud-5555666677778888')
+    (tmp_path / 'state/sweep_1000_progress_colab.json').write_text(json.dumps({
+        'processed_targets': 20,
+        'batches': [{'cycle': 'sweep-1000-v7-b101', 'exit_code': 0,
+                     'handback': 'docs/handbacks/cloud-1111222233334444'}],
+    }), encoding='utf-8')
+
+    class Res:
+        def __init__(self, rc, stderr=''):
+            self.returncode = rc
+            self.stdout = ''
+            self.stderr = stderr
+
+    def fake_run(argv, **kwargs):
+        if 'cloud-05f85caf2e42dc6a' in argv[-1]:
+            return Res(1, 'ValueError: source/runtime version changed; create a new plan\n')
+        return Res(0)
+
+    retired = cells[2]['retire_stale_local_cycles'](tmp_path, run=fake_run)
+    assert retired == ['sweep-1000-v7-b134 (cloud-05f85caf2e42dc6a)', 'orphan (cloud-aaaa1111bbbb2222)']
+    assert not stale_c.exists() and not stale_r.exists() and not stale_hb.exists()
+    assert not orphan_plan.parent.exists()
+    assert done_plan.is_file()
+    assert ok_c.is_dir() and ok_r.is_dir()
