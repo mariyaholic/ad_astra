@@ -4,6 +4,24 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### `push_site_branch.git()` bound `cwd=ROOT` at import time, ignoring test `monkeypatch.setattr(psb, "ROOT", ...)`
+
+- **Area:** deploy
+- **Problem cluster:** Running the new unit test for `tools/push_site_branch.py` with `monkeypatch.setattr(psb, "ROOT", clone)` pushed a 1-file fixture commit (`ea62de00`) to `origin/site` on GitHub instead of the temporary bare repo in `tmp_path`.
+- **Root cause:** `def git(*args, cwd: Path = ROOT, ...)` captured the module-level `ROOT` Path object at function definition time; subsequent `monkeypatch.setattr(psb, "ROOT", ...)` calls replaced the module attribute without changing `git.__defaults__`.
+- **Rationale:** Changing `git()` to `cwd: Path | None = None` with `cwd=ROOT if cwd is None else cwd` resolves `ROOT` dynamically at call time, and restoring `e93e293d^{tree}` onto `origin/site` (`ab512baa`) immediately restored the 3,529-file site build (the 1-file fixture commit's stub workflow had failed without deploying to Cloudflare Pages).
+- **Predicted vs observed:** Predicted monkeypatching `psb.ROOT`, `psb.BUNDLE`, and `psb.WORKFLOW` confined `psb.main([])` to `tmp_path`; observed `psb.git()` executing inside the live repo root and pushing `ea62de00` to `origin/site` until `cwd=None` dynamic lookup was applied.
+- **Provenance:** `fix/empty-plan-shard-handoff`, 2026-11-29, `tools/push_site_branch.py:30`, `origin/site` commits `ea62de00` and `ab512baa`.
+
+### Silent empty-plan exit on exhausted shard `1/2` and stale `EVENT_CHECKS` in `test_vet_suite.py`
+
+- **Area:** cli
+- **Problem cluster:** Once `colab-shard1` finished all `717` shard `1/2` targets across `b101`–`b136` (`706` completed + `11` incomplete), `sweep-1000-v7-b137` exited `1` four times with empty `stderr_tail` and raised `RuntimeError` in Colab instead of stopping cleanly; separately, CI (`test-and-build`) failed 11 tests in `tests/test_vet_suite.py` on `main`.
+- **Root cause:** `src/cygnus/tier.py` logged `"no target selected; read SELECTION.json"` only to `CYCLE.json` and returned `1` with no stdout/stderr text, while `tools/run_sweep_1000.py` printed only `proc.stderr[-300:]` and checked only `"no targets"`. In `tests/test_vet_suite.py`, `EVENT_CHECKS` still listed the 12 pre-PR #23 check names after `vet.py` added `Gap-edge and SAP/PDCSAP consistency`, `In-sector known-TOI ephemeris drift`, and `Sinusoidal variability (Lomb-Scargle)`.
+- **Rationale:** Printing `no target selected for cycle <name>; read <path>/SELECTION.json` to stderr in `tier.py`, treating `"no target selected"` / `"no targets"` as clean queue exhaustion in `run_sweep_1000.py` and `03_run.py`, retiring empty or shard-changed local cycles on restart, surfacing combined stderr/stdout tails on non-zero exits, adding read-only `PEER_PLANS_REL` restore for cross-shard handoff (`0/4` vs `2/4`), fixing single-branch `site` ref fetching in `tools/push_site_branch.py`, and syncing `EVENT_CHECKS` in `tests/test_vet_suite.py` resolves all four failure paths together.
+- **Predicted vs observed:** Predicted Colab would exit `0` when shard `1/2` reached zero remaining targets and PR #48 CI would pass; observed four silent exit-1 runs on `b137` and 11 `AssertionError` failures in `test_vet_suite.py`.
+- **Provenance:** `fix/empty-plan-shard-handoff`, 2026-11-29, `src/cygnus/tier.py`, `tools/run_sweep_1000.py`, `tools/push_site_branch.py`, `notebooks/v7_shard/{01_config,02_setup,03_run}.py`, `tests/test_vet_suite.py`, `Cygnus/colab_runs/shard1_state/sweep_1000_progress_colab.json`.
+
 ### Colab mid-batch timeout restart failing `cloud.load_plan` and syncing unfinished `PLAN.json`
 
 - **Area:** deploy

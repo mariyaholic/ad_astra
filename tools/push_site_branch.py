@@ -27,8 +27,8 @@ WORKFLOW = ROOT / "tools" / "site_branch" / "deploy-site.yml"
 BRANCH = "site"
 
 
-def git(*args: str, cwd: Path = ROOT, check: bool = True) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", *args], cwd=cwd, check=check, capture_output=True, text=True)
+def git(*args: str, cwd: Path | None = None, check: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], cwd=ROOT if cwd is None else cwd, check=check, capture_output=True, text=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -40,8 +40,8 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("build/pages/index.html missing: run python tools/build_pages_bundle.py first")
     head = git("rev-parse", "HEAD").stdout.strip()
     dirty = bool(git("status", "--porcelain", "--untracked-files=no").stdout.strip())
-    git("fetch", a.remote, BRANCH, check=False)
-    remote_tip = git("rev-parse", "--verify", "--quiet", f"{a.remote}/{BRANCH}", check=False).stdout.strip()
+    git("fetch", a.remote, f"+refs/heads/{BRANCH}:refs/remotes/{a.remote}/{BRANCH}", check=False)
+    remote_tip = git("rev-parse", "--verify", "--quiet", f"refs/remotes/{a.remote}/{BRANCH}", check=False).stdout.strip()
     tmp = Path(tempfile.mkdtemp(prefix="cygnus-site-"))
     wt = tmp / "site"
     try:
