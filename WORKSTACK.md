@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Cygnus Live Viewer, /targets Catalog, UI/UX Polish & Brute-Force State-Machine Hardening
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Executed `/squad code codex` (standard tier, raised reasoning: `gpt-6.2-sol xhigh` workers + `flash` state-machine auditor + `gpt-6.2-astra high` re-verifier + follow-up polish pass). Fixed `Transitus Lucis` (top-right viewer) so both newly incoming live entries and past-batch entries of the same run (Cloud `b01+` and Colab `C1+`) stay selectable across punch-card clicks, radar clicks, picker options, and `←`/`→` steppers without being wiped on incoming frames. Added cached CORS-enabled `GET /targets` with monotonic peer progress merge and local handback fallback (`src/cygnus/live_stream.py`), bounded client `/targets` hydration with orphan filtering (`cygnus-live-engine.js`), live latest-target preview + **Unpin / Follow Latest** + summary cell readouts + batch-tagged radar/Cupola pickers (`cygnus-live-diagrams.js`, `cygnus-live-anim.js`, `cygnus-live-cupola.js`, `cygnus-live.css`), resolved all 18 state-machine checks (`CHECK-01`..`CHECK-18`), and added a 1,279-step seeded brute-force state-machine fuzzer (`tests/js/cygnus_live_fuzz.test.mjs`).
+Next: Squash-merge the GitHub PRs for `ad_astra` and `mariyaholic.github.io`, update the cloud container's `https_relay.py` to forward `GET /targets` and pull `main`, and sync Cloudflare Pages `site`.
+Files: src/cygnus/live_stream.py, src/cygnus/publish/static/{cygnus-live-engine.js,cygnus-live-diagrams.js,cygnus-live-anim.js,cygnus-live-cupola.js,cygnus-live.css}, tests/{test_live_stream.py,js/cygnus_live_{engine,anim,cupola,fuzz}.test.mjs}, WORKSTACK.md.
+Verify: `node --test tests/js/cygnus_live_{audio,anim,cupola,engine,fuzz}.test.mjs` (110/110 passed), `.venv/bin/python -m pytest -q tests/test_live_stream.py tests/test_publish_live.py` (134/134 passed), `uika session check`, and `uika encore lint` passed; no new SIM incident.
+Blockers: none.
+
 ## Cygnus Live UI Polish (Shard Headers, Punch Card, Radar, Scroll Jitter, Ductus Sidereus)
 
 From→To: gemini.tower → gemini.review   model: gemini-pro

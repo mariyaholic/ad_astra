@@ -106,6 +106,11 @@ function fakeEventSource(connections) {
     send(raw, id) {
       this.emit({ event: 'message', topic: new URL(this.url).pathname.split('/')[1], id, message: raw });
     }
+
+    sendDirect(seq, overrides = {}) {
+      const body = frame(seq, { expected_interval_s: 2, ...overrides });
+      this.onmessage({ data: envelope(body, { schema: 'cygnus.live_frame/3' }) });
+    }
   };
 }
 
@@ -257,6 +262,16 @@ test('verifies v3 frames and keeps a bounded public stage event list', async () 
   assert.equal(validateFrameBody({ ...body, recent_events: Array(17).fill(recent) }, { ...verifyOptions, schema }).reason, 'schema');
   assert.equal(validateFrameBody({ ...body, recent_events: [{ ...recent, updated_utc: 'yesterday' }] },
     { ...verifyOptions, schema }).reason, 'schema');
+  for (const cycle of ['sweep-1000-v7-b105', 'cycle_1', 'cycle.1', 'cycle 1', 'cycle-1\n', 'x'.repeat(49)]) {
+    const accepted = ['sweep-1000-v7-b105', 'cycle_1'].includes(cycle);
+    for (const fields of [
+      {current_cycle: cycle}, {recent_events: [{...recent, cycle}]},
+      {recent_batches: [batch(cycle)]}, {targets: [target(cycle)]},
+    ]) {
+      assert.equal(validateFrameBody({...body, ...fields}, {...verifyOptions, schema}).ok, accepted, cycle);
+    }
+  }
+  assert.equal(validateFrameBody({...body, current_cycle: ''}, {...verifyOptions, schema}).ok, true);
 });
 
 test('imports each verification key once across concurrent and later frames', async (t) => {
@@ -547,7 +562,7 @@ test('discarded in-flight frames cannot make a replacement connection fresh', as
 
 test('direct SSE resumes using a verified cursor and measures freshness from signed UTC', async (t) => {
   const streamUrl = 'https://live.example.test/events';
-  const { engine, clock, connections } = harness(t, { streamUrl });
+  const { engine, clock, connections } = harness(t, { streamUrl, fetchFn: async () => new Response(null, { status: 404 }) });
   engine.start();
   const schema = 'cygnus.live_frame/3';
   assert.equal(connections[0].url, streamUrl);
@@ -571,6 +586,94 @@ test('direct SSE resumes using a verified cursor and measures freshness from sig
   send(connections[1], frame(3, { utc: utc(clock.nowFn()) }), 'cygnus.live_frame/2');
   await until(() => engine.getState().stats.accepted === 3);
   assert.equal(engine.getState().connState, 'FRESH');
+});
+
+test('bounds live catalog JSON by Content-Length, text length and UTF-8 bytes before parsing', async (t) => {
+  const limit = 2 * 1024 * 1024;
+  const cycle = 'catalog-only';
+  const row = target(cycle);
+  const catalog = {
+    schema: 'cygnus.live_targets/1', run: 'v7', utc: UTC, n_batches: 1, batches: [batch(cycle)], targets: [row],
+  };
+  const raw = JSON.stringify(catalog);
+  const largeAscii = raw.padEnd(limit + 1);
+  const largeUtf8 = JSON.stringify({ ...catalog, padding: 'é'.repeat(limit / 2) });
+  assert.ok(largeUtf8.length < limit && Buffer.byteLength(largeUtf8) > limit);
+  const responses = [
+    new Response(raw, { headers: { 'Content-Length': String(limit + 1) } }),
+    new Response(largeAscii),
+    new Response(largeUtf8, { headers: { 'Content-Length': String(largeUtf8.length) } }),
+    new Response(raw.padEnd(limit)),
+  ];
+  const readAdvertisedOversize = t.mock.method(responses[0], 'text');
+  const parse = JSON.parse;
+  const parsedOversize = [];
+  t.mock.method(JSON, 'parse', (value, ...args) => {
+    if (value === largeAscii || value === largeUtf8) parsedOversize.push(value.length);
+    return parse(value, ...args);
+  });
+
+  const { engine, connections } = harness(t, {
+    streamUrl: 'https://offline.test/events', fetchFn: async () => responses.shift(),
+  });
+  engine.start();
+  for (let seq = 1; seq <= 3; seq++) {
+    connections[0].sendDirect(seq);
+    await until(() => engine.getState().stats.accepted === seq);
+    await nextTurn();
+    assert.deepEqual(engine.getState().targets, []);
+  }
+  assert.equal(readAdvertisedOversize.mock.callCount(), 0);
+  assert.deepEqual(parsedOversize, []);
+  connections[0].sendDirect(4);
+  await until(() => engine.getState().targets.length === 1);
+  assert.deepEqual(engine.getState().targets, [row]);
+});
+
+test('validates catalog target membership and retries until the expected distinct batches are present', async (t) => {
+  const batches = [batch('cycle-1'), batch('cycle-2'), batch('cycle-3')];
+  const validTargets = [target('cycle-2', 'from-catalog'), target('cycle-1', 'from-known-batch')];
+  let requests = 0;
+  const { engine, clock, connections } = harness(t, {
+    streamUrl: 'https://offline.test/events',
+    fetchFn: async () => {
+      const rows = ++requests === 1
+        ? [batches[1], batches[2], batches[1], { ...batch('invalid-batch'), counts: { T4: 1 } }]
+        : batches;
+      return Response.json({
+        schema: 'cygnus.live_targets/1', run: 'v7', utc: utc(clock.nowFn()),
+        n_batches: rows.length, batches: rows, targets: [
+          ...validTargets, target('invalid-batch', 'from-invalid-batch'), target('missing-batch', 'orphan'),
+          { ...target('cycle-3', 'invalid-target'), dec_deg: 91 },
+        ],
+      });
+    },
+  });
+  engine.start();
+  const send = seq => connections[0].sendDirect(seq, {
+    utc: utc(clock.nowFn()), kind: 'delta', current_cycle: 'cycle-1',
+    recent_batches: [batches[0]], n_batches: 3, processed_targets: 3,
+  });
+  send(1);
+  await until(() => engine.getState().targets.length > 0);
+  assert.deepEqual(engine.getState().batches, batches);
+  assert.deepEqual(engine.getState().targets, validTargets);
+
+  clock.tick(4999);
+  send(2);
+  await until(() => engine.getState().stats.accepted === 2);
+  assert.equal(requests, 1);
+  clock.tick(1);
+  send(3);
+  await until(() => engine.getState().stats.accepted === 3);
+  assert.equal(requests, 2);
+  await nextTurn();
+
+  clock.tick(5000);
+  send(4);
+  await until(() => engine.getState().stats.accepted === 4);
+  assert.equal(requests, 2);
+  assert.deepEqual(engine.getState().targets, validTargets);
 });
 
 test('uses the observatory data-stream-url when no streamUrl option is passed', (t) => {
@@ -1003,8 +1106,46 @@ test('resolves a replay hash when its live batch and target arrive in separate f
   await send(3, { current_cycle: 'cycle-2', targets: [target('cycle-2')] });
   assert.equal(byClass('cl-run')[0].firstElementChild.value, 'v7');
   assert.equal(byClass('cl-badge')[0].dataset.mode, 'replay');
-  assert.equal(byClass('cl-punch-cell')[0].getAttribute('aria-pressed'), 'true');
+  const cells = byClass('cl-punch-cell');
+  assert.equal(cells.find(cell => cell.dataset.key === 'cycle-2/toi-5633-01').getAttribute('aria-pressed'), 'true');
+  assert.equal(cells.find(cell => cell.dataset.key === 'cycle-1/toi-5633-01').getAttribute('aria-pressed'), 'false');
   assert.equal(byClass('cl-batch-button').find(button => button.title === 'cycle-2').getAttribute('aria-pressed'), 'true');
+});
+
+test('resolves a target-only hash after replay history takes more than 15 seconds to load', async (t) => {
+  const { url, fetchFn } = historyFixture();
+  const history = Promise.withResolvers();
+  const { byClass, clock, draw, send } = await mountConsole(t, {
+    hash: '#target=toi-cycle-h',
+    fetchFn: async path => {
+      if (path === url) await history.promise;
+      return fetchFn(path);
+    },
+  });
+  clock.tick(16_000);
+  await send(1);
+  history.resolve();
+  await until(() => {
+    draw();
+    return byClass('cl-run')[0].firstElementChild.value === 'pre-v6';
+  });
+  const [cell] = byClass('cl-punch-cell');
+  assert.equal(cell.dataset.key, 'cycle-h/toi-cycle-h');
+  assert.equal(cell.getAttribute('aria-pressed'), 'true');
+});
+
+test('starts an unmatched target-only hash timeout after history settles', async (t) => {
+  const history = Promise.withResolvers();
+  const { byClass, clock, send } = await mountConsole(t, {
+    hash: '#target=toi-later', fetchFn: () => history.promise,
+  });
+  assert.equal(clock.size(), 0);
+  clock.tick(16_000);
+  history.resolve(new Response(null, { status: 404 }));
+  await until(() => clock.delay() === 15_000);
+  clock.tick(15_000);
+  await send(1, { targets: [target('cycle-1', 'toi-later')] });
+  assert.equal(byClass('cl-punch-cell')[0].getAttribute('aria-pressed'), 'false');
 });
 
 test('keeps live hashes pending through history rejection and waits for their target', async (t) => {
