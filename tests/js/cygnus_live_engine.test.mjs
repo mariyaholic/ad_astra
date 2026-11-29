@@ -1315,8 +1315,48 @@ test('accumulates verified live target coordinates across recent batches while p
   assert.equal(byClass('cl-punch-summary').length, 2);
   assert.equal(byClass('cl-punch-cell').length, 2);
   const choices = byClass('cl-sky-select')[0].children[1];
-  assert.equal(choices.children.length, 1);
-  byClass('cl-batch-button')[2].dispatchEvent(new Event('click'));
-  draw();
+  // In LIVE mode, all accumulated verified targets remain visible on the radar
   assert.equal(choices.children.length, 2);
+  // Clicking a specific batch header holds on that batch and filters the radar to it
+  byClass('cl-batch-button')[1].dispatchEvent(new Event('click'));
+  draw();
+  assert.equal(choices.children.length, 1);
 });
+
+test('formats Colab shard headers as C1/C2, fills remaining cells in partial named batches, keeps radar populated during in-progress cycle, and clarifies Ductus Sidereus', async (t) => {
+  const { byClass, draw, send } = await mountConsole(t);
+  await send(1, {
+    processed_targets: 25,
+    n_batches: 2,
+    tier_totals: { T0: 19, T1: 1, T2: 4, closed: 1 },
+    current_cycle: 'sweep-1000-v7-b15',
+    recent_batches: [
+      { cycle: 'sweep-1000-v7-b14', finished_utc: UTC, counts: { T0: 4, T2: 1 }, elapsed_s: 300 },
+      { cycle: 'sweep-1000-v7-b102', finished_utc: UTC, counts: { T0: 15, T1: 1, T2: 3, closed: 1 }, elapsed_s: 730 },
+    ],
+    targets: [
+      { ...target('sweep-1000-v7-b102', 'toi-7200-01'), tier: 'T0', disposition: null },
+      { ...target('sweep-1000-v7-b102', 'toi-7485-01'), tier: 'T0', disposition: null },
+    ],
+    workers: [
+      { lane: 0, target: null, stage: 'deliver', ra_deg: null, dec_deg: null },
+      { lane: 1, target: 'TOI-427.01', stage: 'screen', ra_deg: 64.657, dec_deg: -17.42 },
+    ],
+  });
+  draw();
+  // Cloud shard 14 -> '14', Colab shard 102 -> 'C2', in-progress Cloud 15 -> '15'
+  assert.deepEqual(byClass('cl-batch-button').map(b => b.textContent), ['14', 'C2', '15']);
+  assert.equal(byClass('cl-batch-button')[1].dataset.shard, 'colab');
+  // b14 (5 summary) + b102 (2 named + 18 summary = 20 total) => 25 marked cells total, zero unmarked
+  assert.equal(byClass('cl-punch-cell').length, 2);
+  assert.equal(byClass('cl-punch-summary').length, 23);
+  // Radar keeps both b102 verified targets visible even while current_cycle is in-progress b15
+  assert.equal(byClass('cl-sky-select')[0].children[1].children.length, 2);
+  // Ductus Sidereus explains active lanes with stage detail and coordinates
+  const lanes = byClass('cl-lane-label');
+  assert.equal(lanes[0].children[0].textContent, 'L00 · DELIVER');
+  assert.match(lanes[0].children[1].textContent, /capsule/i);
+  assert.equal(lanes[1].children[0].textContent, 'L01 · SCREEN');
+  assert.match(lanes[1].children[1].textContent, /TOI-427\.01.*64\.7°.*-17\.4°/);
+});
+

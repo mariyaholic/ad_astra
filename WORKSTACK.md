@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Cygnus Live UI Polish (Shard Headers, Punch Card, Radar, Scroll Jitter, Ductus Sidereus)
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Fixed all five live observatory UI issues across `cygnus-live-diagrams.js`, `cygnus-live-anim.js`, and `cygnus-live.css`: (1) formatted Colab shard batches (`b101+`) as compact cyan `C1`, `C2`, ... headers with widened `2.15rem` columns while keeping Cloud shard batches as `01..99`; (2) synthesized remaining summary punch cells for partially-named live batches (`b102`) up to `batch.counts` and removed phantom empty grid boxes under shorter or in-progress columns; (3) stopped `LIVE` mode `modelFor()` from filtering out completed targets when `current_cycle` advances to an in-progress batch, added dark halos to dots, and rendered pulsing cyan active worker scan beacons (`L1 TOI-427.01`) on both 2D radar and 3D globe; (4) added `overflow-anchor: none`, sticky `.cl-batch-button` headers, canvas clipping below the header band, and stable `.cl-bus` min-height to eliminate partial-scroll jitter; (5) added a plain-English subtitle, stage hover tooltips, lane target + coordinate / delivery action subtitles, and an amber current-stage highlight to `Ductus Sidereus`.
+Next: Merge GitLab MR !5 (`fix/live-ui-radar-punchcard-bus`) in `ad_astra` and GitLab MR !4 in `mariyaholic-group.gitlab.io`.
+Files: src/cygnus/publish/static/{cygnus-live-diagrams.js,cygnus-live-anim.js,cygnus-live.css}, tests/js/cygnus_live_engine.test.mjs, WORKSTACK.md.
+Verify: `node --test tests/js/cygnus_live_{audio,anim,cupola,engine}.test.mjs` (97/97 passed), `.venv/bin/python -m pytest -q tests/test_publish_live.py` (15/15 passed), `uika session check`, and `uika encore lint` passed; no new SIM incident.
+Blockers: none.
+
 ## Cygnus v7 Shard 1/2 Continuous Colab Notebook & Live Website Relay
 
 From→To: gemini.tower → gemini.review   model: gemini-pro
