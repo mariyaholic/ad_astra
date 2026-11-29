@@ -2,13 +2,13 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
-## Cygnus v7 Shard 1/2 Continuous Colab Notebook
+## Cygnus v7 Shard 1/2 Continuous Colab Notebook & Live Website Relay
 
 From→To: gemini.tower → gemini.review   model: gemini-pro
-Done: Built deterministic Colab booster notebook `notebooks/cygnus_v7_shard_colab.ipynb` from `notebooks/v7_shard/{01_config,02_setup,03_run,04_readout}.py` via `tools/build_v7_shard_colab_notebook.py` (with unit tests in `tests/test_v7_shard_colab_notebook.py`). Configured for GitLab `mariyaholic-group/ad_astra` `main`, `--shard 1/2`, `--start-batch 101`, continuous single-batch looping, automatic `MyDrive/Cygnus` shared-folder shortcut creation when `CYGNUS_FOLDER_ID` is provided, and Drive state persistence (`Cygnus/colab_runs/shard1_state/`) across Colab disconnects. Authorized the Colab Drive account as writer on Drive `Cygnus/` and uploaded a pre-linked Colab notebook copy there.
-Next: Merge the GitLab MR for `feat/v7-shard-colab-notebook` into `main`.
-Files: notebooks/v7_shard/{01_config,02_setup,03_run,04_readout}.py, tools/build_v7_shard_colab_notebook.py, notebooks/cygnus_v7_shard_colab.ipynb, tests/test_v7_shard_colab_notebook.py, WORKSTACK.md.
-Verify: `.venv/bin/python -m pytest -q tests/test_v7_shard_colab_notebook.py tests/test_autopilot_colab_notebook.py` (83/83 passed), `uika session check`, and `uika encore lint` passed; no new SIM incident.
+Done: Built deterministic Colab booster notebook `notebooks/cygnus_v7_shard_colab.ipynb` from `notebooks/v7_shard/{01_config,02_setup,03_run,04_readout}.py` via `tools/build_v7_shard_colab_notebook.py` (with unit tests in `tests/test_v7_shard_colab_notebook.py`) configured for GitLab `mariyaholic-group/ad_astra` `main`, `--shard 1/2`, `--start-batch 101`, continuous looping, Drive shortcut setup, and Drive state persistence (`Cygnus/colab_runs/shard1_state/`). Added authenticated `POST /ingest` (`--ingest-token-file`, `--ingest-dir`), chronological multi-peer batch/target merging, collision-free multi-runtime live worker lane merging, and `cygnus.live_stream push` in `src/cygnus/live_stream.py` so Colab streams active worker lanes (every 5s) and finished batches live onto the website via the 24/7 cloud container's signed SSE endpoint. Updated the Drive-hosted Colab notebook in place.
+Next: Merge GitLab MR !3 (`feat/v7-shard-colab-notebook`) into `main`, then enable `--ingest-token-file` on the cloud container's `cygnus.live_stream serve` and save the same token in `Cygnus/colab_runs/shard1_state/live_ingest_token.txt` (or Colab Secret `CYGNUS_LIVE_INGEST_TOKEN`).
+Files: src/cygnus/live_stream.py, notebooks/v7_shard/{01_config,02_setup,03_run,04_readout}.py, tools/build_v7_shard_colab_notebook.py, notebooks/cygnus_v7_shard_colab.ipynb, tests/{test_live_stream.py,test_v7_shard_colab_notebook.py}, WORKSTACK.md.
+Verify: `.venv/bin/python -m pytest -q tests/test_live_stream.py tests/test_v7_shard_colab_notebook.py tests/test_publish_live.py`, `uika session check`, and `uika encore lint` passed; no new SIM incident.
 Blockers: none.
 
 ## Cygnus Live v7 Target Radar Dots, Rollups, Heartbeat Coalescing, and Multi-Runtime Sharding

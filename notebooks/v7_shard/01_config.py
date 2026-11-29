@@ -17,6 +17,10 @@ OUTAGE_BACKOFF_S = 120
 MAX_CONSECUTIVE_OUTAGES = 5
 DRIVE_STATE_REL = 'colab_runs/shard1_state'
 CYGNUS_FOLDER_ID = 'CYGNUS_SHARED_FOLDER_ID'
+LIVE_RELAY_URL = 'https://d6c4b80a4762861813d7.agent37.app/ingest'
+LIVE_RELAY_PEER = 'colab-shard1'
+LIVE_RELAY_TOKEN = ''  # Optional; leave blank to read Colab Secret CYGNUS_LIVE_INGEST_TOKEN or Drive live_ingest_token.txt
+LIVE_RELAY_INTERVAL_S = 5
 NOTEBOOK_REVISION = 'V7_SHARD_WORKFLOW_REVISION'
 
 
@@ -36,7 +40,8 @@ def validate_config(cfg):
         'REPO_URL', 'GIT_REF', 'RECIPE', 'PREFIX', 'SHARD', 'START_BATCH',
         'TARGET_GOAL', 'MAX_BATCHES_PER_SESSION', 'WORKERS', 'DELIVER',
         'PURGE_HANDBACKS', 'OUTAGE_BACKOFF_S', 'MAX_CONSECUTIVE_OUTAGES',
-        'DRIVE_STATE_REL', 'CYGNUS_FOLDER_ID',
+        'DRIVE_STATE_REL', 'CYGNUS_FOLDER_ID', 'LIVE_RELAY_URL',
+        'LIVE_RELAY_PEER', 'LIVE_RELAY_TOKEN', 'LIVE_RELAY_INTERVAL_S',
     )
     config = {key: cfg.get(key) for key in keys}
 
@@ -95,6 +100,21 @@ def validate_config(cfg):
     folder_id = config['CYGNUS_FOLDER_ID']
     if not isinstance(folder_id, str) or (folder_id and not re.fullmatch(r'[A-Za-z0-9_-]{8,128}', folder_id)):
         raise ValueError('CYGNUS_FOLDER_ID must be empty or a valid Drive folder ID')
+
+    relay_url = config['LIVE_RELAY_URL']
+    if not isinstance(relay_url, str) or (relay_url and not re.fullmatch(r'https://[A-Za-z0-9._-]+(?::[0-9]{1,5})?/[A-Za-z0-9._/-]+', relay_url)):
+        raise ValueError('LIVE_RELAY_URL must be empty or an HTTPS URL')
+
+    relay_peer = config['LIVE_RELAY_PEER']
+    if not isinstance(relay_peer, str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,23}', relay_peer):
+        raise ValueError('LIVE_RELAY_PEER must be a lowercase slug of 1-24 characters')
+
+    relay_token = config['LIVE_RELAY_TOKEN']
+    if not isinstance(relay_token, str) or (relay_token and (len(relay_token) < 16 or re.search(r'\s', relay_token))):
+        raise ValueError('LIVE_RELAY_TOKEN must be empty or >= 16 non-whitespace characters')
+
+    if type(config['LIVE_RELAY_INTERVAL_S']) is not int or not 2 <= config['LIVE_RELAY_INTERVAL_S'] <= 300:
+        raise ValueError('LIVE_RELAY_INTERVAL_S must be an integer from 2 to 300')
 
     return config
 

@@ -182,10 +182,59 @@ def test_run_shard_loop_stops_on_queue_exhausted_and_syncs_drive(cells, tmp_path
         }), encoding='utf-8')
         return FakeProc(['[2026-11-28T19:00:00Z] Queue exhausted after sweep-1000-v7-b101.\n'], rc=0)
 
-    final = cells[3]['run_shard_loop'](repo, drive_state, cells[1]['CONFIG'], popen=fake_popen, sleep_fn=lambda _s: None)
+    final = cells[3]['run_shard_loop'](
+        repo, drive_state, cells[1]['CONFIG'],
+        popen=fake_popen, sleep_fn=lambda _s: None, secret_getter=lambda _k: '',
+    )
     assert len(calls) == 1
+    assert '--live-workers-file' in calls[0]
     assert final['processed_targets'] == 20
     assert (drive_state / 'sweep_1000_progress_colab.json').is_file()
     assert (drive_state / 'plans/cloud-aaaa1111bbbb2222/PLAN.json').is_file()
     summary = cells[4]['summarize_progress'](drive_state / 'sweep_1000_progress_colab.json')
     assert 'Processed targets: 20' in summary
+
+
+def test_relay_token_resolution_and_push_on_batch_finish(cells, tmp_path):
+    drive_state = tmp_path / 'drive_state'
+    drive_state.mkdir()
+    (drive_state / 'live_ingest_token.txt').write_text('drive_token_value_123456\n', encoding='utf-8')
+    cfg = cells[1]['CONFIG']
+    assert cells[3]['resolve_relay_token'](cfg, drive_state, env={}, secret_getter=lambda _k: '') == 'drive_token_value_123456'
+    assert cells[3]['resolve_relay_token'](cfg, drive_state, env={}, secret_getter=lambda _k: 'secret_token_value_123456') == 'secret_token_value_123456'
+
+    repo = tmp_path / 'repo'
+    (repo / 'state').mkdir(parents=True)
+    prog = repo / 'state/sweep_1000_progress_colab.json'
+
+    class FakeProc:
+        def __init__(self):
+            self.stdout = io.StringIO('[2026-11-28T19:00:00Z] Queue exhausted after sweep-1000-v7-b101.\n')
+
+        def wait(self):
+            return 0
+
+    pushes = []
+
+    def fake_push(repo_dir, config, token, progress_file, workers_file):
+        pushes.append((token, config['LIVE_RELAY_URL'], progress_file.name, workers_file.name))
+        return True
+
+    def fake_popen(argv, **kwargs):
+        prog.write_text(json.dumps({
+            'processed_targets': 5,
+            'batches': [{'cycle': 'sweep-1000-v7-b101', 'exit_code': 0}],
+        }), encoding='utf-8')
+        return FakeProc()
+
+    cells[3]['run_shard_loop'](
+        repo, drive_state, cfg,
+        popen=fake_popen, sleep_fn=lambda _s: None, push_fn=fake_push, secret_getter=lambda _k: '',
+    )
+    assert pushes == [(
+        'drive_token_value_123456',
+        'https://d6c4b80a4762861813d7.agent37.app/ingest',
+        'sweep_1000_progress_colab.json',
+        'live_workers_colab.json',
+    )]
+
