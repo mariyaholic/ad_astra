@@ -186,7 +186,8 @@ def run_shard_loop(repo_dir, drive_state_dir, config, *, popen=subprocess.Popen,
             done_before = _done_cycles(before)
             saw_exhausted = False
 
-            proc = popen(argv, cwd=repo_dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+            sweep_env = {**os.environ, 'MPLBACKEND': 'Agg'}
+            proc = popen(argv, cwd=repo_dir, env=sweep_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
             try:
                 if proc.stdout is not None:
                     for line in proc.stdout:

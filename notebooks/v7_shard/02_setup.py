@@ -139,10 +139,50 @@ def restore_state_from_drive(repo_dir, drive_state_dir):
     return restored_plans, processed
 
 
-def run_setup(repo_dir, run=subprocess.run):
+def _run_streamed(argv, cwd, *, popen=subprocess.Popen, env=None):
+    """Run a command while streaming merged stdout/stderr live into the Colab cell."""
+    proc = popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    tail = []
+    if proc.stdout is not None:
+        for line in proc.stdout:
+            print(line, end='', flush=True)
+            tail.append(line)
+            if len(tail) > 40:
+                tail.pop(0)
+    rc = proc.wait()
+    if rc != 0:
+        raise subprocess.CalledProcessError(rc, argv, output=''.join(tail))
+    return rc
+
+
+def ensure_venv(repo_dir, *, popen=subprocess.Popen):
+    """Create .venv with pip, falling back to virtualenv when python3-venv/ensurepip is absent."""
+    repo_dir = Path(repo_dir)
+    venv_dir = repo_dir / '.venv'
+    if (venv_dir / 'bin' / 'python').is_file() and (venv_dir / 'bin' / 'pip').is_file():
+        return venv_dir
+    if venv_dir.exists():
+        shutil.rmtree(venv_dir, ignore_errors=True)
+    try:
+        _run_streamed([sys.executable, '-m', 'venv', str(venv_dir)], repo_dir, popen=popen)
+    except subprocess.CalledProcessError:
+        print('python -m venv unavailable on this runtime; creating .venv via virtualenv...', flush=True)
+        shutil.rmtree(venv_dir, ignore_errors=True)
+        _run_streamed([sys.executable, '-m', 'pip', 'install', '-q', 'virtualenv'], repo_dir, popen=popen)
+        _run_streamed([sys.executable, '-m', 'virtualenv', str(venv_dir)], repo_dir, popen=popen)
+    return venv_dir
+
+
+def run_setup(repo_dir, run=None, *, popen=subprocess.Popen):
     """Prepare the local venv and verify the active Cygnus Drive route."""
-    run([sys.executable, 'tools/setup_cloud.py', '--ensure'], cwd=repo_dir, check=True)
-    run(['.venv/bin/python', '-m', 'cygnus.storage', 'where'], cwd=repo_dir, check=True)
+    env = {**os.environ, 'MPLBACKEND': 'Agg'}
+    if run is not None:
+        run([sys.executable, 'tools/setup_cloud.py', '--ensure'], cwd=repo_dir, env=env, check=True)
+        run(['.venv/bin/python', '-m', 'cygnus.storage', 'where'], cwd=repo_dir, env=env, check=True)
+        return
+    ensure_venv(repo_dir, popen=popen)
+    _run_streamed([sys.executable, 'tools/setup_cloud.py', '--ensure'], repo_dir, popen=popen, env=env)
+    _run_streamed(['.venv/bin/python', '-m', 'cygnus.storage', 'where'], repo_dir, popen=popen, env=env)
 
 
 if __name__ == '__main__' and not globals().get('CYGNUS_TEST_MODE'):

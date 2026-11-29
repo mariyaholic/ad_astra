@@ -238,3 +238,38 @@ def test_relay_token_resolution_and_push_on_batch_finish(cells, tmp_path):
         'live_workers_colab.json',
     )]
 
+
+def test_ensure_venv_falls_back_to_virtualenv_when_std_venv_fails(cells, tmp_path):
+    calls = []
+
+    class FakeProc:
+        def __init__(self, rc, text):
+            self.stdout = io.StringIO(text)
+            self._rc = rc
+
+        def wait(self):
+            return self._rc
+
+    def fake_popen(argv, **kwargs):
+        calls.append(argv)
+        if '-m' in argv and argv[argv.index('-m') + 1] == 'venv':
+            return FakeProc(1, 'ensurepip is not available\n')
+        return FakeProc(0, 'ok\n')
+
+    venv_dir = cells[2]['ensure_venv'](tmp_path, popen=fake_popen)
+    assert venv_dir == tmp_path / '.venv'
+    assert len(calls) == 3
+    assert calls[0][1:3] == ['-m', 'venv']
+    assert calls[1][1:5] == ['-m', 'pip', 'install', '-q']
+    assert calls[2][1:3] == ['-m', 'virtualenv']
+
+    setup_envs = []
+
+    def fake_run(argv, **kwargs):
+        setup_envs.append((argv, kwargs.get('env', {}).get('MPLBACKEND')))
+
+    cells[2]['run_setup'](tmp_path, run=fake_run)
+    assert [m for _, m in setup_envs] == ['Agg', 'Agg']
+
+
+
