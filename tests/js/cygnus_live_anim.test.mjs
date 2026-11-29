@@ -6,7 +6,7 @@ import { parseSkyCatalogue } from '../../src/cygnus/publish/static/cygnus-live-c
 
 const {
   createAnimLoop, createAstrolabeFSM, createBackdropFSM, createTransitFSM, createBusFSM,
-  createPunchCardFSM, createTelemetryFSM,
+  createPunchCardFSM, createTelemetryFSM, deriveStarProfile,
 } = animation;
 
 function eventSource(props = {}) {
@@ -123,10 +123,10 @@ const isArc = (command, operation, radius) =>
   command.op === operation && command.points[0]?.[0] === 'arc' &&
   (radius === undefined || Math.abs(command.points[0][3] - radius) < 1e-8);
 
-test('exports the seven animation factories', () => {
+test('exports the animation factories and visual star profile', () => {
   assert.deepEqual(Object.keys(animation).sort(), [
     'createAnimLoop', 'createAstrolabeFSM', 'createBackdropFSM', 'createBusFSM', 'createPunchCardFSM',
-    'createTelemetryFSM', 'createTransitFSM',
+    'createTelemetryFSM', 'createTransitFSM', 'deriveStarProfile',
   ]);
 });
 
@@ -670,11 +670,70 @@ test('astrolabe sweep integrates measured throughput and the rim spans the proce
   assert.deepEqual(captureRim(), [track]);
 });
 
+const hotTarget = { ...target, slug: 'toi-hot', tic: 12423815, tmag: 6.5 };
+const coolTarget = { ...target, slug: 'toi-cool', tic: 12423816, tmag: 14 };
+
+test('visual star profiles are deterministic and vary by magnitude, temperature and host identity', () => {
+  const examples = [
+    [hotTarget, 'A/F', '#d8ebff', '#7eb8ff'],
+    [{ tic: 12423817, tmag: 9.5 }, 'G', '#fff2cc', '#f2b955'],
+    [{ tic: 12423818, tmag: 11.5 }, 'K', '#ffd49b', '#e27b3a'],
+    [coolTarget, 'M', '#ffaf86', '#c9412d'],
+  ];
+  const profiles = examples.map(([host, spectralClass, coreColor, limbColor]) => {
+    const star = deriveStarProfile(host);
+    assert.deepEqual(star, deriveStarProfile({ ...host }));
+    assert.equal(star.spectralClass, spectralClass);
+    assert.equal(star.coreColor, coreColor);
+    assert.equal(star.limbColor, limbColor);
+    assert.equal(star.coronaColor, limbColor);
+    assert.ok(star.radiusScale >= 0.76 && star.radiusScale <= 1.16);
+    assert.ok(star.limbPower >= 0.55 && star.limbPower <= 1.15);
+    assert.ok(star.spots.length <= 4);
+    return star;
+  });
+  assert.equal(new Set(profiles.map(star => star.midColor)).size, 4);
+  for (let i = 1; i < profiles.length; i++) {
+    assert.ok(profiles[i].radiusScale < profiles[i - 1].radiusScale);
+    assert.ok(profiles[i].limbPower > profiles[i - 1].limbPower);
+  }
+  const [hot, solar, amber, cool] = profiles;
+  assert.deepEqual(hot.spots, []);
+  assert.ok(solar.spots.length > 0);
+  assert.ok(cool.spots.length >= 2);
+  assert.ok(solar.spots[0].darkness < amber.spots[0].darkness);
+  assert.ok(amber.spots[0].darkness < cool.spots[0].darkness);
+  assert.notDeepEqual(cool.spots, deriveStarProfile({ ...coolTarget, tic: 12423819 }).spots);
+  assert.deepEqual(cool, deriveStarProfile({ ...coolTarget, slug: 'same-host', depth_ppm: 200 }));
+  assert.equal(deriveStarProfile({ ...hotTarget, teff_k: 3300 }).spectralClass, 'M');
+  assert.notDeepEqual(deriveStarProfile({ name: 'First host' }), deriveStarProfile({ name: 'Second host' }));
+});
+
+test('transit exposes the active star and updates it on selection and metadata changes', () => {
+  const transit = createTransitFSM();
+  assert.equal(transit.getState().star, null);
+  transit.setTarget(hotTarget);
+  assert.deepEqual(transit.getState().star, deriveStarProfile(hotTarget));
+  transit.step(0, true);
+  transit.step(1);
+  close(transit.getState().yaw, transit.getState().star.rotationSpeed);
+  transit.setTarget(coolTarget);
+  assert.deepEqual(transit.getState().star, deriveStarProfile(coolTarget));
+  transit.step(0.2);
+  const { morph } = transit.getState();
+  const refreshed = { ...coolTarget, teff_k: 4500 };
+  transit.setTarget(refreshed);
+  assert.deepEqual(transit.getState().star, deriveStarProfile(refreshed));
+  close(transit.getState().morph, morph);
+  transit.setTarget(null);
+  assert.equal(transit.getState().star, null);
+});
+
 test('transit morphs in 450 ms, cycles through all phases and restarts on a distinct target', () => {
   const transit = createTransitFSM();
   assert.deepEqual(transit.getState(), {
     state: 'IDLE_RINGED_ORBIT', renderMode: 'hybrid', phase: 0, morph: 1,
-    yaw: 0, tilt: 23.5 * Math.PI / 180, fluxNorm: 1,
+    yaw: 0, tilt: 23.5 * Math.PI / 180, star: null, fluxNorm: 1,
   });
   transit.setTarget(target);
   assert.equal(transit.getState().state, 'TARGET_MORPH');
@@ -791,6 +850,124 @@ test('transit paints an 8×8 ordered stipple, sparse ASCII and colored hybrid at
 
 const rasterGlyph = command => command.op === 'label' && /^[\u2801-\u28ff▀▄▌▐█]$/u.test(command.text);
 
+const stellarMarks = (ctx, star) => ctx.commands.filter(command =>
+  (command.op === 'rect' || rasterGlyph(command)) &&
+  (command.color?.startsWith?.('rgb(') || [star.coreColor, star.midColor, star.limbColor].includes(command.color)));
+
+for (const mode of ['hybrid', 'ascii', 'stipple']) {
+  test(`transit ${mode} renders hot and cool hosts with distinct spectral colors and radii`, () => {
+    const transit = createTransitFSM();
+    transit.setRenderMode(mode);
+    const render = host => {
+      transit.setTarget(host);
+      transit.step(0, true);
+      const { star, fluxNorm } = transit.getState();
+      close(fluxNorm, 0.99);
+      const ctx = canvasMock({ dpr: 1.5 });
+      transit.paint(ctx, 320, 240, { colors });
+      const halo = ctx.commands.find(command => command.op === 'gradient');
+      const radius = halo.args[2];
+      close(radius, 240 * 0.68 * 0.42 * star.radiusScale);
+      assert.equal(halo.stops[0][1], `${star.coronaColor}55`);
+      close(halo.args[5] / radius, 1.10 + 0.34 * star.coronaIntensity);
+      const silhouette = ctx.commands.find(command => command.color === colors.bg && isArc(command, 'fill'));
+      close(silhouette.points[0][3], radius * 0.1);
+
+      const marks = stellarMarks(ctx, star);
+      const inks = new Set(marks.map(command => command.color));
+      assert.ok(inks.has(star.coreColor) && inks.has(star.midColor) && inks.has(star.limbColor));
+      assert.ok(inks.size > 8);
+      assert.equal(marks.some(rasterGlyph), mode !== 'stipple');
+      assert.equal(marks.some(command => command.op === 'rect'), mode !== 'ascii');
+      const rightEdge = Math.max(...marks.map(command => command.x ?? command.args[0]));
+      close(rightEdge, halo.args[0] + radius, 8);
+      return { radius, inks, rightEdge };
+    };
+    const hot = render(hotTarget);
+    const cool = render(coolTarget);
+    assert.ok(hot.radius > cool.radius);
+    assert.ok(hot.rightEdge > cool.rightEdge);
+    assert.ok([...hot.inks].every(color => !cool.inks.has(color)));
+  });
+}
+
+test('stellar granulation animates glyph masks and Bayer pixels while the view holds its angle', () => {
+  const transit = createTransitFSM();
+  transit.setTarget({ ...hotTarget, depth_ppm: null });
+  transit.step(0, true);
+  transit.pointerDown(0, 0);
+  const { star, yaw } = transit.getState();
+  const render = () => ['ascii', 'stipple'].map(mode => {
+    transit.setRenderMode(mode);
+    const ctx = canvasMock();
+    transit.paint(ctx, 320, 240, { colors });
+    return stellarMarks(ctx, star).map(command => command.args ?? [command.x, command.y, command.text]);
+  });
+  const before = render();
+  transit.step(2);
+  close(transit.getState().yaw, yaw);
+  const during = render();
+  assert.notDeepEqual(during[0], before[0], 'ASCII masks evolve');
+  assert.notDeepEqual(during[1], before[1], 'Bayer pixels evolve');
+  transit.step(2, true);
+  assert.deepEqual(render(), during);
+});
+
+test('rotating starspots reduce local glyph and stipple density as they cross the disk', () => {
+  const transit = createTransitFSM();
+  transit.setTarget({ ...coolTarget, depth_ppm: null });
+  transit.step(0, true);
+  const { star, tilt } = transit.getState();
+  const [{ lat, lon, radius: spotRadius }] = star.spots;
+  const diskRadius = 240 * 0.68 * 0.42 * star.radiusScale;
+  const spotX = 160 + diskRadius * Math.cos(lat) * Math.sin(lon);
+  const spotY = 240 * 0.68 * 0.49 + diskRadius *
+    (Math.sin(lat) * Math.cos(tilt) - Math.cos(lat) * Math.cos(lon) * Math.sin(tilt));
+  const modes = ['ascii', 'stipple'];
+  const render = mode => {
+    transit.setRenderMode(mode);
+    const ctx = canvasMock();
+    transit.paint(ctx, 320, 240, { colors });
+    let density = 0;
+    for (const mark of stellarMarks(ctx, star)) {
+      const [x, y] = mark.args ? [mark.args[0] + 1, mark.args[1] + 1] : [mark.x, mark.y];
+      if (Math.hypot(x - spotX, y - spotY) > diskRadius * spotRadius * 0.6) continue;
+      if (mark.op === 'rect') density++;
+      else if (mark.text === '█') density += 8;
+      else if ('▀▄▌▐'.includes(mark.text)) density += 4;
+      else density += (mark.text.charCodeAt(0) - 0x2800).toString(2).replaceAll('0', '').length;
+    }
+    return density;
+  };
+  const covered = modes.map(render);
+  transit.step(5);
+  modes.forEach((mode, i) => {
+    const uncovered = render(mode);
+    assert.ok(uncovered > 0 && uncovered > covered[i] * 1.4,
+      `${mode} density increased from ${covered[i]} to ${uncovered} as the spot rotated away`);
+  });
+});
+
+test('transit target morph retains both stellar colors and supports a preview-only host', () => {
+  const transit = createTransitFSM();
+  const renderHalos = options => {
+    const ctx = canvasMock();
+    transit.paint(ctx, 320, 240, { colors, ...options });
+    return ctx.commands.filter(command => command.op === 'gradient').map(command => command.stops[0][1]);
+  };
+  const hot = `${deriveStarProfile(hotTarget).coronaColor}55`;
+  const cool = `${deriveStarProfile(coolTarget).coronaColor}55`;
+  assert.deepEqual(renderHalos({ target: coolTarget }), [cool]);
+  assert.equal(transit.getState().star, null);
+  transit.setTarget(hotTarget);
+  transit.step(0.45);
+  transit.setTarget(coolTarget);
+  transit.step(0.225);
+  assert.deepEqual(renderHalos(), [hot, cool]);
+  transit.step(0.225);
+  assert.deepEqual(renderHalos(), [cool]);
+});
+
 test('transit Braille uses varied masks and clears the foreground planet silhouette', () => {
   const transit = createTransitFSM();
   transit.setRenderMode('ascii');
@@ -832,7 +1009,7 @@ test('astrolabe uses Braille ticks with separate foreground and rear globe tones
 test('planet radius follows square-root depth clamps and cursor shares planet phase', () => {
   const width = 320;
   const height = 240;
-  const starRadius = Math.min(height * 0.68 * 0.42, width * 0.255);
+  const starRadius = Math.min(height * 0.68 * 0.42, width * 0.255) * deriveStarProfile(target).radiusScale;
   const transit = createTransitFSM();
   const paint = () => {
     const ctx = canvasMock();
