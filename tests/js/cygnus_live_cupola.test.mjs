@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { setMaxListeners } from 'node:events';
 import { readFile } from 'node:fs/promises';
+import { register } from 'node:module';
 import test from 'node:test';
 import {
   bvToRgb, createCupolaState, cupolaMarkers, icrsToUnitVector, loadSkyCatalogue, parseSkyCatalogue,
+  mountSpaceCupola,
 } from '../../src/cygnus/publish/static/cygnus-live-cupola.js';
 
 test('Cupola preserves batch identities and treats active scans as separate markers', () => {
@@ -92,17 +95,36 @@ test('camera wraps RA, bounds declination, clamps zoom and resets', () => {
   camera.slew(20, -300);
   camera.zoom(0.04);
   camera.step(0.5);
-  assert.ok(camera.getState().fov < 95 && camera.getState().fov > 18);
+  assert.ok(camera.getState().fov < 95 && camera.getState().fov > 4);
   camera.step(0, true);
   assert.equal(camera.getState().raDeg, 5);
   assert.ok(camera.getState().decDeg > -90 && camera.getState().decDeg < -89);
-  assert.equal(camera.getState().fov, 18);
+  assert.equal(camera.getState().fov, 4);
   camera.flyTo(NaN, 0);
   camera.setFov(Infinity);
   assert.equal(camera.step(1), false);
   camera.reset();
   camera.step(0, true);
   assert.deepEqual(camera.getState(), createCupolaState().getState());
+});
+
+test('flyTo slews and zooms together and preserves the pending FOV when omitted', () => {
+  const camera = createCupolaState();
+  camera.flyTo(305, 21, 14);
+  assert.equal(camera.step(0.1), true);
+  const midway = camera.getState();
+  assert.ok(midway.raDeg > 270 && midway.raDeg < 305);
+  assert.ok(midway.fov < 58 && midway.fov > 14);
+  camera.flyTo(315, 20);
+  camera.step(20);
+  assert.equal(camera.getState().fov, 14);
+  vectorClose(camera.getState().direction, icrsToUnitVector(315, 20));
+
+  for (const [requested, expected] of [[0, 4], [200, 95], [Infinity, 95], [NaN, 95]]) {
+    camera.flyTo(10, -20, requested);
+    camera.step(0, true);
+    assert.equal(camera.getState().fov, expected);
+  }
 });
 
 async function catalogueFiles() {
@@ -173,4 +195,704 @@ test('catalogue loader retries failed requests and shares a successful self-host
   assert.equal(loadSkyCatalogue(), pending);
   assert.deepEqual(requested, ['catalogue.json', 'stars.bin', 'milkyway.bin', 'catalogue.json', 'stars.bin', 'milkyway.bin']
     .map(path => new URL(path, sky).href));
+});
+
+const cupolaUrl = new URL('../../src/cygnus/publish/static/cygnus-live-cupola.js', import.meta.url);
+const threeUrl = new URL('./vendor/three.module.min.js', cupolaUrl);
+const moduleUrl = source => `data:text/javascript,${encodeURIComponent(source)}`;
+// Use the real Three.js scene, geometry and raycaster with a renderer that needs no GPU.
+const testRenderer = moduleUrl(`
+  export * from ${JSON.stringify(threeUrl.href)};
+  export class WebGLRenderer {
+    scenes = [];
+    constructor({ canvas }) { canvas.renderer = this; }
+    setClearColor() {}
+    setPixelRatio() {}
+    setSize() {}
+    clear() { this.scenes.length = 0; }
+    clearDepth() {}
+    render(scene) {
+      scene.updateMatrixWorld();
+      this.scenes.push(scene);
+    }
+    dispose() { this.disposed = true; }
+    forceContextLoss() { this.contextLost = true; }
+  }
+`);
+register(moduleUrl(`
+  export function resolve(specifier, context, nextResolve) {
+    if (context.parentURL === ${JSON.stringify(cupolaUrl.href)} &&
+        specifier === './vendor/three.module.min.js') {
+      return { url: ${JSON.stringify(testRenderer)}, shortCircuit: true };
+    }
+    return nextResolve(specifier, context);
+  }
+`), import.meta.url);
+
+const size = { left: 0, top: 0, width: 1000, height: 700 };
+const configuredSignals = new WeakSet();
+class TestWindow extends EventTarget {
+  capture = new EventTarget();
+
+  addEventListener(type, callback, options) {
+    if (options?.capture) this.capture.addEventListener(type, callback, options);
+    else super.addEventListener(type, callback, options);
+  }
+}
+
+class Element extends EventTarget {
+  children = [];
+  dataset = {};
+  style = {};
+  attributes = new Map();
+  value = '';
+  hidden = false;
+  parentNode = null;
+  #text = '';
+  #disabled = false;
+
+  constructor(tag, document) {
+    super();
+    this.tag = tag;
+    this.ownerDocument = document;
+    this.tabIndex = ['button', 'select'].includes(tag) ? 0 : -1;
+  }
+
+  get clientWidth() { return size.width; }
+  get clientHeight() { return size.height; }
+  get disabled() { return this.#disabled; }
+  set disabled(value) {
+    this.#disabled = Boolean(value);
+    const document = this.ownerDocument;
+    // Chromium moves focus to the body as soon as the focused control is disabled.
+    if (this.disabled && document.activeElement === this) document.body.focus();
+  }
+  get textContent() { return this.#text + this.children.map(child => child.textContent).join(''); }
+  set textContent(value) {
+    this.replaceChildren();
+    this.#text = value;
+  }
+  setAttribute(name, value) { this.attributes.set(name, String(value)); }
+  getAttribute(name) { return this.attributes.get(name) ?? null; }
+  removeAttribute(name) { this.attributes.delete(name); }
+  getBoundingClientRect() { return size; }
+  getClientRects() {
+    for (let element = this; element; element = element.parentNode) {
+      if (element.hidden || element.style.display === 'none') return [];
+    }
+    return [size];
+  }
+  setPointerCapture() {}
+  addEventListener(type, callback, options) {
+    if (options?.signal && !configuredSignals.has(options.signal)) {
+      configuredSignals.add(options.signal);
+      setMaxListeners(0, options.signal);
+    }
+    super.addEventListener(type, callback, options);
+  }
+  fire(type, fields = {}) {
+    const event = new Event(type, { cancelable: true });
+    Object.defineProperty(event, 'target', { value: this });
+    Object.assign(event, fields);
+    const window = this.ownerDocument.defaultView;
+    window.capture.dispatchEvent(event);
+    for (let element = this; element && !event.cancelBubble; element = element.parentNode) {
+      element.dispatchEvent(event);
+    }
+    if (!event.cancelBubble) window.dispatchEvent(event);
+    return event;
+  }
+  matches(selector) {
+    return selector.split(', ').some(part => {
+      if (part === ':disabled') return this.disabled;
+      if (part.startsWith('[')) return this[part.slice(1, -1)];
+      if (part.startsWith('.')) return this.className === part.slice(1);
+      return this.tag === part;
+    });
+  }
+  closest(selector) { return this.matches(selector) ? this : this.parentNode?.closest(selector); }
+  contains(node) { return node === this || Boolean(node?.parentNode && this.contains(node.parentNode)); }
+  querySelectorAll(selector) {
+    return this.children.flatMap(child => [
+      ...(child.matches(selector) ? [child] : []), ...child.querySelectorAll(selector),
+    ]);
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0]; }
+  focus() { this.ownerDocument.activeElement = this; }
+  append(child) {
+    child.parentNode = this;
+    this.children.push(child);
+  }
+  remove() {
+    if (!this.parentNode) return;
+    this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
+    this.parentNode = null;
+  }
+  replaceChildren() { for (const child of [...this.children]) child.remove(); }
+}
+
+const cloud = {
+  name: 'TOI-427.01', slug: 'toi-427-01', batch: 'sweep-1000-v7-b09', ra_deg: 270, dec_deg: 66.56,
+  tier: 'T2', tic: 442608490, tmag: 9.86, period_days: 10.28891, depth_ppm: 1734.5, snr: 12.21,
+  disposition: 'unverified lead',
+};
+const colab = {
+  name: 'TOI-503.01', slug: 'toi-503-01', batch: 'sweep-1000-v7-b101', ra_deg: 93.75, dec_deg: -23.625,
+  tier: 'T0', tic: null, tmag: NaN, depth_ppm: null,
+};
+const worker = { lane: 3, stage: 'screen', target: cloud.name, ra_deg: cloud.ra_deg, dec_deg: cloud.dec_deg };
+
+async function mountFixture(t, { reducedMotion = true, ...options } = {}) {
+  const document = new EventTarget();
+  document.createElement = tag => new Element(tag, document);
+  document.body = document.createElement('body');
+  const trigger = document.createElement('button');
+  document.body.append(trigger);
+  trigger.focus();
+
+  let frame = 0, now = 0;
+  const frames = new Map();
+  document.defaultView = Object.assign(new TestWindow(), {
+    matchMedia: () => Object.assign(new EventTarget(), { matches: reducedMotion }),
+    getComputedStyle: element => ({ visibility: element.style.visibility ?? 'visible' }),
+    requestAnimationFrame(callback) {
+      frames.set(++frame, callback);
+      return frame;
+    },
+    cancelAnimationFrame: id => frames.delete(id),
+  });
+  const paint = () => {
+    const pending = [...frames.values()];
+    frames.clear();
+    now += 16;
+    for (const callback of pending) callback(now);
+  };
+  const control = mountSpaceCupola(document.body, {
+    targets: [cloud, colab],
+    catalogue: { stars: Float32Array.of(270, 66.56, 2, 0.1), milkyway: Float32Array.of(0, 0, 1, 0.8),
+      constellations: {}, landmarks: {} },
+    onError: error => { throw error; },
+    ...options,
+  });
+  t.after(control.destroy);
+  assert.equal(await control.ready, true);
+  paint();
+  const root = document.body.querySelector('.cl-cupola');
+  const canvas = root.querySelector('.cl-cupola-canvas');
+  const picker = root.querySelector('.cl-cupola-picker');
+  const panel = root.querySelector('.cl-cupola-briefer');
+  panel.getBoundingClientRect = () => ({ left: 680, right: 980, top: 60, bottom: 660 });
+  const tooltip = root.children.find(element => element.getAttribute('role') === 'tooltip');
+  const briefer = name => panel.querySelector(`.cl-cupola-briefer-${name}`);
+  const button = label => root.querySelectorAll('button').find(control => control.textContent === label);
+  const key = (key, fields) => document.activeElement.fire('keydown', { key, ...fields });
+  const pointer = (type, x = size.width / 2, y = size.height / 2) => canvas.fire(type, {
+    clientX: x, clientY: y, pointerId: 1, button: 0, pointerType: 'mouse',
+  });
+  return { document, trigger, control, root, canvas, picker, panel, briefer, tooltip, button, key, pointer, paint, frames };
+}
+
+function visibleStats(grid) {
+  return Object.fromEntries(grid.children.filter(item => !item.hidden).map(({ children: [dt, dd] }) =>
+    [dt.textContent, dd.textContent]));
+}
+
+test('the picker populates and refreshes the target briefer from recorded telemetry', async t => {
+  const selected = [];
+  const { panel, briefer, picker, control, paint } = await mountFixture(t, {
+    onSelectTarget: target => selected.push(target),
+  });
+  assert.equal(panel.tag, 'aside');
+  assert.equal(panel.hidden, true);
+  assert.equal(panel.getAttribute('role'), 'region');
+  assert.equal(panel.getAttribute('aria-label'), 'Target briefer');
+  picker.focus();
+  picker.value = '0';
+  picker.fire('change');
+  paint();
+  assert.deepEqual(selected, [cloud]);
+  assert.equal(control.getState().fov, 14);
+  assert.equal(panel.hidden, false);
+  assert.equal(briefer('title').textContent, cloud.name);
+  assert.equal(briefer('badge').textContent, '[09]');
+  assert.equal(briefer('badge').dataset.shard, 'cloud');
+  assert.match(briefer('coords').textContent, /18ʰ00ᵐ00\.0ˢ.*\+66°33′36\.0″/);
+  assert.match(briefer('coords').textContent, /ICRS 270\.00000° \/ \+66\.56000°/);
+  const tiers = briefer('tiers');
+  assert.equal(tiers.tag, 'ol');
+  assert.deepEqual(tiers.children.map(gate => [gate.tag, gate.textContent, gate.className]), [
+    ['li', 'T0', 'reached'], ['li', 'T1', 'reached'], ['li', 'T2', 'current'],
+    ['li', 'T3', 'unreached'], ['li', 'T4', 'unreached'],
+  ]);
+  assert.equal(tiers.children[2].getAttribute('aria-current'), 'step');
+  assert.equal(briefer('status').textContent, cloud.disposition);
+  assert.deepEqual(visibleStats(briefer('grid')), {
+    'TIC ID': '442608490', Tmag: '9.86 mag', Period: '10.28891 d', Depth: '1734.5 ppm (1.7345 ppt)', SNR: '12.21',
+  });
+
+  const refreshed = { ...cloud, tier: 'T4', depth_ppm: 0, snr: 0, disposition: 'held' };
+  control.update({ targets: [refreshed, colab], pinned: cloud });
+  assert.equal(tiers.children[4].className, 'current');
+  assert.equal(tiers.children[2].getAttribute('aria-current'), null);
+  assert.equal(briefer('status').textContent, 'held');
+  assert.equal(visibleStats(briefer('grid')).Depth, '0 ppm (0 ppt)');
+  assert.equal(visibleStats(briefer('grid')).SNR, '0');
+
+  control.focusTarget(colab);
+  paint();
+  assert.equal(briefer('title').textContent, colab.name);
+  assert.equal(briefer('badge').textContent, '[C1]');
+  assert.equal(briefer('badge').dataset.shard, 'colab');
+  assert.match(briefer('coords').textContent, /06ʰ15ᵐ00\.0ˢ.*−23°37′30\.0″/);
+  assert.match(briefer('coords').textContent, /ICRS 93\.75000° \/ −23\.62500°/);
+  assert.equal(briefer('status').textContent, '—');
+  assert.deepEqual(visibleStats(briefer('grid')), {
+    'TIC ID': '—', Tmag: '—', Period: '—', Depth: '—', SNR: '—',
+  });
+  vectorClose(control.getState().direction, icrsToUnitVector(colab.ra_deg, colab.dec_deg));
+});
+
+test('canvas selection flies to 14 degrees and repeated selection zooms to the 4 degree floor', async t => {
+  const selected = [];
+  const { control, panel, pointer, paint } = await mountFixture(t, {
+    onSelectTarget: target => selected.push(target),
+  });
+  pointer('pointerdown', 530);
+  pointer('pointermove', 500);
+  pointer('pointerup', 500);
+  paint();
+  assert.equal(panel.hidden, true);
+  assert.notEqual(control.getState().raDeg, cloud.ra_deg);
+  control.flyTo(cloud.ra_deg, cloud.dec_deg);
+  paint();
+  for (const fov of [14, 7.7, 4.235, 4, 4]) {
+    pointer('pointerdown');
+    pointer('pointerup');
+    paint();
+    assert.equal(panel.hidden, false);
+    close(control.getState().fov, fov);
+    vectorClose(control.getState().direction, icrsToUnitVector(cloud.ra_deg, cloud.dec_deg));
+  }
+  assert.deepEqual(selected, Array(5).fill(cloud));
+});
+
+test('reselecting a target during its animated approach zooms from the destination FOV', async t => {
+  const { control, pointer, paint } = await mountFixture(t, { reducedMotion: false });
+  pointer('pointerdown');
+  pointer('pointerup');
+  paint();
+  const { fov, goalFov, moving } = control.getState();
+  assert.ok(moving && fov > 16);
+  assert.equal(goalFov, 14);
+  for (const expected of [7.7, 4.235, 4]) {
+    pointer('pointerdown');
+    pointer('pointerup');
+    close(control.getState().goalFov, expected);
+  }
+});
+
+test('a coincident worker beacon opens live scan information and leaves the target ring selectable', async t => {
+  const selected = [];
+  const { control, briefer, pointer, paint, panel, button } = await mountFixture(t, {
+    workers: [worker], onSelectTarget: target => selected.push(target),
+  });
+  pointer('pointerdown');
+  pointer('pointerup');
+  paint();
+  assert.equal(panel.hidden, false);
+  assert.equal(briefer('title').textContent, worker.target);
+  assert.equal(briefer('status').textContent, 'screen');
+  assert.equal(briefer('tiers').hidden, true);
+  assert.deepEqual(visibleStats(briefer('grid')), { 'Worker lane': '3' });
+  assert.deepEqual(selected, []);
+
+  control.setWorkers([{ ...worker, stage: 'null', ra_deg: 271 }]);
+  assert.equal(briefer('status').textContent, 'null');
+  assert.match(briefer('coords').textContent, /ICRS 271\.00000°/);
+  button('Center').fire('click');
+  paint();
+  assert.equal(control.getState().raDeg, 271);
+  control.setWorkers([worker]);
+  button('Center').fire('click');
+  paint();
+  pointer('pointerdown', 506);
+  pointer('pointerup', 506);
+  assert.deepEqual(selected, [cloud]);
+  assert.equal(briefer('tiers').hidden, false);
+  assert.equal(briefer('status').textContent, cloud.disposition);
+});
+
+test('a worker briefer disables Unpin until a recorded target is pinned', async t => {
+  const onUnpin = t.mock.fn();
+  const { control, pointer, panel, button, briefer, document } = await mountFixture(t, { workers: [worker], onUnpin });
+  pointer('pointerdown');
+  pointer('pointerup');
+  assert.equal(panel.hidden, false);
+  const unpin = button('Unpin');
+  assert.equal(unpin.disabled, true);
+  control.update({ pinned: cloud });
+  assert.equal(unpin.disabled, false);
+  unpin.focus();
+  control.update({ pinned: null });
+  assert.equal(unpin.disabled, true);
+  assert.ok(document.activeElement === briefer('close'), 'Close receives focus when Unpin is disabled');
+  unpin.fire('click');
+  assert.equal(onUnpin.mock.callCount(), 0);
+});
+
+test('a pinned worker-only entry disables Unpin and does not emit a recorded unpin', async t => {
+  const onUnpin = t.mock.fn();
+  const entry = { ...worker, name: worker.target, slug: 'lane-3/toi-427-01', workerOnly: true };
+  const { panel, picker, button } = await mountFixture(t, { targets: [entry], onUnpin });
+  picker.value = '0';
+  picker.fire('change');
+  assert.equal(panel.hidden, false);
+  const unpin = button('Unpin');
+  assert.equal(unpin.disabled, true);
+  unpin.fire('click');
+  assert.equal(onUnpin.mock.callCount(), 0);
+});
+
+test('removing the briefed worker or target pin closes the briefer and restores focus', async t => {
+  const { control, document, canvas, panel, picker, briefer, pointer } = await mountFixture(t, { workers: [worker] });
+  pointer('pointerdown');
+  pointer('pointerup');
+  assert.equal(panel.hidden, false);
+  assert.equal(document.activeElement, briefer('close'));
+  control.setWorkers([]);
+  assert.equal(panel.hidden, true);
+  assert.equal(document.activeElement, canvas);
+
+  picker.focus();
+  control.focusTarget(cloud);
+  assert.equal(panel.hidden, false);
+  assert.equal(document.activeElement, briefer('close'));
+  control.update({ pinned: null });
+  assert.equal(panel.hidden, true);
+  assert.equal(document.activeElement, picker);
+});
+
+test('briefer controls zoom, recenter, step, close, and clear the pin', async t => {
+  const selected = [];
+  const unpin = t.mock.fn();
+  const { control, root, panel, picker, button, briefer, document, pointer, paint } = await mountFixture(t, {
+    onSelectTarget: target => selected.push(target), onUnpin: unpin,
+  });
+  picker.focus();
+  picker.value = '0';
+  picker.fire('change');
+  paint();
+  const click = label => {
+    const control = button(label);
+    assert.equal(control.disabled, false);
+    control.focus();
+    control.fire('click');
+    paint();
+  };
+  assert.equal(button('Prev').disabled, true);
+  click('Zoom In');
+  close(control.getState().fov, 7.7);
+  click('Zoom Out');
+  close(control.getState().fov, 13.86);
+  pointer('pointerdown');
+  pointer('pointermove', 526, 367);
+  pointer('pointerup', 526, 367);
+  paint();
+  assert.notEqual(control.getState().raDeg, cloud.ra_deg);
+  assert.equal(panel.hidden, false);
+  click('Center');
+  assert.equal(control.getState().raDeg, cloud.ra_deg);
+  assert.equal(control.getState().decDeg, cloud.dec_deg);
+  close(control.getState().fov, 13.86);
+  click('Next');
+  assert.equal(control.getState().raDeg, colab.ra_deg);
+  assert.equal(briefer('title').textContent, colab.name);
+  assert.equal(button('Next').disabled, true);
+  assert.ok(document.activeElement === briefer('close'), 'Close receives focus when Next is disabled');
+  click('Prev');
+  assert.equal(control.getState().raDeg, cloud.ra_deg);
+  assert.deepEqual(selected, [cloud, colab, cloud]);
+  click('×');
+  assert.equal(panel.hidden, true);
+  assert.equal(document.activeElement, picker);
+  assert.match(root.querySelector('.cl-cupola-pinned').textContent, /TOI-427\.01/);
+  assert.equal(unpin.mock.callCount(), 0);
+  control.focusTarget(cloud);
+  paint();
+  click('Unpin');
+  assert.equal(panel.hidden, true);
+  assert.equal(picker.value, '');
+  assert.equal(root.querySelector('.cl-cupola-pinned').textContent, '');
+  assert.equal(unpin.mock.callCount(), 1);
+  assert.deepEqual(selected, [cloud, colab, cloud]);
+});
+
+test('disabling a focused stepper restores briefer focus for Escape and Tab', async t => {
+  const { canvas, document, panel, briefer, button, key, pointer } = await mountFixture(t);
+  pointer('pointerdown');
+  pointer('pointerup');
+  for (const label of ['Next', 'Prev']) {
+    const stepper = button(label);
+    assert.equal(stepper.disabled, false);
+    stepper.focus();
+    stepper.fire('click');
+    assert.equal(stepper.disabled, true);
+    assert.ok(document.activeElement === briefer('close'), `Close receives focus when ${label} is disabled`);
+  }
+  assert.equal(key('Escape').defaultPrevented, true);
+  assert.equal(panel.hidden, true);
+  assert.equal(document.activeElement, canvas);
+  assert.equal(key('Tab').defaultPrevented, true);
+  assert.equal(document.activeElement, button('2D DECK'));
+});
+
+test('Escape closes the briefer first, and Tab wraps across visible enabled controls', async t => {
+  const onClose = t.mock.fn();
+  const { control, document, trigger, root, panel, picker, button, paint, key } = await mountFixture(t, { onClose });
+  const exit = button('2D DECK');
+  const reset = button('RESET');
+  button('ANDROMEDA').style.display = 'none';
+  reset.disabled = true;
+  const lastVisible = button('ORION');
+  assert.equal(document.activeElement, exit);
+  assert.equal(key('Tab', { shiftKey: true }).defaultPrevented, true);
+  assert.equal(document.activeElement, lastVisible);
+  key('Tab');
+  assert.equal(document.activeElement, exit);
+  picker.focus();
+  control.focusTarget(cloud);
+  paint();
+  exit.focus();
+  key('Tab', { shiftKey: true });
+  assert.equal(document.activeElement, button('Unpin'));
+  key('Tab');
+  assert.equal(document.activeElement, exit);
+  button('Center').focus();
+  const before = control.getState();
+  let bubbled = false;
+  root.addEventListener('wheel', () => { bubbled = true; });
+  for (const type of ['pointerdown', 'pointermove', 'pointerup']) {
+    assert.equal(panel.fire(type).cancelBubble, true);
+  }
+  assert.equal(panel.fire('wheel', { deltaY: 200 }).defaultPrevented, false);
+  assert.equal(bubbled, false);
+  paint();
+  assert.deepEqual(control.getState(), before);
+  key('Escape');
+  assert.equal(panel.hidden, true);
+  assert.equal(document.activeElement, picker);
+  assert.equal(onClose.mock.callCount(), 0);
+  key('Escape');
+  assert.equal(document.activeElement, trigger);
+  assert.equal(document.body.contains(root), false);
+  assert.equal(onClose.mock.callCount(), 1);
+});
+
+test('modified browser shortcuts pass through without moving the camera or focus', async t => {
+  const { control, document, button, key, paint, frames } = await mountFixture(t);
+  control.flyTo(300, 35, 26);
+  paint();
+  const before = control.getState();
+  const reset = button('RESET');
+  reset.focus();
+  for (const [shortcut, modifier] of [
+    ['r', 'ctrlKey'], ['r', 'metaKey'], ['=', 'metaKey'], ['=', 'ctrlKey'],
+    ['Tab', 'ctrlKey'], ['ArrowLeft', 'altKey'],
+  ]) {
+    const event = key(shortcut, { [modifier]: true });
+    assert.equal(event.defaultPrevented, false, `${modifier}+${shortcut}`);
+    assert.equal(event.cancelBubble, false);
+    assert.equal(document.activeElement, reset);
+    assert.equal(frames.size, 0);
+    assert.deepEqual(control.getState(), before);
+  }
+});
+
+test('a drag tolerates failed pointer capture and keeps the tooltip hidden on release over the briefer', async t => {
+  const onSelectTarget = t.mock.fn();
+  const { control, canvas, panel, tooltip, pointer, paint } = await mountFixture(t, { onSelectTarget });
+  const endOnBriefer = (type, clientX) => panel.fire(type, {
+    pointerId: 1, pointerType: 'mouse', clientX, clientY: 350,
+  });
+  const capture = t.mock.method(canvas, 'setPointerCapture', () => {
+    throw new DOMException('Pointer is no longer active', 'NotFoundError');
+  });
+  control.focusTarget(cloud);
+  paint();
+  pointer('pointermove');
+  assert.equal(tooltip.hidden, false);
+  panel.getBoundingClientRect = () => ({ left: 480, right: 780, top: 300, bottom: 600 });
+  pointer('pointerdown', 470);
+  assert.equal(capture.mock.callCount(), 1);
+  assert.equal(canvas.style.cursor, 'grabbing');
+  pointer('pointermove', 510);
+  paint();
+  const afterDrag = control.getState();
+  assert.notEqual(afterDrag.raDeg, cloud.ra_deg);
+  assert.equal(endOnBriefer('pointerup', 510).cancelBubble, true);
+  assert.equal(panel.hidden, false);
+  assert.equal(tooltip.hidden, true);
+  assert.equal(canvas.style.cursor, 'grab');
+  pointer('pointermove', 450);
+  paint();
+  assert.deepEqual(control.getState(), afterDrag);
+  assert.equal(tooltip.hidden, true);
+
+  control.flyTo(cloud.ra_deg, cloud.dec_deg);
+  paint();
+  for (const type of ['pointerup', 'pointercancel']) {
+    pointer('pointerdown', 470);
+    assert.equal(endOnBriefer(type, 500).cancelBubble, true);
+    assert.equal(canvas.style.cursor, 'grab');
+    assert.equal(tooltip.hidden, true);
+  }
+  assert.equal(onSelectTarget.mock.callCount(), 0);
+});
+
+test('pressed Cupola buttons use system highlight colors in forced-colors mode', async () => {
+  const css = await readFile(new URL('./cygnus-live.css', cupolaUrl), 'utf8');
+  const forcedColors = css.match(/@media\s*\(forced-colors:\s*active\)\s*\{((?:[^{}]|\{[^{}]*\})*)\}/)?.[1];
+  assert.ok(forcedColors, 'forced-colors media rule');
+  const pressedSelector = '.cl-cupola button[aria-pressed="true"]';
+  const pressed = [...forcedColors.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .find(([, selectors]) => selectors.split(',').some(selector => selector.trim() === pressedSelector))?.[2];
+  assert.ok(pressed, 'pressed Cupola button rule');
+  assert.match(pressed, /(?:^|;)\s*color:\s*HighlightText\s*;/);
+  assert.match(pressed, /(?:^|;)\s*background(?:-color)?:\s*Highlight\s*;/);
+  assert.match(pressed, /(?:^|;)\s*forced-color-adjust:\s*none\s*;/);
+});
+
+test('animated camera renders intermediate frames and active worker beacons keep rendering at rest', async t => {
+  const { control, canvas, paint, frames } = await mountFixture(t, { reducedMotion: false });
+  const [sky] = canvas.renderer.scenes;
+  const marker = sky.children.find(child => child.renderOrder === 4);
+  const time = marker.material.uniforms.time;
+  const start = control.getState();
+  assert.equal(frames.size, 0);
+  control.flyTo(310, 45, 20);
+  assert.equal(frames.size, 1);
+  paint();
+  const first = control.getState();
+  assert.ok(first.fov < start.fov && first.fov > 20);
+  assert.equal(first.moving, true);
+  assert.equal(frames.size, 1);
+  const firstTime = time.value;
+  paint();
+  assert.ok(control.getState().fov < first.fov);
+  assert.ok(time.value > firstTime);
+  for (let i = 0; i < 180 && frames.size; i++) paint();
+  assert.equal(control.getState().moving, false);
+  close(control.getState().fov, 20);
+  assert.equal(frames.size, 0);
+
+  control.setWorkers([worker]);
+  for (let i = 0; i < 3; i++) {
+    assert.equal(frames.size, 1);
+    const before = time.value;
+    paint();
+    assert.ok(time.value > before);
+  }
+  assert.equal(frames.size, 1);
+  control.setWorkers([]);
+  paint();
+  assert.equal(frames.size, 0);
+});
+
+test('WebGL context loss cancels frames and restoration resumes rendering and picking', async t => {
+  const { control, root, canvas, tooltip, pointer, paint, frames } = await mountFixture(t);
+  const status = root.children.find(element => element.getAttribute('role') === 'status');
+  pointer('pointermove');
+  assert.equal(tooltip.hidden, false);
+  const before = control.getState().fov;
+  control.flyTo(cloud.ra_deg, cloud.dec_deg, 20);
+  assert.equal(frames.size, 1);
+
+  assert.equal(canvas.fire('webglcontextlost').defaultPrevented, true);
+  assert.match(status.textContent, /WebGL paused/);
+  assert.equal(tooltip.hidden, true);
+  pointer('pointermove');
+  assert.equal(tooltip.hidden, true);
+  assert.equal(frames.size, 0);
+  paint();
+  assert.equal(control.getState().fov, before);
+
+  canvas.fire('webglcontextrestored');
+  await Promise.resolve();
+  assert.equal(status.textContent, '');
+  assert.equal(frames.size, 1);
+  paint();
+  assert.equal(control.getState().fov, 20);
+  pointer('pointermove');
+  assert.equal(tooltip.hidden, false);
+});
+
+test('an opaque bezel mesh blocks picking a target behind it', async t => {
+  const onSelectTarget = t.mock.fn();
+  const { canvas, tooltip, pointer } = await mountFixture(t, { onSelectTarget });
+  const [, structure] = canvas.renderer.scenes;
+  const sill = structure.getObjectByName('Angled console sill');
+  sill.position.set(0, 0, 0);
+  sill.updateWorldMatrix(true, false);
+  assert.equal(sill.material.transparent, false);
+  pointer('pointermove');
+  assert.equal(tooltip.hidden, true);
+  pointer('pointerdown');
+  pointer('pointerup');
+  assert.equal(onSelectTarget.mock.callCount(), 0);
+
+  sill.material.transparent = true;
+  pointer('pointermove');
+  assert.equal(tooltip.hidden, false);
+  pointer('pointerdown');
+  pointer('pointerup');
+  assert.deepEqual(onSelectTarget.mock.calls[0]?.arguments, [cloud]);
+});
+
+test('the deck shifts on slew, moves closer at deep zoom, and disposes all resources once', async t => {
+  const { control, canvas, paint, frames } = await mountFixture(t);
+  const renderer = canvas.renderer;
+  const [sky, structure] = renderer.scenes;
+  const deck = structure.getObjectByName('Cupola deck');
+  const home = deck.position.clone();
+  const rotation = deck.rotation.clone();
+  const rail = deck.getObjectByName('Cylindrical grab rail');
+  assert.equal(rail.geometry.type, 'CylinderGeometry');
+  assert.ok(deck.children.filter(part => part.name === 'Grab rail mounting bracket').length >= 2);
+  assert.equal(deck.children.filter(part => part.name === 'Radial mullion').length, 8);
+  assert.ok(deck.getObjectByName('Panoramic glass rim').material.opacity < 0.1);
+  assert.ok(deck.children.some(part => part.isPointLight));
+  assert.ok(structure.children.some(part => part.isHemisphereLight));
+
+  control.flyTo(310, 45, 4);
+  paint();
+  assert.notEqual(deck.position.x, home.x);
+  assert.notEqual(deck.rotation.x, rotation.x);
+  assert.ok(deck.position.z > home.z && deck.position.z - home.z < 0.3);
+  const marker = sky.children.find(child => child.renderOrder === 4);
+  const obsolete = marker.geometry;
+  const disposed = t.mock.fn();
+  obsolete.addEventListener('dispose', disposed);
+  control.setTargets([cloud]);
+  assert.equal(disposed.mock.callCount(), 1);
+
+  const resources = new Map();
+  for (const scene of [sky, structure]) {
+    scene.traverse(({ geometry, material }) => {
+      for (const resource of [geometry, material]) {
+        if (resource && !resources.has(resource)) {
+          const dispose = t.mock.fn();
+          resource.addEventListener('dispose', dispose);
+          resources.set(resource, dispose);
+        }
+      }
+    });
+  }
+  assert.ok(resources.size > 40);
+  control.destroy();
+  control.destroy();
+  for (const dispose of resources.values()) assert.equal(dispose.mock.callCount(), 1);
+  assert.equal(disposed.mock.callCount(), 1);
+  assert.equal(renderer.disposed, true);
+  assert.equal(renderer.contextLost, true);
+  assert.equal(frames.size, 0);
 });
