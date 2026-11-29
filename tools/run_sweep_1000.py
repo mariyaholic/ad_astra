@@ -178,13 +178,28 @@ def _retire_stale_cycle(root: Path, cycle: str) -> bool:
         reason = "saved PLAN.json is missing"
     else:
         try:
-            cloud.load_plan(root, plan_path)
+            plan = cloud.load_plan(root, plan_path)
         except ValueError as exc:
             msg = str(exc)
             if "version changed" in msg or "queue changed" in msg:
                 reason = msg
             else:
                 return False
+        else:
+            if isinstance(plan, dict) and "targets" in plan and not plan["targets"]:
+                reason = "saved plan selected zero targets"
+            elif isinstance(plan, dict) and isinstance(plan.get("config"), dict) and (
+                os.environ.get("CYGNUS_SHARD_INDEX") or os.environ.get("CYGNUS_SHARD_TOTAL")
+            ):
+                try:
+                    cur_shard = {
+                        "index": int(os.environ.get("CYGNUS_SHARD_INDEX", "0")),
+                        "total": int(os.environ.get("CYGNUS_SHARD_TOTAL", "1")),
+                    }
+                except ValueError:
+                    cur_shard = None
+                if cur_shard is not None and plan["config"].get("shard") != cur_shard:
+                    reason = "shard assignment changed"
     if reason is None:
         return False
     plan_id = plan_path.parent.name
@@ -326,6 +341,12 @@ def main(argv: list[str] | None = None) -> int:
         delivery = (payload or {}).get("delivery") or {}
         targets = _extract_public_targets((payload or {}).get("handback"), cycle) if proc.returncode == 0 else []
 
+        combined_err = "\n".join(part for part in (proc.stderr.strip(), proc.stdout.strip()) if part)
+        combined_low = combined_err.lower()
+        if proc.returncode == 1 and ("no target selected" in combined_low or "no targets" in combined_low):
+            print(f"[{_utc()}] Queue exhausted before {cycle}: {combined_err[-300:]}", flush=True)
+            break
+
         entry = {
             "cycle": cycle,
             "finished_utc": _utc(),
@@ -336,7 +357,7 @@ def main(argv: list[str] | None = None) -> int:
             "handback": (payload or {}).get("handback"),
             "location": delivery.get("location") or delivery.get("spool_id"),
             "spooled": bool(args.spool_deliver),
-            "stderr_tail": proc.stderr[-500:] if proc.returncode != 0 else "",
+            "stderr_tail": combined_err[-500:] if proc.returncode != 0 else "",
         }
         if targets:
             entry["targets"] = targets
@@ -381,11 +402,9 @@ def main(argv: list[str] | None = None) -> int:
         else:
             _save_progress(progress)
             print(
-                f"[{_utc()}] {cycle} exited {proc.returncode} after {elapsed_s}s: {proc.stderr[-300:]}",
+                f"[{_utc()}] {cycle} exited {proc.returncode} after {elapsed_s}s: {combined_err[-300:]}",
                 flush=True,
             )
-            if proc.returncode == 1 and "no targets" in (proc.stdout + proc.stderr).lower():
-                break
             if proc.returncode != 75:
                 return proc.returncode
             time.sleep(15)

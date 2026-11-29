@@ -16,6 +16,7 @@ PURGE_HANDBACKS = True
 OUTAGE_BACKOFF_S = 120
 MAX_CONSECUTIVE_OUTAGES = 5
 DRIVE_STATE_REL = 'colab_runs/shard1_state'
+PEER_PLANS_REL = 'batches/cloud_v7_plans'  # Optional read-only peer PLAN.json folder under Cygnus/ (empty to disable)
 CYGNUS_FOLDER_ID = 'CYGNUS_SHARED_FOLDER_ID'
 LIVE_RELAY_URL = 'https://d6c4b80a4762861813d7.agent37.app/ingest'
 LIVE_RELAY_PEER = 'colab-shard1'
@@ -40,7 +41,7 @@ def validate_config(cfg):
         'REPO_URL', 'GIT_REF', 'RECIPE', 'PREFIX', 'SHARD', 'START_BATCH',
         'TARGET_GOAL', 'MAX_BATCHES_PER_SESSION', 'WORKERS', 'DELIVER',
         'PURGE_HANDBACKS', 'OUTAGE_BACKOFF_S', 'MAX_CONSECUTIVE_OUTAGES',
-        'DRIVE_STATE_REL', 'CYGNUS_FOLDER_ID', 'LIVE_RELAY_URL',
+        'DRIVE_STATE_REL', 'PEER_PLANS_REL', 'CYGNUS_FOLDER_ID', 'LIVE_RELAY_URL',
         'LIVE_RELAY_PEER', 'LIVE_RELAY_TOKEN', 'LIVE_RELAY_INTERVAL_S',
     )
     config = {key: cfg.get(key) for key in keys}
@@ -96,6 +97,19 @@ def validate_config(cfg):
             or re.search(r'\s', state_rel)
             or any(part.startswith('-') for part in state_rel.split('/'))):
         raise ValueError('DRIVE_STATE_REL must be a relative path under colab_runs/')
+
+    peer_rel = config['PEER_PLANS_REL']
+    if peer_rel is None:
+        peer_rel = ''
+        config['PEER_PLANS_REL'] = ''
+    if not isinstance(peer_rel, str):
+        raise ValueError('PEER_PLANS_REL must be empty or a relative path under batches/, handbacks/, or colab_runs/')
+    if peer_rel and (
+            not _is_relative_posix(peer_rel)
+            or not peer_rel.startswith(('batches/', 'handbacks/', 'colab_runs/'))
+            or re.search(r'\s', peer_rel)
+            or any(part.startswith('-') for part in peer_rel.split('/'))):
+        raise ValueError('PEER_PLANS_REL must be empty or a relative path under batches/, handbacks/, or colab_runs/')
 
     folder_id = config['CYGNUS_FOLDER_ID']
     if not isinstance(folder_id, str) or (folder_id and not re.fullmatch(r'[A-Za-z0-9_-]{8,128}', folder_id)):

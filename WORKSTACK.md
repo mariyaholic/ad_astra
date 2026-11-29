@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Silent Empty-Plan Exit, Shard `0/4`+`2/4` Peer-Plan Handoff, `push_site_branch.py` Fetch, and `test_vet_suite.py` Sync
+
+From→To: gemini.impl → gemini.review   model: gemini-pro
+Done: Closed superseded PR #47, resolved conflicts and squash-merged PR #48 (`fbd3063`), and implemented four fixes on `fix/empty-plan-shard-handoff`: (1) emitted `no target selected for cycle <name>; read <path>/SELECTION.json` to stderr in `src/cygnus/tier.py`, matched `"no target selected"` / `"no targets"` as clean exit-0 queue exhaustion in `tools/run_sweep_1000.py` and `notebooks/v7_shard/03_run.py`, surfaced combined stderr/stdout tails on non-zero exits, and retired empty or shard-changed undelivered cycles in `_retire_stale_cycle` and `retire_stale_local_cycles`; (2) added optional `PEER_PLANS_REL` (`batches/cloud_v7_plans`) to `notebooks/v7_shard/{01_config,02_setup}.py` (rebuilding `notebooks/cygnus_v7_shard_colab.ipynb`) so Colab skips completed cloud `0/2` targets when taking shard `2/4` without retiring or re-uploading peer plans; (3) updated `tools/push_site_branch.py` to fetch `+refs/heads/site:refs/remotes/<remote>/site` for single-branch clones; and (4) added the three PR #23 vetting guards to `EVENT_CHECKS` in `tests/test_vet_suite.py`.
+Next: Verify CI green on `fix/empty-plan-shard-handoff`, squash-merge into `main`, switch the 24/7 cloud container from `--shard 0/2` to `--shard 0/4` while exporting completed `PLAN.json` files to `Cygnus/batches/cloud_v7_plans/`, and resume Colab on `SHARD = '2/4'`.
+Files: src/cygnus/tier.py, tools/{run_sweep_1000,push_site_branch}.py, notebooks/v7_shard/{01_config,02_setup,03_run}.py, notebooks/cygnus_v7_shard_colab.ipynb, tests/{test_v7_shard_colab_notebook,test_vet_suite}.py, LEARNINGS.md, WORKSTACK.md.
+Verify: `PYTHONPATH=src:. /opt/pipx/bin/pytest -q tests/test_v7_shard_colab_notebook.py tests/test_live_stream.py`, `git diff --check`, and GitHub Actions `ci` (`test-and-build`).
+Blockers: none.
+
 ## Colab Stale-Plan Restart Recovery and Completed-Only Plan Sync
 
 From→To: gemini.impl → gemini.review   model: gemini-pro

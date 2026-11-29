@@ -411,3 +411,156 @@ def test_cell2_retire_stale_local_cycles_clears_mismatched_cycle_and_orphan(cell
     assert not orphan_plan.parent.exists()
     assert done_plan.is_file()
     assert ok_c.is_dir() and ok_r.is_dir()
+
+
+def test_peer_plans_restored_preserved_and_excluded_from_drive_sync(cells, tmp_path):
+    venv_py = tmp_path / '.venv/bin/python'
+    venv_py.parent.mkdir(parents=True)
+    venv_py.write_text('', encoding='utf-8')
+
+    drive_state = tmp_path / 'drive/Cygnus/colab_runs/shard1_state'
+    peer_dir = tmp_path / 'drive/Cygnus/batches/cloud_v7_plans'
+    own_id = 'cloud-1111222233334444'
+    peer_id = 'cloud-9999aaaabbbbcccc'
+    (drive_state / 'plans' / own_id).mkdir(parents=True)
+    (drive_state / 'plans' / own_id / 'PLAN.json').write_text(
+        json.dumps({'id': own_id, 'targets': {'toi-1': {}}}), encoding='utf-8',
+    )
+    (drive_state / 'sweep_1000_progress_colab.json').write_text(json.dumps({
+        'processed_targets': 20,
+        'batches': [{'cycle': 'sweep-1000-v7-b101', 'exit_code': 0, 'handback': f'docs/handbacks/{own_id}'}],
+    }), encoding='utf-8')
+    (peer_dir / peer_id).mkdir(parents=True)
+    (peer_dir / peer_id / 'PLAN.json').write_text(
+        json.dumps({'id': peer_id, 'targets': {'toi-2': {}}}), encoding='utf-8',
+    )
+
+    restored, processed = cells[2]['restore_state_from_drive'](tmp_path, drive_state, peer_plans_dir=peer_dir)
+    assert restored == 2
+    assert processed == 20
+    assert (tmp_path / f'state/cloud_runs/{peer_id}/PLAN.json').is_file()
+
+    # Peer plans are never retired as orphans and never uploaded into shard1_state/plans/.
+    retired = cells[2]['retire_stale_local_cycles'](tmp_path, run=lambda *_a, **_k: None)
+    assert retired == []
+    assert (tmp_path / f'state/cloud_runs/{peer_id}/PLAN.json').is_file()
+    synced = cells[3]['sync_state_to_drive'](
+        tmp_path, drive_state, tmp_path / 'state/sweep_1000_progress_colab.json',
+    )
+    assert synced == 0
+    assert not (drive_state / 'plans' / peer_id).exists()
+
+
+def test_peer_plans_rel_validation(cells):
+    assert cells[1]['validate_config'](cells[1])['PEER_PLANS_REL'] == 'batches/cloud_v7_plans'
+    assert cells[1]['validate_config'](cells[1]['CONFIG'] | {'PEER_PLANS_REL': ''})['PEER_PLANS_REL'] == ''
+    for bad in ('../escape', 'other/plans', 'batches/has space'):
+        with pytest.raises(ValueError, match='PEER_PLANS_REL'):
+            cells[1]['validate_config'](cells[1]['CONFIG'] | {'PEER_PLANS_REL': bad})
+
+
+def test_run_sweep_handles_no_target_selected_and_stdout_errors(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+    from tools import run_sweep_1000 as sweep
+
+    monkeypatch.setattr(sweep, 'ROOT', tmp_path)
+    progress_file = tmp_path / 'state/sweep_1000_progress.json'
+    monkeypatch.setattr(sweep, 'PROGRESS_PATH', progress_file)
+    monkeypatch.setattr(
+        sweep.subprocess, 'run',
+        lambda *_a, **_k: SimpleNamespace(
+            returncode=1,
+            stdout='',
+            stderr='no target selected for cycle sweep-1000-v7-b137; read docs/handbacks/cloud-0000000000000000/SELECTION.json\n',
+        ),
+    )
+    rc = sweep.main(['--prefix', 'sweep-1000-v7-b', '--start-batch', '137', '--max-batches', '1',
+                     '--progress-file', str(progress_file)])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert 'Queue exhausted before sweep-1000-v7-b137' in out
+    assert json.loads(progress_file.read_text(encoding='utf-8'))['batches'] == []
+
+    # Stdout-only errors (such as preflight failed) are preserved in output and progress stderr_tail.
+    monkeypatch.setattr(
+        sweep.subprocess, 'run',
+        lambda *_a, **_k: SimpleNamespace(
+            returncode=1,
+            stdout='preflight failed: [\'disk\']; see state/tier_cycles/b137/PREFLIGHT.json\n',
+            stderr='',
+        ),
+    )
+    rc_err = sweep.main(['--prefix', 'sweep-1000-v7-b', '--start-batch', '137', '--max-batches', '1',
+                         '--progress-file', str(progress_file)])
+    assert rc_err == 1
+    out_err = capsys.readouterr().out
+    assert 'preflight failed' in out_err
+    saved = json.loads(progress_file.read_text(encoding='utf-8'))
+    assert 'preflight failed' in saved['batches'][-1]['stderr_tail']
+
+
+def test_retire_stale_cycle_clears_empty_and_shard_changed_plans(tmp_path, monkeypatch):
+    from cygnus import cloud
+    from tools import run_sweep_1000 as sweep
+
+    c1, r1, _ = _seed_cycle(tmp_path, 'sweep-1000-v7-b137', 'cloud-1234567890abcdef')
+    monkeypatch.setattr(cloud, 'load_plan', lambda _r, _p: {'id': 'cloud-1234567890abcdef', 'targets': {}})
+    assert sweep._retire_stale_cycle(tmp_path, 'sweep-1000-v7-b137') is True
+    assert not c1.exists() and not r1.exists()
+
+    c2, r2, _ = _seed_cycle(tmp_path, 'sweep-1000-v7-b138', 'cloud-abcdef1234567890')
+    monkeypatch.setattr(
+        cloud, 'load_plan',
+        lambda _r, _p: {
+            'id': 'cloud-abcdef1234567890',
+            'targets': {'toi-1': {}},
+            'config': {'shard': {'index': 1, 'total': 2}},
+        },
+    )
+    monkeypatch.setenv('CYGNUS_SHARD_INDEX', '2')
+    monkeypatch.setenv('CYGNUS_SHARD_TOTAL', '4')
+    assert sweep._retire_stale_cycle(tmp_path, 'sweep-1000-v7-b138') is True
+    assert not c2.exists() and not r2.exists()
+
+
+def test_push_site_branch_fetches_explicit_remote_tracking_ref(tmp_path, monkeypatch):
+    import subprocess
+    from tools import push_site_branch as psb
+
+    remote = tmp_path / 'remote.git'
+    subprocess.run(['git', 'init', '--bare', '-b', 'main', str(remote)], check=True, capture_output=True)
+    seed = tmp_path / 'seed'
+    subprocess.run(['git', 'clone', str(remote), str(seed)], check=True, capture_output=True)
+    subprocess.run(['git', 'config', 'user.email', 'test@example.com'], cwd=seed, check=True)
+    subprocess.run(['git', 'config', 'user.name', 'Test'], cwd=seed, check=True)
+    (seed / 'README.md').write_text('main\n', encoding='utf-8')
+    subprocess.run(['git', 'add', 'README.md'], cwd=seed, check=True)
+    subprocess.run(['git', 'commit', '-m', 'init'], cwd=seed, check=True, capture_output=True)
+    subprocess.run(['git', 'push', '-u', 'origin', 'main'], cwd=seed, check=True, capture_output=True)
+    subprocess.run(['git', 'checkout', '--orphan', 'site'], cwd=seed, check=True, capture_output=True)
+    subprocess.run(['git', 'rm', '-rf', '.'], cwd=seed, check=True, capture_output=True)
+    (seed / 'README.md').write_text('site v1\n', encoding='utf-8')
+    subprocess.run(['git', 'add', 'README.md'], cwd=seed, check=True)
+    subprocess.run(['git', 'commit', '-m', 'site v1'], cwd=seed, check=True, capture_output=True)
+    subprocess.run(['git', 'push', '-u', 'origin', 'site'], cwd=seed, check=True, capture_output=True)
+
+    # Single-branch clone of main does not have origin/site mapped initially.
+    clone = tmp_path / 'clone'
+    subprocess.run(['git', 'clone', '--single-branch', '--branch', 'main', str(remote), str(clone)],
+                   check=True, capture_output=True)
+    subprocess.run(['git', 'config', 'user.email', 'test@example.com'], cwd=clone, check=True)
+    subprocess.run(['git', 'config', 'user.name', 'Test'], cwd=clone, check=True)
+    bundle = clone / 'build/pages'
+    bundle.mkdir(parents=True)
+    (bundle / 'index.html').write_text('<h1>site v2</h1>\n', encoding='utf-8')
+    wf = clone / 'tools/site_branch/deploy-site.yml'
+    wf.parent.mkdir(parents=True)
+    wf.write_text('name: deploy\n', encoding='utf-8')
+
+    monkeypatch.setattr(psb, 'ROOT', clone)
+    monkeypatch.setattr(psb, 'BUNDLE', bundle)
+    monkeypatch.setattr(psb, 'WORKFLOW', wf)
+    assert psb.main([]) == 0
+    log = subprocess.run(['git', '--git-dir', str(remote), 'log', '--oneline', 'site'],
+                         check=True, capture_output=True, text=True).stdout.splitlines()
+    assert len(log) == 2

@@ -207,7 +207,7 @@ def run_shard_loop(repo_dir, drive_state_dir, config, *, popen=subprocess.Popen,
                     for line in proc.stdout:
                         print(line, end='', flush=True)
                         low = line.lower()
-                        if 'queue exhausted' in low or 'no targets' in low:
+                        if 'queue exhausted' in low or 'no targets' in low or 'no target selected' in low:
                             saw_exhausted = True
                 rc = proc.wait()
             finally:

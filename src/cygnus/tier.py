@@ -329,7 +329,9 @@ def cycle(root, recipe, *, env, name=None, deliver="auto", run_attempts=2, clean
             state.log("plan", "done", plan=cloud.plan_path(root, plan).relative_to(root).as_posix(),
                       selected=len(plan["targets"]), accounted=len(plan["selection"]))
         if not plan["targets"]:
+            selection_rel = (cloud.report_dir(root, plan) / "SELECTION.json").relative_to(root).as_posix()
             state.log("run", "blocked", action="no target selected; read SELECTION.json")
+            print(f"no target selected for cycle {name}; read {selection_rel}", file=sys.stderr)
             return 1
         capsule = cloud.report_dir(root, plan)
         if spool_deliver:

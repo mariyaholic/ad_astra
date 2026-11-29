@@ -51,6 +51,8 @@ EVENT_CHECKS = {                   # checks a significant dip with a reference, 
     "Red-noise significance", "Background / centroid / pointing", "Quality flags and coverage",
     "Gaia neighbours able to mimic the depth", "Difference-image centroid", "Common mode (same camera/CCD)",
     "Stellar-density duration limit", "Secondary eclipse (circular aliases)", "Error-weighted box fit",
+    "Gap-edge and SAP/PDCSAP consistency", "In-sector known-TOI ephemeris drift",
+    "Sinusoidal variability (Lomb-Scargle)",
 }
 ALL_CHECKS = EVENT_CHECKS | {"Box fit finds a dip", "Shape fit"}
 
