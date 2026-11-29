@@ -5,7 +5,7 @@ import * as animation from '../../src/cygnus/publish/static/cygnus-live-anim.js'
 import { parseSkyCatalogue } from '../../src/cygnus/publish/static/cygnus-live-cupola.js';
 
 const {
-  createAnimLoop, createAstrolabeFSM, createBackdropFSM, createTransitFSM, createBusFSM,
+  companionCertaintyFor, createAnimLoop, createAstrolabeFSM, createBackdropFSM, createTransitFSM, createBusFSM,
   createPunchCardFSM, createTelemetryFSM, deriveStarProfile,
 } = animation;
 
@@ -125,8 +125,8 @@ const isArc = (command, operation, radius) =>
 
 test('exports the animation factories and visual star profile', () => {
   assert.deepEqual(Object.keys(animation).sort(), [
-    'createAnimLoop', 'createAstrolabeFSM', 'createBackdropFSM', 'createBusFSM', 'createPunchCardFSM',
-    'createTelemetryFSM', 'createTransitFSM', 'deriveStarProfile',
+    'companionCertaintyFor', 'createAnimLoop', 'createAstrolabeFSM', 'createBackdropFSM', 'createBusFSM',
+    'createPunchCardFSM', 'createTelemetryFSM', 'createTransitFSM', 'deriveStarProfile', 'paintModeledCompanion',
   ]);
 });
 
@@ -733,7 +733,7 @@ test('transit morphs in 450 ms, cycles through all phases and restarts on a dist
   const transit = createTransitFSM();
   assert.deepEqual(transit.getState(), {
     state: 'IDLE_RINGED_ORBIT', renderMode: 'hybrid', phase: 0, morph: 1,
-    yaw: 0, tilt: 23.5 * Math.PI / 180, star: null, fluxNorm: 1,
+    yaw: 0, tilt: 23.5 * Math.PI / 180, star: null, certainty: null, fluxNorm: 1,
   });
   transit.setTarget(target);
   assert.equal(transit.getState().state, 'TARGET_MORPH');
@@ -968,7 +968,7 @@ test('transit target morph retains both stellar colors and supports a preview-on
   assert.deepEqual(renderHalos(), [cool]);
 });
 
-test('transit Braille uses varied masks and clears the foreground planet silhouette', () => {
+test('transit Braille uses varied stellar masks beneath the indicative companion', () => {
   const transit = createTransitFSM();
   transit.setRenderMode('ascii');
   const render = depth_ppm => {
@@ -976,19 +976,22 @@ test('transit Braille uses varied masks and clears the foreground planet silhoue
     transit.step(0, true);
     const ctx = canvasMock();
     transit.paint(ctx, 320, 240, { colors });
-    return ctx.commands.filter(rasterGlyph);
+    return ctx.commands;
   };
   const covered = render(500_000);
   const bare = render(null);
-  const stellar = covered.filter(command => command.y < 0.68 * 240);
+  const stellar = covered.filter(command => rasterGlyph(command) && command.y < 0.68 * 240);
   assert.ok(stellar.length > 100);
-  assert.ok(new Set(stellar.map(command => command.text)).size > 25);
+  assert.ok(new Set(stellar.map(command => command.text)).size > 12);
   assert.ok(stellar.some(command => '▀▄▌▐█'.includes(command.text)));
-  assert.ok(stellar.some(command => command.color === colors.cyan));
+  const halo = covered.find(command => command.color === colors.cyan && isArc(command, 'stroke'));
+  assert.deepEqual(halo.dash, [2, 2]);
+  assert.equal(halo.alpha, 0.68);
   const centralChord = command => Math.abs(command.x - 160) < 14 && command.y >= 86 && command.y <= 102;
-  assert.ok(bare.some(centralChord));
-  assert.equal(covered.filter(centralChord).length, 0);
-  const trail = covered.filter(command => command.y > 185 && command.color === colors.mint);
+  const bareChord = bare.filter(command => rasterGlyph(command) && centralChord(command));
+  assert.ok(bareChord.length > 0);
+  assert.deepEqual(stellar.filter(centralChord), bareChord);
+  const trail = covered.filter(command => rasterGlyph(command) && command.y > 185 && command.color === colors.mint);
   assert.ok(trail.length > 8);
   assert.ok(new Set(trail.map(command => command.y)).size > 1);
 });
@@ -1053,6 +1056,82 @@ test('transit with missing or nonpositive depth paints a chord and flat baseline
     assert.ok(!ctx.commands.some(command => command.color === colors.bg && isArc(command, 'fill')));
     const plot = ctx.commands.find(command => command.op === 'stroke' && command.points.length === 101);
     assert.equal(new Set(plot.points.map(([, , y]) => y)).size, 1);
+  }
+});
+
+test('Transitus Lucis keeps rejected and ungraded targets host-only and draws a faint search chord for T0', () => {
+  const transit = createTransitFSM();
+  for (const [metadata, state, label] of [
+    [{ tier: 'closed', disposition: 'confirmed' }, 'rejected', 'Closed · no companion modeled'],
+    [{ tier: 'T4', disposition: 'Rejected_artifact' }, 'rejected', 'Closed · no companion modeled'],
+    [{ tier: 'T3', disposition: 'False positive' }, 'rejected', 'Closed · no companion modeled'],
+    [{ tier: 'T2', disposition: 'FP' }, 'rejected', 'Closed · no companion modeled'],
+    [{ tier: 'incomplete' }, 'rejected', 'Incomplete · no companion modeled'],
+    [{ tier: 'T3', disposition: 'Incomplete coverage' }, 'rejected', 'Incomplete · no companion modeled'],
+    [{ tier: 'T0', disposition: 'verified' }, 'null', 'T0 null · no companion modeled'],
+    [{ disposition: 'no detection' }, 'null', 'T0 null · no companion modeled'],
+    [{}, 'none', 'Evidence unavailable · no companion modeled'],
+  ]) {
+    const before = state === 'null' ? { ...target, slug: 'previous-target' } : target;
+    transit.setTarget({ ...before, tier: 'T4' });
+    transit.step(0, true);
+    // Exercise both evidence refreshes and target switches with a positive residual.
+    transit.setTarget({ ...target, tier: undefined, ...metadata });
+    const { certainty, fluxNorm } = transit.getState();
+    assert.deepEqual([certainty.state, certainty.showCompanion, certainty.showOrbit, certainty.opacity, certainty.label],
+      [state, false, false, 0, label]);
+    assert.equal(fluxNorm, 1);
+    for (const mode of ['hybrid', 'ascii', 'stipple']) {
+      transit.setRenderMode(mode);
+      const ctx = canvasMock();
+      transit.paint(ctx, 320, 240, { colors });
+      assert.ok(ctx.commands.some(command => command.op === 'gradient'));
+      assert.ok(stellarMarks(ctx, transit.getState().star).length > 0);
+      assert.ok(!ctx.commands.some(command => (isArc(command, 'fill') && command.color === colors.bg) ||
+        (isArc(command, 'stroke') && command.color === colors.cyan)));
+      const chords = ctx.commands.filter(command => command.op === 'stroke' && command.dash.length);
+      assert.deepEqual(chords.map(command => [command.dash, command.alpha]), state === 'null' ? [[[3, 5], 0.18]] : []);
+      const plot = ctx.commands.filter(command => command.op === 'stroke' && command.points[0]?.[2] >= 240 * 0.68);
+      assert.deepEqual(plot.map(command => command.points.length), [2, 2]);
+      assert.ok(plot.every(command => command.points.every(point => point[2] === command.points[0][2])));
+      assert.ok(texts(ctx).includes('FLAT BASELINE'));
+      assert.ok(!texts(ctx).includes('MID-TRANSIT'));
+    }
+  }
+});
+
+test('Transitus Lucis increases companion opacity from a T1 outline to a T4 disk', () => {
+  const transit = createTransitFSM();
+  const grades = [
+    [{ tier: 'T1' }, 'potential', 'Potential companion', 0.36],
+    [{ tier: 'T2' }, 'indicative', 'Indicative companion', 0.68],
+    [{ tier: 'T3' }, 'strong', 'Strong candidate (T3)', 0.88],
+    [{ tier: 'T4' }, 'certain', 'Certain companion', 1],
+    [{ disposition: 'confirmed planet' }, 'certain', 'Certain companion', 1],
+    [{ disposition: 'established' }, 'certain', 'Certain companion', 1],
+    [{ disposition: 'Verified' }, 'certain', 'Certain companion', 1],
+    [{ disposition: 'CP' }, 'certain', 'Certain companion', 1],
+  ];
+  for (const [metadata, state, label, opacity] of grades) {
+    const row = { ...target, tier: undefined, ...metadata };
+    transit.setTarget(row);
+    transit.step(0, true);
+    const certainty = companionCertaintyFor(row);
+    const outline = state === 'potential';
+    const dashed = outline || state === 'indicative';
+    assert.equal(transit.getState().certainty, certainty);
+    assert.deepEqual([certainty.state, certainty.showCompanion, certainty.showOrbit, certainty.opacity,
+      certainty.outlineOnly, certainty.label], [state, true, true, opacity, outline, label]);
+    const ctx = canvasMock();
+    transit.paint(ctx, 320, 240, { colors });
+    const disk = ctx.commands.find(command => isArc(command, 'fill') && command.color === colors.bg);
+    assert.equal(disk?.alpha, outline ? undefined : opacity);
+    const rim = ctx.commands.find(command => isArc(command, 'stroke') && command.color === colors.cyan);
+    assert.equal(rim.alpha, outline ? 0.42 : opacity);
+    assert.deepEqual(rim.dash, dashed ? [2, 2] : []);
+    close(rim.points[0][5] - rim.points[0][4], dashed ? 2 * Math.PI : 1.64);
+    const chord = ctx.commands.find(command => command.op === 'stroke' && command.alpha === certainty.orbitOpacity);
+    assert.deepEqual(chord.dash, dashed ? [3, 5] : []);
   }
 });
 

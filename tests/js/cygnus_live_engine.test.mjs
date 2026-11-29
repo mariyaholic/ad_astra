@@ -762,6 +762,9 @@ test('verifies history SHA-256 and replays multiple chunks without any SSE conne
   assert.equal(state.activeRun, 'v6');
   assert.equal(state.cursorMode, 'PAUSED');
   assert.equal(state.frameCount, 3);
+  assert.deepEqual(state.runStats, {
+    frameSeq: 1, totalFrames: 3, bufferedFrames: 3, verifiedTotal: 3, sessionVerified: 3, dropped: 0,
+  });
   assert.equal(state.activeBatch, 'cycle-a');
   assert.equal(state.activeUtc, utc(NOW + 1000));
   assert.equal(state.goal, 3);
@@ -779,6 +782,8 @@ test('verifies history SHA-256 and replays multiple chunks without any SSE conne
   assert.equal(engine.getState().activeUtc, utc(NOW + 2000));
   assert.deepEqual(engine.getState().tierTotals, { T0: 2 });
   assert.equal(engine.getState().processed, 2);
+  assert.equal(engine.getState().runStats.frameSeq, 2);
+  assert.equal(engine.getState().runStats.verifiedTotal, 3);
   clock.tick(1000);
   assert.equal(engine.getState().activeBatch, 'cycle-c');
   assert.deepEqual(engine.getState().tierTotals, { T0: 3 });
@@ -1051,11 +1056,15 @@ async function mountConsole(t, {
   }
 
   function byClass(name) { return descendants(root, el => el.hasClass(name)); }
+  let lastSentMs = 0;
   async function send(seq, overrides = {}) {
-    connections[0].send(envelope(frame(seq, { utc: utc(Date.now()), ...overrides })), `id-${seq}`);
+    lastSentMs = Math.max(lastSentMs + 1000, Date.now());
+    const body = frame(seq, { utc: utc(lastSentMs), ...overrides });
+    connections[0].send(envelope(body), `id-${seq}`);
+    const expected = `Last verified ${new Date(body.utc).toISOString()}`;
     await until(() => {
       draw();
-      return descendants(root, el => el.textContent === `${seq} verified · 0 dropped`).length > 0;
+      return byClass('cl-badge').some(el => el.title === expected);
     });
   }
 
@@ -1194,7 +1203,7 @@ test('batch history opens from the cadence, switches metrics, and zooms on verif
   const [zoom] = byClass('cl-history-zoom');
   const [rate] = byClass('cl-cadence-item');
   assert.equal(bar.tag, 'button');
-  assert.match(bar.lastElementChild.firstElementChild.getAttribute('d'), /^M0 /);
+  assert.match(bar.children.find(el => el.tag === 'svg').firstElementChild.getAttribute('d'), /^M0 /);
   assert.equal(zoom.hidden, true);
   assert.equal(rate.tag, 'button');
   click(rate);
@@ -1203,12 +1212,12 @@ test('batch history opens from the cadence, switches metrics, and zooms on verif
   assert.equal(find('cl-history-metric', 'FINDINGS/HR').getAttribute('aria-pressed'), 'true');
   assert.equal(find('cl-history-range', 'ALL').getAttribute('aria-pressed'), 'true');
   const markers = () => byClass('cl-history-point');
-  assert.deepEqual(markers().map(el => el.title), recentBatches.map(batch => `${batch.cycle} · ${batch.finished_utc}`));
+  assert.deepEqual(markers().map(el => el.dataset.key), recentBatches.map(batch => `v7/${batch.cycle}`));
   click(markers()[0]);
   assert.equal(byClass('cl-history-detail')[0].textContent,
     `cycle-1 · ${recentBatches[0].finished_utc} · 2 targets · 1 findings · 2/hr · Cumulative 2 targets / 1 findings`);
 
-  const path = () => byClass('cl-history-chart')[0].firstElementChild.firstElementChild.getAttribute('d');
+  const path = () => byClass('cl-history-chart')[0].firstElementChild.children.find(el => el.tag === 'path').getAttribute('d');
   const paths = new Set();
   for (const label of ['PROCESSED', 'FINDINGS/HR', '24H', '7D', 'PROJECT']) {
     click(find('cl-history-metric', label));
@@ -1270,11 +1279,97 @@ test('batch history disables zoom for empty, single-point and same-time plots', 
   const second = batch('cycle-2');
   await send(2, { recent_batches: [second] });
   assert.equal(rate.getAttribute('aria-pressed'), 'true');
-  assert.deepEqual(markers().map(el => el.title), [`${second.cycle} · ${second.finished_utc}`]);
+  assert.deepEqual(markers().map(el => el.dataset.key), [`v7/${second.cycle}`]);
   click(byClass('cl-history-metric').find(el => el.textContent === 'PROCESSED'));
   assert.equal(markers().length, 2);
   assert.ok(markers().every(el => el.style.left === '50%'));
   assert.equal(zoomIn.disabled, true);
+});
+
+test('batch history snaps pointer and keyboard highlights to shard points and shows progress marks', async (t) => {
+  const { byClass, send } = await mountConsole(t, { reduced: true });
+  const click = control => control.dispatchEvent(new Event('click'));
+  const now = Date.now();
+  const batches = ['09', '101', '10'].map((suffix, index) => ({
+    cycle: `sweep-1000-v7-b${suffix}`,
+    finished_utc: utc(now - (3 - index) * 3_600_000),
+    elapsed_s: 1800,
+    counts: { T0: 17, T2: 3 },
+  }));
+  await send(1, { processed_targets: 60, target_goal: 100, n_batches: 3, recent_batches: batches });
+  const [bar] = byClass('cl-history-bar');
+  assert.match(bar.getAttribute('aria-label'), /60 \/ 100 · 60% · 3 batches$/);
+  assert.equal(byClass('cl-history-preview-summary')[0].textContent, '60 / 100 · 60% · 3 batches');
+  click(bar);
+
+  const [chart] = byClass('cl-history-chart');
+  const [stage] = byClass('cl-history-stage');
+  const [tooltip] = byClass('cl-history-tooltip');
+  const [crosshair] = byClass('cl-history-crosshair');
+  const [ring] = byClass('cl-history-active-ring');
+  const [goal] = byClass('cl-history-goal-line');
+  const svg = chart.firstElementChild;
+  t.mock.method(svg, 'getBoundingClientRect', () => ({ left: 20, width: 320, height: 120 }));
+  const markers = byClass('cl-history-point');
+  assert.deepEqual(markers.map(el => el.dataset.shard), ['cloud', 'colab', 'cloud']);
+  assert.equal(markers[1].dataset.milestone, 'true');
+  assert.equal(markers[2].dataset.peak, 'true');
+  assert.equal(stage.contains(tooltip), true);
+  assert.equal(tooltip.hidden, true);
+  assert.equal(crosshair.getAttribute('visibility'), 'hidden');
+  assert.deepEqual(byClass('cl-history-axis-y').map(el => el.textContent), ['100', '50', '0']);
+  assert.deepEqual(byClass('cl-history-gridline').map(el => el.getAttribute('y1')), ['0', '50', '100']);
+  assert.deepEqual(byClass('cl-history-axis-x').map(el => [el.textContent.slice(0, 4), el.dateTime]),
+    [['[09]', batches[0].finished_utc], ['[C1]', batches[1].finished_utc], ['[10]', batches[2].finished_utc]]);
+  assert.equal(goal.getAttribute('visibility'), 'visible');
+  assert.equal(goal.getAttribute('y1'), '0');
+  assert.equal(byClass('cl-history-goal-label')[0].textContent, 'GOAL · 100 tgt');
+  assert.match(byClass('cl-history-summary')[0].textContent, /60 \/ 100 · 60%$/);
+
+  markers[0].dispatchEvent(new Event('pointerenter'));
+  assert.equal(tooltip.hidden, false);
+  assert.equal(crosshair.getAttribute('visibility'), 'visible');
+  assert.equal(crosshair.getAttribute('x1'), '0');
+  assert.match(tooltip.textContent, /^\[09\].*UTC.*PROCESSED · 20 tgt.*20 \/ 100 · 20%.*\+20 tgt · \+3 findings$/);
+  markers[0].dispatchEvent(new Event('pointerleave'));
+  assert.equal(tooltip.hidden, true);
+
+  svg.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: 176 }));
+  assert.equal(crosshair.getAttribute('x1'), '50');
+  assert.equal(crosshair.getAttribute('x2'), '50');
+  assert.equal(ring.getAttribute('visibility'), 'visible');
+  assert.equal(ring.getAttribute('cx'), '50');
+  assert.equal(ring.getAttribute('cy'), '60');
+  assert.match(tooltip.textContent, /^\[C1\].*PROCESSED · 40 tgt.*40 \/ 100 · 40%/);
+  svg.dispatchEvent(new Event('pointerleave'));
+  assert.equal(tooltip.hidden, true);
+  assert.equal(ring.getAttribute('visibility'), 'hidden');
+
+  markers[1].focus();
+  markers[1].dispatchEvent(new Event('focus'));
+  assert.equal(tooltip.hidden, false);
+  assert.equal(tooltip.children[1].dateTime, batches[1].finished_utc);
+  assert.match(markers[1].getAttribute('aria-label'), /40 \/ 100 · 40%/);
+  markers[1].dispatchEvent(new Event('blur'));
+  assert.equal(tooltip.hidden, true);
+
+  const metric = label => byClass('cl-history-metric').find(el => el.textContent === label);
+  click(metric('FINDINGS/HR'));
+  assert.equal(goal.getAttribute('visibility'), 'hidden');
+  assert.equal(byClass('cl-history-summary')[0].hidden, true);
+  markers[1].dispatchEvent(new Event('pointerenter'));
+  assert.match(tooltip.textContent, /FINDINGS\/HR · 6 findings\/hr/);
+  click(metric('PROJECT'));
+  assert.equal(goal.getAttribute('visibility'), 'visible');
+  assert.match(tooltip.textContent, /PROJECT · 6 findings.*40 \/ 100 · 40%/);
+  chart.dispatchEvent(new Event('pointerleave'));
+  assert.equal(tooltip.hidden, true);
+
+  await send(2, { processed_targets: 80, target_goal: 100, n_batches: 4, recent_batches: batches });
+  assert.equal(byClass('cl-history-preview-summary')[0].textContent, '80 / 100 · 80% · 4 batches');
+  assert.match(byClass('cl-history-summary')[0].textContent, /80 \/ 100 · 80%$/);
+  markers[2].dispatchEvent(new Event('pointerenter'));
+  assert.match(tooltip.textContent, /60 \/ 100 · 60%/);
 });
 
 test('Astrolabe tier buttons filter plotted radar and globe targets even while pinned', async (t) => {
@@ -1979,23 +2074,29 @@ test('unchanged heartbeats refresh liveness without incrementing frameCount or s
     recent_batches: [batch('sweep-1000-v7-b01')],
     workers: [{ lane: 0, target: null, stage: 'deliver', ra_deg: null, dec_deg: null }],
   };
-  send(frame(1, { ...base, utc: utc(NOW) }));
+  send(frame(1420, { ...base, utc: utc(NOW) }));
   await until(() => engine.getState().stats.accepted === 1);
   assert.equal(engine.getState().frameCount, 1);
+  assert.deepEqual(engine.getState().runStats, {
+    frameSeq: 1420, totalFrames: 1420, bufferedFrames: 1, verifiedTotal: 1420, sessionVerified: 1, dropped: 0,
+  });
 
   clock.tick(2000);
-  send(frame(2, { ...base, utc: utc(NOW + 2000) }));
+  send(frame(1421, { ...base, utc: utc(NOW + 2000) }));
   await until(() => engine.getState().lastVerifiedUtc === new Date(NOW + 2000).toISOString());
   assert.equal(engine.getState().connState, 'FRESH');
   assert.equal(engine.getState().frameCount, 1);
   assert.equal(engine.getState().stats.accepted, 1);
+  assert.deepEqual(engine.getState().runStats, {
+    frameSeq: 1421, totalFrames: 1421, bufferedFrames: 1, verifiedTotal: 1421, sessionVerified: 1, dropped: 0,
+  });
 
   engine.selectBatch('sweep-1000-v7-b01');
   assert.equal(engine.getState().cursorMode, 'PAUSED');
   assert.equal(engine.getState().activeBatch, 'sweep-1000-v7-b01');
 
   clock.tick(2000);
-  send(frame(3, {
+  send(frame(1422, {
     ...base,
     kind: 'delta',
     processed_targets: 10,
@@ -2007,6 +2108,80 @@ test('unchanged heartbeats refresh liveness without incrementing frameCount or s
   assert.equal(engine.getState().frameCount, 2);
   assert.equal(engine.getState().cursorMode, 'PAUSED');
   assert.equal(engine.getState().activeBatch, 'sweep-1000-v7-b01');
+  assert.deepEqual(engine.getState().runStats, {
+    frameSeq: 1420, totalFrames: 1422, bufferedFrames: 2, verifiedTotal: 1422, sessionVerified: 2, dropped: 0,
+  });
+
+  send(frame(12, { ...base, run: 'v8', utc: utc(NOW + 4000) }));
+  await until(() => engine.getState().stats.accepted === 3);
+  engine.goLive();
+  assert.equal(engine.getState().activeRun, 'v8');
+  assert.equal(engine.getState().runStats.totalFrames, 12);
+  engine.selectRun('v7');
+  assert.equal(engine.getState().runStats.totalFrames, 1422);
+  send(frame(1421, { ...base, utc: utc(NOW + 4000) }));
+  await until(() => engine.getState().runStats.dropped === 1);
+  assert.equal(engine.getState().runStats.verifiedTotal, 1422);
+});
+
+test('toolbar and verification totals show signed run counts, buffered scrubs, and verified archives', async (t) => {
+  const { fetchFn } = historyFixture();
+  const { byClass, connections, draw, send } = await mountConsole(t, { fetchFn, reduced: true });
+  const [readout] = byClass('cl-frame');
+  const slider = byClass('cl-track')[0].lastElementChild;
+  const cell = byClass('cl-stat').find(el => el.firstElementChild.textContent === 'VERIFIED / DROPPED');
+  const counts = cell.lastElementChild;
+  const assertReadout = (label, max) => {
+    assert.equal(readout.textContent, label);
+    assert.equal(slider.getAttribute('aria-valuetext'), label);
+    assert.equal(slider.max, max);
+  };
+  const assertCounts = (visible, text) => {
+    assert.equal(counts.firstElementChild.textContent, visible);
+    assert.equal(counts.lastElementChild.textContent, text);
+    assert.equal(counts.title, text);
+  };
+  await until(() => {
+    draw();
+    return readout.textContent === 'FRAME 1 / 3';
+  });
+  assertReadout('FRAME 1 / 3', '2');
+  assertCounts('3 / 0', '3 verified across run · 3 archived batches · 0 dropped');
+  byClass('cl-history-bar')[0].dispatchEvent(new Event('click'));
+  assert.equal(byClass('cl-history-point').length, 3);
+  assert.match(byClass('cl-history-summary')[0].textContent, /3 \/ 3 · 100%$/);
+
+  const base = {
+    processed_targets: 20, n_batches: 1, tier_totals: { T0: 20 },
+    current_cycle: 'sweep-1000-v7-b09', recent_batches: [batch('sweep-1000-v7-b09')],
+  };
+  await send(1420, base);
+  assertReadout('FRAME 1,420 / 1,420', '0');
+  assertCounts('1,420 / 0', '1,420 verified across run · 1 this session · 0 dropped');
+  await send(1421, base);
+  assertReadout('FRAME 1,421 / 1,421', '0');
+  assertCounts('1,421 / 0', '1,421 verified across run · 1 this session · 0 dropped');
+
+  await send(1422, { ...base, processed_targets: 21 });
+  slider.value = '0';
+  slider.dispatchEvent(new Event('input'));
+  slider.dispatchEvent(new Event('change'));
+  draw();
+  assertReadout('FRAME 1,420 / 1,422', '1');
+  assertCounts('1,422 / 0', '1,422 verified across run · 2 this session · 0 dropped');
+
+  connections[0].send(envelope(frame(1422, { ...base, utc: utc(Date.now()) })), 'duplicate');
+  await until(() => {
+    draw();
+    return counts.title.endsWith('· 1 dropped');
+  });
+  assertCounts('1,422 / 1', '1,422 verified across run · 2 this session · 1 dropped');
+  const select = byClass('cl-run')[0].firstElementChild;
+  select.value = 'v6';
+  select.dispatchEvent(new Event('change'));
+  draw();
+  assertReadout('FRAME 1 / 3', '2');
+  assertCounts('3 / 0', '3 verified across run · 3 archived batches · 0 dropped');
 });
 
 test('computes findings/hr and 24h, 7d, and project rollups from verified batches and history', async (t) => {
