@@ -97,18 +97,32 @@ def _done_cycles(progress):
     return {b['cycle'] for b in progress.get('batches', []) if isinstance(b, dict) and b.get('exit_code') == 0}
 
 
+def _completed_plan_ids(progress):
+    ids = set()
+    for row in progress.get('batches', []):
+        if not isinstance(row, dict) or row.get('exit_code') != 0:
+            continue
+        handback = row.get('handback')
+        if isinstance(handback, str) and re.fullmatch(r'docs/handbacks/cloud-[0-9a-f]{16}', handback):
+            ids.add(Path(handback).name)
+    return ids
+
+
 def sync_state_to_drive(repo_dir, drive_state_dir, progress_file):
-    """Persist progress JSON and every local PLAN.json to Google Drive."""
+    """Persist progress JSON and completed local PLAN.json files to Google Drive."""
     repo_dir = Path(repo_dir)
     drive_state_dir = Path(drive_state_dir)
     progress_file = Path(progress_file)
     plans_dst = drive_state_dir / 'plans'
     plans_dst.mkdir(parents=True, exist_ok=True)
+    completed_ids = _completed_plan_ids(_read_progress(progress_file))
 
     synced_plans = 0
     for src in sorted((repo_dir / 'state' / 'cloud_runs').glob('*/PLAN.json')):
         run_id = src.parent.name
         if not re.fullmatch(r'[A-Za-z0-9._-]+', run_id):
+            continue
+        if run_id not in completed_ids:
             continue
         dst = plans_dst / run_id / 'PLAN.json'
         if not dst.is_file() or dst.read_bytes() != src.read_bytes():

@@ -106,10 +106,38 @@ def ensure_checkout(work_dir, repo_url, git_ref, run=subprocess.run):
     return work_dir
 
 
+def _completed_plan_ids(progress):
+    ids = set()
+    for row in progress.get('batches', []):
+        if not isinstance(row, dict) or row.get('exit_code') != 0:
+            continue
+        handback = row.get('handback')
+        if isinstance(handback, str) and re.fullmatch(r'docs/handbacks/cloud-[0-9a-f]{16}', handback):
+            ids.add(Path(handback).name)
+    return ids
+
+
 def restore_state_from_drive(repo_dir, drive_state_dir):
-    """Restore persisted shard PLAN.json files and progress JSON from Google Drive."""
+    """Restore persisted shard progress JSON and completed PLAN.json files from Google Drive."""
     repo_dir = Path(repo_dir)
     drive_state_dir = Path(drive_state_dir)
+    local_progress = repo_dir / 'state' / 'sweep_1000_progress_colab.json'
+    drive_progress = drive_state_dir / 'sweep_1000_progress_colab.json'
+    progress_data = None
+    processed = 0
+    if drive_progress.is_file():
+        local_progress.parent.mkdir(parents=True, exist_ok=True)
+        if not local_progress.is_file() or drive_progress.stat().st_mtime > local_progress.stat().st_mtime:
+            shutil.copy2(drive_progress, local_progress)
+    if local_progress.is_file():
+        try:
+            progress_data = json.loads(local_progress.read_text(encoding='utf-8'))
+            processed = int(progress_data.get('processed_targets') or 0)
+        except (OSError, ValueError):
+            progress_data = None
+            processed = 0
+
+    completed_ids = _completed_plan_ids(progress_data) if isinstance(progress_data, dict) else None
     plans_src = drive_state_dir / 'plans'
     plans_dst = repo_dir / 'state' / 'cloud_runs'
     restored_plans = 0
@@ -118,24 +146,14 @@ def restore_state_from_drive(repo_dir, drive_state_dir):
             run_id = src.parent.name
             if not re.fullmatch(r'[A-Za-z0-9._-]+', run_id):
                 continue
+            if completed_ids is not None and run_id not in completed_ids:
+                continue
             dst = plans_dst / run_id / 'PLAN.json'
             if not dst.is_file():
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dst)
                 restored_plans += 1
 
-    local_progress = repo_dir / 'state' / 'sweep_1000_progress_colab.json'
-    drive_progress = drive_state_dir / 'sweep_1000_progress_colab.json'
-    processed = 0
-    if drive_progress.is_file():
-        local_progress.parent.mkdir(parents=True, exist_ok=True)
-        if not local_progress.is_file() or drive_progress.stat().st_mtime > local_progress.stat().st_mtime:
-            shutil.copy2(drive_progress, local_progress)
-    if local_progress.is_file():
-        try:
-            processed = int(json.loads(local_progress.read_text(encoding='utf-8')).get('processed_targets') or 0)
-        except (OSError, ValueError):
-            processed = 0
     return restored_plans, processed
 
 

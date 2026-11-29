@@ -4,6 +4,15 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### Colab mid-batch timeout restart failing `cloud.load_plan` and syncing unfinished `PLAN.json`
+
+- **Area:** deploy
+- **Problem cluster:** Restarting the v7 shard `1/2` Colab notebook after a mid-batch timeout on `sweep-1000-v7-b134` exited in `0.2 s` with `ValueError: source/runtime version changed; create a new plan`, and the unfinished `cloud-05f85caf2e42dc6a/PLAN.json` was synced to `Cygnus/colab_runs/shard1_state/plans/` despite never delivering a handback.
+- **Root cause:** Cell 2 (`ensure_checkout`) advanced `/content/ad_astra` to newer commits on `main`, changing `cloud.code_identity()` while the interrupted local `state/tier_cycles/sweep-1000-v7-b134/CYCLE.json` still referenced `state/cloud_runs/cloud-05f85caf2e42dc6a/PLAN.json` created under commit `367b40b4`. In parallel, `notebooks/v7_shard/03_run.py` (`sync_state_to_drive`) copied every local `state/cloud_runs/*/PLAN.json` inside its `finally` block regardless of completion, and `02_setup.py` (`restore_state_from_drive`) restored every Drive plan file unconditionally, which would cause `cloud.make_plan` to skip the 20 undelivered targets on future sessions.
+- **Rationale:** Keeping `cloud.load_plan`'s strict provenance check intact while adding `_retire_stale_cycle` in `tools/run_sweep_1000.py` archives undelivered cycles whose `PLAN.json` fails code/queue checks into `state/interrupted_stale/` so the batch restarts cleanly with its undelivered targets included. Filtering `sync_state_to_drive` and `restore_state_from_drive` by completed batch handback IDs (`exit_code == 0`) prevents unfinished plans from polluting Drive or being restored on fresh runtimes.
+- **Predicted vs observed:** Predicted re-running the Colab notebook after a timeout would resume seamlessly from the last completed batch; observed immediate `exit 1` on `b134` after `main` advanced and an orphan undelivered plan (`cloud-05f85caf2e42dc6a`, `34` Drive plans vs `33` completed batches) synced to Drive.
+- **Provenance:** `fix/stale-plan-restart`, 2026-11-29, `tools/run_sweep_1000.py`, `notebooks/v7_shard/{02_setup,03_run}.py`, `tests/test_v7_shard_colab_notebook.py`, Colab `sweep-1000-v7-b134` (`cloud-05f85caf2e42dc6a`).
+
 ### Uika wrap checks in the Cupola fix pass
 
 - **Area:** cli

@@ -112,21 +112,44 @@ def test_drive_state_sync_and_restore_roundtrip(cells, tmp_path):
     plan_a = repo_a / 'state/cloud_runs/cloud-1111222233334444/PLAN.json'
     plan_a.parent.mkdir(parents=True)
     plan_a.write_text(json.dumps({'id': 'cloud-1111222233334444', 'targets': ['toi-101']}), encoding='utf-8')
+    unfinished_a = repo_a / 'state/cloud_runs/cloud-5555666677778888/PLAN.json'
+    unfinished_a.parent.mkdir(parents=True)
+    unfinished_a.write_text(json.dumps({'id': 'cloud-5555666677778888', 'targets': ['toi-102']}), encoding='utf-8')
     prog_a = repo_a / 'state/sweep_1000_progress_colab.json'
-    prog_a.write_text(json.dumps({'processed_targets': 20, 'batches': [{'cycle': 'sweep-1000-v7-b101', 'exit_code': 0}]}),
-                      encoding='utf-8')
+    prog_a.write_text(json.dumps({
+        'processed_targets': 20,
+        'batches': [
+            {
+                'cycle': 'sweep-1000-v7-b101',
+                'exit_code': 0,
+                'handback': 'docs/handbacks/cloud-1111222233334444',
+            },
+            {
+                'cycle': 'sweep-1000-v7-b102',
+                'exit_code': 1,
+                'handback': None,
+            },
+        ],
+    }), encoding='utf-8')
 
     synced = cells[3]['sync_state_to_drive'](repo_a, drive_state, prog_a)
     assert synced == 1
     assert (drive_state / 'plans/cloud-1111222233334444/PLAN.json').is_file()
+    assert not (drive_state / 'plans/cloud-5555666677778888/PLAN.json').exists()
     assert (drive_state / 'sweep_1000_progress_colab.json').is_file()
 
-    # Fresh Colab VM checkout restores PLAN.json and progress JSON from Drive
+    # Even if an orphan unfinished PLAN.json already exists on Drive, restore skips it.
+    orphan_drive = drive_state / 'plans/cloud-9999aaaabbbbcccc/PLAN.json'
+    orphan_drive.parent.mkdir(parents=True)
+    orphan_drive.write_text(json.dumps({'id': 'cloud-9999aaaabbbbcccc', 'targets': ['toi-103']}), encoding='utf-8')
+
+    # Fresh Colab VM checkout restores completed PLAN.json files and progress JSON from Drive
     repo_b = tmp_path / 'repo_b'
     restored_plans, processed = cells[2]['restore_state_from_drive'](repo_b, drive_state)
     assert restored_plans == 1
     assert processed == 20
     assert (repo_b / 'state/cloud_runs/cloud-1111222233334444/PLAN.json').read_bytes() == plan_a.read_bytes()
+    assert not (repo_b / 'state/cloud_runs/cloud-9999aaaabbbbcccc/PLAN.json').exists()
 
 
 def test_ensure_drive_cygnus_creates_shortcut_when_missing(cells, tmp_path):
@@ -178,7 +201,11 @@ def test_run_shard_loop_stops_on_queue_exhausted_and_syncs_drive(cells, tmp_path
         calls.append(argv)
         prog.write_text(json.dumps({
             'processed_targets': 20,
-            'batches': [{'cycle': 'sweep-1000-v7-b101', 'exit_code': 0}],
+            'batches': [{
+                'cycle': 'sweep-1000-v7-b101',
+                'exit_code': 0,
+                'handback': 'docs/handbacks/cloud-aaaa1111bbbb2222',
+            }],
         }), encoding='utf-8')
         return FakeProc(['[2026-11-28T19:00:00Z] Queue exhausted after sweep-1000-v7-b101.\n'], rc=0)
 
@@ -272,4 +299,73 @@ def test_ensure_venv_falls_back_to_virtualenv_when_std_venv_fails(cells, tmp_pat
     assert [m for _, m in setup_envs] == ['Agg', 'Agg']
 
 
+def _seed_cycle(root: Path, cycle: str, plan_id: str, *, delivered: bool = False,
+                location_file: bool = False, spooled: bool = False):
+    plan_rel = f'state/cloud_runs/{plan_id}/PLAN.json'
+    plan_path = root / plan_rel
+    plan_path.parent.mkdir(parents=True, exist_ok=True)
+    plan_path.write_text(json.dumps({'id': plan_id, 'targets': {'toi-1': {}}}), encoding='utf-8')
+    cycle_dir = root / 'state/tier_cycles' / cycle
+    cycle_dir.mkdir(parents=True, exist_ok=True)
+    steps = {'plan': {'state': 'done', 'plan': plan_rel}}
+    if delivered:
+        steps['deliver'] = {'state': 'done'}
+    (cycle_dir / 'CYCLE.json').write_text(json.dumps({'name': cycle, 'steps': steps}), encoding='utf-8')
+    handback_dir = root / 'docs/handbacks' / plan_id
+    handback_dir.mkdir(parents=True, exist_ok=True)
+    (handback_dir / 'REPORT.md').write_text('# partial\n', encoding='utf-8')
+    if location_file:
+        (handback_dir / 'LOCATION.json').write_text('{}', encoding='utf-8')
+    if spooled:
+        spool_dir = root / 'state/delivery_spool'
+        spool_dir.mkdir(parents=True, exist_ok=True)
+        (spool_dir / f'{plan_id}.json').write_text('{}', encoding='utf-8')
+    return cycle_dir, plan_path.parent, handback_dir
 
+
+def test_retire_stale_cycle_archives_undelivered_version_mismatch(tmp_path, monkeypatch):
+    from cygnus import cloud
+    from tools import run_sweep_1000 as sweep
+
+    cycle = 'sweep-1000-v7-b134'
+    plan_id = 'cloud-05f85caf2e42dc6a'
+    cycle_dir, run_dir, handback_dir = _seed_cycle(tmp_path, cycle, plan_id)
+    monkeypatch.setattr(
+        cloud, 'load_plan',
+        lambda _root, _path: (_ for _ in ()).throw(ValueError('source/runtime version changed; create a new plan')),
+    )
+
+    assert sweep._retire_stale_cycle(tmp_path, cycle) is True
+    assert not cycle_dir.exists()
+    assert not run_dir.exists()
+    assert not handback_dir.exists()
+    archived = list((tmp_path / 'state/interrupted_stale').glob(f'{cycle}-*'))
+    assert len(archived) == 1
+    assert (archived[0] / 'cycle/CYCLE.json').is_file()
+    assert (archived[0] / plan_id / 'PLAN.json').is_file()
+    assert (archived[0] / 'handback/REPORT.md').is_file()
+
+
+def test_retire_stale_cycle_preserves_resumable_or_delivered_cycles(tmp_path, monkeypatch):
+    from cygnus import cloud
+    from tools import run_sweep_1000 as sweep
+
+    # Resumable cycle (load_plan succeeds) stays in place.
+    c1, r1, _ = _seed_cycle(tmp_path, 'sweep-1000-v7-b134', 'cloud-1111222233334444')
+    monkeypatch.setattr(cloud, 'load_plan', lambda _root, _path: {'id': 'cloud-1111222233334444'})
+    assert sweep._retire_stale_cycle(tmp_path, 'sweep-1000-v7-b134') is False
+    assert c1.is_dir() and r1.is_dir()
+
+    # Delivered, located, or spooled cycles are never retired even on version change.
+    monkeypatch.setattr(
+        cloud, 'load_plan',
+        lambda _root, _path: (_ for _ in ()).throw(ValueError('source/runtime version changed; create a new plan')),
+    )
+    for name, pid, kwargs in [
+        ('sweep-1000-v7-b135', 'cloud-2222333344445555', {'delivered': True}),
+        ('sweep-1000-v7-b136', 'cloud-3333444455556666', {'location_file': True}),
+        ('sweep-1000-v7-b137', 'cloud-4444555566667777', {'spooled': True}),
+    ]:
+        c_dir, r_dir, _ = _seed_cycle(tmp_path, name, pid, **kwargs)
+        assert sweep._retire_stale_cycle(tmp_path, name) is False
+        assert c_dir.is_dir() and r_dir.is_dir()
