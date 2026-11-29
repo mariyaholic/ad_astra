@@ -4,6 +4,24 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### Cupola focus checks in the Node DOM fixtures
+
+- **Area:** state-machines
+- **Problem cluster:** Each of the three live-viewer fuzz seeds stopped at step 82 when the Cupola briefer refreshed during a worker target selection.
+- **Root cause:** The focus recovery now checks the previous control on each briefer update. The fuzz fixture lacked `closest`, `getClientRects`, and `getComputedStyle`.
+- **Rationale:** Add the missing DOM methods to the fuzz fixture and keep the production focus test. Compare focused elements by identity in the regression assertions so a failure reports which control lost focus without formatting the full DOM mock.
+- **Predicted vs observed:** The worker target selection was expected to preserve the pin and briefer focus. The first full run stopped at `control.closest is not a function` on all three seeds. After the fixture update, all three seeds passed and the five JavaScript suites passed all 134 tests.
+- **Provenance:** `feat/cupola-immersive-deck`, 2026-11-29, Cupola re-verifier CHECK-06 and CHECK-09, `tests/js/cygnus_live_fuzz.test.mjs`.
+
+### Chromium startup during the Cupola forced-colors check
+
+- **Area:** cli
+- **Problem cluster:** Playwright's Chromium process exited before it could measure the pressed HUD toggle colors.
+- **Root cause:** The managed sandbox returned `EPERM` for Chromium's IPC `shutdown` call during startup.
+- **Rationale:** The stylesheet check verified the forced-colors declarations and the absence of inline styles that could override them. The Node suites exercised the Cupola state transitions.
+- **Predicted vs observed:** The browser check was expected to measure the computed colors on both pressed toggles. Chromium exited before the page loaded. The stylesheet check and all five requested Node suites passed.
+- **Provenance:** `feat/cupola-immersive-deck`, 2026-11-29, Playwright Chromium startup and Flash Cupola State-Machine Auditor CHECK-15.
+
 ### Completed cycles and punch-card pixel ratio
 
 - **Area:** state-machines
