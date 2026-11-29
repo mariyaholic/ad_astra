@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Immersive 3D Space Observatory Cupola Deck & Right-Hand Target Briefer
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Executed `/squad code codex` (`gpt-6.2-sol xhigh` standard tier workers + Flash State-Machine Auditor + `gpt-6.2-astra high` standard tier re-verifier, 16/16 VERIFIED). Built a multi-layered 3D ISS-style observation cupola deck in `cygnus-live-cupola.js` (angled console sill, cylindrical grab handrail with brackets, chamfered bulkhead walls, 8 radial mullions, translucent glass rim, interior deck lighting, slew parallax, and deep-zoom lean-in), lowered `MIN_FOV` to `4°`, extended `flyTo(ra, dec, fov)` with `goalFov` tracking for Explorer-style progressive zoom (`14° -> 7.7° -> 4.235° -> 4°`), added the right-hand translucent obsidian glass `.cl-cupola-briefer` panel (with HMS/DMS + ICRS coords, T0..T4 tier gate strip, photometry/telemetry grid, Zoom In/Out/Center/Prev/Next/Unpin/Close controls, coincident worker beacon support, two-step Escape, Tab trap, window-capture pointer release, Chromium disabled-focus rescue, mobile bottom-sheet layout, and forced-colors styling), and wired `onUnpin` in `cygnus-live-diagrams.js`.
+Next: Review and squash-merge the stacked GitHub PR (`feat/cupola-immersive-deck`) in `ad_astra` and `mariyaholic.github.io`, then proceed to PR #3 (Transitus Lucis coordinate layout, processed-stats linear history, tier filters, song list cleanup/expansion, and Ava Crescentia XO welcome & support cards).
+Files: src/cygnus/publish/static/{cygnus-live-cupola.js,cygnus-live-diagrams.js,cygnus-live.css}, tests/js/{cygnus_live_cupola.test.mjs,cygnus_live_fuzz.test.mjs}, LEARNINGS.md, WORKSTACK.md.
+Verify: `node --test tests/js/cygnus_live_{audio,anim,cupola,engine,fuzz}.test.mjs` (134/134 passed), `.venv/bin/python -m pytest -q tests/test_live_stream.py tests/test_publish_live.py` (127 passed, 7 skipped), `gpt-6.2-astra` (`high`) 16/16 VERIFIED, `uika session check`, and `uika encore lint` passed.
+Blockers: GitLab SSH remote is not configured in this VM; stacked GitHub PR opened on `feat/cupola-immersive-deck`.
+
 ## Tabula Stellarum Column Ordering & Sticky-Seam Jitter Fix
 
 From→To: gemini.tower → gemini.review   model: gemini-pro

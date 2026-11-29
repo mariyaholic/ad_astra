@@ -103,9 +103,13 @@ class Element extends EventTarget {
   matches(selector) {
     return selector.split(',').some(item => {
       const part = item.trim();
+      if (part === ':disabled') return this.disabled;
+      if (part === '[hidden]') return Boolean(this.hidden);
+      if (part.startsWith('[')) return this.hasAttribute(part.slice(1, -1));
       return part.startsWith('.') ? this.className.split(' ').includes(part.slice(1)) : this.tag === part;
     });
   }
+  closest(selector) { return this.matches(selector) ? this : this.parentElement?.closest(selector) ?? null; }
   querySelectorAll(selector) { return descendants(this, el => el.matches(selector)); }
   contains(el) { return Boolean(el && (this === el || this.contains(el.parentNode))); }
   append(...children) {
@@ -144,6 +148,13 @@ class Element extends EventTarget {
     const height = small ? 24 : sky ? 320 : 120;
     const left = small ? 24 * this.parentElement.children.indexOf(this) : 0;
     return {width, height, left, top: 0, bottom: height, right: width + left};
+  }
+  getClientRects() {
+    if (!this.isConnected) return [];
+    for (let element = this; element; element = element.parentElement) {
+      if (element.hidden || element.style.display === 'none') return [];
+    }
+    return [this.getBoundingClientRect()];
   }
   getContext(type) {
     if (type !== '2d') return null;
@@ -230,6 +241,7 @@ async function mount(t, hash = '', withAudio = false) {
     innerWidth: 320, innerHeight: 320, devicePixelRatio: 1, location,
     history: {replaceState: (_state, _title, value) => { location.hash = value; }},
     matchMedia: () => media,
+    getComputedStyle: element => ({visibility: element.style.visibility ?? 'visible'}),
     setTimeout: uiClock.setTimeoutFn, clearTimeout: uiClock.clearTimeoutFn,
     setInterval: uiClock.setIntervalFn, clearInterval: uiClock.clearIntervalFn,
     requestAnimationFrame(callback) { raf.set(++nextFrame, callback); return nextFrame; },
