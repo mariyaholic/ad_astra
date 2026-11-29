@@ -2,6 +2,24 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Live Deck UX Polish, Zoomable Linear History, Tier Filters, 15-Track Soundtrack & Ava Crescentia XO
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Executed `/squad code codex` (`gpt-6.2-sol xhigh fast` workers + Flash State-Machine Auditor + `gpt-6.2-astra medium` re-verifier, 17/17 VERIFIED). Delivered six upgrades on stacked branch `feat/live-deck-ux-xo`: (1) locked `Transitus Lucis` `.cl-measurement dd` to single-line `nowrap` ellipsis with full-value `title` tooltips and `.cl-hero-deck` `align-items: start` so coordinates never resize the inspector or globe container; (2) added `rollups.historySeries` in `cygnus-live-engine.js` and an interactive clickable/zoomable linear history panel in `createCounters()` (`PROCESSED`, `FINDINGS/HR`, `24H`, `7D`, `PROJECT` metrics + `ALL`/`7D`/`24H`/`LAST 10` ranges + zoom in/out + batch readout); (3) added synchronized `T0`–`T3` + `Closed` tier filters across 2D Astrolabe/Globe and 3D Cupola while keeping active worker beacons visible; (4) removed `[Genre]` suffixes and alt/description tooltips from toolbar soundtrack `<option>` items; (5) expanded `tools/compose_live_audio.py` and `audio/manifest.json` from 9 to 15 tracks (adding `Vega`, `Cassiopeia`, `Orion`, `Sol`, `Terra`, and `Flash`, 24 new `.mid`/`.musicxml`/`.ogg`/`.m4a` assets, plus fixed muted track switching in `cygnus-live-audio.js`); and (6) built `cygnus-live-xo.js` for Ava Crescentia (XO) first-visit welcome card (reopenable via toolbar `XO`) and contextual `?` support cards across all 6 panels with outside-click dismissal, mutual exclusion, Escape precedence, and Cupola wheel/pointer isolation.
+Next: Review and squash-merge the stacked GitHub PRs in order (#39 -> #40 -> #41 in `ad_astra` and #52 -> #53 -> #54 in `mariyaholic.github.io`).
+Files: src/cygnus/publish/static/{cygnus-live-engine.js,cygnus-live-audio.js,cygnus-live-cupola.js,cygnus-live-diagrams.js,cygnus-live-xo.js,cygnus-live.css,audio/*}, tools/compose_live_audio.py, tests/js/cygnus_live_{audio,cupola,engine}.test.mjs, LEARNINGS.md, WORKSTACK.md.
+Verify: `node --test tests/js/cygnus_live_{audio,anim,cupola,engine,fuzz}.test.mjs` (164/164 passed), `.venv/bin/python -m pytest -q tests/test_live_stream.py tests/test_publish_live.py` (127 passed, 7 skipped), `gpt-6.2-astra` (`medium`) 17/17 VERIFIED, `uika session check`, and `uika encore lint` passed.
+Blockers: GitLab SSH remote is not configured in this VM; stacked GitHub PR opened on `feat/live-deck-ux-xo`.
+
+## Immersive 3D Space Observatory Cupola Deck & Right-Hand Target Briefer
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Executed `/squad code codex` (`gpt-6.2-sol xhigh` standard tier workers + Flash State-Machine Auditor + `gpt-6.2-astra high` standard tier re-verifier, 16/16 VERIFIED). Built a multi-layered 3D ISS-style observation cupola deck in `cygnus-live-cupola.js` (angled console sill, cylindrical grab handrail with brackets, chamfered bulkhead walls, 8 radial mullions, translucent glass rim, interior deck lighting, slew parallax, and deep-zoom lean-in), lowered `MIN_FOV` to `4°`, extended `flyTo(ra, dec, fov)` with `goalFov` tracking for Explorer-style progressive zoom (`14° -> 7.7° -> 4.235° -> 4°`), added the right-hand translucent obsidian glass `.cl-cupola-briefer` panel (with HMS/DMS + ICRS coords, T0..T4 tier gate strip, photometry/telemetry grid, Zoom In/Out/Center/Prev/Next/Unpin/Close controls, coincident worker beacon support, two-step Escape, Tab trap, window-capture pointer release, Chromium disabled-focus rescue, mobile bottom-sheet layout, and forced-colors styling), and wired `onUnpin` in `cygnus-live-diagrams.js`.
+Next: Review and squash-merge the stacked GitHub PR (`feat/cupola-immersive-deck`) in `ad_astra` and `mariyaholic.github.io`, then proceed to PR #3 (Transitus Lucis coordinate layout, processed-stats linear history, tier filters, song list cleanup/expansion, and Ava Crescentia XO welcome & support cards).
+Files: src/cygnus/publish/static/{cygnus-live-cupola.js,cygnus-live-diagrams.js,cygnus-live.css}, tests/js/{cygnus_live_cupola.test.mjs,cygnus_live_fuzz.test.mjs}, LEARNINGS.md, WORKSTACK.md.
+Verify: `node --test tests/js/cygnus_live_{audio,anim,cupola,engine,fuzz}.test.mjs` (134/134 passed), `.venv/bin/python -m pytest -q tests/test_live_stream.py tests/test_publish_live.py` (127 passed, 7 skipped), `gpt-6.2-astra` (`high`) 16/16 VERIFIED, `uika session check`, and `uika encore lint` passed.
+Blockers: GitLab SSH remote is not configured in this VM; stacked GitHub PR opened on `feat/cupola-immersive-deck`.
+
 ## Tabula Stellarum Column Ordering & Sticky-Seam Jitter Fix
 
 From→To: gemini.tower → gemini.review   model: gemini-pro

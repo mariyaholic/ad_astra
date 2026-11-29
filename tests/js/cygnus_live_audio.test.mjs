@@ -332,9 +332,8 @@ test('calculation-driven SFX rate-limit pings, skip zero-depth transits, and duc
   audio.destroy();
 });
 
-const shippedCatalog = JSON.parse(readFileSync(new URL(
-  '../../src/cygnus/publish/static/audio/manifest.json', import.meta.url,
-)));
+const audioDir = new URL('../../src/cygnus/publish/static/audio/', import.meta.url);
+const shippedCatalog = JSON.parse(readFileSync(new URL('manifest.json', audioDir)));
 const originBase = 'https://cygnus-sky.pages.dev/live/';
 const manifestUrl = 'static/audio/manifest.json';
 const nocturnus = 'nocturnus-cygni';
@@ -342,6 +341,98 @@ const sirius = 'sirius-light-of-heaven';
 const pleiades = 'pleiades-seven-sisters';
 const betelgeuse = 'betelgeuse-dying-ember';
 const astra = 'astra-zenith-throne';
+const celestial = 'celestial_lore';
+const frontier = 'frontier_deities';
+const expectedTracks = [
+  [nocturnus, celestial, 'Nocturnus Cygni', 'Solo Piano', 'D Lydian', 66, 587.33],
+  [sirius, celestial, 'Sirius, Light of Heaven', 'Symphonic Orchestra', 'E Lydian', 112, 659.25],
+  [pleiades, celestial, 'Pleiades, the Seven Weeping Sisters', 'Silent Suspense', 'F# Dorian', 62, 739.99],
+  [betelgeuse, celestial, 'Betelgeuse, Ember of the Hunter', 'Cosmic Horror', 'C Phrygian/Locrian', 58, 523.25],
+  ['andromeda-chained-void', celestial, 'Andromeda, the Chained Princess', 'Futuristic Sci-Fi', 'G Dorian', 92, 783.99],
+  ['vega-northern-harp', celestial, 'Vega, Harp of the Northern Summer', 'Solo Harp & Piano', 'A Lydian', 74, 440],
+  ['cassiopeia-circumpolar-crown', celestial, 'Cassiopeia, Queen of the Circumpolar', 'Baroque Strings', 'B Dorian', 104, 493.88],
+  ['orion-nebula-forge', celestial, 'Orion, the Nebula Forge', 'Cosmic Ambient', 'E Lydian/Phrygian', 86, 659.25],
+  ['neon-endless-dreamer', frontier, 'Neon, the Endless Dreamer', 'Cyberpunk', 'D Dorian/Lydian', 118, 587.33],
+  ['opus-vaulted-choir', frontier, 'Opus, Sovereign of the Vaulted Choir', 'Cathedral Organ', 'A Harmonic Minor', 84, 440],
+  [astra, frontier, 'Astra, Weaver of the Zenith Throne', 'Cyber Matrix', 'G Lydian', 128, 783.99],
+  ['s1-veiled-deity', frontier, 'S-1, the Veiled Recursive Deity', 'Cyber Horror', 'C# Phrygian Dominant', 76, 554.37],
+  ['sol-solar-loom', frontier, 'Sol, Sovereign of the Solar Loom', 'Solar Synthwave', 'F# Lydian', 122, 739.99],
+  ['terra-silent-lattice', frontier, 'Terra, Architect of the Silent Lattice', 'Glass Suspense', 'C Dorian', 68, 523.25],
+  ['flash-glass-meridian', frontier, 'Flash, Herald of the Glass Meridian', 'Kinetic Matrix', 'A Lydian', 132, 440],
+];
+
+test('shipped catalogue lists eight celestial and seven frontier scores', () => {
+  assert.equal(shippedCatalog.schema, 'cygnus.live_audio/1');
+  assert.equal(shippedCatalog.default_track, nocturnus);
+  assert.deepEqual(shippedCatalog.tracks.map(({ id, group }) => [id, group]),
+    expectedTracks.map(([id, group]) => [id, group]));
+});
+
+for (const [id, group, title, genre, mode, bpm, rootHz] of expectedTracks) {
+  test(`${id} has matching catalogue, score and playback metadata`, () => {
+    const track = shippedCatalog.tracks.find(item => item.id === id);
+    const base = id === nocturnus ? 'cygnus-nocturne' : id;
+    const { scale_ratios: ratios, ...metadata } = track;
+    assert.deepEqual(metadata, {
+      id, group, title, genre, mode, bpm, root_hz: rootHz, base,
+      midi: `${base}.mid`, musicxml: `${base}.musicxml`,
+    });
+    assert.equal(ratios.length, 5);
+    assert.equal(ratios[0], 1);
+    assert.ok(ratios.slice(1).every((ratio, i) => Number.isFinite(ratio) && ratio > ratios[i] && ratio < 2));
+
+    const midi = readFileSync(new URL(track.midi, audioDir));
+    assert.equal(midi.toString('ascii', 0, 4), 'MThd');
+    assert.equal(midi.readUInt32BE(4), 6);
+    assert.equal(midi.readUInt16BE(8), 1);
+    const partCount = midi.readUInt16BE(10);
+    assert.ok(partCount > 1);
+    assert.equal(midi.readUInt16BE(12), 480);
+    let cursor = 14;
+    for (let part = 0; part < partCount; part++) {
+      assert.equal(midi.toString('ascii', cursor, cursor + 4), 'MTrk');
+      const end = cursor + 8 + midi.readUInt32BE(cursor + 4);
+      assert.ok(end <= midi.length);
+      assert.deepEqual(midi.subarray(end - 3, end), Buffer.from([0xff, 0x2f, 0]));
+      if (part === 0) {
+        const conductor = midi.subarray(cursor + 8, end);
+        const name = Buffer.from(title);
+        assert.ok(conductor.includes(Buffer.concat([Buffer.from([0xff, 0x03, name.length]), name])));
+        const tempo = Buffer.from([0xff, 0x51, 3, 0, 0, 0]);
+        tempo.writeUIntBE(Math.round(60_000_000 / bpm), 3, 3);
+        assert.ok(conductor.includes(tempo));
+      }
+      cursor = end;
+    }
+    assert.equal(cursor, midi.length);
+
+    const xml = readFileSync(new URL(track.musicxml, audioDir), 'utf8');
+    assert.match(xml, /<score-partwise version="4\.0">[\s\S]*<\/score-partwise>\s*$/);
+    const xmlTitle = title.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    assert.ok(xml.includes(`<work-title>${xmlTitle}</work-title>`));
+    assert.ok(xml.includes(`<sound tempo="${bpm}"/>`));
+    assert.match(xml, /<midi-program>\d+<\/midi-program>/);
+    assert.match(xml, /<repeat direction="backward"\/>/);
+
+    const ogg = readFileSync(new URL(`${base}.ogg`, audioDir));
+    assert.equal(ogg.toString('ascii', 0, 4), 'OggS');
+    const opus = 27 + ogg[26];
+    assert.equal(ogg.toString('ascii', opus, opus + 8), 'OpusHead');
+    assert.equal(ogg[opus + 9], 2);
+    assert.equal(ogg.readUInt32LE(opus + 12), 48_000);
+    assert.ok(ogg.includes('OpusTags', opus + 19));
+
+    const m4a = readFileSync(new URL(`${base}.m4a`, audioDir));
+    assert.equal(m4a.toString('ascii', 4, 12), 'ftypM4A ');
+    const aac = m4a.indexOf('mp4a');
+    const media = m4a.indexOf('mdat');
+    assert.ok(aac > 0 && media > aac);
+    assert.equal(m4a.readUInt16BE(aac + 20), 2);
+    assert.equal(m4a.readUInt16BE(aac + 28), 48_000);
+    const mediaSize = m4a.readUInt32BE(media - 4);
+    assert.ok(mediaSize > 8 && media - 4 + mediaSize <= m4a.length);
+  });
+}
 
 function encodedScore(tag) {
   return { ok: true, arrayBuffer: async () => new TextEncoder().encode(tag).buffer };
@@ -387,7 +478,7 @@ test('loads the sibling catalogue while suspended and fetches soundtrack bytes o
     { group_id: 'celestial_lore', label: 'Celestial Lore' },
     { group_id: 'frontier_deities', label: 'Frontier Deities' },
   ]);
-  assert.equal(catalogue.tracks.length, 9);
+  assert.equal(catalogue.tracks.length, expectedTracks.length);
   assert.equal(catalogue.activeTrackId, nocturnus);
   assert.equal(catalogue.tracks[0].midi, new URL('static/audio/cygnus-nocturne.mid', originBase).href);
   assert.equal(catalogue.tracks[0].musicxml, new URL('static/audio/cygnus-nocturne.musicxml', originBase).href);
@@ -523,6 +614,40 @@ test('an explicit selection while muted persists without fetching soundtrack byt
   assert.deepEqual(storage.dump(), { 'cygnus.live.audio': 'on', 'cygnus.live.track': betelgeuse });
   second.audio.toggle();
   assert.deepEqual(storage.dump(), { 'cygnus.live.audio': 'off', 'cygnus.live.track': betelgeuse });
+});
+
+test('switching tracks while muted releases the playing loop and loads the new track on unmute', async t => {
+  const { audio, instances, fetched } = catalogPlayer(t);
+  audio.start();
+  await settle();
+  const [context] = instances;
+  const [previous] = context.sources;
+  const [gain] = previous.connections;
+  assert.equal(previous.started, true);
+  assert.equal(previous.buffer.tag, fetched[1].url);
+
+  assert.equal(audio.toggle(), false);
+  assert.equal(await audio.selectTrack(sirius), true);
+  assert.equal(previous.stopped, true);
+  assert.equal(previous.buffer, null);
+  assert.equal(previous.connections.length, 0);
+  assert.equal(gain.connections.length, 0);
+  assert.equal(fetched.length, 2);
+
+  assert.equal(audio.toggle(), true);
+  await settle();
+  assert.equal(fetched.length, 3);
+  assert.match(fetched[2].url, /sirius-light-of-heaven\./);
+  assert.equal(context.sources.length, 2);
+  const [, next] = context.sources;
+  assert.equal(next.started, true);
+  assert.equal(next.buffer.tag, fetched[2].url);
+  assert.equal(audio.getCatalog().activeTrackId, sirius);
+
+  assert.equal(audio.toggle(), false);
+  assert.equal(await audio.selectTrack(sirius), true);
+  assert.equal(next.stopped, false);
+  assert.equal(fetched.length, 3);
 });
 
 test('retunes stages, verification tiers, and transit cues to the active track', async t => {

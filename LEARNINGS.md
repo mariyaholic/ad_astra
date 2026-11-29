@@ -4,6 +4,33 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### Muted track switches and XO help input
+
+- **Area:** state-machines
+- **Problem cluster:** The live deck audit found a muted track switch that could throw, help cards that stayed open on outside clicks, and Cupola help that lacked pointer and wheel handlers.
+- **Root cause:** The audio controller read the old loop ID field and called a removed function. XO help lacked a document capture listener and restored focus unconditionally. Cupola help did not stop input propagation or clear the sky hover.
+- **Rationale:** Release the previous audio source when the selected track changes. Dismiss help in the capture phase and restore focus only when the card held it. Stop pointer and wheel propagation at the Cupola card and preserve native scrolling.
+- **Predicted vs observed:** Before the fixes, the six new tests reproduced `ReferenceError: stopLoop is not defined`, an outside click that left 2D help open, and a sky tooltip that stayed visible over Cupola help. The three history and Escape tests already passed. After the fixes, all six regressions and all five requested Node test files passed.
+- **Provenance:** `feat/live-deck-ux-xo`, Flash State-Machine Auditor CHECK-11, CHECK-14, CHECK-15 and CHECK-17, `tests/js/cygnus_live_{audio,cupola,engine}.test.mjs`.
+
+### Cupola focus checks in the Node DOM fixtures
+
+- **Area:** state-machines
+- **Problem cluster:** Each of the three live-viewer fuzz seeds stopped at step 82 when the Cupola briefer refreshed during a worker target selection.
+- **Root cause:** The focus recovery now checks the previous control on each briefer update. The fuzz fixture lacked `closest`, `getClientRects`, and `getComputedStyle`.
+- **Rationale:** Add the missing DOM methods to the fuzz fixture and keep the production focus test. Compare focused elements by identity in the regression assertions so a failure reports which control lost focus without formatting the full DOM mock.
+- **Predicted vs observed:** The worker target selection was expected to preserve the pin and briefer focus. The first full run stopped at `control.closest is not a function` on all three seeds. After the fixture update, all three seeds passed and the five JavaScript suites passed all 134 tests.
+- **Provenance:** `feat/cupola-immersive-deck`, 2026-11-29, Cupola re-verifier CHECK-06 and CHECK-09, `tests/js/cygnus_live_fuzz.test.mjs`.
+
+### Chromium startup during the Cupola forced-colors check
+
+- **Area:** cli
+- **Problem cluster:** Playwright's Chromium process exited before it could measure the pressed HUD toggle colors.
+- **Root cause:** The managed sandbox returned `EPERM` for Chromium's IPC `shutdown` call during startup.
+- **Rationale:** The stylesheet check verified the forced-colors declarations and the absence of inline styles that could override them. The Node suites exercised the Cupola state transitions.
+- **Predicted vs observed:** The browser check was expected to measure the computed colors on both pressed toggles. Chromium exited before the page loaded. The stylesheet check and all five requested Node suites passed.
+- **Provenance:** `feat/cupola-immersive-deck`, 2026-11-29, Playwright Chromium startup and Flash Cupola State-Machine Auditor CHECK-15.
+
 ### Completed cycles and punch-card pixel ratio
 
 - **Area:** state-machines
