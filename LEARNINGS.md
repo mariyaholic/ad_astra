@@ -4,6 +4,15 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### Muted track switches and XO help input
+
+- **Area:** state-machines
+- **Problem cluster:** The live deck audit found a muted track switch that could throw, help cards that stayed open on outside clicks, and Cupola help that lacked pointer and wheel handlers.
+- **Root cause:** The audio controller read the old loop ID field and called a removed function. XO help lacked a document capture listener and restored focus unconditionally. Cupola help did not stop input propagation or clear the sky hover.
+- **Rationale:** Release the previous audio source when the selected track changes. Dismiss help in the capture phase and restore focus only when the card held it. Stop pointer and wheel propagation at the Cupola card and preserve native scrolling.
+- **Predicted vs observed:** Before the fixes, the six new tests reproduced `ReferenceError: stopLoop is not defined`, an outside click that left 2D help open, and a sky tooltip that stayed visible over Cupola help. The three history and Escape tests already passed. After the fixes, all six regressions and all five requested Node test files passed.
+- **Provenance:** `feat/live-deck-ux-xo`, Flash State-Machine Auditor CHECK-11, CHECK-14, CHECK-15 and CHECK-17, `tests/js/cygnus_live_{audio,cupola,engine}.test.mjs`.
+
 ### Cupola focus checks in the Node DOM fixtures
 
 - **Area:** state-machines

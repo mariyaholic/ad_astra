@@ -8,6 +8,7 @@ import {
   bvToRgb, createCupolaState, cupolaMarkers, icrsToUnitVector, loadSkyCatalogue, parseSkyCatalogue,
   mountSpaceCupola,
 } from '../../src/cygnus/publish/static/cygnus-live-cupola.js';
+import { attachXoHelp, createXoWelcome, XO_HELP } from '../../src/cygnus/publish/static/cygnus-live-xo.js';
 
 test('Cupola preserves batch identities and treats active scans as separate markers', () => {
   const target = { slug: 'toi-427-01', name: 'TOI-427.01', ra_deg: 64, dec_deg: -17 };
@@ -231,7 +232,7 @@ register(moduleUrl(`
 
 const size = { left: 0, top: 0, width: 1000, height: 700 };
 const configuredSignals = new WeakSet();
-class TestWindow extends EventTarget {
+class TestEventTarget extends EventTarget {
   capture = new EventTarget();
 
   addEventListener(type, callback, options) {
@@ -240,7 +241,7 @@ class TestWindow extends EventTarget {
   }
 }
 
-class Element extends EventTarget {
+class Element extends TestEventTarget {
   children = [];
   dataset = {};
   style = {};
@@ -294,11 +295,21 @@ class Element extends EventTarget {
     const event = new Event(type, { cancelable: true });
     Object.defineProperty(event, 'target', { value: this });
     Object.assign(event, fields);
-    const window = this.ownerDocument.defaultView;
+    const document = this.ownerDocument;
+    const window = document.defaultView;
+    const path = [];
+    for (let element = this; element; element = element.parentNode) path.push(element);
     window.capture.dispatchEvent(event);
-    for (let element = this; element && !event.cancelBubble; element = element.parentNode) {
+    if (!event.cancelBubble) document.capture.dispatchEvent(event);
+    for (const element of path.toReversed()) {
+      if (event.cancelBubble) break;
+      element.capture.dispatchEvent(event);
+    }
+    for (const element of path) {
+      if (event.cancelBubble) break;
       element.dispatchEvent(event);
     }
+    if (!event.cancelBubble) document.dispatchEvent(event);
     if (!event.cancelBubble) window.dispatchEvent(event);
     return event;
   }
@@ -343,7 +354,7 @@ const colab = {
 const worker = { lane: 3, stage: 'screen', target: cloud.name, ra_deg: cloud.ra_deg, dec_deg: cloud.dec_deg };
 
 async function mountFixture(t, { reducedMotion = true, ...options } = {}) {
-  const document = new EventTarget();
+  const document = new TestEventTarget();
   document.createElement = tag => new Element(tag, document);
   document.body = document.createElement('body');
   const trigger = document.createElement('button');
@@ -352,7 +363,7 @@ async function mountFixture(t, { reducedMotion = true, ...options } = {}) {
 
   let frame = 0, now = 0;
   const frames = new Map();
-  document.defaultView = Object.assign(new TestWindow(), {
+  document.defaultView = Object.assign(new TestEventTarget(), {
     matchMedia: () => Object.assign(new EventTarget(), { matches: reducedMotion }),
     getComputedStyle: element => ({ visibility: element.style.visibility ?? 'visible' }),
     requestAnimationFrame(callback) {
@@ -396,6 +407,172 @@ function visibleStats(grid) {
   return Object.fromEntries(grid.children.filter(item => !item.hidden).map(({ children: [dt, dd] }) =>
     [dt.textContent, dd.textContent]));
 }
+
+test('Cupola tier pills filter recorded geometry and keep active worker beacons', async t => {
+  const rejected = { ...cloud, slug: 'rejected', ra_deg: 180, tier: 'T2', disposition: 'rejected_artifact' };
+  const closed = { ...colab, slug: 'closed', ra_deg: 0, disposition: 'closed' };
+  const onToggleTier = t.mock.fn();
+  const { control, root, canvas } = await mountFixture(t, {
+    targets: [cloud, colab, rejected, closed], workers: [worker], tierFilter: ['T2'], onToggleTier,
+  });
+  const buttons = root.querySelector('.cl-cupola-tiers').querySelectorAll('button');
+  assert.deepEqual(buttons.map(button => button.dataset.tier), ['T0', 'T1', 'T2', 'T3', 'closed']);
+  const pressed = () => buttons.filter(button => button.getAttribute('aria-pressed') === 'true')
+    .map(button => button.dataset.tier);
+  const marker = canvas.renderer.scenes[0].children.find(child => child.renderOrder === 4);
+  const assertMarkers = (targets, beacons) => {
+    const { position, workerActive } = marker.geometry.attributes;
+    assert.deepEqual([...workerActive.array], [...targets.map(() => 0), ...beacons.map(() => 1)]);
+    assert.equal(position.count, targets.length + beacons.length);
+    [...targets, ...beacons].forEach((row, index) => {
+      const vector = [position.getX(index), position.getY(index), position.getZ(index)];
+      const radius = Math.hypot(...vector);
+      const expected = icrsToUnitVector(row.ra_deg, row.dec_deg);
+      expected.forEach((coordinate, axis) => close(vector[axis] / radius, coordinate, 1e-6));
+    });
+  };
+
+  assert.deepEqual(pressed(), ['T2']);
+  assertMarkers([cloud], [worker]);
+  buttons[0].fire('click');
+  assert.deepEqual(pressed(), ['T0', 'T2']);
+  assert.deepEqual(onToggleTier.mock.calls.map(call => call.arguments), [['T0']]);
+  assertMarkers([cloud, colab], [worker]);
+
+  const enabled = new Set(['closed']);
+  control.update({ tierFilter: enabled });
+  assert.deepEqual(pressed(), ['closed']);
+  assertMarkers([rejected, closed], [worker]);
+  buttons.at(-1).fire('click');
+  assert.deepEqual(pressed(), []);
+  assert.deepEqual(onToggleTier.mock.calls.map(call => call.arguments), [['T0'], ['closed']]);
+  assert.deepEqual([...enabled], ['closed']);
+  assertMarkers([], [worker]);
+
+  control.update({ tierFilter: ['T0', 'T1', 'T2', 'T3', 'closed'] });
+  assert.deepEqual(pressed(), ['T0', 'T1', 'T2', 'T3', 'closed']);
+  assertMarkers([cloud, colab, rejected, closed], [worker]);
+});
+
+test('Cupola XO guidance closes on Escape, dismissal, or opening another help card', async t => {
+  const onClose = t.mock.fn();
+  const { control, document, trigger, root, key } = await mountFixture(t, { onClose });
+  const tiers = root.querySelector('.cl-cupola-tiers').querySelectorAll('button');
+  assert.ok(tiers.every(button => button.getAttribute('aria-pressed') === 'true'));
+  const help = root.querySelector('.cl-xo-help-btn');
+  const popover = root.querySelector('.cl-xo-popover');
+  const dismiss = popover.querySelector('.cl-xo-popover-close');
+  assert.equal(help.textContent, '?');
+  assert.equal(help.getAttribute('aria-label'), 'Ask Ava Crescentia about 3D Cupola');
+  assert.equal(help.getAttribute('aria-expanded'), 'false');
+  assert.equal(help.getAttribute('aria-controls'), popover.id);
+  assert.equal(popover.getAttribute('role'), 'dialog');
+  assert.equal(popover.hidden, true);
+  assert.ok(popover.textContent.includes(XO_HELP.cupola.officer));
+  assert.ok(popover.textContent.includes(XO_HELP.cupola.summary));
+  assert.deepEqual(popover.querySelectorAll('li').map(item => item.textContent), XO_HELP.cupola.tips);
+
+  help.fire('click');
+  assert.equal(help.getAttribute('aria-expanded'), 'true');
+  assert.equal(popover.hidden, false);
+  assert.ok(document.activeElement === dismiss);
+  assert.equal(key('Escape').defaultPrevented, true);
+  assert.equal(popover.hidden, true);
+  assert.equal(help.getAttribute('aria-expanded'), 'false');
+  assert.ok(document.activeElement === help);
+  assert.equal(onClose.mock.callCount(), 0);
+
+  help.fire('click');
+  dismiss.fire('click');
+  assert.equal(popover.hidden, true);
+  assert.ok(document.activeElement === help);
+
+  const onToggle = t.mock.fn();
+  const other = attachXoHelp(root, 'astrolabe', { root, onToggle });
+  help.fire('click');
+  other.el.fire('click');
+  assert.equal(popover.hidden, true);
+  assert.equal(other.isOpen(), true);
+  key('Escape');
+  assert.equal(other.isOpen(), false);
+  assert.deepEqual(onToggle.mock.calls.map(call => call.arguments), [[true], [false]]);
+  other.destroy();
+
+  help.fire('click');
+  control.destroy();
+  assert.equal(root.contains(popover), false);
+  assert.ok(document.activeElement === trigger);
+});
+
+test('open Cupola help joins the Tab cycle and keeps pointer and wheel input over the card', async t => {
+  const { control, document, root, tooltip, button, key, pointer, paint } = await mountFixture(t);
+  const exit = button('2D DECK');
+  const help = root.querySelector('.cl-xo-help-btn');
+  const popover = root.querySelector('.cl-xo-popover');
+  const dismiss = popover.querySelector('.cl-xo-popover-close');
+  control.flyTo(cloud.ra_deg, cloud.dec_deg);
+  paint();
+  help.fire('click');
+  assert.ok(document.activeElement === dismiss);
+  assert.equal(key('Tab').defaultPrevented, true);
+  assert.ok(document.activeElement === exit);
+  assert.equal(key('Tab', { shiftKey: true }).defaultPrevented, true);
+  assert.ok(document.activeElement === dismiss);
+
+  pointer('pointermove');
+  assert.equal(tooltip.hidden, false);
+  popover.fire('pointerenter');
+  assert.equal(tooltip.hidden, true);
+  const before = control.getState();
+  for (const type of ['wheel', 'pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
+    const event = dismiss.fire(type, {
+      deltaY: 200, clientX: type === 'pointerdown' ? 500 : 600, clientY: 350,
+      button: 0, pointerId: 1, pointerType: 'mouse',
+    });
+    assert.equal(event.cancelBubble, true, type);
+    assert.equal(event.defaultPrevented, false, type);
+  }
+  paint();
+  assert.deepEqual(control.getState(), before);
+  assert.equal(popover.hidden, false);
+
+  exit.focus();
+  exit.addEventListener('pointerdown', event => event.stopPropagation(), { once: true });
+  exit.fire('pointerdown');
+  assert.equal(popover.hidden, true);
+  assert.ok(document.activeElement === exit);
+});
+
+test('XO welcome persists dismissal and remains usable when storage is blocked', async t => {
+  const { document, button, key } = await mountFixture(t);
+  const stored = new Map();
+  const storage = { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) };
+  const onClose = t.mock.fn();
+  const welcome = createXoWelcome(document.body, { storage, onClose });
+  const begin = welcome.el.querySelector('.cl-xo-begin');
+  assert.equal(welcome.isOpen(), true);
+  assert.equal(begin.textContent, 'Begin Watch');
+  assert.ok(document.activeElement === begin);
+  begin.fire('click');
+  assert.equal(welcome.isOpen(), false);
+  assert.ok(document.activeElement === button('2D DECK'));
+  assert.ok(stored.has('cygnus.live.xo.welcomed.v1'));
+  assert.equal(onClose.mock.callCount(), 1);
+  welcome.destroy();
+  const revisit = createXoWelcome(document.body, { storage });
+  assert.equal(revisit.isOpen(), false);
+  revisit.open();
+  assert.equal(key('Escape').defaultPrevented, true);
+  assert.equal(revisit.isOpen(), false);
+  revisit.destroy();
+
+  const fail = () => { throw new Error('Storage access denied'); };
+  const blocked = createXoWelcome(document.body, { storage: { getItem: fail, setItem: fail } });
+  assert.equal(blocked.isOpen(), true);
+  blocked.el.querySelector('.cl-xo-welcome-close').fire('click');
+  assert.equal(blocked.isOpen(), false);
+  blocked.destroy();
+});
 
 test('the picker populates and refreshes the target briefer from recorded telemetry', async t => {
   const selected = [];
