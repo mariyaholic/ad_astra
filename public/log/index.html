@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Search log · Project Cygnus / Astraea</title>
+<meta name="description" content="Cygnus re-examines public observations for signals outside standard survey selections. The published records document the measurements, artifact checks and limits of each result.">
+<link rel="stylesheet" href="/static/sky-theme.css">
+<link rel="stylesheet" href="/static/site.css">
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="alternate" type="application/json" href="/data/catalog.json" title="Publication catalog (JSON)">
+<script src="/static/theme.js"></script>
+<script src="/static/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="/">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4" stroke="currentColor" stroke-width="1.2"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/></svg>
+      <span>Cygnus</span>
+    </a>
+    <nav class="nav" aria-label="Primary">
+      <ul>
+        <li><a href="/">Sky</a></li>
+        <li><a href="/live/">Live</a></li>
+        <li><a href="/campaigns/">Campaigns</a></li>
+        <li><a href="/candidates/">Candidates</a></li>
+        <li><a href="/log/" aria-current="page">Search log</a></li>
+        <li><a href="/methods/">Methods</a></li>
+        <li><a href="/repository/">Repository</a></li>
+        <li><a href="/about/">About</a></li>
+      </ul>
+    </nav>
+    <button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false" hidden>Theme: Sky</button>
+  </div>
+</header>
+<main id="main" tabindex="-1">
+  <div class="wrap">
+<header class="page-head">
+  <p class="kicker">Search log</p>
+  <h1>Search and retrieval log</h1>
+  <p class="lede">The log records runs and retrievals from published collections, including exclusions, failures, and runs that yielded no leads.</p>
+</header>
+
+
+
+<section class="section" aria-labelledby="neg">
+  <h2 class="section-title" id="neg">Exclusions and failures</h2>
+  <p class="prose small">The table lists exclusions and retrieval failures from the published archive manifests with the reasons recorded at the time.</p>
+  <div class="table-wrap" data-responsive="cards" tabindex="0" role="region" aria-label="Exclusions and failures">
+    <table>
+      <thead><tr><th scope="col">Pack</th><th scope="col">Product / probe</th><th scope="col">State</th><th scope="col">When (UTC)</th><th scope="col">Recorded reason</th></tr></thead>
+      <tbody>
+        <tr>
+          <td class="id" data-label="Pack"><a href="/collections/tier1-baseline-pack-2026-09/#pack-01-mast">01_mast</a></td>
+          <td class="id" data-label="Product / probe">QUERY_PROBE_TESS_GJ_1214</td>
+          <td data-label="State"><span class="state state--excluded">excluded</span></td>
+          <td class="mono small nowrap" data-label="When (UTC)">2026-09-24T00:54:41Z</td>
+          <td class="small wrap-any" data-label="Recorded reason">zero SPOC timeseries observations matched in cone</td>
+        </tr>
+        <tr>
+          <td class="id" data-label="Pack"><a href="/collections/tier1-baseline-pack-2026-09/#pack-03-skyview">03_skyview</a></td>
+          <td class="id" data-label="Product / probe">skyview_Pleiades_WISE_12</td>
+          <td data-label="State"><span class="state state--failed">failed</span></td>
+          <td class="mono small nowrap" data-label="When (UTC)">2026-09-23T19:54:08Z</td>
+          <td class="small wrap-any" data-label="Recorded reason">error: HTTPError: HTTP Error 404: Not Found</td>
+        </tr>
+        <tr>
+          <td class="id" data-label="Pack"><a href="/collections/tier1-baseline-pack-2026-09/#pack-03-skyview">03_skyview</a></td>
+          <td class="id" data-label="Product / probe">skyview_Pleiades_GALEX_NUV</td>
+          <td data-label="State"><span class="state state--failed">failed</span></td>
+          <td class="mono small nowrap" data-label="When (UTC)">2026-09-23T19:54:10Z</td>
+          <td class="small wrap-any" data-label="Recorded reason">error: HTTPError: HTTP Error 404: Not Found</td>
+        </tr>
+        <tr>
+          <td class="id" data-label="Pack"><a href="/collections/tier1-baseline-pack-2026-09/#pack-03-skyview">03_skyview</a></td>
+          <td class="id" data-label="Product / probe">skyview_Pleiades_SDSS_g</td>
+          <td data-label="State"><span class="state state--failed">failed</span></td>
+          <td class="mono small nowrap" data-label="When (UTC)">2026-09-23T19:54:12Z</td>
+          <td class="small wrap-any" data-label="Recorded reason">error: HTTPError: HTTP Error 404: Not Found</td>
+        </tr>
+        <tr>
+          <td class="id" data-label="Pack"><a href="/collections/tier1-baseline-pack-2026-09/#pack-03-skyview">03_skyview</a></td>
+          <td class="id" data-label="Product / probe">skyview_M44_WISE_12</td>
+          <td data-label="State"><span class="state state--failed">failed</span></td>
+          <td class="mono small nowrap" data-label="When (UTC)">2026-09-23T19:54:16Z</td>
+          <td class="small wrap-any" data-label="Recorded reason">error: HTTPError: HTTP Error 404: Not Found</td>
+        </tr>
+        <tr>
+          <td class="id" data-label="Pack"><a href="/collections/tier1-baseline-pack-2026-09/#pack-03-skyview">03_skyview</a></td>
+          <td class="id" data-label="Product / probe">skyview_NGC_5139_WISE_12</td>
+          <td data-label="State"><span class="state state--failed">failed</span></td>
+          <td class="mono small nowrap" data-label="When (UTC)">2026-09-23T19:54:23Z</td>
+          <td class="small wrap-any" data-label="Recorded reason">error: HTTPError: HTTP Error 404: Not Found</td>
+        </tr>
+        <tr>
+          <td class="id" data-label="Pack"><a href="/collections/tier1-baseline-pack-2026-09/#pack-03-skyview">03_skyview</a></td>
+          <td class="id" data-label="Product / probe">skyview_NGC_5139_SDSS_g</td>
+          <td data-label="State"><span class="state state--failed">failed</span></td>
+          <td class="mono small nowrap" data-label="When (UTC)">2026-09-23T19:54:27Z</td>
+          <td class="small wrap-any" data-label="Recorded reason">error: HTTPError: HTTP Error 404: Not Found</td>
+        </tr>
+        <tr>
+          <td class="id" data-label="Pack"><a href="/collections/tier1-baseline-pack-2026-09/#pack-06-eso">06_eso</a></td>
+          <td class="id" data-label="Product / probe">eso_product_ivo___eso.org_ID_ADP.2014-09-16T11_03_30.973</td>
+          <td data-label="State"><span class="state state--excluded">excluded</span></td>
+          <td class="mono small nowrap" data-label="When (UTC)">2026-09-24T00:42:54Z</td>
+          <td class="small wrap-any" data-label="Recorded reason">not fetched; datalink pointer recorded</td>
+        </tr>
+        <tr>
+          <td class="id" data-label="Pack"><a href="/collections/tier1-baseline-pack-2026-09/#pack-07-irsa">07_irsa</a></td>
+          <td class="id" data-label="Product / probe">twomass_psc_cone</td>
+          <td data-label="State"><span class="state state--excluded">excluded</span></td>
+          <td class="mono small nowrap" data-label="When (UTC)">2026-09-24T01:47:35Z</td>
+          <td class="small wrap-any" data-label="Recorded reason">tap_schema probe lists twomass image tables only; no point-source table served via TAP</td>
+        </tr>
+        <tr>
+          <td class="id" data-label="Pack"><a href="/collections/tier1-baseline-pack-2026-09/#pack-07-irsa">07_irsa</a></td>
+          <td class="id" data-label="Product / probe">ztf_lc_NGC_6819_72as</td>
+          <td data-label="State"><span class="state state--failed">failed</span></td>
+          <td class="mono small nowrap" data-label="When (UTC)">2026-09-24T01:58:16Z</td>
+          <td class="small wrap-any" data-label="Recorded reason">fetch error: ReadTimeout: HTTPSConnectionPool(host=&#39;irsa.ipac.caltech.edu&#39;, port=443): Read timed out. (read timeout=90.0)</td>
+        </tr>
+        <tr>
+          <td class="id" data-label="Pack"><a href="/collections/tier1-baseline-pack-2026-09/#pack-08-legacy-survey">08_legacy_survey</a></td>
+          <td class="id" data-label="Product / probe">tractor_dr9_north_1294p190</td>
+          <td data-label="State"><span class="state state--failed">failed</span></td>
+          <td class="mono small nowrap" data-label="When (UTC)">2026-09-24T01:27:21Z</td>
+          <td class="small wrap-any" data-label="Recorded reason">fetch error: HTTPError: 404 Client Error: Not Found for url: https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/dr9/north/tractor/129/tractor-1294p190.fits</td>
+        </tr>
+        <tr>
+          <td class="id" data-label="Pack"><a href="/collections/tier1-baseline-pack-2026-09/#pack-08-legacy-survey">08_legacy_survey</a></td>
+          <td class="id" data-label="Product / probe">tractor_dr9_north_1294p197</td>
+          <td data-label="State"><span class="state state--failed">failed</span></td>
+          <td class="mono small nowrap" data-label="When (UTC)">2026-09-24T01:29:05Z</td>
+          <td class="small wrap-any" data-label="Recorded reason">fetch error: HTTPError: 404 Client Error: Not Found for url: https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/dr9/north/tractor/129/tractor-1294p197.fits</td>
+        </tr>
+        <tr>
+          <td class="id" data-label="Pack"><a href="/collections/tier1-baseline-pack-2026-09/#pack-08-legacy-survey">08_legacy_survey</a></td>
+          <td class="id" data-label="Product / probe">tractor_dr10_north_2010m480</td>
+          <td data-label="State"><span class="state state--failed">failed</span></td>
+          <td class="mono small nowrap" data-label="When (UTC)">2026-09-24T01:31:13Z</td>
+          <td class="small wrap-any" data-label="Recorded reason">fetch error: HTTPError: 404 Client Error: Not Found for url: https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/dr10/north/tractor/201/tractor-2010m480.fits</td>
+        </tr>
+        <tr>
+          <td class="id" data-label="Pack"><a href="/collections/tier1-baseline-pack-2026-09/#pack-08-legacy-survey">08_legacy_survey</a></td>
+          <td class="id" data-label="Product / probe">tractor_dr10_north_2011m472</td>
+          <td data-label="State"><span class="state state--failed">failed</span></td>
+          <td class="mono small nowrap" data-label="When (UTC)">2026-09-24T01:37:31Z</td>
+          <td class="small wrap-any" data-label="Recorded reason">fetch error: HTTPError: 404 Client Error: Not Found for url: https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/dr10/north/tractor/201/tractor-2011m472.fits</td>
+        </tr>
+        <tr>
+          <td class="id" data-label="Pack"><a href="/collections/tier1-baseline-pack-2026-09/#pack-08-legacy-survey">08_legacy_survey</a></td>
+          <td class="id" data-label="Product / probe">cutout_NGC_5139_r_ls-dr9</td>
+          <td data-label="State"><span class="state state--failed">failed</span></td>
+          <td class="mono small nowrap" data-label="When (UTC)">2026-09-24T01:40:41Z</td>
+          <td class="small wrap-any" data-label="Recorded reason">fetch error: RequestException: fetch failed after 5 attempts: url=&#39;https://www.legacysurvey.org/viewer/fits-cutout?ra=201.697000&amp;dec=-47.479472&amp;pixscale=0.262&amp;size=300&amp;layer=ls-dr9&amp;bands=r&#39; last_status=500 note=&#39;&#39;</td>
+        </tr>
+        <tr>
+          <td class="id" data-label="Pack"><a href="/collections/tier1-baseline-pack-2026-09/#pack-08-legacy-survey">08_legacy_survey</a></td>
+          <td class="id" data-label="Product / probe">cutout_Pleiades_r_ls-dr9</td>
+          <td data-label="State"><span class="state state--failed">failed</span></td>
+          <td class="mono small nowrap" data-label="When (UTC)">2026-09-24T01:43:41Z</td>
+          <td class="small wrap-any" data-label="Recorded reason">fetch error: RequestException: fetch failed after 5 attempts: url=&#39;https://www.legacysurvey.org/viewer/fits-cutout?ra=56.600833&amp;dec=24.113889&amp;pixscale=0.262&amp;size=300&amp;layer=ls-dr9&amp;bands=r&#39; last_status=500 note=&#39;&#39;</td>
+        </tr>
+        <tr>
+          <td class="id" data-label="Pack"><a href="/collections/tier1-baseline-pack-2026-09/#pack-08-legacy-survey">08_legacy_survey</a></td>
+          <td class="id" data-label="Product / probe">cutout_Pleiades_r_ls-dr10</td>
+          <td data-label="State"><span class="state state--failed">failed</span></td>
+          <td class="mono small nowrap" data-label="When (UTC)">2026-09-24T01:46:35Z</td>
+          <td class="small wrap-any" data-label="Recorded reason">fetch error: RequestException: fetch failed after 5 attempts: url=&#39;https://www.legacysurvey.org/viewer/fits-cutout?ra=56.600833&amp;dec=24.113889&amp;pixscale=0.262&amp;size=300&amp;layer=ls-dr10&amp;bands=r&#39; last_status=500 note=&#39;&#39;</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+  </div>
+</main>
+<footer class="site-footer">
+  <div class="wrap">
+    <p><strong>Project Cygnus / Astraea</strong><br>Cygnus publishes selected research records and links to original products at their source archives.</p>
+    <p>Cygnus uses the <span class="id">CYG-</span> prefix for local working identifiers. Official designations come from the relevant catalog or naming authority. Evidence levels describe how well observations and audit checks support each candidate.</p>
+    <p>Cygnus 0.1.0 built this site from publication manifests on <time datetime="2026-11-29T15:18:29Z" class="mono">2026-11-29T15:18:29Z</time>.
+      <a href="/data/catalog.json">Machine-readable catalog</a> · <a href="/methods/#publication-boundary">Publication policy</a></p>
+  </div>
+</footer>
+</body>
+</html>
