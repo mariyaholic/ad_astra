@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Ava Crescentia Pixelated PC-98 Avatar & Kokoro-82M Voice Pipeline
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Pixelated Ava Crescentia into a 104×104 20-color PC-98 Bayer-dithered sprite (`src/cygnus/publish/static/img/ava-xo-px.png`) using Uika's `pc98ify.py`, built `tools/build_xo_voice.py` using Kokoro-82M (`kokoro-onnx` Apache-2.0, `bf_emma:0.65+af_heart:0.35`, astronomy `spoken_text()` rules, FFmpeg `-14 LUFS` mastering) to render all 7 XO voice clips (`welcome`, `astrolabe`, `inspector`, `punchcard`, `bus`, `counters`, `cupola` in `.ogg` + `.m4a` + 10 fps lip-sync `audio/xo/manifest.json`), added `-5.5 dB` music ducking (`setVoiceDucking`) in `cygnus-live-audio.js`, wired Ava's avatar, animated comm-meter, click-to-speak Voice Briefing controls, and Web Speech fallback in `cygnus-live-xo.js`, `cygnus-live-diagrams.js`, `cygnus-live-cupola.js`, and `cygnus-live.css`, and added unit tests in `tests/js/cygnus_live_{audio,engine}.test.mjs`.
+Next: Review and squash-merge `feat/ava-avatar-and-voice` directly into `main` in `ad_astra` and `mariyaholic.github.io`, then proceed to the Cupola framing, briefer diagrams, deep-zoom 3D star simulation, and 2D host-star variance PR.
+Files: tools/build_xo_voice.py, src/cygnus/publish/static/{img/ava-xo-px.png,audio/xo/*,cygnus-live-audio.js,cygnus-live-xo.js,cygnus-live-diagrams.js,cygnus-live-cupola.js,cygnus-live.css}, tests/js/cygnus_live_{audio,engine}.test.mjs, WORKSTACK.md.
+Verify: `node --test tests/js/cygnus_live_{audio,anim,cupola,engine,fuzz}.test.mjs` (5/5 suites passed; 31 audio + 63 engine tests), `.venv/bin/python -m pytest -q tests/test_live_stream.py tests/test_publish_live.py`, `uika session check`, and `uika encore lint` passed; no new SIM incident.
+Blockers: none.
+
 ## Live Deck UX Polish, Zoomable Linear History, Tier Filters, 15-Track Soundtrack & Ava Crescentia XO
 
 From→To: gemini.tower → gemini.review   model: gemini-pro
