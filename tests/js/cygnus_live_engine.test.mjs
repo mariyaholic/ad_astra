@@ -804,6 +804,29 @@ test('verifies history SHA-256 and replays multiple chunks without any SSE conne
   assert.deepEqual(fresh.getState().runs, []);
 });
 
+test('history series merges archived and live batches by run and cycle', async (t) => {
+  const { url, fetchFn } = historyFixture();
+  const { engine, connections } = harness(t, { fetchFn, historyUrl: url, nowFn: () => NOW });
+  const series = () => engine.getState().rollups.historySeries;
+  assert.deepEqual(series(), []);
+  engine.start();
+  await engine.loadHistory();
+  assert.equal(series().length, 4);
+
+  const updated = { ...batch('cycle-a'), elapsed_s: 0, counts: { T0: 2, T2: 1 } };
+  const source = connections[0];
+  source.send(envelope(frame(1, { run: 'v6', recent_batches: [updated] })), 'live-v6');
+  source.send(envelope(frame(1, { run: 'v7', recent_batches: [batch('cycle-a')] })), 'live-v7');
+  await until(() => engine.getState().stats.accepted === 2);
+
+  assert.deepEqual(series().map(({ run, cycle }) => `${run}/${cycle}`), [
+    'v6/cycle-a', 'v7/cycle-a', 'pre-v6/cycle-h', 'v6/cycle-b', 'v6/cycle-c',
+  ]);
+  assert.equal(series()[0].ratePerHr, null);
+  assert.equal(series().at(-1).cumulativeTargets, 7);
+  assert.equal(series().at(-1).cumulativeFindings, 1);
+});
+
 test('rejects history when the SHA-256 digest is unavailable', async (t) => {
   const { url, fetchFn } = historyFixture();
   const { engine } = harness(t, { EventSourceCtor: null, fetchFn });
@@ -849,6 +872,8 @@ function descendants(parent, matches) {
 class Element extends EventTarget {
   children = [];
   dataset = {};
+  style = {};
+  text = '';
   attributes = new Map();
   parentNode = null;
   scrollLeft = 0;
@@ -862,22 +887,34 @@ class Element extends EventTarget {
   }
 
   get parentElement() { return this.parentNode; }
+  get ownerDocument() { return document; }
+  get firstChild() { return this.children[0]; }
   get childElementCount() { return this.children.length; }
   get firstElementChild() { return this.children[0]; }
   get lastElementChild() { return this.children.at(-1); }
   get isConnected() { return this.connected || Boolean(this.parentNode?.isConnected); }
   get clientWidth() { return this.getBoundingClientRect().width; }
   get clientHeight() { return this.getBoundingClientRect().height; }
+  get textContent() { return this.children.length ? this.children.map(child => child.textContent).join('') : this.text; }
+  set textContent(value) { this.replaceChildren(); this.text = String(value); }
+  get className() { return this.getAttribute('class') ?? ''; }
+  set className(value) { this.setAttribute('class', value); }
+  get title() { return this.getAttribute('title') ?? ''; }
+  set title(value) { this.setAttribute('title', value); }
 
   getAttribute(name) { return this.attributes.get(name); }
   hasAttribute(name) { return this.attributes.has(name); }
-  setAttribute(name, value) { this.attributes.set(name, String(value)); }
+  setAttribute(name, value) {
+    this.attributes.set(name, String(value));
+    if (name === 'hidden') this.hidden = true;
+  }
   removeAttribute(name) { this.attributes.delete(name); }
   hasClass(name) { return this.getAttribute('class')?.split(' ').includes(name); }
   matches(selector) {
     return selector.split(', ').some(part => part.startsWith('.') ? this.hasClass(part.slice(1)) : this.tag === part);
   }
   focus() { document.activeElement = this; }
+  contains(el) { return Boolean(el && (this === el || this.contains(el.parentNode))); }
 
   append(...children) {
     for (const child of children) {
@@ -927,26 +964,36 @@ class Element extends EventTarget {
   getContext() {
     const methods = ['setTransform', 'fillRect', 'beginPath', 'arc', 'stroke', 'moveTo', 'lineTo', 'fillText',
       'save', 'restore', 'fill', 'strokeRect', 'clearRect', 'drawImage', 'rect', 'clip', 'setLineDash'];
-    return Object.fromEntries(methods.map(name => [name, () => {}]));
+    const context = Object.fromEntries(methods.map(name => [name, () => {}]));
+    if (this.parentNode?.hasClass('cl-sky')) {
+      this.arcs = [];
+      context.arc = (x, y, radius) => this.arcs.push({x, y, radius});
+    }
+    return context;
   }
 }
 
-async function mountConsole(t, { compact = false, fullUrl = '/live/', hash = '', fetchFn, reduced = false } = {}) {
+async function mountConsole(t, {
+  compact = false, fullUrl = '/live/', hash = '', fetchFn, reduced = false, audioManifest,
+} = {}) {
   const root = new Element('div');
   root.connected = true;
   if (compact) Object.assign(root.dataset, { mode: 'compact', fullUrl });
-  if (fetchFn) root.dataset.historyUrl = historyFixture().url;
+  if (audioManifest) root.dataset.audioManifest = audioManifest;
+  else if (fetchFn) root.dataset.historyUrl = historyFixture().url;
   const window = new EventTarget();
   const clock = fakeClock();
   const intervalClock = fakeClock();
   const media = Object.assign(new EventTarget(), { matches: reduced });
   const location = new URL('https://offline.test/live/' + hash);
+  const storage = new Map();
   const paints = new Map();
   let nextPaint = 0;
   let resize;
   Object.assign(window, {
     innerWidth: 1024, innerHeight: 768, devicePixelRatio: 1,
     location, history: { replaceState: (_state, _title, hash) => { location.hash = hash; } },
+    localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
     matchMedia: () => media, setTimeout: clock.setTimeoutFn, clearTimeout: clock.clearTimeoutFn,
     setInterval: intervalClock.setIntervalFn, clearInterval: intervalClock.clearIntervalFn,
     requestAnimationFrame(callback) {
@@ -959,7 +1006,8 @@ async function mountConsole(t, { compact = false, fullUrl = '/live/', hash = '',
   const globals = {
     window,
     document: Object.assign(new EventTarget(), {
-      baseURI: location.href, hidden: false, createElement: tag => new Element(tag), querySelectorAll: () => [],
+      baseURI: location.href, hidden: false, defaultView: window, createElement: tag => new Element(tag),
+      createElementNS: (_namespace, tag) => new Element(tag), querySelectorAll: () => [],
     }),
     EventSource: fakeEventSource(connections),
     ResizeObserver: class {
@@ -1006,7 +1054,7 @@ async function mountConsole(t, { compact = false, fullUrl = '/live/', hash = '',
     });
   }
 
-  return { window, clock, connections, paints, draw, byClass, send, destroy, resize, intervalClock };
+  return { window, clock, connections, paints, draw, byClass, send, destroy, resize, intervalClock, storage };
 }
 
 function punchCardViewport(t, byClass) {
@@ -1055,15 +1103,15 @@ function punchCardViewport(t, byClass) {
   return { scroll, grid, layer, columnWidth, writes };
 }
 
-function punchCardEvent(grid, control, type, properties) {
+function dispatchTargetedEvent(listenerTarget, target, type, properties) {
   const event = Object.assign(new Event(type, { cancelable: true }), properties);
-  Object.defineProperty(event, 'target', { value: control });
-  grid.dispatchEvent(event);
+  Object.defineProperty(event, 'target', { value: target });
+  listenerTarget.dispatchEvent(event);
   return event;
 }
 
 function punchCardClick(grid, control) {
-  const down = punchCardEvent(grid, control, 'pointerdown', { isPrimary: true, button: 0 });
+  const down = dispatchTargetedEvent(grid, control, 'pointerdown', { isPrimary: true, button: 0 });
   if (!down.defaultPrevented) control.focus();
   control.dispatchEvent(new Event('click'));
   assert.equal(document.activeElement, control);
@@ -1102,6 +1150,286 @@ test('full observatory uses Latin panel headings with bilingual accessible names
     ['Tabula Stellarum', 'Tabula Stellarum — Batch Punch Card'],
     ['Ductus Sidereus', 'Ductus Sidereus — ASCII Instrument Bus'],
   ]);
+});
+
+test('Transitus Lucis keeps measurements on one line and exposes their full values', async (t) => {
+  const css = readFileSync(new URL('../../src/cygnus/publish/static/cygnus-live.css', import.meta.url), 'utf8');
+  const measurements = css.match(/^\.cl-measurement dd\s*\{([^}]+)\}/m)[1];
+  for (const rule of [
+    'white-space: nowrap;', 'overflow: hidden;', 'text-overflow: ellipsis;',
+    'line-height: 1.35;', 'min-block-size: 1.35em;',
+  ]) assert.ok(measurements.includes(rule), rule);
+  assert.match(css, /\.cl-hero-deck\s*\{[^}]*align-items:\s*start;/);
+
+  const {byClass, send} = await mountConsole(t, {reduced: true});
+  await send(1, {targets: [target()]});
+  const fields = byClass('cl-measurement');
+  const coords = fields.find(cell => cell.firstElementChild.textContent === 'Coordinates').lastElementChild;
+  assert.equal(coords.textContent, 'RA 209.754° · Dec -2.513° · ICRS J2015.5');
+  for (const field of fields) {
+    const dd = field.lastElementChild;
+    assert.equal(dd.getAttribute('title'), dd.textContent);
+  }
+});
+
+test('batch history opens from the cadence, switches metrics, and zooms on verified batches', async (t) => {
+  const {byClass, send, window} = await mountConsole(t, {reduced: true});
+  const click = control => control.dispatchEvent(new Event('click'));
+  const find = (group, label) => byClass(group).find(control => control.textContent === label);
+  const now = Date.now();
+  const recentBatches = Array.from({length: 14}, (_, index) => ({
+    cycle: `cycle-${index + 1}`,
+    finished_utc: utc(now - ([8 * 24, 2 * 24][index] ?? 14 - index) * 3_600_000),
+    elapsed_s: 1800,
+    counts: {T0: index + 1, T2: 1},
+  }));
+  await send(1, {n_batches: 7, recent_batches: recentBatches.slice(0, 7).reverse()});
+  await send(2, {n_batches: 14, recent_batches: recentBatches.slice(7).reverse()});
+  const [bar] = byClass('cl-history-bar');
+  const [zoom] = byClass('cl-history-zoom');
+  const [rate] = byClass('cl-cadence-item');
+  assert.equal(bar.tag, 'button');
+  assert.match(bar.lastElementChild.firstElementChild.getAttribute('d'), /^M0 /);
+  assert.equal(zoom.hidden, true);
+  assert.equal(rate.tag, 'button');
+  click(rate);
+  assert.equal(zoom.hidden, false);
+  assert.equal(rate.getAttribute('aria-expanded'), 'true');
+  assert.equal(find('cl-history-metric', 'FINDINGS/HR').getAttribute('aria-pressed'), 'true');
+  assert.equal(find('cl-history-range', 'ALL').getAttribute('aria-pressed'), 'true');
+  const markers = () => byClass('cl-history-point');
+  assert.deepEqual(markers().map(el => el.title), recentBatches.map(batch => `${batch.cycle} · ${batch.finished_utc}`));
+  click(markers()[0]);
+  assert.equal(byClass('cl-history-detail')[0].textContent,
+    `cycle-1 · ${recentBatches[0].finished_utc} · 2 targets · 1 findings · 2/hr · Cumulative 2 targets / 1 findings`);
+
+  const path = () => byClass('cl-history-chart')[0].firstElementChild.firstElementChild.getAttribute('d');
+  const paths = new Set();
+  for (const label of ['PROCESSED', 'FINDINGS/HR', '24H', '7D', 'PROJECT']) {
+    click(find('cl-history-metric', label));
+    assert.deepEqual(byClass('cl-history-metric').filter(el => el.getAttribute('aria-pressed') === 'true')
+      .map(el => el.textContent), [label]);
+    paths.add(path());
+  }
+  assert.equal(paths.size, 5);
+  for (const [range, count] of [['LAST 10', 10], ['24H', 12], ['7D', 13], ['ALL', 14], ['LAST 10', 10]]) {
+    const control = find('cl-history-range', range);
+    click(control);
+    assert.equal(control.getAttribute('aria-pressed'), 'true');
+    assert.equal(markers().length, count);
+  }
+  const [heading, , ranges] = zoom.children;
+  click(ranges.children.at(-2));
+  assert.ok(markers().length < 10);
+  click(ranges.children.at(-1));
+  assert.equal(markers().length, 10);
+  assert.equal(heading.lastElementChild.textContent, '×');
+  click(heading.lastElementChild);
+  assert.equal(zoom.hidden, true);
+  assert.equal(rate.getAttribute('aria-expanded'), 'false');
+  assert.equal(document.activeElement, rate);
+  for (const opener of [bar, byClass('cl-processed-history')[0]]) {
+    click(opener);
+    assert.equal(zoom.hidden, false);
+    assert.equal(find('cl-history-metric', 'PROCESSED').getAttribute('aria-pressed'), 'true');
+    window.dispatchEvent(Object.assign(new Event('keydown', {cancelable: true}), {key: 'Escape'}));
+    assert.equal(zoom.hidden, true);
+    assert.equal(document.activeElement, opener);
+  }
+});
+
+test('batch history disables zoom for empty, single-point and same-time plots', async (t) => {
+  const { byClass, send } = await mountConsole(t, { reduced: true });
+  const click = control => control.dispatchEvent(new Event('click'));
+  click(byClass('cl-history-bar')[0]);
+  const [zoom] = byClass('cl-history-zoom');
+  const [chart] = byClass('cl-history-chart');
+  const [detail] = byClass('cl-history-detail');
+  const zoomIn = descendants(zoom, el => el.getAttribute('aria-label') === 'Zoom in on selected batch')[0];
+  const markers = () => byClass('cl-history-point');
+  assert.equal(chart.hidden, true);
+  assert.equal(detail.textContent, 'No completed batches in this range.');
+  assert.deepEqual(markers(), []);
+  assert.equal(zoomIn.disabled, true);
+
+  const first = { ...batch('cycle-1'), elapsed_s: 0, counts: { T2: 1 } };
+  await send(1, { recent_batches: [first] });
+  assert.equal(markers().length, 1);
+  assert.equal(zoomIn.disabled, true);
+  const rate = byClass('cl-history-metric').find(el => el.textContent === 'FINDINGS/HR');
+  click(rate);
+  assert.equal(chart.hidden, true);
+  assert.equal(detail.textContent, 'No batch rates available in this range.');
+  assert.deepEqual(markers(), []);
+
+  const second = batch('cycle-2');
+  await send(2, { recent_batches: [second] });
+  assert.equal(rate.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(markers().map(el => el.title), [`${second.cycle} · ${second.finished_utc}`]);
+  click(byClass('cl-history-metric').find(el => el.textContent === 'PROCESSED'));
+  assert.equal(markers().length, 2);
+  assert.ok(markers().every(el => el.style.left === '50%'));
+  assert.equal(zoomIn.disabled, true);
+});
+
+test('Astrolabe tier buttons filter plotted radar and globe targets even while pinned', async (t) => {
+  const {byClass, draw, send} = await mountConsole(t, {reduced: true});
+  await send(1, {targets: [
+    {...target(), slug: 'null-source', name: 'Null source', tier: 'T0', disposition: null},
+    {...target(), slug: 'candidate', name: 'Candidate', disposition: 'T2', ra_deg: 60, dec_deg: 20},
+    {...target(), slug: 'closed-source', name: 'Closed source', ra_deg: 120, dec_deg: 10},
+  ]});
+  const [filters] = byClass('cl-tier-filters');
+  const [sky] = byClass('cl-sky');
+  const [picker] = byClass('cl-sky-select');
+  const [plate] = sky.children;
+  const plotted = () => picker.lastElementChild.children.map(option => option.value.split('/').at(-1));
+  const dots = () => plate.arcs.filter(({radius}) => radius === 2.8).length;
+  const filter = tier => filters.children.find(button => button.getAttribute('data-tier') === tier);
+  const toggle = tier => {
+    filter(tier).dispatchEvent(new Event('click'));
+    draw();
+  };
+  assert.deepEqual(plotted(), ['null-source', 'candidate', 'closed-source']);
+  assert.equal(dots(), 3);
+  picker.value = 'cycle-1/candidate';
+  picker.dispatchEvent(new Event('change'));
+  draw();
+  assert.equal(dots(), 2);
+  toggle('T2');
+  assert.equal(filter('T2').getAttribute('aria-pressed'), 'false');
+  assert.equal(filter('ALL').getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(plotted(), ['null-source', 'closed-source']);
+  assert.equal(dots(), 2);
+  assert.equal(byClass('cl-inspector')[0].children[2].children[1].textContent, 'Candidate');
+
+  const mode = sky.parentNode.firstElementChild.children[1].firstElementChild;
+  mode.dispatchEvent(new Event('click'));
+  draw();
+  assert.equal(mode.textContent, '3D GLOBE');
+  toggle('closed');
+  assert.deepEqual(plotted(), ['null-source']);
+  assert.equal(dots(), 1);
+  for (const tier of ['T0', 'T1', 'T3']) toggle(tier);
+  assert.ok(filters.children.every(button => button.getAttribute('aria-pressed') === 'false'));
+  assert.equal(dots(), 0);
+  assert.equal(picker.disabled, true);
+  toggle('ALL');
+  assert.ok(filters.children.every(button => button.getAttribute('aria-pressed') === 'true'));
+  assert.deepEqual(plotted(), ['null-source', 'candidate', 'closed-source']);
+});
+
+test('soundtrack options use track titles without genre suffixes or tooltips', async (t) => {
+  const manifest = new URL('../../src/cygnus/publish/static/audio/manifest.json', import.meta.url);
+  const catalogue = JSON.parse(readFileSync(manifest, 'utf8'));
+  const {byClass} = await mountConsole(t, {
+    reduced: true, audioManifest: '/static/audio/manifest.json',
+    fetchFn: async url => new URL(url).pathname === '/static/audio/manifest.json'
+      ? new Response(JSON.stringify(catalogue)) : new Response(null, {status: 404}),
+  });
+  const [select] = byClass('cl-track-select');
+  await until(() => !select.hidden);
+  const options = descendants(select, el => el.tag === 'option');
+  assert.equal(options.length, catalogue.tracks.length);
+  for (const option of options) {
+    const track = catalogue.tracks.find(item => item.id === option.getAttribute('value'));
+    assert.equal(option.textContent, track.title);
+    assert.doesNotMatch(option.textContent, /\[[^\]]+\]$/);
+    assert.equal(option.title, '');
+  }
+});
+
+test('Ava Crescentia welcome can be dismissed and reopened, and each deck panel has XO help', async (t) => {
+  const {byClass, storage, destroy} = await mountConsole(t, {reduced: true});
+  const click = node => node.dispatchEvent(new Event('click'));
+  const [welcome] = byClass('cl-xo-welcome');
+  const [xo] = byClass('cl-xo-toggle');
+  assert.equal(welcome.hidden, false);
+  assert.match(welcome.textContent, /Ava Crescentia/);
+  click(byClass('cl-xo-begin')[0]);
+  assert.equal(welcome.hidden, true);
+  assert.equal(storage.size, 1);
+  xo.focus();
+  click(xo);
+  assert.equal(welcome.hidden, false);
+  document.dispatchEvent(Object.assign(new Event('keydown', {cancelable: true}), {key: 'Escape'}));
+  assert.equal(welcome.hidden, true);
+  assert.equal(document.activeElement, xo);
+
+  const [consoleEl] = byClass('cl-console');
+  const helps = byClass('cl-xo-help-btn');
+  const popovers = byClass('cl-xo-popover');
+  assert.equal(helps.length, 5);
+  assert.deepEqual(helps.map(el => el.parentNode.firstElementChild.textContent), [
+    'Sphaera Caelestis', 'Transitus Lucis', 'Sweep Telemetry', 'Tabula Stellarum', 'Ductus Sidereus',
+  ]);
+  for (const help of helps) {
+    const card = popovers.find(popover => popover.id === help.getAttribute('aria-controls'));
+    assert.equal(card.hidden, true);
+    click(help);
+    assert.equal(help.getAttribute('aria-expanded'), 'true');
+    assert.equal(card.hidden, false);
+    assert.match(card.textContent, /Ava Crescentia/);
+    if (help === helps[0]) {
+      consoleEl.dispatchEvent(Object.assign(new Event('keydown', {cancelable: true}), {key: 'Escape'}));
+    } else {
+      click(descendants(card, el => el.hasClass('cl-xo-popover-close'))[0]);
+    }
+    assert.equal(card.hidden, true);
+    assert.equal(help.getAttribute('aria-expanded'), 'false');
+    assert.equal(document.activeElement, help);
+  }
+  destroy();
+  assert.equal(welcome.isConnected, false);
+  assert.ok(helps.every(el => !el.isConnected));
+});
+
+test('deck help cards are mutually exclusive and dismiss on outside pointerdown without taking focus', async (t) => {
+  const { byClass } = await mountConsole(t, { reduced: true });
+  const click = control => control.dispatchEvent(new Event('click'));
+  click(byClass('cl-xo-begin')[0]);
+  const [first, second] = byClass('cl-xo-help-btn');
+  const [firstCard, secondCard] = byClass('cl-xo-popover');
+  const [outside] = byClass('cl-history-bar');
+  click(first);
+  assert.equal(firstCard.hidden, false);
+  click(second);
+  assert.equal(firstCard.hidden, true);
+  assert.equal(first.getAttribute('aria-expanded'), 'false');
+  assert.equal(secondCard.hidden, false);
+
+  const pointerdown = target => dispatchTargetedEvent(document, target, 'pointerdown', { button: 0 });
+  pointerdown(secondCard.firstElementChild);
+  pointerdown(second);
+  assert.equal(secondCard.hidden, false);
+  outside.focus();
+  assert.equal(pointerdown(outside).defaultPrevented, false);
+  assert.equal(secondCard.hidden, true);
+  assert.equal(second.getAttribute('aria-expanded'), 'false');
+  assert.ok(document.activeElement === outside);
+});
+
+test('Escape dismisses deck help before the open welcome briefing', async (t) => {
+  const { byClass } = await mountConsole(t, { reduced: true });
+  const [deck] = byClass('cl-console');
+  const [welcome] = byClass('cl-xo-welcome');
+  const [help] = byClass('cl-xo-help-btn');
+  const [popover] = byClass('cl-xo-popover');
+  help.dispatchEvent(new Event('click'));
+  assert.equal(welcome.hidden, false);
+  assert.equal(popover.hidden, false);
+
+  const escape = () => {
+    const event = dispatchTargetedEvent(deck, document.activeElement, 'keydown', { key: 'Escape' });
+    if (!event.cancelBubble) document.dispatchEvent(event);
+    return event;
+  };
+  assert.equal(escape().defaultPrevented, true);
+  assert.equal(popover.hidden, true);
+  assert.equal(welcome.hidden, false);
+  assert.ok(document.activeElement === help);
+  assert.equal(escape().defaultPrevented, true);
+  assert.equal(welcome.hidden, true);
 });
 
 test('signed frame progress controls the astrolabe rim and telemetry readout', async (t) => {
@@ -1636,7 +1964,7 @@ test('Tabula Stellarum keeps interleaved Cloud and Colab columns in place during
 
   scroll.scrollLeft = 0;
   writes.length = 0;
-  assert.equal(punchCardEvent(grid, headers[3], 'keydown', { key: 'ArrowRight' }).defaultPrevented, true);
+  assert.equal(dispatchTargetedEvent(grid, headers[3], 'keydown', { key: 'ArrowRight' }).defaultPrevented, true);
   assert.equal(document.activeElement, headers[4]);
   assert.deepEqual(writes.map(([axis]) => axis), ['scrollLeft']);
   assert.ok(scroll.scrollLeft > 1);
@@ -1692,9 +2020,9 @@ test('Tabula Stellarum keeps the sticky seam still through hover, pointer focus 
       assert.equal(head.getBoundingClientRect().bottom, seam);
       assert.deepEqual(writes, []);
     }
-    assert.equal(punchCardEvent(grid, row, 'keydown', { key: 'ArrowUp' }).defaultPrevented, true);
+    assert.equal(dispatchTargetedEvent(grid, row, 'keydown', { key: 'ArrowUp' }).defaultPrevented, true);
     assert.equal(document.activeElement, head);
-    assert.equal(punchCardEvent(grid, head, 'keydown', { key: 'ArrowDown' }).defaultPrevented, true);
+    assert.equal(dispatchTargetedEvent(grid, head, 'keydown', { key: 'ArrowDown' }).defaultPrevented, true);
     assert.equal(document.activeElement, row);
     draw();
     assert.deepEqual(writes, []);
@@ -1737,7 +2065,7 @@ test('Tabula Stellarum keeps the sticky seam still through hover, pointer focus 
   scroll.scrollTop = 4;
   scroll.scrollLeft = 0;
   writes.length = 0;
-  punchCardEvent(grid, summaryHeader, 'keydown', { key: 'ArrowDown' });
+  dispatchTargetedEvent(grid, summaryHeader, 'keydown', { key: 'ArrowDown' });
   assert.equal(document.activeElement, summary);
   assert.deepEqual(writes, [['scrollTop', 0]]);
 });
