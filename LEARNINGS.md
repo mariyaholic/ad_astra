@@ -4,6 +4,15 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### Uika wrap checks in the Cupola fix pass
+
+- **Area:** cli
+- **Problem cluster:** Both Uika wrap commands failed to start.
+- **Root cause:** The harness could not resolve the `uika` executable on PATH.
+- **Rationale:** Run the requested Node suite and `git diff --check` in the available environment and report the Uika check status separately.
+- **Predicted vs observed:** The repository checklist calls for two Uika checks. Both commands returned exit 127. All five requested Node test files and the diff check passed.
+- **Provenance:** `feat/cupola-zoom-visuals-star-sim`, `uika session check` and `uika encore lint`.
+
 ### Muted track switches and XO help input
 
 - **Area:** state-machines

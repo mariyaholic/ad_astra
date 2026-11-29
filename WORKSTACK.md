@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Wide 3D Cupola Framing, Deep-Zoom 3D Star+Planet Simulation, Briefer Diagrams & 2D Host-Star Variance
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Executed `/squad code codex` (`gpt-6.2-sol xhigh fast` workers + Flash State-Machine Auditor + `gpt-6.2-astra medium` re-verifier + CHECK-13 corona clip fix). Delivered four visual/simulation upgrades on `feat/cupola-zoom-visuals-star-sim`: (1) widened the 3D Cupola panoramic opening (`89.8%` clear sky at home, `89.6%` portrait/desktop and `89.1%` ultrawide at `4°`) while keeping all named deck parts; (2) added a 3D procedural host star (animated granulation, rotating starspots, spectral limb darkening, corona) + orbiting transiting companion inside the 3D Cupola scene fading in across `24° -> 14° -> 4°` while dimming only the pinned marker dot; (3) upgraded `.cl-cupola-briefer` with live phase-synced transit light-curve fold and host-star/companion scale diagrams (plus live scan waveform for workers without photometry); and (4) added deterministic host-star variance (`A/F`, `G`, `K`, `M` spectral palettes, disk radius scaling, limb darkening, granulation, rotating starspots, corona clipped strictly to the upper viewport) across all three 2D `Transitus Lucis` render modes (`HYBRID`, `ASCII 3D`, `STIPPLE`).
+Next: Review and squash-merge the `main`-targeted GitHub PRs in `ad_astra` and `mariyaholic.github.io`.
+Files: src/cygnus/publish/static/{cygnus-live-cupola.js,cygnus-live-anim.js,cygnus-live-diagrams.js,cygnus-live.css}, tests/js/cygnus_live_{cupola,anim}.test.mjs, LEARNINGS.md, WORKSTACK.md.
+Verify: `node --test tests/js/cygnus_live_{audio,anim,cupola,engine,fuzz}.test.mjs` (187/187 passed), `.venv/bin/python -m pytest -q tests/test_live_stream.py tests/test_publish_live.py` (127 passed, 7 skipped), headless Firefox 2D star render verified, `gpt-6.2-astra` 15/16 + CHECK-13 upper-viewport clip fix verified, `uika session check`, and `uika encore lint` passed.
+Blockers: none.
+
 ## Ava Crescentia Pixelated PC-98 Avatar & Kokoro-82M Voice Pipeline
 
 From→To: gemini.tower → gemini.review   model: gemini-pro
