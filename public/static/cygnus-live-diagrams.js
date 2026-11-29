@@ -8,8 +8,10 @@ import {
   createPunchCardFSM,
   createTelemetryFSM,
 } from './cygnus-live-anim.js';
-import {createObservatoryAudio} from './cygnus-live-audio.js';
+import {createObservatoryAudio, EQ_PRESETS} from './cygnus-live-audio.js';
+import {createXoVoice, createXoWelcome, attachXoHelp} from './cygnus-live-xo.js';
 
+const SKY_TIERS = ['T0', 'T1', 'T2', 'T3', 'closed'];
 const OUTCOMES = {
   T0: ['0', 't0'],
   T1: ['1', 't1'],
@@ -19,22 +21,24 @@ const OUTCOMES = {
   incomplete: ['–', 'inc'],
 };
 const STAGES = [
-  ['fetch', 'FETCH', 'Download TESS light curve & archive metadata'],
-  ['screen', 'SCREEN', 'Detrend flux & run periodic transit search'],
-  ['null', 'NULL', 'Run empirical null & injection-recovery tests'],
-  ['t2_vet', 'T2 VET', 'Audit centroid shift, odd/even depth & catalog match'],
-  ['deliver', 'DELIVER', 'Verify SHA-256 manifest & upload capsule to Drive'],
+  ['fetch', 'FETCH', 'Download TESS light curves and archive metadata'],
+  ['screen', 'SCREEN', 'Detrend flux and search for periodic transits'],
+  ['null', 'NULL', 'Run empirical null and injection-recovery tests'],
+  ['t2_vet', 'T2 VET', 'Check centroid shifts, odd and even transit depths, and catalog matches'],
+  ['deliver', 'DELIVER', 'Verify the SHA-256 manifest and upload the capsule to Drive'],
 ];
 const STAGE_IDLE_DETAIL = {
   fetch: 'Fetching archive light curves',
   screen: 'Preparing transit search',
   null: 'Running empirical null trials',
   t2_vet: 'Vetting T2 candidate',
-  deliver: 'Packing & uploading verified capsule',
+  deliver: 'Packing and uploading the verified capsule',
   idle: 'Waiting for next batch target',
 };
 const TOKENS = ['bg', 'deck', 'well', 'grid', 'rule', 'amber', 'mint', 'cyan', 'ink', 'muted',
   't0', 't1', 't2', 't3', 'closed', 'inc', 'font'];
+const CYCLE_ORDER = new Intl.Collator('en', {numeric: true});
+const COUNT_FORMAT = new Intl.NumberFormat('en');
 
 function formatBatchHeader(cycle, index) {
   const suffix = /-b(\d+)$/.exec(cycle || '');
@@ -97,7 +101,7 @@ function surface(canvasEl, maxDpr = Infinity) {
   const sx = width / bounds.width;
   const sy = height / bounds.height;
   ctx.setTransform(sx, 0, 0, sy, 0, 0);
-  return {ctx, bounds, sx, sy, width: bounds.width, height: bounds.height};
+  return {ctx, bounds, dpr, sx, sy, width: bounds.width, height: bounds.height};
 }
 
 function fill(paint, x, y, width, height, color) {
@@ -139,9 +143,15 @@ function list(value) {
 
 function runId(run) { return run?.run ?? run; }
 function batchId(batch) { return batch?.cycle ?? batch; }
-function targetId(target) { return target?.slug ?? target; }
 function targetName(target) { return target.name || target.slug; }
-function cellKey(target) { return target ? `${target.batch}/${target.slug}` : null; }
+function cellKey(target) {
+  if (!target) return null;
+  const kind = target.summary ? 'summary/' : target.workerOnly ? 'worker/' : '';
+  return `${kind}${target.batch}/${target.slug}`;
+}
+function batchTag(model, batch) {
+  return model.batchTags.get(batch) ?? (/-b\d+$/.test(batch) ? formatBatchHeader(batch).text : batch);
+}
 
 function outcome(target) {
   if (/^(?:closed|reject)(?:$|[ _-])/i.test(target.disposition || '')) return 'closed';
@@ -157,6 +167,10 @@ function targetLabel(target, includeDisposition = true) {
   const tier = target.tier || (includeDisposition ? 'Tier unavailable' : '—');
   const label = `${targetName(target)} · ${id} · ${tier}`;
   return includeDisposition ? `${label} · ${target.disposition || 'Disposition unavailable'}` : label;
+}
+
+function outcomeLabel(key) {
+  return {closed: 'Closed', incomplete: 'Incomplete'}[key] ?? `Tier ${key}`;
 }
 
 function formatPpm(value) {
@@ -183,12 +197,14 @@ function safeUrl(value, base) {
 }
 
 function frameLabel(state) {
-  const frame = state.frameCount ? Math.max(0, state.frameIndex + 1) : 0;
-  return `F${String(frame).padStart(3, '0')}/${String(state.frameCount || 0).padStart(3, '0')}`;
+  const frame = state.runStats?.frameSeq ?? (state.frameCount ? Math.max(0, state.frameIndex + 1) : 0);
+  const total = state.runStats?.totalFrames ?? state.frameCount ?? 0;
+  return `FRAME ${COUNT_FORMAT.format(frame)} / ${COUNT_FORMAT.format(total)}`;
 }
 
 function workerTarget(worker, target) {
-  return [target.slug, target.name, String(target.tic), `TIC ${target.tic}`].includes(worker?.target);
+  return worker?.stage !== 'idle' && Boolean(worker?.target) &&
+    [target.slug, target.name, String(target.tic), `TIC ${target.tic}`].includes(worker.target);
 }
 
 function bindCanvasPointer(plate, well, fsm, view, {hover, select} = {}) {
@@ -207,6 +223,7 @@ function bindCanvasPointer(plate, well, fsm, view, {hover, select} = {}) {
   view.events.signal.addEventListener('abort', clearSuppressTimer, {once: true});
   plate.addEventListener('pointerdown', event => {
     if (gesture || event.isPrimary === false || event.button !== 0) return;
+    view.clearPreview(plate);
     const [x, y] = relative(event);
     gesture = {id: event.pointerId, x, y, dragged: false};
     clearSuppressTimer();
@@ -274,6 +291,7 @@ function createPunchCard(view, fullUrl) {
     entry.append(node('b', {class: 'cl-glyph', 'data-outcome': key, 'aria-hidden': 'true'}, glyph), key);
     legend.append(entry);
   }
+  legend.append(node('span', {class: 'cl-summary-key'}, 'Dashed cells show counts'));
   if (head) head.append(legend);
   scroll.append(grid);
   well.append(layer, scroll);
@@ -293,12 +311,19 @@ function createPunchCard(view, fullUrl) {
 
   function invalidate() { geometry = null; }
 
+  const controls = '.cl-punch-cell, .cl-punch-summary, .cl-batch-button';
+  if (!compact) grid.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0 || !event.target.matches(controls)) return;
+    event.preventDefault();
+    event.target.focus({preventScroll: true});
+  }, {signal: view.events.signal});
+
   grid.addEventListener('keydown', event => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const key = event.key;
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key)) return;
     const from = event.target;
-    if (!from.matches('.cl-punch-cell, .cl-punch-summary, .cl-batch-button')) return;
+    if (!from.matches(controls)) return;
     const dx = Number(key === 'ArrowRight') - Number(key === 'ArrowLeft');
     const dy = Number(key === 'ArrowDown') - Number(key === 'ArrowUp');
     let next;
@@ -316,26 +341,56 @@ function createPunchCard(view, fullUrl) {
       if (adjacent) {
         const [head, cells] = adjacent.children;
         const destination = row + dy;
-        if (destination === 0) next = head;
-        else if (destination > 0) next = cells.children[dx ?
-          Math.min(destination - 1, cells.children.length - 1) : destination - 1];
+        if (destination === 0 || (dx && !cells.children.length)) next = head;
+        else if (destination > 0) {
+          const index = dx ? Math.max(0, Math.min(destination - 1, cells.children.length - 1)) : destination - 1;
+          next = cells.children[index];
+        }
       }
     }
     if (next) {
       event.preventDefault();
-      next.focus();
+      next.focus({preventScroll: true});
+      if (!compact) reveal(next);
+      else next.scrollIntoView?.({block: 'nearest', inline: 'nearest'});
     }
   }, {signal: view.events.signal});
+
+  function viewport() {
+    const bounds = scroll.getBoundingClientRect();
+    const left = bounds.left + scroll.clientLeft;
+    const top = bounds.top + scroll.clientTop;
+    return {left, top, right: left + scroll.clientWidth, bottom: top + scroll.clientHeight};
+  }
+
+  function reveal(cell) {
+    const bounds = viewport();
+    const rect = cell.getBoundingClientRect();
+    const delta = (start, end, min, max) => {
+      if (start < min - 1) return start - min;
+      if (end > max + 1) return end - max;
+      return 0;
+    };
+    const dx = delta(rect.left, rect.right, bounds.left, bounds.right);
+    let dy = 0;
+    if (!cell.matches('.cl-batch-button')) {
+      const header = cell.parentElement.parentElement.firstElementChild;
+      const top = Math.max(bounds.top, header.getBoundingClientRect().bottom);
+      dy = delta(rect.top, rect.bottom, top, bounds.bottom);
+    }
+    if (!dx && !dy) return;
+    if (dx) scroll.scrollLeft += dx;
+    if (dy) scroll.scrollTop += dy;
+    invalidate();
+    view.requestPaint();
+  }
 
   function makeCell() {
     const cell = compact && fullUrl ? node('a', {class: 'cl-punch-cell cl-glyph'}) :
       button('', event => {
-        const t = cellTargets.get(event.currentTarget);
-        if (t?.summary) {
-          view.navigate(() => view.engine.selectBatch(batchId(view.state.activeBatch) === t.batch ? null : t.batch));
-        } else {
-          view.pin(t);
-        }
+        const target = cellTargets.get(event.currentTarget);
+        if (target) revealed = cellKey(target);
+        view.pin(target);
       }, {class: 'cl-punch-cell cl-glyph'});
     view.bindPreview(cell, () => cellTargets.get(cell));
     return cell;
@@ -347,8 +402,9 @@ function createPunchCard(view, fullUrl) {
     cell.setAttribute('class', target.summary ? 'cl-punch-summary cl-glyph' : 'cl-punch-cell cl-glyph');
     cell.textContent = OUTCOMES[key][0];
     cell.dataset.outcome = key;
-    cell.setAttribute('aria-label', targetLabel(target));
-    cell.title = targetLabel(target);
+    const label = target.summary ? `${targetLabel(target)} · Batch count only` : targetLabel(target);
+    cell.setAttribute('aria-label', label);
+    cell.title = label;
     if (compact && fullUrl) {
       const url = new URL(fullUrl);
       url.hash = formatDeepLink({
@@ -361,27 +417,32 @@ function createPunchCard(view, fullUrl) {
     }
   }
 
-  function update(model) {
+  function update(model, batchArrived) {
     invalidate();
-    const selectedBatch = batchId(view.state.activeBatch);
+    const cursorBatch = batchId(view.state.activeBatch);
     const isReplay = !isLive(view.state);
-    const activeCycle = selectedBatch || model.columns.at(-1)?.cycle || null;
+    const selectedBatch = isReplay ? cursorBatch : view.pinned?.batch || cursorBatch;
+    const activeCycle = cursorBatch || model.columns.at(-1)?.cycle || null;
     const activeRun = runId(view.state.activeRun);
     if (activeCycle !== cycle || activeRun !== run || isReplay !== replay) {
-      fsm.onBatchChange(activeCycle, isReplay);
+      fsm.onBatchChange(activeCycle, isReplay, batchArrived);
       cycle = activeCycle;
       run = activeRun;
       replay = isReplay;
+    } else if (batchArrived) {
+      fsm.onBatchChange(activeCycle, isReplay, true);
     }
+    let pinnedCell;
     if (compact) {
-      keyed(grid, model.targets, cellKey, makeCell, updateCell);
+      const targets = isReplay ? model.targets : model.targets.slice().reverse();
+      keyed(grid, targets, cellKey, makeCell, updateCell);
       columns = [Array.from(grid.children)];
     } else {
       keyed(grid, model.columns, col => col.cycle, () => {
         const col = node('div', {class: 'cl-punch-column'});
         const header = button('', () => {
           const cycle = col.dataset.key;
-          view.navigate(() => view.engine.selectBatch(batchId(view.state.activeBatch) === cycle ? null : cycle));
+          view.selectBatch(cycle);
         }, {class: 'cl-batch-button'});
         col.append(header, node('div'));
         return col;
@@ -394,7 +455,10 @@ function createPunchCard(view, fullUrl) {
         header.setAttribute('aria-label', fmt.aria);
         header.setAttribute('aria-pressed', String(entry.cycle === selectedBatch));
         header.dataset.current = String(entry.cycle === activeCycle);
-        keyed(cells, entry.targets, cellKey, makeCell, updateCell);
+        keyed(cells, entry.targets, cellKey, makeCell, (cell, target) => {
+          updateCell(cell, target);
+          if (cell.getAttribute('aria-pressed') === 'true') pinnedCell = cell;
+        });
       });
       columns = Array.from(grid.children, col => Array.from(col.lastElementChild.children));
     }
@@ -402,29 +466,25 @@ function createPunchCard(view, fullUrl) {
     else if (!empty.parentNode) scroll.append(empty);
     const selected = view.pinned;
     const id = cellKey(selected);
-    if (!compact && selected && id !== revealed) {
-      const cell = grid.querySelector('.cl-punch-cell[aria-pressed="true"]');
-      if (cell) {
-        const bounds = scroll.getBoundingClientRect();
-        const rect = cell.getBoundingClientRect();
-        scroll.scrollLeft += Math.min(0, rect.left - bounds.left) +
-          Math.max(0, rect.right - bounds.left - scroll.clientWidth);
-        scroll.scrollTop += Math.min(0, rect.top - bounds.top) +
-          Math.max(0, rect.bottom - bounds.top - scroll.clientHeight);
-      }
-    }
-    revealed = id;
+    if (pinnedCell && id !== revealed) reveal(pinnedCell);
+    revealed = pinnedCell ? id : null;
   }
 
   function updatePreview(current, hoveredCell) {
     const idle = compact ? 'Select a target to open it in the observatory.' : '—';
-    preview.textContent = current ? targetLabel(current, compact) : idle;
+    const label = current ? targetLabel(current, compact) : idle;
+    if (preview.textContent !== label) preview.textContent = label;
+    const title = current ? label : '';
+    if (preview.title !== title) preview.title = title;
     fsm.setHoverCell(cellKey(hoveredCell));
     fsm.setPinnedCell(cellKey(view.pinned));
   }
 
   function measure(p) {
     const {left, top} = p.bounds;
+    const bounds = viewport();
+    const clip = {left: bounds.left - left, top: bounds.top - top,
+      right: bounds.right - left, bottom: bounds.bottom - top};
     const local = el => {
       const r = el.getBoundingClientRect();
       return {x: r.left - left, y: r.top - top, width: r.width, height: r.height};
@@ -434,33 +494,41 @@ function createPunchCard(view, fullUrl) {
       active: col.dataset.key === cycle,
       cellCount: columns[colIndex]?.length ?? 0,
     }));
-    const headerBottom = headers.length ? Math.max(0, ...headers.map(h => h.y + h.height)) : 0;
+    const headerBottom = Math.max(clip.top, ...headers.map(h => h.y + h.height));
     const cells = [];
     for (const [colIndex, column] of columns.entries()) {
       const header = headers[colIndex];
-      if (header && (header.x + header.width <= 0 || header.x >= scroll.clientWidth)) continue;
+      if (header && (header.x + header.width <= clip.left || header.x >= clip.right)) continue;
       for (const [rowIndex, cell] of column.entries()) {
         const rect = local(cell);
-        if (rect.x + rect.width <= 0 || rect.x >= scroll.clientWidth ||
-            rect.y + rect.height <= headerBottom || rect.y >= scroll.clientHeight) continue;
+        if (rect.x + rect.width <= clip.left || rect.x >= clip.right ||
+            rect.y + rect.height <= headerBottom || rect.y >= clip.bottom) continue;
         const target = cellTargets.get(cell);
-        cells.push({...rect, colIndex, rowIndex, key: cellKey(target), active: target.batch === cycle,
+        cells.push({...rect, colIndex, rowIndex, key: cellKey(target), active: target.batch === cycle, summary: target.summary,
           outcome: cell.dataset.outcome});
       }
     }
-    return {headers, headerBottom, cells};
+    return {headers, headerBottom, cells, clip};
   }
 
   function paint(colors) {
-    const p = surface(layer);
-    if (!p) return;
+    if (geometry && geometry.p.dpr !== Math.min(window.devicePixelRatio || 1, 2)) geometry = null;
+    if (!geometry) {
+      const p = surface(layer, 2);
+      if (!p) return;
+      geometry = {p, ...measure(p)};
+    }
     if (!well.hasAttribute('data-drawn')) well.setAttribute('data-drawn', '');
+    const {p, headers, headerBottom, cells, clip} = geometry;
     const {ctx} = p;
-    geometry ??= measure(p);
     if (compact) fill(p, 0, 0, p.width, p.height, colors.well);
     else ctx.clearRect(0, 0, p.width, p.height);
-    const clipTop = compact ? 0 : geometry.headerBottom;
-    for (const {x, y, width, height, active, cellCount} of geometry.headers) {
+    const clipTop = Math.ceil(headerBottom * p.sy) / p.sy;
+    ctx.save?.();
+    ctx.beginPath?.();
+    ctx.rect?.(clip.left, clipTop, clip.right - clip.left, Math.max(0, clip.bottom - clipTop));
+    ctx.clip?.();
+    for (const {x, y, width, height, active, cellCount} of headers) {
       if (height <= 0 || x + width <= 0 || x >= p.width) continue;
       const top = Math.max(clipTop, y + height);
       if (active) {
@@ -479,13 +547,8 @@ function createPunchCard(view, fullUrl) {
       }
     }
     const {hoverCell, pinnedCell} = fsm.getState();
-    ctx.save?.();
-    if (!compact && clipTop > 0) {
-      ctx.beginPath?.();
-      ctx.rect?.(0, clipTop, p.width, Math.max(0, p.height - clipTop));
-      ctx.clip?.();
-    }
-    for (const {x, y, width, height, colIndex, rowIndex, key, active, outcome} of geometry.cells) {
+    for (const {x, y, width, height, colIndex, rowIndex, key, active, outcome, summary} of cells) {
+      if (summary) continue;
       const [glyph, color] = OUTCOMES[outcome];
       const {glow, wave, pulse} = fsm.getCellEffect(colIndex, rowIndex, key, active);
       const ink = colors[color];
@@ -511,10 +574,13 @@ function createPunchCard(view, fullUrl) {
     ctx.restore?.();
   }
 
-  return {el, surface: well, fsm, update, updatePreview, invalidate, paint};
+  function resetReveal() { revealed = null; }
+
+  return {el, head, surface: well, fsm, update, updatePreview, invalidate, resetReveal, paint};
 }
 
 function workerDetail(worker) {
+  if (worker?.stage === 'idle') return STAGE_IDLE_DETAIL.idle;
   const hasCoords = Number.isFinite(worker?.ra_deg) && Number.isFinite(worker?.dec_deg);
   const coordText = hasCoords
     ? `${worker.ra_deg.toFixed(1)}°, ${worker.dec_deg >= 0 ? '+' : ''}${worker.dec_deg.toFixed(1)}°`
@@ -531,7 +597,7 @@ function createBus(view) {
   const subtitle = node(
     'p',
     {class: 'cl-bus-sub'},
-    'Live pipeline workers · 5 vetting stages per target · click a lane to filter',
+    'Select a worker lane to filter recorded targets on the sky map.',
   );
   const well = node('div', {class: 'cl-surface cl-bus'});
   const layer = canvas(true);
@@ -562,7 +628,7 @@ function createBus(view) {
       const title = node('span', {class: 'cl-lane-label'});
       title.append(node('strong'), node('span'));
       row.append(title, ...STAGES.map(([, name, desc]) => node('span', {
-        class: 'cl-register', 'aria-hidden': 'true', title: `${name}: ${desc}`,
+        class: 'cl-register', 'aria-hidden': 'true', title: `${name} · ${desc}`,
       })));
       return row;
     }, (row, worker) => {
@@ -571,7 +637,7 @@ function createBus(view) {
       const stageDesc = stage >= 0 ? STAGES[stage][2] : '';
       const detail = workerDetail(worker);
       row.setAttribute('aria-label', `Lane ${worker.lane} · ${label} · ${detail}`);
-      row.title = stageDesc ? `${label}: ${stageDesc} — ${detail}` : detail;
+      row.title = stageDesc ? `${detail} · ${stageDesc}` : detail;
       row.setAttribute('aria-pressed', String(selectedLane === worker.lane));
       const [title, ...registers] = row.children;
       title.firstElementChild.textContent = `L${String(worker.lane).padStart(2, '0')} · ${label}`;
@@ -604,49 +670,101 @@ function createBus(view) {
     });
   }
 
-  return {el, surface: well, fsm, update, invalidate, paint};
+  return {el, head, surface: well, fsm, update, invalidate, paint};
 }
 
 function createAstrolabe(view) {
   const fsm = createAstrolabeFSM();
   const [el, head] = panel('Sphaera Caelestis', 'Celestial Astrolabe');
-  const mode = button('2D RADAR', () => {
-    fsm.toggleViewMode();
+  const modeSwitch = node('div', {
+    class: 'cl-mode-switch cl-sky-mode-switch',
+    role: 'group',
+    'aria-label': 'Sky projection',
+    'data-view': 'polar',
+  });
+  const setProjection = next => {
+    fsm.setViewMode(next);
     updateMode();
     view.requestPaint();
-  }, {'aria-label': 'Switch between polar radar and 3D globe'});
+  };
+  const radarMode = button('2D RADAR', () => setProjection('polar'), {
+    'data-view': 'polar',
+    'aria-label': '2D polar radar view',
+    title: 'Switch to 2D polar radar',
+  });
+  const globeMode = button('3D GLOBE', () => setProjection('globe'), {
+    'data-view': 'globe',
+    'aria-label': '3D celestial globe view',
+    title: 'Switch to 3D celestial globe',
+  });
+  modeSwitch.append(radarMode, globeMode);
+
+  const zoomGroup = node('div', {class: 'cl-sky-zoom', role: 'group', 'aria-label': 'Astrolabe zoom and reset'});
+  const zoomOutBtn = button('−', () => {
+    fsm.zoomBy(1 / 1.25);
+    updateZoomControls();
+    view.requestPaint();
+  }, {'aria-label': 'Zoom out astrolabe', title: 'Zoom out'});
+  const zoomInBtn = button('+', () => {
+    fsm.zoomBy(1.25);
+    updateZoomControls();
+    view.requestPaint();
+  }, {'aria-label': 'Zoom in astrolabe', title: 'Zoom in'});
+  const resetBtn = button('RESET', () => {
+    fsm.resetView();
+    updateZoomControls();
+    view.requestPaint();
+  }, {class: 'cl-sky-reset', 'aria-label': 'Reset astrolabe view', title: 'Reset zoom and orientation'});
+  zoomGroup.append(zoomOutBtn, zoomInBtn, resetBtn);
+
+  const tools = node('div', {class: 'cl-panel-tools cl-sky-tools'});
+  const filters = node('div', {class: 'cl-tier-filters', role: 'group', 'aria-label': 'Plotted target tiers'});
+  const tierButtons = ['ALL', ...SKY_TIERS].map(tier => {
+    const control = button(tier.toUpperCase(), () => view.toggleTier(tier), {'data-tier': tier});
+    filters.append(control);
+    return [tier, control];
+  });
   const well = node('div', {class: 'cl-surface cl-sky'});
   const plate = canvas();
-  const hint = node('span', {class: 'cl-well-label cl-sky-hint', 'aria-hidden': 'true'}, 'Drag to orbit');
+  const hint = node('span', {class: 'cl-well-label cl-sky-hint', 'aria-hidden': 'true'}, 'Scroll to zoom · Drag to orbit');
+  const tooltip = node('span', {class: 'cl-sky-tooltip', hidden: '', 'aria-hidden': 'true'});
   const foot = node('div', {class: 'cl-sky-foot'});
   const picker = node('select', {class: 'cl-sky-select', 'aria-label': 'Sky target'});
   const emptyOption = node('option', {value: '', disabled: ''}, 'TARGET // —');
   const choices = node('optgroup', {label: 'Plotted targets'});
   const position = node('span', {class: 'cl-coordinates'});
   picker.append(emptyOption, choices);
-  well.append(plate, hint);
-  head.append(mode);
+  well.append(plate, hint, tooltip);
+  tools.append(modeSwitch, zoomGroup, filters);
+  head.append(tools);
   foot.append(picker, position);
   el.append(well, foot);
   let targets = [];
+  let plotted = [];
 
   function updateMode() {
     const globe = fsm.getState().viewMode === 'globe';
-    mode.textContent = globe ? '3D GLOBE' : '2D RADAR';
-    mode.setAttribute('aria-pressed', String(globe));
+    modeSwitch.dataset.view = globe ? 'globe' : 'polar';
+    radarMode.setAttribute('aria-pressed', String(!globe));
+    globeMode.setAttribute('aria-pressed', String(globe));
+    updateZoomControls();
+  }
+
+  function updateZoomControls() {
+    const s = fsm.getState();
+    const goalZoom = Number.isFinite(s.goalZoom) ? s.goalZoom : 1;
+    const activeZoom = Number.isFinite(s.zoom) ? s.zoom : goalZoom;
+    zoomOutBtn.disabled = goalZoom <= 1.001;
+    zoomInBtn.disabled = goalZoom >= 4.499;
+    const action = s.viewMode === 'globe' ? 'Drag to orbit' : 'Drag to rotate';
+    hint.textContent = activeZoom > 1.02
+      ? `${activeZoom.toFixed(1)}× · Scroll to zoom · ${action}`
+      : `Scroll to zoom · ${action}`;
   }
 
   function closest(x, y) {
-    let result;
-    let radius = 10;
-    for (const point of fsm.getProjectedPoints()) {
-      const distance = Math.hypot(point.x - x, point.y - y);
-      if (distance < radius) {
-        radius = distance;
-        result = point.target;
-      }
-    }
-    return result;
+    const target = fsm.pickTarget(x, y);
+    return target && view.isTierVisible(target) ? target : null;
   }
 
   bindCanvasPointer(plate, well, fsm, view, {
@@ -658,39 +776,69 @@ function createAstrolabe(view) {
     },
     select: (x, y) => view.pin(closest(x, y)),
   });
+  well.addEventListener('wheel', event => {
+    event.preventDefault();
+    const delta = Number.isFinite(event.deltaY) ? event.deltaY : 0;
+    if (!delta) return;
+    const clamped = Math.max(-120, Math.min(120, delta));
+    fsm.zoomBy(Math.exp(-clamped * 0.0024));
+    updateZoomControls();
+    view.requestPaint();
+  }, {passive: false, signal: view.events.signal});
   picker.addEventListener('change', () => view.pin(targets.find(target => cellKey(target) === picker.value)));
   updateMode();
 
   function update(model) {
-    targets = model.visible.filter(target => Number.isFinite(target.ra_deg) && Number.isFinite(target.dec_deg));
+    for (const [tier, control] of tierButtons) {
+      const enabled = tier === 'ALL' ? view.tierFilter.size === SKY_TIERS.length : view.tierFilter.has(tier);
+      control.setAttribute('aria-pressed', String(enabled));
+    }
+    targets = model.visible.filter(target => view.isTierVisible(target) &&
+      Number.isFinite(target.ra_deg) && Number.isFinite(target.dec_deg));
     keyed(choices, targets, cellKey, () => node('option'), (option, target) => {
-      option.value = cellKey(target);
-      option.textContent = targetLabel(target);
+      const value = cellKey(target);
+      const label = `[${batchTag(model, target.batch)}] ${targetLabel(target)}`;
+      if (option.value !== value) option.value = value;
+      if (option.textContent !== label) option.textContent = label;
     });
-    picker.disabled = !targets.length;
-    const pinnedKey = cellKey(view.pinned);
-    picker.value = targets.some(target => cellKey(target) === pinnedKey) ? pinnedKey : '';
-    fsm.setLockedTarget(view.pinned ?? null);
+    let hint = 'TARGET // —';
+    if (!targets.length) {
+      if (view.tierFilter.size < SKY_TIERS.length) hint = 'No plotted targets';
+      else if (model.worker) hint = 'No recorded targets for this lane';
+    }
+    emptyOption.textContent = hint;
   }
 
-  function updatePreview(target) {
-    position.textContent = target ? coordinates(target) : 'ICRS J2015.5';
+  function updatePreview(target, hovered) {
+    const pinned = view.pinned;
+    const locked = pinned && !pinned.summary && view.isTierVisible(pinned) ? pinned : null;
+    plotted = locked && !targets.some(row => cellKey(row) === cellKey(locked)) ? [...targets, locked] : targets;
+    picker.disabled = !targets.length;
+    const currentKey = cellKey(locked);
+    const value = targets.some(row => cellKey(row) === currentKey) ? currentKey : '';
+    if (picker.value !== value) picker.value = value;
+    fsm.setLockedTarget(locked);
+    position.title = position.textContent = target && view.isTierVisible(target) ? coordinates(target) : 'ICRS J2015.5';
+    tooltip.hidden = !hovered || hovered.summary || !view.isTierVisible(hovered);
+    if (!tooltip.hidden) tooltip.textContent = `[${batchTag(view.model, hovered.batch)}] ${targetName(hovered)} · ${hovered.tier}`;
   }
 
   function paint(colors, hovered) {
+    updateZoomControls();
     const p = surface(plate);
     if (p) fsm.paint(p.ctx, p.width, p.height, {
-      colors, targets, workers: view.model.workers, selected: view.pinned, hovered,
+      colors, targets: plotted, workers: view.model.workers, hovered, selectedLane: view.state.selectedWorkerLane,
       frameLabel: frameLabel(view.state), transparent: true,
     });
   }
 
-  return {el, surface: well, fsm, update, updatePreview, paint};
+  return {el, head, surface: well, fsm, update, updatePreview, paint};
 }
 
 function createInspector(view) {
   const fsm = createTransitFSM();
   const [el, head] = panel('Transitus Lucis', 'Transit Simulator', 'cl-inspector');
+  el.setAttribute('tabindex', '-1');
   const tools = node('div', {class: 'cl-panel-tools'});
   const steps = node('div', {class: 'cl-step', role: 'group', 'aria-label': 'Step through targets'});
   const prev = button('←', () => view.stepTarget(-1), {'aria-label': 'Previous target'});
@@ -701,12 +849,20 @@ function createInspector(view) {
     updateMode();
     view.requestPaint();
   }, {title: 'Cycle transit rendering mode'});
+  const follow = button('UNPIN / FOLLOW LATEST', () => {
+    view.unpin();
+    el.focus({preventScroll: true});
+  }, {class: 'cl-follow', hidden: ''});
   const well = node('div', {class: 'cl-surface cl-silhouette'});
   const plate = canvas();
   const title = node('h3');
+  const batch = node('p', {class: 'cl-target-batch', hidden: ''});
+  const source = node('p', {class: 'cl-target-source', hidden: ''});
+  const summaryNote = node('p', {class: 'cl-summary-note', hidden: ''});
   const caption = node('p', {class: 'cl-caption'});
+  const starModel = node('p', {class: 'cl-caption', hidden: ''});
   const measurements = node('dl', {class: 'cl-measurements'});
-  const fields = ['Transit depth', 'Event time', 'Coordinates', 'Original tier', 'Disposition', 'Archive'];
+  const fields = ['Transit depth', 'Event time', 'Coordinates', 'Original tier', 'Disposition', 'Archive', 'Tmag', 'Period'];
   const values = fields.map(field => {
     const cell = node('div', {class: 'cl-measurement'});
     const dd = node('dd');
@@ -714,7 +870,7 @@ function createInspector(view) {
     measurements.append(cell);
     return dd;
   });
-  const archive = node('a', {rel: 'noreferrer'}, 'Source record ↗');
+  const archive = node('a', {target: '_blank', rel: 'noopener noreferrer'}, 'Source record ↗');
 
   function updateMode() {
     mode.textContent = modes[fsm.getState().renderMode] || modes.hybrid;
@@ -723,10 +879,12 @@ function createInspector(view) {
 
   updateMode();
   steps.append(prev, next);
-  tools.append(mode, steps);
+  tools.append(mode, steps, follow);
   head.append(tools);
-  well.append(plate);
-  el.append(well, title, measurements, caption);
+  well.append(plate, summaryNote);
+  const readout = node('div', {class: 'cl-inspector-readout'});
+  readout.append(source, title, batch, measurements, caption, starModel);
+  el.append(well, readout);
   bindCanvasPointer(plate, well, fsm, view);
   el.addEventListener('keydown', event => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -736,16 +894,41 @@ function createInspector(view) {
     }
   });
 
-  function update(target) {
-    const selected = view.model.visible.findIndex(row => cellKey(row) === cellKey(view.pinned));
-    prev.disabled = selected <= 0;
-    next.disabled = selected >= view.model.visible.length - 1;
+  function update(target, selection) {
+    prev.disabled = !view.adjacentTarget(-1);
+    next.disabled = !view.adjacentTarget(1);
+    follow.hidden = !view.pinned;
+    follow.textContent = isLive(view.state) ? 'UNPIN / FOLLOW LATEST' : 'UNPIN';
     title.textContent = target ? targetName(target) : '';
     title.hidden = !target;
-    measurements.hidden = !target;
-    fsm.setTarget(target ?? null);
+    batch.hidden = source.hidden = !target;
+    measurements.hidden = !target || Boolean(target.summary);
+    summaryNote.hidden = !target?.summary;
+    plate.hidden = Boolean(target?.summary);
+    mode.disabled = plate.hidden;
+    fsm.setTarget(target?.summary ? null : target ?? null);
+    const {star, certainty} = fsm.getState();
+    starModel.hidden = !star;
+    const modelLabel = certainty?.state === 'null' ? certainty.status :
+      certainty?.showCompanion ? certainty.label : 'No companion modeled';
+    starModel.textContent = star ? `Visual star model · ${star.spectralClass}-type · ${modelLabel}` : '';
+    caption.hidden = Boolean(certainty && !certainty.showCompanion);
     if (!target) {
       caption.textContent = 'NO TARGET';
+      return;
+    }
+    const tag = batchTag(view.model, target.batch);
+    batch.textContent = tag === target.batch ? tag : `${tag} · ${target.batch}`;
+    const readout = {latest: 'LATEST LIVE TARGET', pinned: 'PINNED', hover: 'PREVIEW'};
+    source.textContent = selection === 'latest' ? `${readout.latest} · ${tag}` : readout[selection];
+    source.dataset.selection = selection;
+    if (target.summary) {
+      title.textContent = 'Batch summary';
+      const key = outcome(target);
+      const total = view.model.columns.find(column => column.cycle === target.batch)?.counts?.[key];
+      const count = Number.isInteger(total) ? ` · ${total} in batch` : '';
+      caption.textContent = `${outcomeLabel(key)}${count}`;
+      summaryNote.textContent = 'This cell represents a batch outcome count. The feed provides no target ID, coordinates, or individual photometry for this entry.';
       return;
     }
     const depth = formatPpm(target.depth_ppm);
@@ -759,19 +942,27 @@ function createInspector(view) {
     const archiveUrl = safeUrl(target.source_url);
     if (archiveUrl) {
       archive.href = archiveUrl.href;
+      archive.textContent = archiveUrl.hostname === 'exofop.ipac.caltech.edu' ? 'ExoFOP ↗' : 'Source record ↗';
       if (archive.parentNode !== values[5]) values[5].replaceChildren(archive);
     } else {
       values[5].textContent = 'Unavailable';
     }
+    for (const [index, value, unit] of [[6, target.tmag, ' mag'], [7, target.period_days, ' d']]) {
+      values[index].parentNode.hidden = !Number.isFinite(value);
+      values[index].textContent = Number.isFinite(value) ?
+        value.toLocaleString('en-US', {maximumSignificantDigits: 6}) + unit : '';
+    }
+    for (const dd of values) dd.title = dd.textContent;
     caption.textContent = target.depth_ppm > 0 ? '√δ DISK MODEL' : 'POSITIVE DEPTH REQUIRED';
   }
 
   function paint(colors, target) {
+    if (plate.hidden) return;
     const p = surface(plate);
     if (p) fsm.paint(p.ctx, p.width, p.height, {colors, target, transparent: true});
   }
 
-  return {el, surface: well, fsm, update, paint};
+  return {el, head, surface: well, fsm, update, paint};
 }
 
 function createToolbar(view) {
@@ -817,30 +1008,48 @@ function createToolbar(view) {
   const waveform = canvas();
   const security = node('span', {class: 'cl-signature'});
   const integrity = node('div', {class: 'cl-integrity'});
-  const trackSelect = node('select', {class: 'cl-track-select', 'aria-label': 'Soundtrack theme', hidden: ''});
-  const audioBtn = button('AUDIO ON', () => {
-    view.audio?.toggle();
-    updateAudio();
-  }, {class: 'cl-audio-toggle', 'aria-pressed': 'true'});
+  const kofiCupSvg = 'data:image/svg+xml,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none">' +
+    '<path d="M3 6.5h10.5v5.2a3.8 3.8 0 0 1-3.8 3.8H6.8A3.8 3.8 0 0 1 3 11.7V6.5Z" stroke="#ffc275" stroke-width="1.6"/>' +
+    '<path d="M13.5 7.5h1.9a2.1 2.1 0 0 1 0 4.2h-1.9" stroke="#ffc275" stroke-width="1.5"/>' +
+    '<path d="M8.25 12.6c-1.35-.9-2.25-1.7-2.25-2.65a1.3 1.3 0 0 1 2.25-.85 1.3 1.3 0 0 1 2.25.85c0 .95-.9 1.75-2.25 2.65Z" fill="#86edc6"/>' +
+    '<path d="M5.8 3.8c.4-.7.4-1.3 0-2M8.8 3.8c.4-.7.4-1.3 0-2" stroke="#ffc275" stroke-width="1.2" stroke-linecap="round"/>' +
+    '</svg>',
+  );
+  const kofiLink = node('a', {
+    class: 'cl-kofi-link',
+    href: 'https://ko-fi.com/O5O5YFZ0W',
+    target: '_blank',
+    rel: 'noopener noreferrer',
+    'aria-label': 'Support Cygnus Observatory on Ko-fi',
+    title: 'Support Cygnus Observatory on Ko-fi',
+  });
+  const kofiIcon = node('img', {
+    class: 'cl-kofi-icon',
+    width: '18',
+    height: '18',
+    src: kofiCupSvg,
+    alt: '',
+    'aria-hidden': 'true',
+  });
+  const kofiLabel = node('span', {class: 'cl-kofi-label'}, 'KO-FI · SUPPORT');
+  kofiLink.append(kofiIcon, kofiLabel);
+  const xo = button('XO', () => view.openXo(), {class: 'cl-xo-toggle', 'aria-label': 'Open Ava Crescentia’s welcome card'});
   let scrubbing = false;
   let pointer = false;
   let clockSecond = -1;
   let runOptions = new Map();
-  let trackCatalogKey = '';
 
   run.append(select);
   track.append(progress, slider);
   scrub.append(track, frame);
   integrity.append(healthBadge, security);
-  health.append(clock, waveform, integrity, trackSelect, audioBtn);
-  controls.append(rocker, cupolaBtn, play, speed, run);
+  health.append(clock, waveform, integrity, kofiLink);
+  controls.append(rocker, cupolaBtn, play, speed, run, xo);
   el.append(controls, scrub, health);
 
-  trackSelect.addEventListener('change', () => {
-    if (trackSelect.value) view.audio?.selectTrack(trackSelect.value);
-  });
-
   select.addEventListener('change', () => view.navigate(() => {
+    view.clearPin();
     if (view.state.selectedWorkerLane != null) view.engine.filterWorker(null);
     const option = runOptions.get(select.value);
     if (option?.history) view.engine.selectRun(option.id);
@@ -849,21 +1058,22 @@ function createToolbar(view) {
   }));
 
   function begin() {
-    if (scrubbing) return;
+    if (scrubbing && view.state.cursorMode === 'SCRUB') return;
+    pointer = false;
     scrubbing = true;
     view.navigate(() => view.engine.beginScrub());
   }
 
   function end() {
-    if (!scrubbing) return;
+    const active = scrubbing && view.state.cursorMode === 'SCRUB';
     pointer = false;
     scrubbing = false;
-    view.navigate(() => view.engine.endScrub());
+    if (active) view.navigate(() => view.engine.endScrub());
   }
 
   slider.addEventListener('pointerdown', () => {
-    pointer = true;
     begin();
+    pointer = true;
   });
   slider.addEventListener('input', () => {
     begin();
@@ -882,6 +1092,10 @@ function createToolbar(view) {
 
   function update() {
     const state = view.state;
+    if (state.cursorMode !== 'SCRUB') {
+      scrubbing = false;
+      pointer = false;
+    }
     const live = isLive(state);
     rocker.dataset.mode = live ? 'live' : 'replay';
     liveTab.setAttribute('aria-pressed', String(live));
@@ -916,10 +1130,11 @@ function createToolbar(view) {
       option.disabled = Boolean(entry.disabled);
     });
     const liveKey = currentRun + ':live';
-    select.value = state.host && runOptions.has(liveKey) ? liveKey : currentRun || (live ? 'v7' : '');
+    select.value = !state.usingHistory && runOptions.has(liveKey) ? liveKey : currentRun || (live ? 'v7' : '');
     slider.disabled = !state.frameCount;
     slider.max = String(Math.max(0, state.frameCount - 1));
-    if (!scrubbing) slider.value = String(Math.max(0, state.frameIndex));
+    const value = String(Math.max(0, state.frameIndex));
+    if (slider.value !== value) slider.value = value;
     progress.value = Math.max(0, state.frameIndex) / Math.max(1, state.frameCount - 1);
     frame.textContent = frameLabel(state);
     slider.setAttribute('aria-valuetext', frame.textContent);
@@ -927,46 +1142,6 @@ function createToolbar(view) {
     const verified = state.stats.accepted > 0;
     security.dataset.verified = String(verified);
     security.textContent = verified ? '· ED25519' : '· STANDBY';
-    updateAudio();
-  }
-
-  function updateAudio() {
-    const audioState = view.audio?.getState();
-    const on = Boolean(audioState?.enabled);
-    audioBtn.textContent = on ? 'AUDIO ON' : 'AUDIO OFF';
-    audioBtn.setAttribute('aria-pressed', String(on));
-    audioBtn.dataset.audio = on ? 'on' : 'off';
-    audioBtn.setAttribute('aria-label', on ? 'Audio on (press M to mute)' : 'Audio off (press M to unmute)');
-    audioBtn.title = on ? 'Mute audio (M)' : 'Enable audio (M)';
-    const catalog = view.audio?.getCatalog?.();
-    const tracks = catalog?.tracks || [];
-    if (tracks.length > 1) {
-      const key = tracks.map(t => `${t.id}:${t.group}`).join('|');
-      if (key !== trackCatalogKey) {
-        trackCatalogKey = key;
-        while (trackSelect.firstChild) trackSelect.firstChild.remove();
-        const groups = catalog.groups?.length ? catalog.groups : [{id: 'default', label: 'Soundtrack'}];
-        for (const group of groups) {
-          const gid = group.group_id ?? group.id;
-          const groupTracks = tracks.filter(t => t.group === gid);
-          if (!groupTracks.length) continue;
-          const optgroup = node('optgroup', {label: group.label});
-          for (const item of groupTracks) {
-            const label = item.genre ? `${item.title} [${item.genre}]` : item.title;
-            const opt = node('option', {value: item.id}, label);
-            opt.title = `${label} · ${item.mode}, ${item.bpm} BPM`;
-            optgroup.append(opt);
-          }
-          trackSelect.append(optgroup);
-        }
-      }
-      trackSelect.hidden = false;
-      if (catalog.activeTrackId && trackSelect.value !== catalog.activeTrackId) {
-        trackSelect.value = catalog.activeTrackId;
-      }
-    } else {
-      trackSelect.hidden = true;
-    }
   }
 
   function updateCupola(open) {
@@ -987,7 +1162,184 @@ function createToolbar(view) {
     if (p) fsm.paintWaveform(p.ctx, p.width, p.height, {colors, connState: view.state.connState, transparent: true});
   }
 
-  return {el, update, updateAudio, updateCupola, paint};
+  return {el, update, updateCupola, paint};
+}
+
+function createAudioSynth(view) {
+  const [el, head] = panel('Organon Sonorum', 'Observatory Audio Synthesizer & Radio', 'cl-synth');
+  const tools = node('div', {class: 'cl-panel-tools cl-synth-tools'});
+  const audioBtn = button('AUDIO ON', () => {
+    view.audio?.toggle();
+    update();
+  }, {class: 'cl-audio-toggle', 'aria-pressed': 'true'});
+  const radioBtn = button('RADIO ON', () => {
+    const cur = Boolean(view.audio?.getSynthState?.().radioMode);
+    view.audio?.setRadioMode?.(!cur);
+    update();
+  }, {class: 'cl-radio-toggle', 'aria-pressed': 'true', title: 'Automatically chain cohesive themes without repeating paths until exhausted'});
+  const nextBtn = button('⏭', () => {
+    view.audio?.nextCohesiveTrack?.({cut: true});
+    update();
+  }, {class: 'cl-radio-next', 'aria-label': 'Next cohesive theme', title: 'Skip to next cohesive theme'});
+  tools.append(audioBtn, radioBtn, nextBtn);
+  head.append(tools);
+
+  const deckRow = node('div', {class: 'cl-synth-deck'});
+  const deckInfo = node('div', {class: 'cl-synth-info'});
+  const selectRow = node('div', {class: 'cl-synth-selects'});
+  const trackSelect = node('select', {class: 'cl-track-select', 'aria-label': 'Soundtrack theme', hidden: ''});
+  const eqSelect = node('select', {class: 'cl-eq-select', 'aria-label': 'Equalizer preset'});
+  for (const preset of EQ_PRESETS) {
+    eqSelect.append(node('option', {value: preset.id}, `EQ · ${preset.label}`));
+  }
+  selectRow.append(trackSelect, eqSelect);
+  const queueMeta = node('p', {class: 'cl-radio-queue'}, 'COHESIVE RADIO · STANDBY');
+  deckInfo.append(selectRow, queueMeta);
+
+  const vizWell = node('div', {class: 'cl-surface cl-synth-viz'});
+  const vizCanvas = canvas();
+  vizWell.append(vizCanvas);
+  deckRow.append(deckInfo, vizWell);
+  el.append(deckRow);
+
+  let trackCatalogKey = '';
+
+  trackSelect.addEventListener('change', () => {
+    if (trackSelect.value) view.audio?.selectTrack(trackSelect.value);
+  });
+  eqSelect.addEventListener('change', () => {
+    if (eqSelect.value) {
+      view.audio?.setEqPreset?.(eqSelect.value);
+      update();
+      view.requestPaint();
+    }
+  });
+
+  function update() {
+    const audioState = view.audio?.getState();
+    const synthState = view.audio?.getSynthState?.();
+    const on = Boolean(audioState?.enabled);
+    audioBtn.textContent = on ? 'AUDIO ON' : 'AUDIO OFF';
+    audioBtn.setAttribute('aria-pressed', String(on));
+    audioBtn.dataset.audio = on ? 'on' : 'off';
+    audioBtn.setAttribute('aria-label', on ? 'Audio on (press M to mute)' : 'Audio off (press M to unmute)');
+    audioBtn.title = on ? 'Mute audio (M)' : 'Enable audio (M)';
+
+    const radioOn = synthState ? Boolean(synthState.radioMode) : true;
+    radioBtn.textContent = radioOn ? 'RADIO ON' : 'LOOP 1';
+    radioBtn.setAttribute('aria-pressed', String(radioOn));
+
+    const activeEq = synthState?.eqPreset || 'flat';
+    if (EQ_PRESETS.some(p => p.id === activeEq) && eqSelect.value !== activeEq) {
+      eqSelect.value = activeEq;
+    }
+
+    const catalog = view.audio?.getCatalog?.();
+    const tracks = catalog?.tracks || [];
+    if (tracks.length > 1) {
+      const key = tracks.map(t => `${t.id}:${t.group}:${t.title}`).join('|');
+      if (key !== trackCatalogKey) {
+        trackCatalogKey = key;
+        while (trackSelect.firstChild) trackSelect.firstChild.remove();
+        const groups = catalog.groups?.length ? catalog.groups : [{id: 'default', label: 'Soundtrack'}];
+        for (const group of groups) {
+          const gid = group.group_id ?? group.id;
+          const groupTracks = tracks.filter(t => t.group === gid);
+          if (!groupTracks.length) continue;
+          const optgroup = node('optgroup', {label: group.label});
+          for (const track of groupTracks) {
+            optgroup.append(node('option', {value: track.id}, track.title));
+          }
+          trackSelect.append(optgroup);
+        }
+      }
+      trackSelect.hidden = false;
+      if (catalog.activeTrackId && trackSelect.value !== catalog.activeTrackId) {
+        trackSelect.value = catalog.activeTrackId;
+      }
+      const active = tracks.find(t => t.id === catalog.activeTrackId) || tracks[0];
+      const prefix = active ? `${active.mode} · ${active.bpm} BPM` : '';
+      const nextText = synthState?.nextTrackTitle
+        ? `NEXT → ${synthState.nextTrackTitle}${Number.isFinite(synthState.nextCohesion) ? ` (${Math.round(synthState.nextCohesion * 100)}%)` : ''}`
+        : '';
+      queueMeta.textContent = [prefix, nextText].filter(Boolean).join(' · ') || 'COHESIVE RADIO';
+      queueMeta.title = queueMeta.textContent;
+      nextBtn.disabled = false;
+    } else {
+      trackSelect.hidden = true;
+      nextBtn.disabled = true;
+      queueMeta.textContent = on ? 'SYNTHESIZER READY' : 'AUDIO MUTED (PRESS M)';
+      queueMeta.title = queueMeta.textContent;
+    }
+  }
+
+  function paint(colors) {
+    const p = surface(vizCanvas);
+    if (!p) return;
+    const {ctx, width, height} = p;
+    ctx.clearRect(0, 0, width, height);
+    const synthState = view.audio?.getSynthState?.();
+    const bins = 24;
+    const spectrum = view.audio?.getSpectrum?.(bins) || new Float32Array(bins);
+    const eq = synthState?.eqBands || {low: 0, mid: 0, high: 0};
+
+    // Background hairline grid.
+    ctx.strokeStyle = colors.grid || '#293e44';
+    ctx.lineWidth = 1;
+    ctx.globalAlpha = 0.45;
+    ctx.beginPath();
+    ctx.moveTo(0, Math.round(height * 0.5) + 0.5);
+    ctx.lineTo(width, Math.round(height * 0.5) + 0.5);
+    ctx.stroke();
+
+    // Live FFT spectrum bars.
+    const gap = 2;
+    const barW = Math.max(2, (width - gap * (bins + 1)) / bins);
+    for (let i = 0; i < bins; i++) {
+      const level = spectrum[i] || 0;
+      const barH = Math.max(2, level * (height - 8));
+      const x = gap + i * (barW + gap);
+      const y = height - barH - 2;
+      ctx.globalAlpha = level > 0.02 ? 0.78 : 0.22;
+      ctx.fillStyle = i < 7 ? (colors.amber || '#ffc275') : i < 16 ? (colors.mint || '#86edc6') : (colors.cyan || '#76d7ee');
+      ctx.fillRect(x, y, barW, barH);
+    }
+
+    // 3-band EQ response curve overlay.
+    ctx.globalAlpha = 0.92;
+    ctx.strokeStyle = colors.cyan || '#76d7ee';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    const steps = 32;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const lowW = Math.max(0, 1 - t * 2.4);
+      const midW = Math.exp(-((t - 0.5) ** 2) / 0.055);
+      const highW = Math.max(0, (t - 0.55) / 0.45);
+      const db = eq.low * lowW + eq.mid * midW + eq.high * highW;
+      const x = t * width;
+      const y = Math.max(4, Math.min(height - 4, height * 0.5 - (db / 10) * (height * 0.36)));
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    // Lowpass filter cutoff marker.
+    const hz = synthState?.filterHz || 2200;
+    const cutNorm = Math.max(0.05, Math.min(0.98, Math.log10(hz / 250) / Math.log10(14000 / 250)));
+    const cx = Math.round(cutNorm * width) + 0.5;
+    ctx.globalAlpha = 0.7;
+    ctx.strokeStyle = colors.amber || '#ffc275';
+    ctx.setLineDash?.([2, 2]);
+    ctx.beginPath();
+    ctx.moveTo(cx, 2);
+    ctx.lineTo(cx, height - 2);
+    ctx.stroke();
+    ctx.setLineDash?.([]);
+    ctx.globalAlpha = 1;
+  }
+
+  return {el, head, surface: vizWell, update, paint};
 }
 
 function isLive(state) { return state.cursorMode?.toLowerCase() === 'live'; }
@@ -1001,11 +1353,13 @@ function updateHealth(badge, state) {
   badge.title = state.lastVerifiedUtc ? `Last verified ${state.lastVerifiedUtc}` : '';
 }
 
-function verificationCounts({stats}) {
-  const dropped = Object.entries(stats || {}).reduce((total, [key, count]) =>
-    key.startsWith('dropped') && Number.isInteger(count) ? total + count : total, 0);
-  const verified = stats?.accepted ?? 0;
-  return {verified, dropped, text: `${verified} verified · ${dropped} dropped`};
+function verificationCounts({runStats, stats, usingHistory}) {
+  const verified = runStats?.verifiedTotal ?? stats?.accepted ?? 0;
+  const dropped = runStats?.dropped ?? stats?.dropped ?? 0;
+  const session = COUNT_FORMAT.format(runStats?.sessionVerified ?? stats?.accepted ?? 0);
+  const label = `${COUNT_FORMAT.format(verified)} verified across run`;
+  const context = usingHistory ? `${session} archived batches` : `${session} this session`;
+  return {verified, dropped, text: `${label} · ${context} · ${COUNT_FORMAT.format(dropped)} dropped`};
 }
 
 function countersFor(state) {
@@ -1025,31 +1379,388 @@ function countersFor(state) {
   };
 }
 
-function createCounters() {
+const DAY_MS = 86_400_000;
+const HISTORY_VALUE_FORMAT = new Intl.NumberFormat('en', {maximumSignificantDigits: 21});
+const HISTORY_TICK_FORMAT = new Intl.NumberFormat('en', {maximumFractionDigits: 2});
+const HISTORY_PERCENT_FORMAT = new Intl.NumberFormat('en', {style: 'percent', maximumFractionDigits: 1});
+const HISTORY_METRICS = {
+  PROCESSED: 'Cumulative targets in the selected run’s batch history',
+  'FINDINGS/HR': 'Findings per hour by batch',
+  '24H': 'Findings in the 24 hours ending at each batch',
+  '7D': 'Findings in the seven days ending at each batch',
+  PROJECT: 'Cumulative findings across all runs',
+};
+
+function historyValues(series, metric) {
+  const windowMs = {'24H': DAY_MS, '7D': 7 * DAY_MS}[metric];
+  if (!windowMs) {
+    const field = {PROCESSED: 'runCumulativeTargets', 'FINDINGS/HR': 'ratePerHr', PROJECT: 'cumulativeFindings'}[metric];
+    return series.map(row => row[field]);
+  }
+  let start = 0;
+  let end = 0;
+  let findings = 0;
+  return series.map(row => {
+    while (end < series.length && series[end].finishedMs <= row.finishedMs) findings += series[end++].findings;
+    while (series[start].finishedMs < row.finishedMs - windowMs) findings -= series[start++].findings;
+    return findings;
+  });
+}
+
+function historyProgress(targets, goal) {
+  const count = COUNT_FORMAT.format(targets);
+  return goal > 0
+    ? `${count} / ${COUNT_FORMAT.format(goal)} · ${HISTORY_PERCENT_FORMAT.format(targets / goal)}`
+    : `${count} tgt`;
+}
+
+function historyPlot(guides = false) {
+  const svgNode = (tag, attrs) => {
+    if (!document.createElementNS) return node(tag, attrs);
+    const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value);
+    return el;
+  };
+  const el = svgNode('svg', {viewBox: '0 0 100 100', preserveAspectRatio: 'none', 'aria-hidden': 'true'});
+  const stroke = {'vector-effect': 'non-scaling-stroke'};
+  const line = svgNode('path', stroke);
+  let goalLine, crosshair, ring;
+  if (guides) {
+    for (const y of [0, 50, 100]) {
+      el.append(svgNode('line', {class: 'cl-history-gridline', x1: 0, x2: 100, y1: y, y2: y, ...stroke}));
+    }
+    goalLine = svgNode('line', {class: 'cl-history-goal-line', x1: 0, x2: 100, visibility: 'hidden', ...stroke});
+    crosshair = svgNode('line', {class: 'cl-history-crosshair', y1: 0, y2: 100, visibility: 'hidden', ...stroke});
+    ring = svgNode('circle', {class: 'cl-history-active-ring', visibility: 'hidden', ...stroke});
+    el.append(goalLine);
+  }
+  el.append(line);
+  if (guides) el.append(crosshair, ring);
+  return {
+    el, goalLine, crosshair, ring,
+    draw(rows, values, goal = 0) {
+      const span = rows.at(-1)?.finishedMs - rows[0]?.finishedMs;
+      const max = values.reduce((top, value) => Number.isFinite(value) ? Math.max(top, value) : top, Math.max(1, goal));
+      const points = [];
+      let path = '';
+      let connected = false;
+      for (const [index, row] of rows.entries()) {
+        const value = values[index];
+        if (!Number.isFinite(value)) {
+          connected = false;
+          continue;
+        }
+        const x = span > 0 ? (row.finishedMs - rows[0].finishedMs) / span * 100 : 50;
+        const y = 100 - value / max * 100;
+        points.push({key: `${row.run}/${row.cycle}`, row, value, x, y, tag: row.tag});
+        path += connected ? ` L${x} ${y}` : ` M${x} ${y} h0`;
+        connected = true;
+      }
+      line.setAttribute('d', path.trim());
+      return {points, max};
+    },
+  };
+}
+
+function createHistory(view) {
+  const strip = historyPlot();
+  const bar = button('', () => open('PROCESSED', bar), {
+    class: 'cl-history-bar', 'aria-label': 'Open processed batch history', 'aria-expanded': 'false',
+  });
+  const preview = node('span', {class: 'cl-history-preview-summary', 'aria-hidden': 'true', hidden: ''});
+  bar.append(node('span', {}, 'Batch history'), strip.el, preview);
+  const zoom = node('section', {class: 'cl-history-zoom', 'aria-label': 'Batch history', hidden: ''});
+  const close = button('×', dismiss, {'aria-label': 'Close batch history'});
+  const heading = node('div', {class: 'cl-history-heading'});
+  heading.append(node('h3', {}, 'Batch history'), close);
+  const metrics = node('div', {class: 'cl-history-controls', role: 'group', 'aria-label': 'History metric'});
+  const ranges = node('div', {class: 'cl-history-controls', role: 'group', 'aria-label': 'History range'});
+  const description = node('p', {class: 'cl-caption'});
+  const summary = node('p', {class: 'cl-history-summary'});
+  const stage = node('div', {class: 'cl-history-stage'});
+  const plot = historyPlot(true);
+  const chart = node('div', {class: 'cl-history-chart'});
+  const markers = node('div', {class: 'cl-history-markers', role: 'group', 'aria-label': 'Completed batches'});
+  const goalLabel = node('span', {class: 'cl-history-goal-label', 'aria-hidden': 'true'});
+  const tooltip = node('div', {class: 'cl-history-tooltip', 'aria-hidden': 'true', hidden: ''});
+  const tooltipTime = node('time');
+  const tooltipTag = node('strong');
+  const tooltipValue = node('span');
+  const tooltipProgress = node('span');
+  tooltip.append(tooltipTag, tooltipTime, tooltipValue, tooltipProgress);
+  chart.append(plot.el, markers, goalLabel, tooltip);
+  const xAxis = node('div', {class: 'cl-history-axis cl-history-x-ticks', 'aria-hidden': 'true'});
+  const yAxis = node('div', {class: 'cl-history-y-ticks', 'aria-hidden': 'true'});
+  const yTicks = [1, .5, 0].map(() => node('span', {class: 'cl-history-axis-y'}));
+  yAxis.append(...yTicks);
+  stage.append(yAxis, chart, xAxis);
+  const detail = node('p', {class: 'cl-history-detail', 'aria-live': 'polite'});
+  let series = [];
+  let activeSeries = [];
+  let goals = new Map();
+  let goal = 0;
+  let latestProgress = '';
+  let metric = 'PROCESSED';
+  let range = 'ALL';
+  let selected;
+  let hovered;
+  let focused;
+  let trigger;
+  let points = [];
+  let zoomWindows = [];
+  const metricButtons = Object.keys(HISTORY_METRICS).map(key => {
+    const tab = button(key, () => { metric = key; render(); }, {class: 'cl-history-metric'});
+    metrics.append(tab);
+    return [key, tab];
+  });
+  const rangeButtons = ['ALL', '7D', '24H', 'LAST 10'].map(key => {
+    const control = button(key, () => {
+      range = key;
+      zoomWindows = [];
+      render();
+    }, {class: 'cl-history-range'});
+    ranges.append(control);
+    return [key, control];
+  });
+  const zoomIn = button('+', () => {
+    const span = points.at(-1).row.finishedMs - points[0].row.finishedMs;
+    const center = points.find(point => point.key === selected).row.finishedMs;
+    zoomWindows.push([center - span / 4, center + span / 4]);
+    render();
+    if (zoomIn.disabled) zoomOut.focus();
+  }, {'aria-label': 'Zoom in on selected batch'});
+  const zoomOut = button('−', () => {
+    zoomWindows.pop();
+    render();
+    if (zoomOut.disabled) zoomIn.focus();
+  }, {'aria-label': 'Zoom out of batch history'});
+  ranges.append(zoomIn, zoomOut);
+  zoom.append(heading, metrics, ranges, description, summary, stage, detail);
+  plot.el.addEventListener('pointermove', event => {
+    const {left, width} = plot.el.getBoundingClientRect();
+    if (!width || !points.length) return;
+    const x = (event.clientX - left) / width * 100;
+    const nearest = points.reduce((best, point) => Math.abs(point.x - x) < Math.abs(best.x - x) ? point : best);
+    if (hovered !== nearest.key) highlight(nearest.key);
+  });
+  plot.el.addEventListener('pointerleave', () => highlight());
+  chart.addEventListener('pointerleave', () => highlight());
+  window.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.defaultPrevented && !zoom.hidden && zoom.contains(document.activeElement)) {
+      event.preventDefault();
+      dismiss();
+    }
+  }, {signal: view.events.signal});
+
+  function open(key, control) {
+    if (trigger !== control) trigger?.setAttribute('aria-expanded', 'false');
+    trigger = control;
+    trigger.setAttribute('aria-expanded', 'true');
+    metric = key;
+    zoom.hidden = false;
+    render();
+    close.focus();
+  }
+
+  function dismiss() {
+    zoom.hidden = true;
+    focused = null;
+    highlight();
+    trigger?.setAttribute('aria-expanded', 'false');
+    trigger?.focus();
+    trigger = null;
+  }
+
+  function pointLabels({row, tag, value}) {
+    const time = row.finishedUtc.replace('T', ' ').replace(/Z$/, ' UTC');
+    const unit = metric === 'PROCESSED' ? 'tgt' : metric === 'FINDINGS/HR' ? 'findings/hr' : 'findings';
+    const measurement = `${metric} · ${HISTORY_VALUE_FORMAT.format(value)} ${unit}`;
+    const progress = historyProgress(row.runCumulativeTargets, goals.get(row.run));
+    const delta = `+${COUNT_FORMAT.format(row.targets)} tgt · +${COUNT_FORMAT.format(row.findings)} findings`;
+    return {tag: `[${tag.text}]`, time, measurement, progress: `${progress} · ${delta}`};
+  }
+
+  function highlight(key) {
+    hovered = key;
+    const point = points.find(entry => entry.key === (hovered ?? focused));
+    tooltip.hidden = !point;
+    for (const element of [plot.crosshair, plot.ring]) {
+      element.setAttribute('visibility', point ? 'visible' : 'hidden');
+    }
+    if (!point) return;
+    const {x, y} = point;
+    plot.crosshair.setAttribute('x1', x);
+    plot.crosshair.setAttribute('x2', x);
+    plot.ring.setAttribute('cx', x);
+    plot.ring.setAttribute('cy', y);
+    const {width, height} = plot.el.getBoundingClientRect();
+    plot.ring.setAttribute('r', height ? 800 / height : 5);
+    plot.ring.style.setProperty('--cl-history-ring-scale', width && height ? height / width : 1);
+    const labels = pointLabels(point);
+    tooltipTag.textContent = labels.tag;
+    tooltipTime.dateTime = point.row.finishedUtc;
+    tooltipTime.textContent = labels.time;
+    tooltipValue.textContent = labels.measurement;
+    tooltipProgress.textContent = labels.progress;
+    tooltip.style.setProperty('--cl-history-x', `${x}%`);
+    tooltip.style.setProperty('--cl-history-y', `${y}%`);
+    tooltip.dataset.side = y < 50 ? 'below' : 'above';
+  }
+
+  function render() {
+    const rows = metric === 'PROCESSED' ? activeSeries : series;
+    const values = historyValues(rows, metric);
+    const visible = [];
+    const shown = [];
+    const through = Math.max(Date.now(), rows.at(-1)?.finishedMs ?? 0);
+    const since = through - ({'24H': DAY_MS, '7D': 7 * DAY_MS}[range] ?? Infinity);
+    const [min, max] = zoomWindows.at(-1) ?? [-Infinity, Infinity];
+    for (const [index, row] of rows.entries()) {
+      const time = row.finishedMs;
+      if (time < since || time < min || time > max || (range === 'LAST 10' && index < rows.length - 10)) continue;
+      visible.push(row);
+      shown.push(values[index]);
+    }
+    const showGoal = goal > 0 && (metric === 'PROCESSED' || metric === 'PROJECT');
+    const plotted = plot.draw(visible, shown, showGoal ? goal : 0);
+    points = plotted.points;
+    const point = points.find(entry => entry.key === selected) ?? points.at(-1);
+    selected = point?.key;
+    for (const [key, tab] of metricButtons) tab.setAttribute('aria-pressed', String(key === metric));
+    for (const [key, control] of rangeButtons) control.setAttribute('aria-pressed', String(key === range));
+    zoomIn.disabled = points.length < 2 || points.at(-1).row.finishedMs === points[0].row.finishedMs;
+    zoomOut.disabled = !zoomWindows.length;
+    description.textContent = HISTORY_METRICS[metric];
+    chart.hidden = stage.hidden = !point;
+    summary.hidden = goalLabel.hidden = !showGoal;
+    summary.textContent = showGoal ? `RUN TARGET PROGRESS · ${latestProgress}` : '';
+    plot.goalLine.setAttribute('visibility', showGoal ? 'visible' : 'hidden');
+    if (showGoal) {
+      const y = 100 - goal / plotted.max * 100;
+      plot.goalLine.setAttribute('y1', y);
+      plot.goalLine.setAttribute('y2', y);
+      goalLabel.style.top = `${y}%`;
+      goalLabel.textContent = `GOAL · ${COUNT_FORMAT.format(goal)} tgt`;
+    }
+    yTicks.forEach((label, index) => { label.textContent = HISTORY_TICK_FORMAT.format(plotted.max * (1 - index / 2)); });
+    const landmarks = points.length ? [points[0]] : [];
+    if (points.length > 2) landmarks.push(points[Math.floor((points.length - 1) / 2)]);
+    if (points.length > 1) landmarks.push(points.at(-1));
+    keyed(xAxis, landmarks, entry => entry.key, () => node('time', {class: 'cl-history-axis-x'}),
+      (label, {row, tag}, index) => {
+        label.dataset.position = index === 0 ? 'start' : index === landmarks.length - 1 ? 'end' : 'middle';
+        label.dateTime = row.finishedUtc;
+        label.textContent = `[${tag.text}] ${row.finishedUtc.slice(5, 16).replace('T', ' ')} UTC`;
+      });
+    const milestoneKeys = new Set(landmarks.map(({key}) => key));
+    const peak = points.reduce((best, entry) => !best || entry.value >= best.value ? entry : best, null);
+    const focusedControl = document.activeElement;
+    keyed(markers, points, entry => entry.key, ({key}) => {
+      const control = button('', () => {
+        selected = key;
+        render();
+      }, {class: 'cl-history-point'});
+      control.addEventListener('pointerenter', () => highlight(key));
+      control.addEventListener('pointerleave', () => highlight());
+      control.addEventListener('focus', () => {
+        focused = key;
+        highlight();
+      });
+      control.addEventListener('blur', () => {
+        focused = null;
+        highlight(hovered);
+      });
+      return control;
+    }, (control, entry) => {
+      const {key, row, tag, x, y} = entry;
+      control.style.left = `${x}%`;
+      control.style.top = `${y}%`;
+      control.dataset.shard = tag.shard;
+      control.dataset.milestone = String(milestoneKeys.has(key));
+      control.dataset.peak = String(key === peak?.key);
+      const labels = pointLabels(entry);
+      control.setAttribute('aria-label',
+        `${labels.tag} ${row.cycle} · ${labels.time} · ${labels.measurement} · ${labels.progress}`);
+      control.setAttribute('aria-pressed', String(key === selected));
+    });
+    if (focusedControl?.matches('.cl-history-point') && !focusedControl.isConnected) {
+      focused = null;
+      close.focus();
+    }
+    highlight(points.some(entry => entry.key === hovered) ? hovered : null);
+    let message = metric === 'FINDINGS/HR' && visible.length
+      ? 'No batch rates available in this range.' : 'No completed batches in this range.';
+    if (point) {
+      const {row, value} = point;
+      const rate = Number.isFinite(row.ratePerHr) ? `${row.ratePerHr}/hr` : 'Rate unavailable';
+      message = `${row.cycle} · ${row.finishedUtc} · ${row.targets} targets · ${row.findings} findings · ${rate} · ` +
+        `Cumulative ${row.cumulativeTargets} targets / ${row.cumulativeFindings} findings`;
+      if (metric === '24H' || metric === '7D') message += ` · ${value} findings over ${metric.toLowerCase()}`;
+    }
+    if (detail.textContent !== message) detail.textContent = message;
+  }
+
+  function update(state) {
+    const batchIndexes = new Map();
+    series = (state.rollups?.historySeries ?? []).map(row => {
+      const index = batchIndexes.get(row.run) ?? 0;
+      batchIndexes.set(row.run, index + 1);
+      return {...row, tag: formatBatchHeader(row.cycle, index)};
+    });
+    activeSeries = series.filter(row => row.run === state.activeRun);
+    const runs = list(state.runs);
+    const active = runs.find(run => run.run === state.activeRun);
+    goals = new Map(runs.map(run => [run.run, run.total_targets]));
+    goal = Number.isFinite(state.goal) && state.goal > 0 ? state.goal : 0;
+    goals.set(state.activeRun, goal);
+    const live = !state.usingHistory && active?.live && !active.history;
+    const targets = Math.max(activeSeries.at(-1)?.runCumulativeTargets ?? 0, (live && active.recorded_targets) || 0);
+    const batches = Math.max(activeSeries.length, (live && active.n_batches) || 0);
+    latestProgress = historyProgress(targets, goal);
+    strip.draw(activeSeries, historyValues(activeSeries, 'PROCESSED'));
+    preview.hidden = !goal && !batches;
+    preview.textContent = `${latestProgress} · ${COUNT_FORMAT.format(batches)} ${batches === 1 ? 'batch' : 'batches'}`;
+    bar.setAttribute('aria-label', preview.hidden ? 'Open processed batch history' :
+      `Open processed batch history · ${preview.textContent}`);
+    if (!zoom.hidden) render();
+  }
+
+  return {bar, zoom, open, update};
+}
+
+function createCounters(view) {
   const fsm = createTelemetryFSM();
   const signatureCounts = createTelemetryFSM();
-  const el = node('dl', {class: 'cl-totals', 'aria-label': 'Sweep telemetry'});
+  const el = node('section', {class: 'cl-totals', 'aria-label': 'Sweep telemetry'});
+  const head = node('div', {class: 'cl-panel-head'});
+  head.append(node('h2', {}, 'Sweep Telemetry'));
+  const stats = node('dl', {class: 'cl-stat-grid'});
+  const history = createHistory(view);
   const labels = ['PROCESSED / GOAL', 'BATCHES', 'T0 NULL', 'T1/T2 CANDIDATES', 'T3 HOLDS', 'VERIFIED / DROPPED'];
   const values = labels.map(label => {
     const cell = node('div', {class: 'cl-stat'});
     const dd = node('dd');
     cell.append(node('dt', {}, label), dd);
-    el.append(cell);
+    stats.append(cell);
     return dd;
   });
+  const processedControl = button('—', () => history.open('PROCESSED', processedControl), {
+    class: 'cl-processed-history', 'aria-expanded': 'false', title: 'Open processed batch history',
+  });
+  values[0].append(processedControl);
   const pair = node('span', {'aria-hidden': 'true'});
   const verification = node('span', {class: 'cl-sr-only'});
   values[5].append(pair, verification);
   const cadence = node('div', {class: 'cl-cadence', role: 'group', 'aria-label': 'Findings rate and period totals'});
   const cadenceItems = ['FINDINGS/HR', '24H', '7D', 'PROJECT'].map(title => {
-    const item = node('span', {class: 'cl-cadence-item'});
+    const item = button('', () => history.open(title, item), {class: 'cl-cadence-item', 'aria-expanded': 'false'});
     const labelEl = node('span', {class: 'cl-cadence-label'}, title);
     const valEl = node('strong', {class: 'cl-cadence-value'}, '—');
     item.append(labelEl, valEl);
     cadence.append(item);
     return {item, valEl};
   });
-  el.append(cadence);
+  el.append(head, stats, cadence, history.bar, history.zoom);
   let goal;
   const formatter = new Intl.NumberFormat('en', {maximumFractionDigits: 0});
   const rateFmt = new Intl.NumberFormat('en', {minimumFractionDigits: 1, maximumFractionDigits: 1});
@@ -1063,7 +1774,9 @@ function createCounters() {
     const counts = verificationCounts(state);
     signatureCounts.setTargets({processed: counts.verified, closed: counts.dropped});
     verification.textContent = counts.text;
+    values[5].title = counts.text;
     const r = state.rollups;
+    history.update(state);
     if (r) {
       const rateText = r.rateFindingsPerHr == null ? '—' : `${rateFmt.format(r.rateFindingsPerHr)}/hr`;
       cadenceItems[0].valEl.textContent = rateText;
@@ -1080,9 +1793,9 @@ function createCounters() {
   }
 
   function updateVerification(state) {
-    const {verified, dropped} = verificationCounts(state);
+    const {dropped} = verificationCounts(state);
     fsm.setMetrics({lastVerifiedUtc: state.lastVerifiedUtc, expectedIntervalS: state.expectedIntervalS,
-      verified, dropped, nowMs: Date.now()});
+      verified: state.stats.accepted, dropped, nowMs: Date.now()});
     fsm.setHealth(state.connState);
   }
 
@@ -1100,10 +1813,17 @@ function createCounters() {
       `${number(processed)} / ${goal == null ? '—' : number(goal)}`,
       number(batches), number(T0), `${number(T1)} / ${number(T2)}`, number(T3),
     ];
-    for (const [i, label] of labels.entries()) if (values[i].textContent !== label) values[i].textContent = label;
+    for (const [i, label] of labels.entries()) {
+      const value = i === 0 ? processedControl : values[i];
+      if (value.textContent !== label) value.textContent = label;
+    }
+    const processedLabel = `Processed / goal · ${labels[0]} · Open batch history`;
+    if (processedControl.getAttribute('aria-label') !== processedLabel) {
+      processedControl.setAttribute('aria-label', processedLabel);
+    }
   }
 
-  return {el, fsm, update, updateVerification, step, paint};
+  return {el, head, fsm, update, updateVerification, step, paint};
 }
 
 function createSummary(view, fullUrl) {
@@ -1127,21 +1847,41 @@ function createSummary(view, fullUrl) {
     environment.hidden = !context.some(Boolean);
     environment.textContent = context.filter(Boolean).join(' · ');
     updateHealth(badge, state);
-    counters.textContent = verificationCounts(state).text;
+    counters.title = counters.textContent = verificationCounts(state).text;
   }
   return {el, update};
 }
 
 const SUMMARY_TIERS = ['T3', 'T2', 'T1', 'T0', 'closed', 'incomplete'];
+const MAX_SUMMARY_CELLS_PER_BATCH = 1000;
+
+function preferredLiveTarget(targets, finished) {
+  const rank = row => ({T3: 4, T2: 3, T1: 2, T0: 1}[row.tier] ?? 0) + (row.depth_ppm > 0 ? .5 : 0);
+  return targets.reduce((best, target) => {
+    if (!best) return target;
+    const targetDate = finished?.get(target.batch);
+    const bestDate = finished?.get(best.batch);
+    if (Number.isFinite(targetDate) && Number.isFinite(bestDate) && targetDate !== bestDate) {
+      return targetDate > bestDate ? target : best;
+    }
+    return rank(target) >= rank(best) ? target : best;
+  }, null);
+}
 
 function modelFor(state) {
   const workers = list(state.workers);
   const targets = list(state.targets);
   const batches = list(state.batches);
-  const columns = new Map(batches.map(batch => [batch.cycle, {cycle: batch.cycle, targets: []}]));
+  const columns = new Map(batches.map(batch => [batch.cycle, {cycle: batch.cycle, counts: batch.counts, targets: []}]));
+  const activeBatch = batchId(state.activeBatch);
+  const live = isLive(state);
+  const pending = new Set([...targets.map(target => target.batch), ...list(state.activeCycles)]);
+  const pendingOrder = [...pending].filter(Boolean).sort((a, b) => CYCLE_ORDER.compare(a, b) || a.localeCompare(b, 'en'));
+  for (const cycle of pendingOrder) {
+    if (!columns.has(cycle)) columns.set(cycle, {cycle, targets: []});
+  }
   for (const target of targets) {
     if (!target.batch) continue;
-    if (!columns.has(target.batch)) columns.set(target.batch, {cycle: target.batch, targets: []});
     columns.get(target.batch).targets.push(target);
   }
   for (const batch of batches) {
@@ -1150,17 +1890,25 @@ function modelFor(state) {
     const suffix = /-b(\d+)$/.exec(batch.cycle);
     const shortBatch = suffix ? `b${suffix[1]}` : batch.cycle;
     const namedByTier = new Map();
+    const unmatched = [];
     for (const target of col.targets) {
-      const key = outcome(target);
-      namedByTier.set(key, (namedByTier.get(key) || 0) + 1);
+      const used = namedByTier.get(target.tier) ?? 0;
+      if (used < (batch.counts[target.tier] ?? 0)) namedByTier.set(target.tier, used + 1);
+      else unmatched.push(target);
     }
-    const batchTotal = SUMMARY_TIERS.reduce((sum, tier) => sum + Math.min(20, Number(batch.counts[tier]) || 0), 0);
+    for (const target of unmatched) {
+      const key = outcome(target);
+      const used = namedByTier.get(key) ?? 0;
+      if (used < (batch.counts[key] ?? 0)) namedByTier.set(key, used + 1);
+    }
+    const batchTotal = SUMMARY_TIERS.reduce((sum, tier) => sum + (batch.counts[tier] ?? 0), 0);
+    let remainingSlots = Math.min(MAX_SUMMARY_CELLS_PER_BATCH, batchTotal - col.targets.length);
     for (const tier of SUMMARY_TIERS) {
-      const remainingSlots = Math.max(0, batchTotal - col.targets.length);
-      if (!remainingSlots) break;
-      const total = Math.min(20, Number(batch.counts[tier]) || 0);
-      const already = namedByTier.get(tier) || 0;
+      if (remainingSlots <= 0) break;
+      const total = batch.counts[tier] ?? 0;
+      const already = namedByTier.get(tier) ?? 0;
       const missing = Math.min(remainingSlots, Math.max(0, total - already));
+      remainingSlots -= missing;
       for (let i = 1; i <= missing; i += 1) {
         col.targets.push({
           slug: `${batch.cycle}-${tier.toLowerCase()}-${already + i}`,
@@ -1176,29 +1924,27 @@ function modelFor(state) {
       }
     }
   }
-  const activeBatch = batchId(state.activeBatch);
-  const live = isLive(state);
-  if (live && workers.length && activeBatch && activeBatch !== 'idle' && !columns.has(activeBatch)) {
-    columns.set(activeBatch, {cycle: activeBatch, targets: []});
-  }
   const worker = workers.find(entry => entry.lane === state.selectedWorkerLane);
-  const filterBatch = live ? null : activeBatch;
-  const visible = targets.filter(target => (!filterBatch || target.batch === filterBatch) &&
-    (state.selectedWorkerLane == null || workerTarget(worker, target)));
-  return {workers, targets, columns: [...columns.values()], visible};
+  const ordered = [...columns.values()];
+  const selectable = targets.filter(target => !worker || workerTarget(worker, target));
+  const batchTargets = live ? [] : selectable.filter(target => target.batch === activeBatch);
+  const visible = batchTargets.length ? batchTargets : selectable;
+  const batchTags = new Map(ordered.map(({cycle}, index) => [cycle, formatBatchHeader(cycle, index).text]));
+  return {workers, worker, targets, columns: ordered, visible, selectable, batchTags};
 }
 
 const mounted = new WeakMap();
 
-export function mountLiveDiagrams(root) {
+export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
   if (mounted.has(root)) return mounted.get(root);
   const compact = root.dataset.mode === 'compact';
   const historyUrl = root.dataset.historyUrl;
   const streamUrl = root.dataset.streamUrl || null;
   const fullUrl = safeUrl(root.dataset.fullUrl, document.baseURI);
-  const engine = createLiveEngine({historyUrl, streamUrl});
+  const engine = providedEngine ?? createLiveEngine({historyUrl, streamUrl});
   const events = new AbortController();
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const forcedColors = window.matchMedia('(forced-colors: active)');
   const backdrop = compact ? null : node('canvas', {class: 'cl-backdrop', 'aria-hidden': 'true'});
   const backdropFsm = backdrop ? createBackdropFSM() : null;
   const consoleEl = node('div', {class: compact ? 'cl-console cl-console-compact' : 'cl-console'});
@@ -1217,26 +1963,34 @@ export function mountLiveDiagrams(root) {
   let hovered = null;
   let current = null;
   let workerStages = new Map();
-  let pulseCycle;
-  let backdropBatch;
+  let observedRun = null;
+  const observedCycles = new Set();
   let backdropFramePending = false;
   let backdropSurface;
-  let pinnedBatch = null;
+  let pinnedRecord = null;
+  let pinned = null;
+  let latest = null;
   let audio = null;
   let skyCatalogue = null;
   let cupola = null;
   let cupolaOpening = false;
+  let cupolaToken = 0;
+  let welcome = null;
+  const tierFilter = new Set(SKY_TIERS);
 
   const view = {
-    compact, engine, events, state: engine.getState(), requestPaint, pin, toggleCupola,
+    compact, engine, events, state: engine.getState(), requestPaint, pin, unpin, clearPin, toggleCupola,
+    tierFilter, toggleTier,
+    isTierVisible(target) {
+      const closed = /^(?:closed|reject(?:ed)?)(?:$|[ _-])/i.test(target.disposition ?? '');
+      return tierFilter.has(closed ? 'closed' : target.tier);
+    },
+    openXo() { welcome?.open(); },
     get audio() { return audio; },
     get model() { return model; },
-    get pinned() {
-      const slug = targetId(view.state.activeTarget);
-      if (!slug) return undefined;
-      const batch = batchId(view.state.activeBatch) || pinnedBatch;
-      return model.targets.find(target => target.slug === slug && target.batch === batch) ||
-        model.targets.find(target => target.slug === slug);
+    get pinned() { return pinned; },
+    clearPreview(owner) {
+      if (pointerPreview && pointerPreview.owner !== owner) view.preview(pointerPreview.owner, null);
     },
     preview(owner, target) {
       if (target) {
@@ -1262,18 +2016,25 @@ export function mountLiveDiagrams(root) {
       action();
       if (compact) return;
       const state = view.state;
+      const pinned = view.pinned;
       const hash = formatDeepLink({
         run: runId(state.activeRun) || (isLive(state) ? 'v7' : undefined),
-        batch: batchId(state.activeBatch),
-        target: targetId(state.activeTarget), mode: isLive(state) ? 'live' : 'replay',
+        batch: pinned?.batch ?? batchId(state.activeBatch),
+        target: pinned?.summary || pinned?.workerOnly ? undefined : pinned?.slug, mode: isLive(state) ? 'live' : 'replay',
       });
       if (window.location.hash !== hash) window.history.replaceState(null, '', hash);
     },
-    stepTarget(delta) {
-      const {visible} = model;
+    selectBatch(batch) {
+      view.navigate(() => engine.selectBatch(batchId(view.state.activeBatch) === batch ? null : batch));
+    },
+    adjacentTarget(delta) {
+      const {selectable} = model;
       const pinnedKey = cellKey(view.pinned);
-      const current = visible.findIndex(target => cellKey(target) === pinnedKey);
-      pin(visible[current + delta]);
+      const current = selectable.findIndex(target => cellKey(target) === pinnedKey);
+      return current === -1 ? (delta < 0 ? selectable.at(-1) : selectable[0]) : selectable[current + delta];
+    },
+    stepTarget(delta) {
+      pin(view.adjacentTarget(delta));
     },
   };
   let model = modelFor(view.state);
@@ -1281,25 +2042,34 @@ export function mountLiveDiagrams(root) {
   const card = createPunchCard(view, fullUrl);
   const summary = compact ? createSummary(view, fullUrl) : null;
   const toolbar = compact ? null : createToolbar(view);
+  let synth = null;
+  const audioBaseUrl = safeUrl(root.dataset.audioUrl, document.baseURI);
   audio = compact ? null : createObservatoryAudio({
-    audioBase: root.dataset.audioUrl || null,
+    audioBase: audioBaseUrl?.href ?? null,
     manifestUrl: root.dataset.audioManifest || null,
     originBase: document.baseURI,
     win: window,
     doc: document,
-    onChange: () => toolbar?.updateAudio(),
+    onChange: () => synth?.update(),
   });
-  const counters = compact ? null : createCounters();
+  const voiceBase = audioBaseUrl ? new URL('xo/', audioBaseUrl).href : new URL('./audio/xo/', import.meta.url).href;
+  const avatarUrl = root.dataset.xoAvatar ? safeUrl(root.dataset.xoAvatar, document.baseURI)?.href
+    : (audioBaseUrl ? new URL('../img/ava-xo-px.png', audioBaseUrl).href : new URL('./img/ava-xo-px.png', import.meta.url).href);
+  const xoVoice = compact ? null : createXoVoice({voiceBase, audio, win: window});
+  const counters = compact ? null : createCounters(view);
   const bus = compact ? null : createBus(view);
   const sky = compact ? null : createAstrolabe(view);
+  synth = compact ? null : createAudioSynth(view);
   const inspector = compact ? null : createInspector(view);
   const loop = createAnimLoop({onFrame: render, reducedMotion, win: window, doc: document});
   if (compact) {
     consoleEl.append(card.el, summary.el);
   } else {
     const hero = node('div', {class: 'cl-grid-panels cl-hero-deck'});
+    const heroLeft = node('div', {class: 'cl-hero-left'});
     const lower = node('div', {class: 'cl-grid-panels cl-lower-deck'});
-    hero.append(sky.el, inspector.el);
+    heroLeft.append(sky.el, synth.el);
+    hero.append(heroLeft, inspector.el);
     lower.append(card.el, bus.el);
     consoleEl.append(toolbar.el, historyNote, hero, counters.el, lower);
     root.append(backdrop);
@@ -1307,12 +2077,40 @@ export function mountLiveDiagrams(root) {
   consoleEl.append(status);
   root.append(consoleEl);
 
+  if (!compact) {
+    let storage;
+    try { storage = window.localStorage; } catch { storage = null; }
+    welcome = createXoWelcome(consoleEl, {storage, avatarUrl, voice: xoVoice});
+    for (const [key, part] of [
+      ['astrolabe', sky], ['audio', synth], ['inspector', inspector], ['punchcard', card], ['bus', bus], ['counters', counters],
+    ]) {
+      attachXoHelp(part.head, key, {root: consoleEl, signal: view.events.signal, avatarUrl, voice: xoVoice});
+    }
+  }
+
+  function toggleTier(tier) {
+    if (tier === 'ALL') {
+      for (const value of SKY_TIERS) tierFilter.add(value);
+    } else if (SKY_TIERS.includes(tier)) {
+      if (!tierFilter.delete(tier)) tierFilter.add(tier);
+    } else {
+      return;
+    }
+    if (pointerPreview && pointerPreview.owner.parentNode === sky.surface && !view.isTierVisible(pointerPreview.target)) {
+      view.preview(pointerPreview.owner, null);
+    }
+    dirty = previewDirty = true;
+    requestPaint();
+  }
+
   function closeCupola() {
+    cupolaToken += 1;
     cupolaOpening = false;
     if (cupola) {
       const active = cupola;
       cupola = null;
       active.destroy();
+      view.clearPreview();
     }
     toolbar?.updateCupola(false);
   }
@@ -1324,37 +2122,82 @@ export function mountLiveDiagrams(root) {
       return;
     }
     cupolaOpening = true;
+    const token = ++cupolaToken;
     toolbar?.updateCupola(true);
     import('./cygnus-live-cupola.js').then(mod => {
-      if (!cupolaOpening || events.signal.aborted) return;
+      if (token !== cupolaToken || events.signal.aborted) return;
       cupolaOpening = false;
       cupola = mod.mountSpaceCupola(document.body, {
         catalogue: skyCatalogue,
-        targets: model.targets,
-        workers: model.workers,
-        pinned: view.pinned ?? null,
+        ...cupolaData(),
+        avatarUrl,
+        xoVoice,
+        onToggleTier: toggleTier,
         onSelectTarget: target => pin(target),
-        onClose: () => closeCupola(),
+        onUnpin: () => unpin(),
+        onClose: () => { if (token === cupolaToken) closeCupola(); },
       });
       if (view.pinned) cupola.focusTarget(view.pinned);
     }).catch(() => {
-      closeCupola();
+      if (token === cupolaToken) closeCupola();
     });
   }
 
+  function cupolaData() {
+    const targets = [...model.visible];
+    for (const worker of model.workers) {
+      if (!worker.target || worker.stage === 'idle' || (model.worker && model.worker !== worker) ||
+          !Number.isFinite(worker.ra_deg) || !Number.isFinite(worker.dec_deg)) continue;
+      const event = view.state.recentEvents.findLast(row => row.lane === worker.lane &&
+        row.stage === worker.stage && row.target === worker.target);
+      if (targets.some(target => workerTarget(worker, target) && (!event || target.batch === event.cycle))) continue;
+      targets.push({
+        workerOnly: true, slug: event?.slug ?? `lane-${worker.lane}/${worker.target}`, batch: event?.cycle ?? null,
+        name: worker.target, tic: event?.tic ?? null, ra_deg: worker.ra_deg, dec_deg: worker.dec_deg,
+      });
+    }
+    const pinned = view.pinned;
+    if (pinned && !pinned.summary && !targets.some(row => cellKey(row) === cellKey(pinned))) targets.push(pinned);
+    return {targets, workers: model.workers, pinned, selectedLane: view.state.selectedWorkerLane, tierFilter: [...tierFilter]};
+  }
+
+  function resolvePin() {
+    pinned = pinnedRecord;
+    if (!pinnedRecord || pinnedRecord.summary) return;
+    const exact = model.targets.find(target => target.slug === pinnedRecord.slug && target.batch === pinnedRecord.batch);
+    if (exact) pinned = pinnedRecord = exact;
+  }
+
+  function syncRecordedPin() {
+    const target = pinned && !pinned.summary && !pinned.workerOnly ? pinned : null;
+    const slug = target?.slug ?? null;
+    const batch = target?.batch ?? null;
+    if (slug !== view.state.activeTarget || batch !== view.state.activeTargetBatch) {
+      engine.selectTarget(slug, batch);
+    }
+  }
+
+  function setPin(target) {
+    pinnedRecord = target;
+    if (!target) card?.resetReveal();
+    resolvePin();
+    pointerPreview = null;
+    dirty = previewDirty = true;
+    syncRecordedPin();
+    requestPaint();
+  }
+
+  function clearPin() { setPin(null); }
+
+  function unpin() { view.navigate(clearPin); }
+
   function pin(target) {
     if (!target) return;
-    pinnedBatch = target.batch ?? null;
     if (audio) {
       if (Number.isFinite(target.depth_ppm) && target.depth_ppm > 0) audio.playTransitDip(target.depth_ppm);
       else audio.playSwitchClick(true);
     }
-    view.navigate(() => {
-      const cycle = batchId(view.state.activeBatch);
-      if (!isLive(view.state) && cycle && target.batch && cycle !== target.batch) engine.selectBatch(target.batch);
-      engine.selectTarget(target.slug);
-    });
-    cupola?.update({targets: model.targets, workers: model.workers, pinned: view.pinned ?? target});
+    view.navigate(() => setPin(target));
   }
 
   function readLink() {
@@ -1374,6 +2217,7 @@ export function mountLiveDiagrams(root) {
   }
 
   function armPendingLinkTimeout() {
+    if (!historySettled && pendingLink.target && !pendingLink.run && pendingLink.mode !== 'live') return;
     pendingLinkTimer ??= window.setTimeout(clearPendingLink, 15_000);
   }
 
@@ -1381,9 +2225,24 @@ export function mountLiveDiagrams(root) {
     if (applyingLink || !pendingLink) return;
     const {run, batch, target, mode} = pendingLink;
     const activeRun = runId(view.state.activeRun);
-    const requestedRun = run || (mode === 'live' ? 'v7' : activeRun);
-    const entry = list(view.state.runs).find(entry => runId(entry) === requestedRun);
+    let requestedRun = run || (mode === 'live' ? 'v7' : activeRun);
     const wantsLive = mode === 'live';
+    let wantsHistory = false;
+    if (!run && target && !wantsLive &&
+        !model.targets.some(row => row.slug === target && (!batch || row.batch === batch))) {
+      if (historySettled) {
+        const historicalRun = engine.findHistoryRun(target, batch);
+        if (historicalRun) {
+          requestedRun = historicalRun;
+          wantsHistory = true;
+        }
+      }
+      if (!wantsHistory) {
+        armPendingLinkTimeout();
+        return;
+      }
+    }
+    const entry = list(view.state.runs).find(entry => runId(entry) === requestedRun);
     if (wantsLive) {
       if (!entry?.live) {
         armPendingLinkTimeout();
@@ -1395,9 +2254,17 @@ export function mountLiveDiagrams(root) {
     }
     applyingLink = true;
     try {
-      if (wantsLive || (entry?.live && !entry?.history)) {
+      if (wantsLive || (!wantsHistory && entry?.live &&
+          (!entry.history || (!run && !view.state.usingHistory && activeRun === requestedRun)))) {
         const live = mode !== 'replay';
-        if (engine.selectLiveFrame(requestedRun, {batch, target, live})) {
+        const atHead = live && isLive(view.state) && activeRun === requestedRun;
+        const current = atHead && target && model.targets.find(row => row.slug === target && (!batch || row.batch === batch));
+        if (current) {
+          setPin(current);
+          clearPendingLink();
+        } else if (engine.selectLiveFrame(requestedRun, {batch, target, live})) {
+          const selected = model.targets.find(row => row.slug === target && (!batch || row.batch === batch));
+          setPin(selected ?? null);
           clearPendingLink();
         } else {
           armPendingLinkTimeout();
@@ -1406,11 +2273,10 @@ export function mountLiveDiagrams(root) {
         return;
       }
       clearPendingLink();
-      if (entry && (activeRun !== requestedRun || (entry.history && view.state.host))) engine.selectRun(requestedRun);
-      if (mode === 'replay' && isLive(view.state)) engine.pause();
+      if (entry && (activeRun !== requestedRun || (entry.history && !view.state.usingHistory))) engine.selectRun(requestedRun);
+      if (view.state.cursorMode === 'SCRUB' || (mode === 'replay' && isLive(view.state))) engine.pause();
       if (batch) engine.selectBatch(batch);
-      if (target) engine.selectTarget(target);
-      else if (view.state.activeTarget) engine.selectTarget(null);
+      setPin(model.targets.find(row => row.slug === target && (!batch || row.batch === batch)) ?? null);
     } finally {
       applyingLink = false;
     }
@@ -1432,10 +2298,20 @@ export function mountLiveDiagrams(root) {
     if (dirty) {
       dirty = false;
       const state = view.state;
+      const run = runId(state.activeRun);
+      if (run !== observedRun) {
+        observedRun = run;
+        observedCycles.clear();
+      }
+      for (const {cycle} of model.columns) {
+        if (!observedCycles.has(cycle)) batchChanged ||= isLive(state);
+        observedCycles.add(cycle);
+      }
       const counts = counters ? countersFor(state) : null;
-      card.update(model);
+      card.update(model, batchChanged);
       summary?.update(model);
       toolbar?.update();
+      synth?.update();
       counters?.update(state, counts);
       sky?.update(model);
       if (bus) {
@@ -1457,15 +2333,10 @@ export function mountLiveDiagrams(root) {
           targetsPerSec, activeWorkers: model.workers.length, live, playing: running, health: state.connState,
         });
         backdropFsm.setMotion({speed: replaySpeed, playing: running, live, utc: state.activeUtc});
-        const cycle = batchId(state.activeBatch) || model.columns.at(-1)?.cycle;
-        const batch = cycle ? `${runId(state.activeRun)}/${cycle}` : null;
-        batchChanged = batch !== null && batch !== backdropBatch;
-        backdropBatch = batch;
         const nextStages = new Map(model.workers.map(worker => [worker.lane, worker.stage]));
-        const latestCycle = model.columns.at(-1)?.cycle;
         const advancedStage = [...nextStages].find(([lane, stage]) =>
           workerStages.has(lane) && workerStages.get(lane) !== stage);
-        if ((latestCycle && latestCycle !== pulseCycle) || advancedStage) {
+        if (batchChanged || advancedStage) {
           bus.fsm.triggerBurst();
           sky.fsm.triggerStagePulse();
           if (audio) {
@@ -1474,24 +2345,26 @@ export function mountLiveDiagrams(root) {
           }
         }
         workerStages = nextStages;
-        pulseCycle = latestCycle;
       }
       const message = [isLive(state) ? 'Live' : 'Replay', state.connState.toLowerCase(),
         runId(state.activeRun), view.pinned && `Pinned ${targetName(view.pinned)}`,
         historyNote.hidden ? null : historyNote.textContent].filter(Boolean).join(' · ');
       if (status.textContent !== message) status.textContent = message;
+      cupola?.update(cupolaData());
     }
     if (previewDirty) {
       previewDirty = false;
       if (pointerPreview && !pointerPreview.owner.isConnected) pointerPreview = null;
       hovered = pointerPreview ? (pointerPreview.target?.summary ? pointerPreview.target :
         model.targets.find(target => cellKey(target) === cellKey(pointerPreview.target))) : null;
-      current = hovered ?? view.pinned ?? null;
+      const pinned = view.pinned;
+      const livePreview = isLive(view.state) ? latest : null;
+      const isHover = hovered && cellKey(hovered) !== cellKey(pinned);
+      current = isHover ? hovered : pinned ?? livePreview;
       const skyCurrent = current?.summary ? null : current;
       card.updatePreview(current, pointerPreview?.owner.matches('.cl-punch-cell, .cl-punch-summary') ? hovered : null);
-      sky?.updatePreview(skyCurrent);
-      inspector?.update(skyCurrent);
-      cupola?.update({targets: model.targets, workers: model.workers, pinned: view.pinned ?? null});
+      sky?.updatePreview(skyCurrent, hovered);
+      inspector?.update(current, isHover ? 'hover' : pinned ? 'pinned' : 'latest');
     }
     colors ??= palette(root);
     if (backdropFsm) {
@@ -1514,24 +2387,45 @@ export function mountLiveDiagrams(root) {
     bus?.paint(colors);
     inspector?.paint(colors, current?.summary ? null : current);
     sky?.paint(colors, hovered?.summary ? null : hovered);
+    synth?.paint(colors);
     counters?.paint();
     toolbar?.paint(colors, counters.fsm);
   }
 
   const unsubscribe = engine.subscribe(state => {
     const prevAccepted = view.state.stats.accepted;
-    const prevDropped = view.state.stats.dropped;
+    const prevDropped = verificationCounts(view.state).dropped;
     if (backdropFsm && isLive(state) && state.stats.accepted > prevAccepted) {
       backdropFramePending = true;
     }
+    const sameRun = runId(state.activeRun) === runId(view.state.activeRun);
+    const previous = sameRun && isLive(view.state) ? model.targets : [];
+    if (!sameRun) pinnedRecord = null;
     view.state = state;
     model = modelFor(state);
+    if (isLive(state)) {
+      const available = model.targets.find(target => cellKey(target) === cellKey(latest));
+      const finished = new Map(list(state.batches).map(batch => [batch.cycle, Date.parse(batch.finished_utc)]));
+      const known = new Set(previous.map(cellKey));
+      const incoming = model.targets.filter(target => !known.has(cellKey(target)));
+      // A catalogue refresh can add rows older than the target already on screen.
+      const sameHead = state.stats.accepted === prevAccepted;
+      const newRows = sameHead && available ? [available, ...incoming.filter(target =>
+        target.batch === available.batch ||
+        finished.get(target.batch) > (finished.get(available.batch) ?? Date.parse(state.activeUtc)))] : incoming;
+      latest = preferredLiveTarget(newRows, sameHead ? finished : null) ??
+        available ?? preferredLiveTarget(model.targets, finished);
+    } else {
+      latest = null;
+    }
+    const wasWorkerPin = pinnedRecord?.workerOnly;
+    resolvePin();
     counters?.updateVerification(state);
     if (audio && isLive(state)) {
       if (state.stats.accepted > prevAccepted) {
         const tier = model.targets.at(-1)?.tier || 'T0';
         audio.playFramePing({freshness: counters?.fsm.getState().freshness ?? 1, tier});
-      } else if (state.stats.dropped > prevDropped) {
+      } else if (verificationCounts(state).dropped > prevDropped) {
         audio.playFramePing({dropped: true});
       }
     }
@@ -1541,21 +2435,24 @@ export function mountLiveDiagrams(root) {
       engine.goLive();
     }
     applyLink();
+    if (wasWorkerPin && pinned && !pinned.workerOnly) syncRecordedPin();
     requestPaint();
   });
 
   const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(resizeSurfaces) : null;
   if (backdrop) resize?.observe(backdrop);
-  for (const part of [card, bus, sky, inspector]) {
+  for (const part of [card, bus, sky, synth, inspector]) {
     if (part) resize?.observe(part.surface);
   }
-  const theme = new MutationObserver(() => {
+  function updatePalette() {
     colors = null;
     resizeSurfaces();
-  });
+  }
+  const theme = new MutationObserver(updatePalette);
   for (let el = root; el; el = el.parentElement) {
     theme.observe(el, {attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-color-scheme']});
   }
+  forcedColors.addEventListener?.('change', updatePalette, {signal: events.signal});
   window.addEventListener('resize', resizeSurfaces, {signal: events.signal});
   const clockInterval = toolbar ? window.setInterval(() => {
     if (reducedMotion.matches) requestPaint();
@@ -1581,7 +2478,9 @@ export function mountLiveDiagrams(root) {
 
   function destroy() {
     events.abort();
+    welcome?.destroy();
     closeCupola();
+    xoVoice?.destroy();
     clearPendingLink();
     resize?.disconnect();
     theme.disconnect();

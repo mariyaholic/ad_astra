@@ -207,12 +207,15 @@ function createOrbit(initialTilt, minTilt, maxTilt, sensitivity) {
   return orbit;
 }
 
-function makeStars(count, seed, glyphs = ['·', '+', '*', '✦']) {
-  function random() {
+function seededRandom(seed) {
+  return () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 4294967296;
-  }
+  };
+}
 
+function makeStars(count, seed, glyphs = ['·', '+', '*', '✦']) {
+  const random = seededRandom(seed);
   return Array.from({ length: count }, () => ({
     x: random(), y: random(), phase: random() * TAU, speed: 0.6 + random() * 1.4,
     glyph: glyphs[Math.floor(random() * glyphs.length)],
@@ -412,7 +415,7 @@ function skyConduit(ctx, colors, width, height, cx, cy, radius, progress, burst)
   label(ctx, colors, 'SINK', width - 7, height - 10, 9, colors.mint, 'right');
 }
 
-function skyReticle(ctx, colors, point, width, cx, cy, time, strength) {
+function skyReticle(ctx, colors, point, width, cx, cy, time, strength, showTag = true) {
   ctx.globalAlpha = 0.75 * strength;
   ctx.strokeStyle = colors.mint;
   ctx.setLineDash?.([3, 4]);
@@ -437,6 +440,10 @@ function skyReticle(ctx, colors, point, width, cx, cy, time, strength) {
     ctx.lineTo?.(x + 6 * sin, y - 6 * cos);
   }
   ctx.stroke?.();
+  if (!showTag) {
+    ctx.globalAlpha = 1;
+    return;
+  }
   const { ra_deg: ra, dec_deg: dec } = point.target;
   const tag = `RA ${wrap(ra, 360).toFixed(1)}° DEC ${dec >= 0 ? '+' : ''}${dec.toFixed(1)}°`;
   const align = point.x > width / 2 ? 'right' : 'left';
@@ -454,12 +461,17 @@ function skyReticle(ctx, colors, point, width, cx, cy, time, strength) {
   ctx.globalAlpha = 1;
 }
 
+const ASTROLABE_MIN_ZOOM = 1;
+const ASTROLABE_MAX_ZOOM = 4.5;
+
 export function createAstrolabeFSM() {
   const reticleRaster = createGlyphRaster();
   const orbit = createOrbit(0, -1.35, 1.35, 0.008);
   const blend = spring();
   const lock = spring();
+  const zoom = spring(1);
   let mode = 'polar';
+  let goalZoom = 1;
   let locked = null;
   let time = 0;
   let sweepTravel = 0;
@@ -481,11 +493,12 @@ export function createAstrolabeFSM() {
     else if (blend.value !== goal()) state = 'TRANSITIONING';
     else if (locked != null) state = 'LOCKED_ON';
     return { state, viewMode: mode, yaw: orbit.yaw, pitch: pitch(), vx: orbit.vx, vy: orbit.vy,
-      sweepRad: wrap(sweepTravel), sweepRate, progress };
+      zoom: zoom.value, goalZoom, sweepRad: wrap(sweepTravel), sweepRate, progress };
   }
 
   function projection() {
-    const { cx, cy, radius } = geometry;
+    const { cx, cy, baseRadius } = geometry;
+    const radius = baseRadius * clamp(zoom.value, ASTROLABE_MIN_ZOOM, ASTROLABE_MAX_ZOOM);
     return skyProjector(cx, cy, radius, unit(blend.value), orbit.yaw, pitch());
   }
 
@@ -499,6 +512,35 @@ export function createAstrolabeFSM() {
     if (next === 'polar' || next === 'globe') mode = next;
   }
 
+  function setZoom(next) {
+    if (!Number.isFinite(next)) return;
+    goalZoom = clamp(next, ASTROLABE_MIN_ZOOM, ASTROLABE_MAX_ZOOM);
+    if (staticMode) {
+      zoom.value = goalZoom;
+      zoom.velocity = 0;
+    }
+    projected = null;
+  }
+
+  function zoomBy(factor) {
+    if (!Number.isFinite(factor) || factor <= 0) return;
+    setZoom(goalZoom * factor);
+  }
+
+  function resetView() {
+    goalZoom = 1;
+    orbit.yaw = 0;
+    orbit.tilt = 0;
+    orbit.vx = 0;
+    orbit.vy = 0;
+    orbit.pointer = null;
+    if (staticMode) {
+      zoom.value = 1;
+      zoom.velocity = 0;
+    }
+    projected = null;
+  }
+
   return {
     getState,
     setTelemetry({ targetsPerSec = FALLBACK_TARGETS_PER_SEC, progress: nextProgress = 0,
@@ -509,6 +551,9 @@ export function createAstrolabeFSM() {
     },
     setViewMode,
     toggleViewMode: () => setViewMode(mode === 'polar' ? 'globe' : 'polar'),
+    setZoom,
+    zoomBy,
+    resetView,
     pointerDown(x, y) { orbit.pointerDown(x, y); },
     pointerMove(x, y) {
       orbit.pointerMove(x, y);
@@ -528,6 +573,7 @@ export function createAstrolabeFSM() {
       staticMode = reduced;
       ease(blend, goal(), dt, 11, reduced);
       ease(lock, locked == null ? 0 : 1, dt, 15, reduced);
+      ease(zoom, goalZoom, dt, 14, reduced);
       orbit.step(dt, 0.15 * blend.value, reduced);
       if (reduced) burst = 0;
       else {
@@ -542,7 +588,22 @@ export function createAstrolabeFSM() {
       projected ??= projectTargets(projection());
       return projected.map(point => ({ ...point }));
     },
-    paint(ctx, width, height, { colors, targets: nextTargets = [], workers: nextWorkers = [], selected, hovered, frameLabel, transparent } = {}) {
+    pickTarget(x, y) {
+      if (!geometry) return null;
+      projected ??= projectTargets(projection());
+      let best = null;
+      let distance = 10;
+      for (const point of projected) {
+        const d = Math.hypot(point.x - x, point.y - y);
+        if (d < distance || (best && d === distance && point.depth >= best.depth)) {
+          best = point;
+          distance = d;
+        }
+      }
+      return best?.target ?? null;
+    },
+    paint(ctx, width, height, { colors, targets: nextTargets = [], workers: nextWorkers = [],
+      selected, hovered, selectedLane, frameLabel, transparent } = {}) {
       if (!drawable(ctx, width, height)) {
         geometry = null;
         projected = null;
@@ -551,15 +612,17 @@ export function createAstrolabeFSM() {
       colors = palette(colors);
       const cx = width / 2;
       const cy = height / 2;
-      const radius = Math.min(cx, cy) * 0.79 - 5;
+      const baseRadius = Math.min(cx, cy) * 0.79 - 5;
       startPlate(ctx, width, height, colors, transparent);
-      if (radius < 8) {
+      if (baseRadius < 8) {
         geometry = null;
         projected = null;
         ctx.restore?.();
         return;
       }
-      geometry = { cx, cy, radius };
+      const scale = clamp(zoom.value, ASTROLABE_MIN_ZOOM, ASTROLABE_MAX_ZOOM);
+      const radius = baseRadius * scale;
+      geometry = { cx, cy, radius, baseRadius };
       targets = Array.isArray(nextTargets) ? nextTargets : [];
       const project = projection();
       projected = projectTargets(project);
@@ -570,14 +633,14 @@ export function createAstrolabeFSM() {
       skySweep(ctx, colors, cx, cy, radius, bearing);
       skyGrid(ctx, colors, project, cx, cy, radius, bearing,
         Math.atan2(Math.sin(orbit.yaw), Math.cos(orbit.yaw)) * (1 - unit(blend.value)));
-      paintAstrolabeTicks(ctx, colors, reticleRaster, project, cx, cy, radius, unit(blend.value));
+      paintAstrolabeTicks(ctx, colors, reticleRaster, project, cx, cy, radius, unit(blend.value), width, height);
       if (blend.value > 0.05) {
         const beam = RA_WIRES[0].map(([, dec]) => [sweep, dec]);
         skyWire(ctx, colors, project, beam, colors.mint, false);
       }
-      const active = hovered ?? selected ?? locked;
-      const lockPoint = projected.find(point => matchesTarget(point.target, active));
-      const nextPreview = targetKey(lockPoint?.target);
+      const lockPoint = projected.find(point => matchesTarget(point.target, selected ?? locked));
+      const hoverPoint = projected.find(point => matchesTarget(point.target, hovered));
+      const nextPreview = targetKey(hoverPoint?.target);
       if (nextPreview !== previewKey) {
         previewKey = nextPreview;
         previewSince = time;
@@ -589,7 +652,7 @@ export function createAstrolabeFSM() {
         const excitation = sweepTravel > 0 && offset <= sweepTravel ? Math.exp(-offset * 3.7) : 0;
         const depthAlpha = point.visible ? 1 : 0.35;
         const color = targetColor(point.target, colors);
-        const dotRadius = point === lockPoint ? 4 : 2.8;
+        const dotRadius = point === lockPoint || point === hoverPoint ? 4 : 2.8;
         ctx.fillStyle = colors.well;
         ctx.globalAlpha = depthAlpha * 0.85;
         circle(ctx, point.x, point.y, dotRadius + 1.2, true);
@@ -603,30 +666,38 @@ export function createAstrolabeFSM() {
         }
       }
       const activeWorkers = (Array.isArray(nextWorkers) ? nextWorkers : [])
-        .filter(w => Number.isFinite(w?.ra_deg) && Number.isFinite(w?.dec_deg) && Math.abs(w.dec_deg) <= 90);
+        .filter(w => w?.stage !== 'idle' && Number.isFinite(w?.ra_deg) &&
+          Number.isFinite(w?.dec_deg) && Math.abs(w.dec_deg) <= 90);
       for (const worker of activeWorkers) {
         const wp = project(worker.ra_deg * DEG, worker.dec_deg * DEG, worker);
-        const depthAlpha = wp.visible ? 1 : 0.38;
+        const selectedWorker = selectedLane === worker.lane;
+        const depthAlpha = (wp.visible ? 1 : 0.38) * (selectedLane == null || selectedWorker ? 1 : 0.5);
+        const color = selectedWorker ? colors.amber : colors.cyan;
         const pulse = staticMode ? 0.35 : wrap(time * 0.65 + (worker.lane || 0) * 0.31, 1);
-        ctx.strokeStyle = colors.cyan;
+        ctx.strokeStyle = color;
         ctx.globalAlpha = (1 - pulse) * 0.78 * depthAlpha;
         circle(ctx, wp.x, wp.y, 5 + pulse * 10);
-        ctx.fillStyle = colors.cyan;
         ctx.globalAlpha = depthAlpha;
-        label(ctx, colors, '◆', wp.x, wp.y, 10, colors.cyan, 'center');
+        label(ctx, colors, '◆', wp.x, wp.y, 10, color, 'center');
         const wTag = worker.target ? `L${worker.lane ?? 0} ${worker.target}` : `L${worker.lane ?? 0}`;
         const align = wp.x > width * 0.62 ? 'right' : 'left';
-        const tx = align === 'right' ? wp.x - 8 : wp.x + 8;
+        ctx.font = `9px ${colors.font}`;
+        const tagWidth = ctx.measureText?.(wTag)?.width || wTag.length * 5.4;
+        const tx = align === 'right' ? clamp(wp.x - 8, tagWidth + 4, width - 4) :
+          clamp(wp.x + 8, 4, width - tagWidth - 4);
         ctx.globalAlpha = 0.88 * depthAlpha;
-        label(ctx, colors, wTag, tx, wp.y - 8, 9, colors.cyan, align);
+        if (tagWidth < width - 8) label(ctx, colors, wTag, tx, Math.max(9, wp.y - 8), 9, color, align);
       }
       ctx.globalAlpha = 1;
-      skyConduit(ctx, colors, width, height, cx, cy, radius, progress, burst);
+      skyConduit(ctx, colors, width, height, cx, cy, baseRadius, progress, burst);
       if (frameLabel) label(ctx, colors, frameLabel, 7, 10, 9, colors.muted);
       if (lockPoint) {
-        const strength = staticMode ? 1 : Math.max(0.22, matchesTarget(lockPoint.target, locked) ?
-          unit(lock.value) : smooth((time - previewSince) / 0.31));
-        skyReticle(ctx, colors, lockPoint, width, cx, cy, time, strength);
+        const strength = staticMode || !matchesTarget(lockPoint.target, locked) ? 1 : Math.max(0.35, unit(lock.value));
+        skyReticle(ctx, colors, lockPoint, width, cx, cy, time, strength, !hoverPoint || hoverPoint === lockPoint);
+      }
+      if (hoverPoint && hoverPoint !== lockPoint) {
+        const strength = staticMode ? 1 : Math.max(0.22, smooth((time - previewSince) / 0.31));
+        skyReticle(ctx, colors, hoverPoint, width, cx, cy, time, strength);
       }
       ctx.restore?.();
     },
@@ -722,8 +793,13 @@ function createGlyphRaster() {
   };
 }
 
-function paintAstrolabeTicks(ctx, colors, raster, project, cx, cy, radius, blend) {
-  raster.reset(cx - radius - 11, cy - radius - 11, (radius + 11) * 2, (radius + 11) * 2);
+function paintAstrolabeTicks(ctx, colors, raster, project, cx, cy, radius, blend, width, height) {
+  const x0 = Math.max(0, cx - radius - 11);
+  const y0 = Math.max(0, cy - radius - 11);
+  const x1 = Math.min(width, cx + radius + 11);
+  const y1 = Math.min(height, cy + radius + 11);
+  if (x1 <= x0 || y1 <= y0) return;
+  raster.reset(x0, y0, x1 - x0, y1 - y0);
   for (let tick = 0; tick < 72; tick++) {
     const ra = tick * TAU / 72;
     const { x, y } = polarPoint(cx, cy, ra, radius + 4);
@@ -1070,6 +1146,127 @@ const LIGHT = [-0.56, -0.49, 0.67];
 const lightLength = Math.hypot(...LIGHT);
 const [lightX, lightY, lightZ] = LIGHT.map(value => value / lightLength);
 
+const hostOnly = (state, status) => Object.freeze({
+  state, status, showCompanion: false, showOrbit: false, opacity: 0, orbitOpacity: 0,
+  label: `${status} · no companion modeled`,
+});
+const modeledCompanion = grade => Object.freeze({
+  showCompanion: true, showOrbit: true, outlineOnly: false, dashedOrbit: false, ...grade,
+});
+const CLOSED_COMPANION = hostOnly('rejected', 'Closed');
+const INCOMPLETE_COMPANION = hostOnly('rejected', 'Incomplete');
+const NULL_COMPANION = hostOnly('null', 'T0 null');
+const UNGRADED_COMPANION = hostOnly('none', 'Evidence unavailable');
+const COMPANION_GRADES = {
+  T1: modeledCompanion({ state: 'potential', opacity: 0.36, orbitOpacity: 0.20, outlineOnly: true,
+    dashedOrbit: true, label: 'Potential companion' }),
+  T2: modeledCompanion({ state: 'indicative', opacity: 0.68, orbitOpacity: 0.36,
+    dashedOrbit: true, label: 'Indicative companion' }),
+  T3: modeledCompanion({ state: 'strong', opacity: 0.88, orbitOpacity: 0.55, label: 'Strong candidate (T3)' }),
+  T4: modeledCompanion({ state: 'certain', opacity: 1, orbitOpacity: 0.70, label: 'Certain companion' }),
+};
+
+export function companionCertaintyFor(target) {
+  const tier = String(target?.tier ?? '').trim().toUpperCase();
+  const disposition = String(target?.disposition ?? '').trim();
+  if (tier === 'CLOSED' || /^(?:closed|reject|false|fp)/i.test(disposition)) return CLOSED_COMPANION;
+  if (tier === 'INCOMPLETE' || /^incomplete/i.test(disposition)) return INCOMPLETE_COMPANION;
+  if (tier === 'T0' || /^(?:null|no[ _-]detection)\b/i.test(disposition)) return NULL_COMPANION;
+  if (/^(?:confirm|establish|verified|cp)/i.test(disposition)) return COMPANION_GRADES.T4;
+  return Object.hasOwn(COMPANION_GRADES, tier) ? COMPANION_GRADES[tier] : UNGRADED_COMPANION;
+}
+
+export function paintModeledCompanion(ctx, x, y, radius, certainty, { fill, rim, lightAngle }) {
+  ctx.save?.();
+  ctx.globalAlpha *= certainty.outlineOnly ? 0.42 : certainty.opacity;
+  if (!certainty.outlineOnly) {
+    ctx.fillStyle = fill;
+    circle(ctx, x, y, radius, true);
+  }
+  ctx.strokeStyle = rim;
+  ctx.lineWidth = certainty.outlineOnly ? 1.25 : 1;
+  ctx.setLineDash?.(certainty.dashedOrbit ? [2, 2] : []);
+  ctx.beginPath?.();
+  const [start, end] = certainty.dashedOrbit ? [0, TAU] : [lightAngle - 0.82, lightAngle + 0.82];
+  ctx.arc?.(x, y, radius, start, end);
+  ctx.stroke?.();
+  ctx.restore?.();
+}
+
+const STAR_MODELS = [
+  { spectralClass: 'A/F', coreColor: '#d8ebff', midColor: '#a7cfff', limbColor: '#7eb8ff', coronaColor: '#7eb8ff',
+    radius: [1.08, 1.16], limb: [0.55, 0.68], corona: 0.87, grain: 0.13, spotCount: [0, 0] },
+  { spectralClass: 'G', coreColor: '#fff2cc', midColor: '#ffd887', limbColor: '#f2b955', coronaColor: '#f2b955',
+    radius: [0.99, 1.07], limb: [0.69, 0.83], corona: 0.72, grain: 0.17, spotCount: [0, 2],
+    spotRadius: 0.085, spotDarkness: 0.28 },
+  { spectralClass: 'K', coreColor: '#ffd49b', midColor: '#f7a05b', limbColor: '#e27b3a', coronaColor: '#e27b3a',
+    radius: [0.88, 0.98], limb: [0.84, 0.98], corona: 0.56, grain: 0.22, spotCount: [1, 3],
+    spotRadius: 0.14, spotDarkness: 0.51 },
+  { spectralClass: 'M', coreColor: '#ffaf86', midColor: '#ed694e', limbColor: '#c9412d', coronaColor: '#c9412d',
+    radius: [0.76, 0.87], limb: [0.99, 1.15], corona: 0.42, grain: 0.26, spotCount: [2, 4],
+    spotRadius: 0.18, spotDarkness: 0.70 },
+];
+
+// Apparent magnitude biases the palette for this visual model. Temperature can guide it when supplied.
+export function deriveStarProfile(target) {
+  const identity = String(target?.tic ?? target?.slug ?? target?.name ?? 'host');
+  let seed = 2166136261;
+  for (let i = 0; i < identity.length; i++) seed = Math.imul(seed ^ identity.charCodeAt(i), 16777619);
+  const random = seededRandom(seed);
+  const choice = random();
+  const temperature = [target?.teff_k, target?.teff, target?.effective_temperature]
+    .find(value => Number.isFinite(value) && value > 0);
+  let index;
+  if (temperature !== undefined) {
+    index = [6400, 5200, 3900].filter(boundary => temperature < boundary).length;
+  } else if (Number.isFinite(target?.tmag)) {
+    const magnitude = target.tmag + mix(-0.8, 0.8, choice);
+    index = [8.5, 10.5, 12.5].filter(boundary => magnitude >= boundary).length;
+  } else {
+    index = Math.floor(choice * STAR_MODELS.length);
+  }
+  const { spectralClass, coreColor, midColor, limbColor, coronaColor, radius, limb, corona, grain,
+    spotCount, spotRadius, spotDarkness } = STAR_MODELS[index];
+  const radiusScale = mix(...radius, random());
+  const limbPower = mix(...limb, random());
+  const coronaIntensity = corona * mix(0.86, 1.14, random());
+  const granulation = { frequency: mix(22, 36, random()), contrast: grain * mix(0.86, 1.14, random()) };
+  const rotationSpeed = mix(0.13, 0.24, random());
+  const count = Math.floor(mix(spotCount[0], spotCount[1] + 1, random()));
+  const firstLongitude = mix(-0.62, 0.62, random());
+  const spots = Array.from({ length: count }, (_, i) => ({
+    lat: mix(-0.68, 0.68, random()),
+    lon: wrap(firstLongitude + i * 2.4 + mix(-0.2, 0.2, random()) + Math.PI) - Math.PI,
+    radius: spotRadius * mix(0.78, 1.22, random()),
+    darkness: spotDarkness * mix(0.83, 1.17, random()),
+  }));
+  return { spectralClass, radiusScale, coreColor, midColor, limbColor, coronaColor, limbPower,
+    coronaIntensity, granulation, spots, rotationSpeed };
+}
+
+const STAR_TINT_COUNT = 17;
+function stellarInkRamp({ coreColor, midColor, limbColor }) {
+  const rgb = hex => [1, 3, 5].map(offset => parseInt(hex.slice(offset, offset + 2), 16));
+  const [limb, mid, core] = [limbColor, midColor, coreColor].map(rgb);
+  return Array.from({ length: STAR_TINT_COUNT }, (_, index) => {
+    const light = 2 * index / (STAR_TINT_COUNT - 1);
+    if (light === 0) return limbColor;
+    if (light === 1) return midColor;
+    if (light === 2) return coreColor;
+    const channels = light < 1 ? limb.map((value, i) => mix(value, mid[i], light)) :
+      mid.map((value, i) => mix(value, core[i], light - 1));
+    return `rgb(${channels.map(Math.round).join(', ')})`;
+  });
+}
+
+const STELLAR_INKS = new Map(STAR_MODELS.map(model => [model.spectralClass, stellarInkRamp(model)]));
+const STELLAR_EDGE_LIGHT = 0.23;
+const STELLAR_LIMB_RANGE = 0.69;
+
+function stellarTint(light) {
+  return Math.round(unit((light - 0.42) / 0.49) * (STAR_TINT_COUNT - 1));
+}
+
 function ringOrientation(yaw, tilt) {
   const inclination = clamp(tilt, -1.2, 1.2);
   const roll = -0.22 + 0.15 * Math.sin(yaw);
@@ -1120,22 +1317,38 @@ function limbIntensity(mu) {
   return 1 - 0.35 * edge - 0.25 * edge * edge;
 }
 
-function hostStar(yaw, tilt) {
+function hostStar(star, yaw, tilt, time) {
   const cosTilt = Math.cos(tilt);
   const sinTilt = Math.sin(tilt);
+  const cosYaw = Math.cos(yaw);
+  const sinYaw = Math.sin(yaw);
+  const { frequency, contrast } = star.granulation;
+  const shimmer = time * 0.85;
+  const spots = star.spots.map(({ lat, lon, radius, darkness }) => ({
+    x: Math.cos(lat) * Math.sin(lon), y: Math.sin(lat), z: Math.cos(lat) * Math.cos(lon),
+    edge: Math.cos(radius), core: Math.cos(radius * 0.52), darkness,
+  }));
   return (x, y) => {
     const r2 = x * x + y * y;
     if (r2 > 1) return 0;
     const mu = Math.sqrt(1 - r2);
-    const latitude = Math.asin(clamp(y * cosTilt + mu * sinTilt, -1, 1));
-    const longitude = Math.atan2(x, mu * cosTilt - y * sinTilt) + yaw;
-    const grain = 0.92 + 0.046 * Math.sin(latitude * 70 + longitude * 33) *
-      Math.cos(latitude * 44 - longitude * 61) + 0.032 * Math.sin(latitude * 20 - longitude * 16);
-    return unit(limbIntensity(mu) * grain + 0.09 * (1 - mu) ** 6);
+    const axisY = y * cosTilt + mu * sinTilt;
+    const tiltedZ = mu * cosTilt - y * sinTilt;
+    const axisX = x * cosYaw + tiltedZ * sinYaw;
+    const axisZ = tiltedZ * cosYaw - x * sinYaw;
+    const grain = 0.60 * Math.sin(frequency * (axisX + 0.8 * axisY + 0.35 * axisZ) + shimmer) *
+      Math.cos(frequency * (axisZ - 0.6 * axisX + 0.9 * axisY) - shimmer * 0.73) +
+      0.40 * Math.sin(frequency * (0.43 * axisX - 0.71 * axisY + 0.79 * axisZ) - shimmer * 0.42);
+    let light = (STELLAR_EDGE_LIGHT + STELLAR_LIMB_RANGE * mu ** star.limbPower) * (1 + contrast * grain);
+    for (const spot of spots) {
+      const projection = axisX * spot.x + axisY * spot.y + axisZ * spot.z;
+      light *= 1 - spot.darkness * smooth((projection - spot.edge) / (spot.core - spot.edge));
+    }
+    return unit(light);
   };
 }
 
-function paintShader(ctx, colors, cx, cy, radius, extent, sample, mode, glyphOverlay = true) {
+function paintShader(ctx, colors, cx, cy, radius, extent, sample, mode, stellarInks) {
   const reach = radius * extent;
   const transform = ctx.getTransform?.();
   const sx = Math.abs(transform?.a) || 1;
@@ -1171,7 +1384,7 @@ function paintShader(ctx, colors, cx, cy, radius, extent, sample, mode, glyphOve
     scan(cell, (shade, col, row) => {
       const light = shade > 2 ? shade - 2 : Math.abs(shade);
       if (light * 64 <= BAYER[row & 7][col & 7] + 0.5) return;
-      const color = mode === 'stipple' || light > 0.69 ? colors.ink :
+      const color = stellarInks ? stellarInks[stellarTint(light)] : mode === 'stipple' || light > 0.69 ? colors.ink :
         shade > 2 ? colors.cyan : shade < 0 ? colors.muted : colors.amber;
       shadeWith(color);
       const left = snapX(col * cell);
@@ -1180,7 +1393,7 @@ function paintShader(ctx, colors, cx, cy, radius, extent, sample, mode, glyphOve
     });
   }
 
-  if (mode !== 'stipple' && glyphOverlay) {
+  if (mode !== 'stipple' && !stellarInks) {
     const overlay = mode === 'hybrid';
     const cell = Math.max(overlay ? 7 : 6, Math.ceil(2 * reach / 168));
     ctx.font = `${cell + 2}px ${colors.font}`;
@@ -1236,8 +1449,9 @@ const PHASE_LABEL = {
 };
 
 function transitGeometry(target) {
+  const certainty = companionCertaintyFor(target);
   const ppm = target?.depth_ppm;
-  const measured = Number.isFinite(ppm) && ppm > 0;
+  const measured = certainty.showCompanion && Number.isFinite(ppm) && ppm > 0;
   const depth = measured ? unit(ppm / 1e6) : 0;
   const ratio = measured ? clamp(Math.sqrt(depth), 0.04, 0.55) : 0.12;
   const outer = Math.sqrt((1 + ratio) ** 2 - TRANSIT_IMPACT ** 2);
@@ -1245,11 +1459,11 @@ function transitGeometry(target) {
   const extent = outer + 0.62;
   const ingress = (1 - outer / extent) / 2;
   const mid = (1 - inner / extent) / 2;
-  return { ppm, measured, depth, ratio, extent, ingress, mid };
+  return { certainty, ppm, measured, depth, ratio, extent, ingress, mid };
 }
 
-function transitState(phase, { ingress, mid }) {
-  if (phase < ingress || phase >= 1 - ingress) return 'TRANSIT_OUT';
+function transitState(phase, { certainty, ingress, mid }) {
+  if (!certainty.showCompanion || phase < ingress || phase >= 1 - ingress) return 'TRANSIT_OUT';
   if (phase < mid) return 'TRANSIT_INGRESS';
   if (phase <= 1 - mid) return 'TRANSIT_MID';
   return 'TRANSIT_EGRESS';
@@ -1286,6 +1500,13 @@ function paintLightCurve(ctx, width, height, top, colors, geometry, phase, raste
   const right = width - 10;
   const baseline = top + Math.min(28, (height - top) * 0.43);
   const floor = height - 8;
+  if (!geometry.certainty.showCompanion) {
+    ctx.strokeStyle = colors.muted;
+    line(ctx, left, baseline, right, baseline);
+    label(ctx, colors, 'FLAT BASELINE', 8, top + 9, 9, colors.muted);
+    if (left > 10) label(ctx, colors, '1.000', 7, baseline, 9, colors.muted);
+    return;
+  }
   const fullScale = Math.max(0.0015, geometry.depth * 1.25 + 0.001);
   const fluxY = value => baseline + (floor - baseline) * unit((1 - value) / fullScale);
   const phaseX = value => mix(left, right, value);
@@ -1350,62 +1571,82 @@ function paintLightCurve(ctx, width, height, top, colors, geometry, phase, raste
   const depth = ppmText != null ? `${ppmText} ppm` : 'DEPTH UNAVAILABLE';
   const readout = width >= 280 && geometry.measured ? `TESS DEPTH ${depth}` : depth;
   label(ctx, colors, readout, 8, top + 9, 9, colors.ink);
-  if (width >= 195) label(ctx, colors, badge, width - 8, top + 9, 9, colors.mint, 'right');
+  const combinedWidth = ctx.measureText ? ctx.measureText(readout).width + ctx.measureText(badge).width :
+    (readout.length + badge.length) * 5.4;
+  if (combinedWidth + 24 <= width) label(ctx, colors, badge, width - 8, top + 9, 9, colors.mint, 'right');
   if (left > 10) label(ctx, colors, '1.000', 7, baseline, 9, colors.muted);
 }
 
-function paintTransitStar(ctx, width, height, colors, mode, geometry, phase, yaw, tilt, raster) {
+function transitDiskRadius(width, upper, star) {
+  return Math.min(upper * 0.42, width * 0.255) * star.radiusScale;
+}
+
+function paintStellarCorona(ctx, cx, cy, radius, star) {
+  const reach = radius * (1.10 + 0.34 * star.coronaIntensity);
+  const gradient = ctx.createRadialGradient?.(cx, cy, radius, cx, cy, reach);
+  if (!gradient?.addColorStop) return;
+  gradient.addColorStop(0, `${star.coronaColor}55`);
+  gradient.addColorStop(0.38, `${star.coronaColor}1d`);
+  gradient.addColorStop(1, `${star.coronaColor}00`);
+  const alpha = ctx.globalAlpha;
+  ctx.globalAlpha = alpha * star.coronaIntensity;
+  ctx.fillStyle = gradient;
+  circle(ctx, cx, cy, reach, true);
+  ctx.globalAlpha = alpha;
+}
+
+function paintTransitStar(ctx, width, height, colors, mode, { geometry, star, phase, yaw, tilt }, time, raster) {
   const upper = height * 0.68;
   const cx = width / 2;
-  const cy = upper * 0.48;
-  const radius = Math.min(upper * 0.42, width * 0.255);
-  const stellarSurface = hostStar(yaw, tilt);
-  if (mode !== 'ascii') paintShader(ctx, colors, cx, cy, radius, 1, stellarSurface, mode, false);
-  const orbitY = cy + radius * TRANSIT_IMPACT;
-  const orbitX = cx + radius * (phase * 2 - 1) * geometry.extent;
-  const chord = Math.min(radius * geometry.extent, width / 2 - 3);
-  ctx.strokeStyle = colors.muted;
-  ctx.setLineDash?.([3, 5]);
-  line(ctx, cx - chord, orbitY, cx + chord, orbitY);
-  ctx.setLineDash?.([]);
-  if (geometry.measured) {
-    ctx.fillStyle = colors.bg;
-    circle(ctx, orbitX, orbitY, radius * geometry.ratio, true);
-  } else if (width >= 140) {
-    label(ctx, colors, 'ILLUSTRATIVE CHORD', cx, upper - 8, 9, colors.muted, 'center');
+  const cy = upper * 0.49;
+  const radius = transitDiskRadius(width, upper, star);
+  const stellarSurface = hostStar(star, yaw, tilt, time);
+  const stellarInks = STELLAR_INKS.get(star.spectralClass);
+  ctx.save?.();
+  if (ctx.beginPath && ctx.rect && ctx.clip) {
+    ctx.beginPath();
+    ctx.rect(0, 0, width, upper);
+    ctx.clip();
   }
+  paintStellarCorona(ctx, cx, cy, radius, star);
+  if (mode !== 'ascii') paintShader(ctx, colors, cx, cy, radius, 1, stellarSurface, mode, stellarInks);
   if (mode !== 'stipple') {
     const reach = radius * 1.08;
-    const planetRadius = radius * geometry.ratio;
-    const rimWidth = Math.min(2.8, Math.max(1.45, planetRadius * 0.18));
     const alpha = ctx.globalAlpha;
     raster.reset(0, cy - reach, width, reach * 2);
     raster.sample((x, y) => {
-      const sx = (x - cx) / radius;
-      const sy = (y - cy) / radius;
-      const distance = Math.hypot(sx, sy);
-      if (distance <= 1) {
-        const light = stellarSurface(sx, sy);
-        raster.write(x, y, 1, light, light > 0.74 ? 2 : 0);
-      } else if (distance <= 1.065) {
-        raster.write(x, y, 0, 0.55 * (1.065 - distance) / 0.065, 1);
-      }
-      if (geometry.measured) {
-        const planetX = x - orbitX;
-        const planetY = y - orbitY;
-        const distance = Math.hypot(planetX, planetY);
-        if (distance < planetRadius) raster.write(x, y, 3, 0, 0);
-        else if (distance < planetRadius + rimWidth) {
-          const lit = unit(0.5 - (planetX + planetY) / (distance * 3));
-          raster.write(x, y, 2, (1 - (distance - planetRadius) / rimWidth) * (0.25 + lit * 0.5), 1);
-        }
-      }
+      const light = stellarSurface((x - cx) / radius, (y - cy) / radius);
+      if (light > 0) raster.write(x, y, 1, light, stellarTint(light));
     });
     ctx.globalAlpha = alpha * (mode === 'hybrid' ? 0.62 : 1);
-    raster.paint(ctx, colors, [colors.amber, colors.cyan, colors.ink], { blocks: true });
+    raster.paint(ctx, colors, stellarInks, { blocks: true });
     ctx.globalAlpha = alpha;
   }
-  paintLightCurve(ctx, width, height, upper, colors, geometry, phase, raster, mode);
+  if (geometry) {
+    const { certainty, extent, measured, ratio } = geometry;
+    const orbitY = cy + radius * TRANSIT_IMPACT;
+    const search = certainty.state === 'null';
+    if (certainty.showOrbit || search) {
+      const chord = Math.min(radius * extent, width / 2 - 3);
+      const alpha = ctx.globalAlpha;
+      ctx.globalAlpha *= search ? 0.18 : certainty.orbitOpacity;
+      ctx.strokeStyle = colors.muted;
+      ctx.setLineDash?.(search || certainty.dashedOrbit || !measured ? [3, 5] : []);
+      line(ctx, cx - chord, orbitY, cx + chord, orbitY);
+      ctx.setLineDash?.([]);
+      ctx.globalAlpha = alpha;
+      if (!measured && width >= 140) {
+        label(ctx, colors, search ? 'SEARCH CHORD' : 'ILLUSTRATIVE CHORD', cx, upper - 8, 9, colors.muted, 'center');
+      }
+    }
+    if (measured) {
+      const orbitX = cx + radius * (phase * 2 - 1) * extent;
+      paintModeledCompanion(ctx, orbitX, orbitY, radius * ratio, certainty,
+        { fill: colors.bg, rim: colors.cyan, lightAngle: -Math.PI * 0.75 });
+    }
+  }
+  ctx.restore?.();
+  if (geometry) paintLightCurve(ctx, width, height, upper, colors, geometry, phase, raster, mode);
 }
 
 export function createTransitFSM() {
@@ -1414,6 +1655,7 @@ export function createTransitFSM() {
   let renderMode = 'hybrid';
   let target = null;
   let geometry = null;
+  let star = null;
   let previous = null;
   let phase = 0;
   let morph = 1;
@@ -1426,8 +1668,8 @@ export function createTransitFSM() {
   return {
     getState() {
       const state = !target ? 'IDLE_RINGED_ORBIT' : morph < 1 ? 'TARGET_MORPH' : transitState(phase, geometry);
-      return { state, renderMode, phase, morph, yaw: orbit.yaw, tilt: orbit.tilt,
-        fluxNorm: geometry ? transitFlux(phase, geometry) : 1 };
+      return { state, renderMode, phase, morph, yaw: orbit.yaw, tilt: orbit.tilt, star,
+        certainty: geometry?.certainty ?? null, fluxNorm: geometry ? transitFlux(phase, geometry) : 1 };
     },
     setRenderMode,
     cycleRenderMode: () => setRenderMode(RENDER_MODES[(RENDER_MODES.indexOf(renderMode) + 1) % RENDER_MODES.length]),
@@ -1436,20 +1678,24 @@ export function createTransitFSM() {
     pointerUp: orbit.pointerUp,
     setTarget(next) {
       next ??= null;
-      if (targetKey(next) === targetKey(target)) {
-        target = next;
-        if (next) geometry = transitGeometry(next);
-        return;
+      const changed = targetKey(next) !== targetKey(target);
+      const nextGeometry = next ? transitGeometry(next) : null;
+      if (!nextGeometry?.certainty.showCompanion) {
+        previous = null;
+        morph = 1;
+      } else if (changed) {
+        previous = { star, yaw: orbit.yaw, tilt: orbit.tilt };
+        morph = 0;
       }
-      previous = next ? { geometry, phase, yaw: orbit.yaw, tilt: orbit.tilt } : null;
       target = next;
-      geometry = next ? transitGeometry(next) : null;
+      geometry = nextGeometry;
+      star = next ? deriveStarProfile(next) : null;
+      if (!changed) return;
       phase = geometry?.ingress ?? 0;
-      morph = next ? 0 : 1;
     },
     step(dt, reduced = false) {
       dt = seconds(dt);
-      orbit.step(dt, target ? 0.29 : 0.42, reduced);
+      orbit.step(dt, star?.rotationSpeed ?? 0.42, reduced);
       if (reduced) {
         morph = 1;
         phase = target ? 0.5 : 0;
@@ -1476,23 +1722,23 @@ export function createTransitFSM() {
         return;
       }
       const shown = geometry ?? (preview ? transitGeometry(preview) : null);
+      const shownStar = star ?? (preview ? deriveStarProfile(preview) : null);
       const starScene = shown && !previous;
       const plotHeight = starScene ? height * 0.68 : height;
       drawStars(ctx, width, plotHeight, colors, PLANET_STARS, time, {
-        cx: width / 2, cy: plotHeight * (starScene ? 0.48 : 0.49),
-        radius: starScene ? Math.min(plotHeight * 0.42, width * 0.255) : Math.min(width * 0.218, height * 0.35),
+        cx: width / 2, cy: plotHeight * 0.49,
+        radius: starScene ? transitDiskRadius(width, plotHeight, shownStar) : Math.min(width * 0.218, height * 0.35),
         drift: time * -0.0015 - Math.sin(orbit.yaw) * 0.009, dots: renderMode === 'stipple',
       });
       function scene(data, alpha) {
         if (alpha <= 0) return;
         ctx.globalAlpha = alpha;
-        if (data.geometry) paintTransitStar(ctx, width, height, colors, renderMode,
-          data.geometry, data.phase, data.yaw, data.tilt, glyphRaster);
+        if (data.star) paintTransitStar(ctx, width, height, colors, renderMode, data, time, glyphRaster);
         else paintIdlePlanet(ctx, width, height, colors, renderMode, data.yaw, data.tilt);
       }
       const fade = smooth(morph);
       if (previous) scene(previous, 1 - fade);
-      scene({ geometry: shown, phase: geometry ? phase : 0.5, yaw: orbit.yaw, tilt: orbit.tilt }, fade);
+      scene({ geometry: shown, star: shownStar, phase: geometry ? phase : 0.5, yaw: orbit.yaw, tilt: orbit.tilt }, fade);
       ctx.restore?.();
     },
   };
@@ -1717,7 +1963,9 @@ function paintBusLane(ctx, colors, layout, worker, selectedLane, burst, phase, s
     const packets = lastStage >= 2 ? 3 : 1;
     for (let i = 0; i < packets; i++) {
       const travel = wrap(phase + i / packets, 1);
-      const glyph = end - start > 80 ? (i === 0 ? '──◈──▶' : '▪▫▪') : '◈';
+      const span = end - start;
+      if (span < 8) continue;
+      const glyph = span > 80 ? (i === 0 ? '──◈──▶' : '▪▫▪') : '◈';
       const margin = glyph === '◈' ? 4 : 18;
       const x = mix(start + margin, Math.max(start + margin, end - margin), travel);
       label(ctx, colors, glyph, x, conduitY, 9, i === 0 ? colors.ink : colors.mint, 'center');
@@ -1864,11 +2112,11 @@ export function createPunchCardFSM() {
       if (hoverCell != null || pinnedCell != null) state = 'CELL_LOCK';
       return { state, batchCycle, isReplay, hoverCell, pinnedCell };
     },
-    onBatchChange(cycle, replay) {
+    onBatchChange(cycle, replay, arrived = cycle !== batchCycle) {
       cycle ??= null;
       isReplay = cycle != null && Boolean(replay);
       if (isReplay || cycle == null) arrival = null;
-      else if (cycle !== batchCycle) arrival = 0;
+      else if (arrived) arrival = 0;
       batchCycle = cycle;
     },
     setHoverCell(key) { setCell(key, false); },
