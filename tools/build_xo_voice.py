@@ -41,6 +41,8 @@ SAY_RULES: list[tuple[str, str]] = [
     (r"\bT4\b", "T four"),
     (r"\bppm\b", "parts per million"),
     (r"\bTmag\b", "T magnitude"),
+    (r"\bEQ\b", "E Q"),
+    (r"\bKo-fi\b", "Ko-fee"),
 ]
 
 XO_SCRIPTS: list[dict[str, str]] = [
@@ -50,8 +52,9 @@ XO_SCRIPTS: list[dict[str, str]] = [
         "text": (
             "Welcome to Cygnus Observatory, Captain. Ava Crescentia reporting as Executive Officer. "
             "Track active workers on the bus, inspect transit photometry in Transitus Lucis, "
-            "or enter the 3D Cupola to survey the sky. Select any question mark for panel controls. "
-            "Your orders, captain?"
+            "tune the soundtrack in Organon Sonorum, or enter the 3D Cupola to survey the sky. "
+            "Select any question mark for panel controls, and if you wish to support the live sweep, "
+            "you can back the observatory on Ko-fi. Your orders, captain?"
         ),
     },
     {
@@ -59,7 +62,16 @@ XO_SCRIPTS: list[dict[str, str]] = [
         "title": "Astrolabe",
         "text": (
             "The Astrolabe plots recorded targets and active workers with verified sky coordinates. "
-            "Switch between radar and globe views, filter by tier, or select any target to inspect its record."
+            "Switch between 2D radar and 3D globe views, scroll to zoom, filter by tier, or select any target to inspect its record."
+        ),
+    },
+    {
+        "id": "audio",
+        "title": "Organon Sonorum",
+        "text": (
+            "Organon Sonorum runs the observatory soundtrack and equalizer presets. "
+            "Pick any theme from the menu, keep Radio active to chain cohesive themes without repeating paths until exhausted, "
+            "choose an EQ preset from the dropdown, or press M to mute."
         ),
     },
     {

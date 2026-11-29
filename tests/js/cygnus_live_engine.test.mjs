@@ -1456,6 +1456,9 @@ test('Ava Crescentia welcome can be dismissed and reopened, and each deck panel 
   };
   assert.equal(welcome.hidden, false);
   assert.match(welcome.textContent, /Ava Crescentia/);
+  assert.match(welcome.textContent, /Ko-fi/);
+  const [welcomeKofi] = descendants(welcome, el => el.hasClass('cl-xo-kofi'));
+  assert.equal(welcomeKofi.getAttribute('href'), 'https://ko-fi.com/O5O5YFZ0W');
   assertPortrait(welcome);
   click(byClass('cl-xo-begin')[0]);
   assert.equal(welcome.hidden, true);
@@ -1470,9 +1473,9 @@ test('Ava Crescentia welcome can be dismissed and reopened, and each deck panel 
   const [consoleEl] = byClass('cl-console');
   const helps = byClass('cl-xo-help-btn');
   const popovers = byClass('cl-xo-popover');
-  assert.equal(helps.length, 5);
+  assert.equal(helps.length, 6);
   assert.deepEqual(helps.map(el => el.parentNode.firstElementChild.textContent), [
-    'Sphaera Caelestis', 'Transitus Lucis', 'Sweep Telemetry', 'Tabula Stellarum', 'Ductus Sidereus',
+    'Sphaera Caelestis', 'Organon Sonorum', 'Transitus Lucis', 'Sweep Telemetry', 'Tabula Stellarum', 'Ductus Sidereus',
   ]);
   for (const help of helps) {
     const card = popovers.find(popover => popover.id === help.getAttribute('aria-controls'));
@@ -2588,10 +2591,9 @@ test('Organon Sonorum synthesizer and EQ controls sit below Sphaera Caelestis an
   const [kofi] = descendants(health, el => el.hasClass('cl-kofi-link'));
   assert.equal(kofi.getAttribute('href'), 'https://ko-fi.com/O5O5YFZ0W');
   assert.equal(kofi.getAttribute('target'), '_blank');
-  const [kofiImg] = descendants(kofi, el => el.tag === 'img');
-  assert.equal(kofiImg.getAttribute('src'), 'https://storage.ko-fi.com/cdn/kofi6.png?v=6');
-  assert.equal(kofiImg.getAttribute('height'), '36');
-  assert.equal(kofiImg.getAttribute('alt'), 'Buy Me a Coffee at ko-fi.com');
+  assert.match(kofi.textContent, /KO-FI · SUPPORT/);
+  const [kofiIcon] = descendants(kofi, el => el.tag === 'img');
+  assert.match(kofiIcon.getAttribute('src'), /^data:image\/svg\+xml,/);
 
   // Compact Organon Sonorum uses an EQ preset dropdown with no sliders or DJ mix toggles.
   const [synthPanel] = byClass('cl-synth');

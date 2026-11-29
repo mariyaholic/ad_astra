@@ -376,13 +376,13 @@ test('calculation-driven SFX rate-limit pings, skip zero-depth transits, and duc
 const audioDir = new URL('../../src/cygnus/publish/static/audio/', import.meta.url);
 const shippedCatalog = JSON.parse(readFileSync(new URL('manifest.json', audioDir)));
 
-test('Ava ships seven voiced briefings in both formats with 10 fps envelopes', () => {
+test('Ava ships eight voiced briefings in both formats with 10 fps envelopes', () => {
   const voiceDir = new URL('xo/', audioDir);
   const manifest = JSON.parse(readFileSync(new URL('manifest.json', voiceDir)));
   assert.equal(manifest.schema, 'cygnus.xo_voice/1');
   assert.equal(manifest.fps, 10);
   assert.deepEqual(manifest.clips.map(clip => clip.id).sort(),
-    ['astrolabe', 'bus', 'counters', 'cupola', 'inspector', 'punchcard', 'welcome']);
+    ['astrolabe', 'audio', 'bus', 'counters', 'cupola', 'inspector', 'punchcard', 'welcome']);
   for (const { id, base, envelope, duration_s, text } of manifest.clips) {
     assert.equal(base, `ava-${id}`);
     assert.ok(duration_s > 0);
@@ -448,7 +448,7 @@ for (const [id, group, title, genre, mode, bpm, rootHz] of expectedTracks) {
     });
     assert.ok(Number.isInteger(keyPc) && keyPc >= 0 && keyPc < 12);
     assert.ok(Number.isFinite(energy) && energy > 0 && energy <= 1);
-    assert.ok(Number.isFinite(rubato) && rubato > 0 && rubato <= 0.25);
+    assert.ok(Number.isFinite(rubato) && rubato >= 0 && rubato <= 0.25);
     assert.ok(Number.isFinite(durationS) && durationS > 20);
     assert.ok(Number.isFinite(cutDurationS) && cutDurationS > 8 && cutDurationS < durationS);
     assert.ok(Array.isArray(cutPoints) && cutPoints.length >= 4 && cutPoints[0] === 0);
@@ -476,12 +476,15 @@ for (const [id, group, title, genre, mode, bpm, rootHz] of expectedTracks) {
         const tempo = Buffer.from([0xff, 0x51, 3, 0, 0, 0]);
         tempo.writeUIntBE(Math.round(60_000_000 / bpm), 3, 3);
         assert.ok(conductor.includes(tempo));
-        // Rubato conductor carries multiple tempo meta-events (0xff 0x51 0x03).
         let tempoEvents = 0;
         for (let idx = 0; idx < conductor.length - 3; idx++) {
           if (conductor[idx] === 0xff && conductor[idx + 1] === 0x51 && conductor[idx + 2] === 3) tempoEvents++;
         }
-        assert.ok(tempoEvents > 8, `${id} should carry continuous rubato tempo events`);
+        if (rubato > 0) {
+          assert.ok(tempoEvents > 8, `${id} (instrumental rubato) should carry continuous rubato tempo events`);
+        } else {
+          assert.equal(tempoEvents, 1, `${id} (fixed-BPM score) should lock to a single tempo event`);
+        }
       }
       cursor = end;
     }

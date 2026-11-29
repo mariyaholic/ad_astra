@@ -2,13 +2,13 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
-## Compact Organon Sonorum Deck, EQ Dropdown & Hero Column Alignment
+## Compact Organon Sonorum, Expanded Transitus Lucis, Instrumental Rubato, Themed Ko-fi & XO Audio Help
 
 From→To: gemini.tower → gemini.review   model: gemini-pro
-Done: Compacted `Organon Sonorum` on `fix/compact-audio-synth-deck` so `Sphaera Caelestis` + `Organon Sonorum` align flush with `Transitus Lucis` without creating empty space on either column: (1) replaced the 6 EQ preset buttons and 3 range sliders with a single `EQ · <PRESET>` dropdown next to the track selector; (2) removed the manual `FULL | CUT` / `CUT NEXT` DJ controls so clean-cut transitions run automatically inside the built-in cohesive radio engine (`AUDIO ON`, `RADIO ON`, `⏭`); (3) tightened `.cl-sky-tools` so `Sphaera Caelestis` header controls and `?` stay on one single line and tuned `.cl-sky` height to `400px` with compact `.cl-synth` spacing, visually verified in headless Firefox at `1440×1050`.
-Next: Review and squash-merge into `main` in `ad_astra` and `mariyaholic.github.io`.
-Files: src/cygnus/publish/static/{cygnus-live-audio.js,cygnus-live-diagrams.js,cygnus-live.css}, tests/js/cygnus_live_engine.test.mjs, WORKSTACK.md.
-Verify: `node --test tests/js/cygnus_live_{audio,anim,cupola,engine,fuzz}.test.mjs` (205/205 passed), `.venv/bin/python -m pytest -q tests/test_live_stream.py tests/test_publish_live.py` (127 passed, 7 skipped), headless Firefox screenshot at `1440×1050`, `uika session check`, and `uika encore lint` passed; no new SIM incident.
+Done: Refined the live observatory layout, audio catalog, Ko-fi support accents, and XO briefings on `fix/compact-audio-synth-deck`: (1) compacted `Organon Sonorum` with an `EQ · <PRESET>` dropdown and built-in clean-cut radio transitions, kept `Sphaera Caelestis` header tools on one row (`.cl-sky` `420px`), and expanded `Transitus Lucis` (`.cl-silhouette` `378px`) so both hero columns end dead-flush above `Sweep Telemetry`; (2) removed the clashy experimental overtone overlay in `tools/compose_live_audio.py`, restricted rubato strictly to the 7 acoustic/instrumental scores (`Nocturnus`, `Sirius`, `Vega`, `Cassiopeia`, `Opus`, `Lyra`, `Aether`), and restored exact fixed-BPM cadences on all 14 futuristic, horror, suspense, synth, matrix, and kinetic themes (re-rendering all 21 full + clean-cut tracks); (3) replaced the stock orange Ko-fi PNG with a striking amber observatory-themed `KO-FI · SUPPORT` button (inline SVG cup icon, restoring strict `img-src 'self' data:` CSP); and (4) added the Ko-fi support note + button to Ava Crescentia's welcome briefing, attached `?` XO help to `Organon Sonorum`, and re-synthesized Ava's 8 Kokoro-82M voice clips (`ava-welcome` + new `ava-audio`).
+Next: Review and squash-merge PR #50 (`ad_astra`) and PR #62 (`mariyaholic.github.io`) into `main`.
+Files: tools/{compose_live_audio.py,build_xo_voice.py,build_pages_bundle.py}, src/cygnus/publish/{templates/live.html.j2,serve.py,static/{cygnus-live-audio.js,cygnus-live-diagrams.js,cygnus-live-xo.js,cygnus-live.css,audio/*,audio/xo/*}}, tests/js/cygnus_live_{audio,engine}.test.mjs, tests/test_publish_live.py, WORKSTACK.md.
+Verify: `node --test tests/js/cygnus_live_{audio,anim,cupola,engine,fuzz}.test.mjs` (205/205 passed), `.venv/bin/python -m pytest -q tests/test_live_stream.py tests/test_publish_live.py` (127 passed, 7 skipped), headless Firefox alignment verified at `1440×1050`, `uika session check`, and `uika encore lint` passed; no new SIM incident.
 Blockers: none.
 
 ## Organon Sonorum Audio Synthesizer, Cohesive Radio, 21 Reworked Rubato Themes & Ko-fi Top-Right Badge
