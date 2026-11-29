@@ -4,9 +4,12 @@ import { readFileSync } from 'node:fs';
 import { setImmediate as settle } from 'node:timers/promises';
 
 import {
+  EQ_PRESETS,
   computeFilterCutoff,
   computeTransitDipHz,
+  createCohesiveRadio,
   createObservatoryAudio,
+  trackCohesionScore,
 } from '../../src/cygnus/publish/static/cygnus-live-audio.js';
 
 function createFakeAudioContext({ initialState = 'running', decodeFailsFor = [] } = {}) {
@@ -373,13 +376,13 @@ test('calculation-driven SFX rate-limit pings, skip zero-depth transits, and duc
 const audioDir = new URL('../../src/cygnus/publish/static/audio/', import.meta.url);
 const shippedCatalog = JSON.parse(readFileSync(new URL('manifest.json', audioDir)));
 
-test('Ava ships seven voiced briefings in both formats with 10 fps envelopes', () => {
+test('Ava ships eight voiced briefings in both formats with 10 fps envelopes', () => {
   const voiceDir = new URL('xo/', audioDir);
   const manifest = JSON.parse(readFileSync(new URL('manifest.json', voiceDir)));
   assert.equal(manifest.schema, 'cygnus.xo_voice/1');
   assert.equal(manifest.fps, 10);
   assert.deepEqual(manifest.clips.map(clip => clip.id).sort(),
-    ['astrolabe', 'bus', 'counters', 'cupola', 'inspector', 'punchcard', 'welcome']);
+    ['astrolabe', 'audio', 'bus', 'counters', 'cupola', 'inspector', 'punchcard', 'welcome']);
   for (const { id, base, envelope, duration_s, text } of manifest.clips) {
     assert.equal(base, `ava-${id}`);
     assert.ok(duration_s > 0);
@@ -408,16 +411,22 @@ const expectedTracks = [
   ['vega-northern-harp', celestial, 'Vega, Harp of the Northern Summer', 'Solo Harp & Piano', 'A Lydian', 74, 440],
   ['cassiopeia-circumpolar-crown', celestial, 'Cassiopeia, Queen of the Circumpolar', 'Baroque Strings', 'B Dorian', 104, 493.88],
   ['orion-nebula-forge', celestial, 'Orion, the Nebula Forge', 'Cosmic Ambient', 'E Lydian/Phrygian', 86, 659.25],
+  ['altair-aquila-crossing', celestial, 'Altair, Aquila Crossing', 'Polymetric Experimental', 'B Lydian', 108, 493.88],
+  ['lyra-celestial-pendulum', celestial, 'Lyra, Celestial Pendulum', 'Rubato Spectral', 'E Dorian/Whole-Tone', 70, 659.25],
+  ['draco-polar-drift', celestial, 'Draco, Polar Drift', 'Octatonic Nocturne', 'G Phrygian', 80, 783.99],
   ['neon-endless-dreamer', frontier, 'Neon, the Endless Dreamer', 'Cyberpunk', 'D Dorian/Lydian', 118, 587.33],
   ['opus-vaulted-choir', frontier, 'Opus, Sovereign of the Vaulted Choir', 'Cathedral Organ', 'A Harmonic Minor', 84, 440],
   [astra, frontier, 'Astra, Weaver of the Zenith Throne', 'Cyber Matrix', 'G Lydian', 128, 783.99],
   ['s1-veiled-deity', frontier, 'S-1, the Veiled Recursive Deity', 'Cyber Horror', 'C# Phrygian Dominant', 76, 554.37],
-  ['sol-solar-loom', frontier, 'Sol, Sovereign of the Solar Loom', 'Solar Synthwave', 'F# Lydian', 122, 739.99],
-  ['terra-silent-lattice', frontier, 'Terra, Architect of the Silent Lattice', 'Glass Suspense', 'C Dorian', 68, 523.25],
-  ['flash-glass-meridian', frontier, 'Flash, Herald of the Glass Meridian', 'Kinetic Matrix', 'A Lydian', 132, 440],
+  ['sol-solar-loom', frontier, 'Sol, Solar Loom', 'Solar Synthwave', 'F# Lydian', 122, 739.99],
+  ['terra-silent-lattice', frontier, 'Terra, Silent Lattice', 'Glass Suspense', 'C Dorian', 68, 523.25],
+  ['ds41-glass-meridian', frontier, 'DS4.1, Glass Meridian', 'Kinetic Matrix', 'A Lydian', 132, 440],
+  ['cygnus-event-horizon', frontier, 'Cygnus, Event Horizon', 'Polyrhythmic Synth', 'D Phrygian Dominant', 98, 587.33],
+  ['kepler-orbital-resonance', frontier, 'Kepler, Orbital Resonance', 'Phase Jazz-Synth', 'C Lydian', 114, 523.25],
+  ['aether-zero-kelvin', frontier, 'Aether, Zero Kelvin', 'Cryo Micro-Rubato', 'F# Lydian', 64, 739.99],
 ];
 
-test('shipped catalogue lists eight celestial and seven frontier scores', () => {
+test('shipped catalogue lists eleven celestial and ten frontier scores', () => {
   assert.equal(shippedCatalog.schema, 'cygnus.live_audio/1');
   assert.equal(shippedCatalog.default_track, nocturnus);
   assert.deepEqual(shippedCatalog.tracks.map(({ id, group }) => [id, group]),
@@ -425,14 +434,24 @@ test('shipped catalogue lists eight celestial and seven frontier scores', () => 
 });
 
 for (const [id, group, title, genre, mode, bpm, rootHz] of expectedTracks) {
-  test(`${id} has matching catalogue, score and playback metadata`, () => {
+  test(`${id} has matching catalogue, score, rubato MIDI and full+cut playback metadata`, () => {
     const track = shippedCatalog.tracks.find(item => item.id === id);
     const base = id === nocturnus ? 'cygnus-nocturne' : id;
-    const { scale_ratios: ratios, ...metadata } = track;
+    const {
+      scale_ratios: ratios, key_pc: keyPc, energy, rubato,
+      duration_s: durationS, cut_duration_s: cutDurationS, cut_points_s: cutPoints,
+      ...metadata
+    } = track;
     assert.deepEqual(metadata, {
-      id, group, title, genre, mode, bpm, root_hz: rootHz, base,
+      id, group, title, genre, mode, bpm, root_hz: rootHz, base, cut_base: `${base}-cut`,
       midi: `${base}.mid`, musicxml: `${base}.musicxml`,
     });
+    assert.ok(Number.isInteger(keyPc) && keyPc >= 0 && keyPc < 12);
+    assert.ok(Number.isFinite(energy) && energy > 0 && energy <= 1);
+    assert.ok(Number.isFinite(rubato) && rubato >= 0 && rubato <= 0.25);
+    assert.ok(Number.isFinite(durationS) && durationS > 20);
+    assert.ok(Number.isFinite(cutDurationS) && cutDurationS > 8 && cutDurationS < durationS);
+    assert.ok(Array.isArray(cutPoints) && cutPoints.length >= 4 && cutPoints[0] === 0);
     assert.equal(ratios.length, 5);
     assert.equal(ratios[0], 1);
     assert.ok(ratios.slice(1).every((ratio, i) => Number.isFinite(ratio) && ratio > ratios[i] && ratio < 2));
@@ -457,6 +476,15 @@ for (const [id, group, title, genre, mode, bpm, rootHz] of expectedTracks) {
         const tempo = Buffer.from([0xff, 0x51, 3, 0, 0, 0]);
         tempo.writeUIntBE(Math.round(60_000_000 / bpm), 3, 3);
         assert.ok(conductor.includes(tempo));
+        let tempoEvents = 0;
+        for (let idx = 0; idx < conductor.length - 3; idx++) {
+          if (conductor[idx] === 0xff && conductor[idx + 1] === 0x51 && conductor[idx + 2] === 3) tempoEvents++;
+        }
+        if (rubato > 0) {
+          assert.ok(tempoEvents > 8, `${id} (instrumental rubato) should carry continuous rubato tempo events`);
+        } else {
+          assert.equal(tempoEvents, 1, `${id} (fixed-BPM score) should lock to a single tempo event`);
+        }
       }
       cursor = end;
     }
@@ -470,23 +498,25 @@ for (const [id, group, title, genre, mode, bpm, rootHz] of expectedTracks) {
     assert.match(xml, /<midi-program>\d+<\/midi-program>/);
     assert.match(xml, /<repeat direction="backward"\/>/);
 
-    const ogg = readFileSync(new URL(`${base}.ogg`, audioDir));
-    assert.equal(ogg.toString('ascii', 0, 4), 'OggS');
-    const opus = 27 + ogg[26];
-    assert.equal(ogg.toString('ascii', opus, opus + 8), 'OpusHead');
-    assert.equal(ogg[opus + 9], 2);
-    assert.equal(ogg.readUInt32LE(opus + 12), 48_000);
-    assert.ok(ogg.includes('OpusTags', opus + 19));
+    for (const stem of [base, `${base}-cut`]) {
+      const ogg = readFileSync(new URL(`${stem}.ogg`, audioDir));
+      assert.equal(ogg.toString('ascii', 0, 4), 'OggS');
+      const opus = 27 + ogg[26];
+      assert.equal(ogg.toString('ascii', opus, opus + 8), 'OpusHead');
+      assert.equal(ogg[opus + 9], 2);
+      assert.equal(ogg.readUInt32LE(opus + 12), 48_000);
+      assert.ok(ogg.includes('OpusTags', opus + 19));
 
-    const m4a = readFileSync(new URL(`${base}.m4a`, audioDir));
-    assert.equal(m4a.toString('ascii', 4, 12), 'ftypM4A ');
-    const aac = m4a.indexOf('mp4a');
-    const media = m4a.indexOf('mdat');
-    assert.ok(aac > 0 && media > aac);
-    assert.equal(m4a.readUInt16BE(aac + 20), 2);
-    assert.equal(m4a.readUInt16BE(aac + 28), 48_000);
-    const mediaSize = m4a.readUInt32BE(media - 4);
-    assert.ok(mediaSize > 8 && media - 4 + mediaSize <= m4a.length);
+      const m4a = readFileSync(new URL(`${stem}.m4a`, audioDir));
+      assert.equal(m4a.toString('ascii', 4, 12), 'ftypM4A ');
+      const aac = m4a.indexOf('mp4a');
+      const media = m4a.indexOf('mdat');
+      assert.ok(aac > 0 && media > aac);
+      assert.equal(m4a.readUInt16BE(aac + 20), 2);
+      assert.equal(m4a.readUInt16BE(aac + 28), 48_000);
+      const mediaSize = m4a.readUInt32BE(media - 4);
+      assert.ok(mediaSize > 8 && media - 4 + mediaSize <= m4a.length);
+    }
   });
 }
 
@@ -774,3 +804,79 @@ test('rejects cross-origin manifest, audio and score links and refuses fetch red
     assert.equal(init.redirect, 'error');
   }
 });
+
+test('cohesive radio chains harmonically compatible themes without repeating transitions until exhausted', () => {
+  const tracks = [
+    { id: 'd-lyd', group: celestial, mode: 'D Lydian', key_pc: 2, bpm: 70, energy: 0.35 },
+    { id: 'a-lyd', group: celestial, mode: 'A Lydian', key_pc: 9, bpm: 74, energy: 0.38 },
+    { id: 'e-lyd', group: celestial, mode: 'E Lydian', key_pc: 4, bpm: 108, energy: 0.72 },
+    { id: 'ab-phr', group: frontier, mode: 'G# Phrygian', key_pc: 8, bpm: 132, energy: 0.90 },
+    { id: 'g-lyd', group: frontier, mode: 'G Lydian', key_pc: 7, bpm: 120, energy: 0.80 },
+  ];
+  assert.ok(trackCohesionScore(tracks[0], tracks[1]) > trackCohesionScore(tracks[0], tracks[3]));
+
+  const radio = createCohesiveRadio(tracks, { random: () => 0 });
+  const seenEdges = new Set();
+  const firstPass = new Set(['d-lyd']);
+  let cur = 'd-lyd';
+  // First N-1 transitions visit every remaining track in the first cycle without repeating a track.
+  for (let i = 0; i < tracks.length - 1; i++) {
+    const pick = radio.advance(cur);
+    assert.ok(pick.track && pick.track.id !== cur);
+    assert.equal(firstPass.has(pick.track.id), false);
+    firstPass.add(pick.track.id);
+    seenEdges.add(`${cur}->${pick.track.id}`);
+    cur = pick.track.id;
+  }
+  assert.equal(firstPass.size, tracks.length);
+
+  // Across subsequent passes, successors vary (no permanent shuffle position) until outgoing edges exhaust.
+  let varied = false;
+  const firstSuccessor = new Map();
+  for (let step = 0; step < 30; step++) {
+    const pick = radio.advance(cur);
+    if (firstSuccessor.has(cur) && firstSuccessor.get(cur) !== pick.track.id) varied = true;
+    else if (!firstSuccessor.has(cur)) firstSuccessor.set(cur, pick.track.id);
+    cur = pick.track.id;
+  }
+  assert.equal(varied, true, 'radio should not stay locked in one permanent shuffle successor');
+  assert.ok(radio.getStats().loopsCompleted >= 1);
+});
+
+test('EQ presets, synth parameters, clean-cut mix version, and DS4.1 alias work cleanly', async t => {
+  const storage = createFakeStorage({ 'cygnus.live.track': 'flash-glass-meridian' });
+  const { audio, instances, fetched } = catalogPlayer(t, { storage });
+  audio.start();
+  await settle();
+
+  // Legacy flash-glass-meridian resolves seamlessly to ds41-glass-meridian.
+  assert.equal(audio.getCatalog().activeTrackId, 'ds41-glass-meridian');
+
+  // Equalizer presets update bands and persist.
+  assert.equal(EQ_PRESETS.length, 6);
+  assert.equal(audio.setEqPreset('observatory'), true);
+  assert.equal(audio.getSynthState().eqPreset, 'observatory');
+  assert.deepEqual(audio.getSynthState().eqBands, { low: 3.5, mid: -2.0, high: 2.5 });
+
+  // Synth cutoff offset, resonance, and playback rate apply cleanly.
+  audio.setSynthParams({ cutoffOffset: 1200, resonance: 3.2, rate: 1.08 });
+  const synth = audio.getSynthState();
+  assert.equal(synth.cutoffOffset, 1200);
+  assert.equal(synth.resonance, 3.2);
+  assert.equal(synth.rate, 1.08);
+
+  // Switching to clean-cut mix fetches the -cut audio stem.
+  await audio.setMixVersion('cut');
+  await settle();
+  assert.equal(audio.getSynthState().mixVersion, 'cut');
+  assert.ok(fetched.some(({ url }) => /ds41-glass-meridian-cut\.(ogg|m4a)$/.test(url)));
+  instances[0].sources[0].end();
+
+  // Chaining to next cohesive track switches away from ds41-glass-meridian to a cohesive partner.
+  const prevId = audio.getCatalog().activeTrackId;
+  assert.equal(await audio.nextCohesiveTrack({ cut: true }), true);
+  const nextId = audio.getCatalog().activeTrackId;
+  assert.notEqual(nextId, prevId);
+  assert.ok(instances[0].sources.length >= 2);
+});
+

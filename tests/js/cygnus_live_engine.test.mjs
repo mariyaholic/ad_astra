@@ -1160,6 +1160,7 @@ test('full observatory uses Latin panel headings with bilingual accessible names
     section.firstElementChild.firstElementChild.textContent, section.getAttribute('aria-label'),
   ]), [
     ['Sphaera Caelestis', 'Sphaera Caelestis — Celestial Astrolabe'],
+    ['Organon Sonorum', 'Organon Sonorum — Observatory Audio Synthesizer & Radio'],
     ['Transitus Lucis', 'Transitus Lucis — Transit Simulator'],
     ['Tabula Stellarum', 'Tabula Stellarum — Batch Punch Card'],
     ['Ductus Sidereus', 'Ductus Sidereus — ASCII Instrument Bus'],
@@ -1403,10 +1404,12 @@ test('Astrolabe tier buttons filter plotted radar and globe targets even while p
   assert.equal(dots(), 2);
   assert.equal(byClass('cl-inspector')[0].children[2].children[1].textContent, 'Candidate');
 
-  const mode = sky.parentNode.firstElementChild.children[1].firstElementChild;
-  mode.dispatchEvent(new Event('click'));
+  const modeSwitch = sky.parentNode.firstElementChild.children[1].firstElementChild;
+  const globeBtn = modeSwitch.children[1];
+  globeBtn.dispatchEvent(new Event('click'));
   draw();
-  assert.equal(mode.textContent, '3D GLOBE');
+  assert.equal(globeBtn.textContent, '3D GLOBE');
+  assert.equal(globeBtn.getAttribute('aria-pressed'), 'true');
   toggle('closed');
   assert.deepEqual(plotted(), ['null-source']);
   assert.equal(dots(), 1);
@@ -1453,6 +1456,9 @@ test('Ava Crescentia welcome can be dismissed and reopened, and each deck panel 
   };
   assert.equal(welcome.hidden, false);
   assert.match(welcome.textContent, /Ava Crescentia/);
+  assert.match(welcome.textContent, /Ko-fi/);
+  const [welcomeKofi] = descendants(welcome, el => el.hasClass('cl-xo-kofi'));
+  assert.equal(welcomeKofi.getAttribute('href'), 'https://ko-fi.com/O5O5YFZ0W');
   assertPortrait(welcome);
   click(byClass('cl-xo-begin')[0]);
   assert.equal(welcome.hidden, true);
@@ -1467,9 +1473,9 @@ test('Ava Crescentia welcome can be dismissed and reopened, and each deck panel 
   const [consoleEl] = byClass('cl-console');
   const helps = byClass('cl-xo-help-btn');
   const popovers = byClass('cl-xo-popover');
-  assert.equal(helps.length, 5);
+  assert.equal(helps.length, 6);
   assert.deepEqual(helps.map(el => el.parentNode.firstElementChild.textContent), [
-    'Sphaera Caelestis', 'Transitus Lucis', 'Sweep Telemetry', 'Tabula Stellarum', 'Ductus Sidereus',
+    'Sphaera Caelestis', 'Organon Sonorum', 'Transitus Lucis', 'Sweep Telemetry', 'Tabula Stellarum', 'Ductus Sidereus',
   ]);
   for (const help of helps) {
     const card = popovers.find(popover => popover.id === help.getAttribute('aria-controls'));
@@ -2010,13 +2016,15 @@ test('the observatory paints static control changes in reduced motion and resume
   const { byClass, draw, paints, destroy, intervalClock } = await mountConsole(t, { reduced: true });
   draw();
   assert.equal(paints.size, 0);
-  const skyMode = descendants(byClass('cl-hero-deck')[0], el => el.textContent === '2D RADAR')[0];
+  const radarMode = descendants(byClass('cl-hero-deck')[0], el => el.textContent === '2D RADAR')[0];
+  const globeMode = descendants(byClass('cl-hero-deck')[0], el => el.textContent === '3D GLOBE')[0];
   const transitMode = descendants(byClass('cl-inspector')[0], el => el.textContent === 'HYBRID')[0];
-  skyMode.dispatchEvent(new Event('click'));
+  globeMode.dispatchEvent(new Event('click'));
   transitMode.dispatchEvent(new Event('click'));
   draw();
-  assert.equal(skyMode.textContent, '3D GLOBE');
-  assert.equal(skyMode.getAttribute('aria-pressed'), 'true');
+  assert.equal(globeMode.textContent, '3D GLOBE');
+  assert.equal(globeMode.getAttribute('aria-pressed'), 'true');
+  assert.equal(radarMode.getAttribute('aria-pressed'), 'false');
   assert.equal(transitMode.textContent, 'ASCII 3D');
   assert.equal(paints.size, 0);
 
@@ -2497,4 +2505,111 @@ test('Tabula Stellarum reserves fixed preview and sticky header dimensions in th
   assert.match(header, /top: 0;/);
   assert.match(header, /z-index: 2;/);
 });
+
+test('epoch-ms seq watermarks from live_stream serve are not displayed as frame or verification counts', async (t) => {
+  const { byClass, draw, send } = await mountConsole(t, { reduced: true });
+  await send(1_795_958_606_233, {
+    processed_targets: 480,
+    tier_totals: { T0: 480 },
+    current_cycle: 'sweep-1000-v7-b24',
+    n_batches: 24,
+    recent_batches: [batch('sweep-1000-v7-b24')],
+  });
+  draw();
+  const [readout] = byClass('cl-frame');
+  assert.equal(readout.textContent, 'FRAME 24 / 24');
+  const cell = byClass('cl-stat').find(el => el.firstElementChild.textContent === 'VERIFIED / DROPPED');
+  assert.equal(cell.lastElementChild.firstElementChild.textContent, '24 / 0');
+});
+
+test('Sphaera Caelestis exposes segmented 2D/3D switch, container wheel zoom in both modes, and RESET', async (t) => {
+  const { byClass, draw } = await mountConsole(t, { reduced: true });
+  draw();
+  const [sky] = byClass('cl-sky');
+  const [modeSwitch] = byClass('cl-sky-mode-switch');
+  const [radarBtn, globeBtn] = modeSwitch.children;
+  const [zoomGroup] = byClass('cl-sky-zoom');
+  const [zoomOutBtn, zoomInBtn, resetBtn] = zoomGroup.children;
+  const [hint] = byClass('cl-sky-hint');
+
+  assert.equal(radarBtn.textContent, '2D RADAR');
+  assert.equal(globeBtn.textContent, '3D GLOBE');
+  assert.equal(radarBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(globeBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(zoomOutBtn.disabled, true);
+  assert.equal(resetBtn.textContent, 'RESET');
+
+  // Wheel zoom inside container in 2D Radar mode prevents page scroll and zooms in
+  let prevented = false;
+  const wheelIn = new Event('wheel');
+  wheelIn.deltaY = -120;
+  wheelIn.preventDefault = () => { prevented = true; };
+  sky.dispatchEvent(wheelIn);
+  draw();
+  assert.equal(prevented, true);
+  assert.equal(zoomOutBtn.disabled, false);
+  assert.match(hint.textContent, /× · Scroll to zoom · Drag to rotate/);
+
+  // Switch to 3D Globe and zoom further via + button and wheel
+  globeBtn.dispatchEvent(new Event('click'));
+  zoomInBtn.dispatchEvent(new Event('click'));
+  draw();
+  assert.equal(modeSwitch.dataset.view, 'globe');
+  assert.equal(globeBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(radarBtn.getAttribute('aria-pressed'), 'false');
+  assert.match(hint.textContent, /× · Scroll to zoom · Drag to orbit/);
+
+  // Reset restores 1.0x zoom cleanly
+  resetBtn.dispatchEvent(new Event('click'));
+  draw();
+  assert.equal(zoomOutBtn.disabled, true);
+  assert.equal(hint.textContent, 'Scroll to zoom · Drag to orbit');
+});
+
+test('Organon Sonorum synthesizer and EQ controls sit below Sphaera Caelestis and Ko-fi badge occupies top-right toolbar', async (t) => {
+  const manifest = new URL('../../src/cygnus/publish/static/audio/manifest.json', import.meta.url);
+  const catalogue = JSON.parse(readFileSync(manifest, 'utf8'));
+  const { byClass, draw } = await mountConsole(t, {
+    reduced: true, audioManifest: '/static/audio/manifest.json',
+    fetchFn: async url => new URL(url).pathname === '/static/audio/manifest.json'
+      ? new Response(JSON.stringify(catalogue)) : new Response(null, { status: 404 }),
+  });
+  const [select] = byClass('cl-track-select');
+  await until(() => !select.hidden);
+  draw();
+
+  // Left hero column stacks Sphaera Caelestis directly above Organon Sonorum (above Sweep Telemetry).
+  const [heroLeft] = byClass('cl-hero-left');
+  assert.equal(heroLeft.children.length, 2);
+  assert.equal(heroLeft.children[0].firstElementChild.firstElementChild.textContent, 'Sphaera Caelestis');
+  assert.equal(heroLeft.children[1].firstElementChild.firstElementChild.textContent, 'Organon Sonorum');
+
+  // Top-right toolbar health area holds the Ko-fi badge and no longer holds audio controls.
+  const [health] = byClass('cl-health');
+  assert.equal(descendants(health, el => el.hasClass('cl-audio-toggle')).length, 0);
+  assert.equal(descendants(health, el => el.hasClass('cl-track-select')).length, 0);
+  const [kofi] = descendants(health, el => el.hasClass('cl-kofi-link'));
+  assert.equal(kofi.getAttribute('href'), 'https://ko-fi.com/O5O5YFZ0W');
+  assert.equal(kofi.getAttribute('target'), '_blank');
+  assert.match(kofi.textContent, /KO-FI · SUPPORT/);
+  const [kofiIcon] = descendants(kofi, el => el.tag === 'img');
+  assert.match(kofiIcon.getAttribute('src'), /^data:image\/svg\+xml,/);
+
+  // Compact Organon Sonorum uses an EQ preset dropdown with no sliders or DJ mix toggles.
+  const [synthPanel] = byClass('cl-synth');
+  assert.equal(descendants(synthPanel, el => el.tag === 'input' && el.getAttribute('type') === 'range').length, 0);
+  assert.equal(descendants(synthPanel, el => el.hasClass('cl-mix-switch')).length, 0);
+  const [eqSelect] = byClass('cl-eq-select');
+  assert.equal(descendants(eqSelect, el => el.tag === 'option').length, 6);
+  eqSelect.value = 'warm';
+  eqSelect.dispatchEvent(new Event('change'));
+  assert.equal(eqSelect.value, 'warm');
+  const [radioBtn] = byClass('cl-radio-toggle');
+  assert.equal(radioBtn.getAttribute('aria-pressed'), 'true');
+  radioBtn.dispatchEvent(new Event('click'));
+  assert.equal(radioBtn.getAttribute('aria-pressed'), 'false');
+});
+
+
+
 

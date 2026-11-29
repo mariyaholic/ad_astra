@@ -13,6 +13,15 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Predicted vs observed:** Predicted re-running the Colab notebook after a timeout would resume seamlessly from the last completed batch; observed immediate `exit 1` on `b134` after `main` advanced and an orphan undelivered plan (`cloud-05f85caf2e42dc6a`, `34` Drive plans vs `33` completed batches) synced to Drive.
 - **Provenance:** `fix/stale-plan-restart`, 2026-11-29, `tools/run_sweep_1000.py`, `notebooks/v7_shard/{02_setup,03_run}.py`, `tests/test_v7_shard_colab_notebook.py`, Colab `sweep-1000-v7-b134` (`cloud-05f85caf2e42dc6a`).
 
+### Cloudflare Pages `deploy-site` rejection of 42.7 MiB `data/sky.json`
+
+- **Area:** deploy
+- **Problem cluster:** `deploy-site` run `46233773374` on branch `site` exited with `wrangler` error `Pages only supports files up to 25 MiB in size: data/sky.json is 42.7 MiB in size`, blocking updates to `cygnus-sky.pages.dev`.
+- **Root cause:** `design-system/mockups/build_explorer.py` serialized `record_for_site(r)` inline inside every target's `records` list, duplicating multi-target triage reports such as `reports/t2-t3-triage-2026-11-25/sky_record.json` (577.8 KB across 67 targets, 38.7 MB total), and `tools/build_pages_bundle.py` did not check Cloudflare Pages' 25 MiB per-file limit before accepting a bundle.
+- **Rationale:** Store each unique site record once in a top-level `records` pool in `data/sky.json`, reference entries from each target via integer `record_refs`, hydrate `t.records` on load in `explorer.js` (with cache-buster bumped to `?v=14`), and enforce `MAX_PAGES_FILE_BYTES = 25 MiB` inside `tools/build_pages_bundle.py`.
+- **Predicted vs observed:** Predicted `build_pages_bundle.py` outputs would upload directly through `deploy-site`; observed `data/sky.json` grow from `6.4 MB` to `44.8 MB` (`42.7 MiB`) once multi-target triage records landed. After deduplication, `data/sky.json` dropped to `5.7 MB` (`5.43 MiB`).
+- **Provenance:** `fix/cloudflare-sky-json-dedup`, 2026-11-29, `deploy-site` run `46233773374`, `design-system/mockups/build_explorer.py`, `design-system/mockups/explorer/explorer.js`, `tools/build_pages_bundle.py`.
+
 ### Uika wrap checks in the Cupola fix pass
 
 - **Area:** cli

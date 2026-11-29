@@ -119,7 +119,7 @@ def test_explorer_atlas_controls_and_csp():
     assert re.search(r'<nav\b[^>]*\bid="lead-strip"[^>]*\bhidden\b', page)
     assert '<kbd class="find-kbd" aria-hidden="true">/</kbd>' in page
     assert 'href="explorer.css?v=13"' in page
-    assert 'src="explorer.js?v=13"' in page
+    assert 'src="explorer.js?v=14"' in page
     for attrs, code in re.findall(r'<script\b([^>]*)>(.*?)</script\s*>', page, re.I | re.S):
         assert 'src=' in attrs and not code.strip()
     assert not re.search(r'<style\b|\sstyle\s*=', page, re.I)
@@ -168,3 +168,29 @@ def test_only_public_candidate_items_enter_featured_group(explorer, tmp_path):
     manifest['items'][0]['access'] = 'restricted'
     path.write_text(json.dumps(manifest), encoding='utf-8')
     assert explorer.map_metadata(tmp_path)[0] == {}
+
+
+def test_deduplicate_records_shares_multi_target_entries(explorer):
+    shared = {'id': 't2-t3-triage', '_path': 'reports/t2-t3/sky_record.json', 'status': 'completed'}
+    single_a = {'id': 'toi-1', '_path': 'campaigns/toi-1/sky_record.json', 'status': 'completed'}
+    single_b = {'id': 'toi-2', '_path': 'campaigns/toi-2/sky_record.json', 'status': 'completed'}
+    pool, refs = explorer.deduplicate_records({
+        'TOI-1': [single_a, shared],
+        'TOI-2': [single_b, shared],
+    })
+    assert len(pool) == 3
+    assert refs['TOI-1'][1] == refs['TOI-2'][1]
+    assert pool[refs['TOI-1'][1]]['id'] == 't2-t3-triage'
+    assert pool[refs['TOI-1'][0]]['id'] == 'toi-1'
+    assert pool[refs['TOI-2'][0]]['id'] == 'toi-2'
+
+
+def test_pages_bundle_flags_files_above_cloudflare_limit(tmp_path):
+    tools_dir = Path(__file__).resolve().parents[1] / 'tools'
+    spec = importlib.util.spec_from_file_location('build_pages_bundle', tools_dir / 'build_pages_bundle.py')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    (tmp_path / 'ok.json').write_bytes(b'x' * 100)
+    (tmp_path / 'too-big.json').write_bytes(b'x' * 256)
+    assert mod.find_oversized_files(tmp_path, limit=200) == [('too-big.json', 256)]
+    assert mod.find_oversized_files(tmp_path, limit=256) == []
