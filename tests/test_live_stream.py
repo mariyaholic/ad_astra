@@ -619,7 +619,11 @@ def test_fit_envelope_trims_recent_events_before_recent_batches():
     assert len(verified["recent_events"]) < len(events)
 
 
-@pytest.mark.parametrize("origin", ["https://cygnus-sky.pages.dev", "https://cygnus-sky.pages.dev.example"])
+@pytest.mark.parametrize("origin", [
+    "https://cygnus-sky.pages.dev",
+    "https://mariyaholic-group.gitlab.io",
+    "https://cygnus-sky.pages.dev.example",
+])
 def test_sse_handler_headers_health_and_resume_without_socket(origin):
     ring = live._SSERing()
     for seq in range(1, 4):
@@ -711,3 +715,224 @@ def test_sweep_reports_real_delivery_even_when_delivery_fails(tmp_path, monkeypa
     state = json.loads(workers.read_text())
     assert state["workers"] == []
     assert [event["stage"] for event in state["recent_events"]] == ["deliver"]
+
+
+@_requires_crypto
+def test_progress_snapshot_merges_runtimes_streams_targets_and_keeps_newest_in_envelope(tmp_path):
+    p1 = tmp_path / "cloud_progress.json"
+    p2 = tmp_path / "colab_progress.json"
+    t1 = dict(_target(), slug="toi-100-01", name="TOI-100.01", tic=1001, batch="sweep-1000-v7-b01",
+              source_url="https://exofop.ipac.caltech.edu/tess/target.php?id=1001")
+    t2 = dict(_target(), slug="toi-200-01", name="TOI-200.01", tic=2002, batch="sweep-1000-v7-b101",
+              source_url="https://exofop.ipac.caltech.edu/tess/target.php?id=2002")
+    p1.write_text(json.dumps({
+        "target_goal": 1000,
+        "batches": [{
+            "cycle": "sweep-1000-v7-b01", "finished_utc": "2026-11-28T12:00:00Z",
+            "elapsed_s": 120.0, "exit_code": 0, "counts": {"T0": 4, "T2": 1}, "targets": [t1],
+        }],
+    }))
+    p2.write_text(json.dumps({
+        "target_goal": 1000,
+        "batches": [{
+            "cycle": "sweep-1000-v7-b101", "finished_utc": "2026-11-28T12:05:00Z",
+            "elapsed_s": 90.0, "exit_code": 0, "counts": {"T0": 3, "T2": 2}, "targets": [t2],
+        }],
+    }))
+    snap = live._progress_snapshot(p1, "v7", extra_progress_paths=[p2])
+    assert snap["n_batches"] == 2
+    assert snap["processed_targets"] == 10
+    assert snap["tier_totals"] == {"T0": 7, "T2": 3}
+    assert [b["cycle"] for b in snap["recent_batches"]] == ["sweep-1000-v7-b01", "sweep-1000-v7-b101"]
+    assert [t["slug"] for t in snap["targets"]] == ["toi-100-01", "toi-200-01"]
+
+    many_targets = [
+        dict(_target(), slug=f"toi-{i}-01", name=f"TOI-{i}.01", tic=1000 + i,
+             batch="sweep-1000-v7-b101", source_url=f"https://exofop.ipac.caltech.edu/tess/target.php?id={1000 + i}")
+        for i in range(12)
+    ]
+    events = [_event(stage="screen", updated_utc=live._utc_text(_NOW + timedelta(seconds=i))) for i in range(10)]
+    body = _body(expected_interval_s=2, recent_batches=snap["recent_batches"], targets=many_targets, recent_events=events)
+    wire = live._fit_envelope(body, _KEY, live._SSE_SCHEMA)
+    assert len(wire) <= live.MAX_ENVELOPE_BYTES
+    verified = live.verify_frame(wire, _PUBKEY, now_utc=_NOW)
+    assert verified["recent_batches"] == snap["recent_batches"]
+    assert verified["targets"]
+    assert verified["targets"][-1]["slug"] == "toi-11-01"
+
+
+def test_sweep_extract_public_targets_and_disjoint_sharding(tmp_path, monkeypatch):
+    from cygnus import cloud
+    from tools import run_sweep_1000 as sweep
+
+    assert sweep._parse_shard("0/2") == (0, 2)
+    assert sweep._parse_shard("1/2") == (1, 2)
+    with pytest.raises(ValueError):
+        sweep._parse_shard("2/2")
+
+    capsule = tmp_path / "docs/handbacks/cloud-0123456789abcdef"
+    capsule.mkdir(parents=True)
+    (capsule / "HANDBACK.json").write_text(json.dumps({
+        "targets": {
+            "toi-100-01": {"earned": "T2", "status": "completed"},
+            "toi-101-01": {"earned": "T0", "status": "incomplete"},
+        },
+    }))
+    (capsule / "LINEAGE.json").write_text(json.dumps({
+        "targets": {
+            "toi-100-01": {
+                "name": "TOI-100.01", "tic": "TIC 123456", "ra_deg": 120.5, "dec_deg": -22.25,
+                "tmag": 11.2, "depth_ppm": 950.0, "t0_bjd": 2459000.5, "period_days": 4.2,
+            },
+        },
+    }))
+    monkeypatch.setattr(sweep, "ROOT", tmp_path)
+    extracted = sweep._extract_public_targets("docs/handbacks/cloud-0123456789abcdef", "sweep-1000-v7-b07")
+    assert len(extracted) == 1
+    assert extracted[0]["slug"] == "toi-100-01"
+    assert extracted[0]["tic"] == 123456
+    assert extracted[0]["ra_deg"] == 120.5 and extracted[0]["dec_deg"] == -22.25
+    assert extracted[0]["tier"] == "T2"
+
+    queue_csv = tmp_path / "queue.csv"
+    header = "name,tic,ra_deg,dec_deg,tmag,depth_ppm,duration_h,t0_bjd,period_days,disposition,rank,rationale\n"
+    rows = [
+        f"TOI-{i}.01,{10000 + i},{10.0 + i},{-5.0},11.0,500,2.5,2459000.0,3.0,PC,{i},test\n"
+        for i in range(1, 21)
+    ]
+    queue_csv.write_text(header + "".join(rows), encoding="utf-8")
+    (tmp_path / "campaigns").mkdir()
+
+    def fake_refresh(row):
+        return {
+            **row,
+            "catalogue_endpoint": "https://exoplanetarchive.ipac.caltech.edu/TAP/sync",
+            "catalogue_query": "SELECT 1",
+            "catalogue_retrieved_utc": "2026-11-28T12:00:00Z",
+        }
+
+    cfg_base = {"schema": "cygnus.cloud/1", "queue": "queue.csv", "limit": 20, "max_tier": "T2", "max_source_queries": 40}
+    p0 = cloud.make_plan(tmp_path, {**cfg_base, "shard": {"index": 0, "total": 2}}, refresh=fake_refresh)
+    p1 = cloud.make_plan(tmp_path, {**cfg_base, "shard": {"index": 1, "total": 2}}, refresh=fake_refresh)
+    s0, s1 = set(p0["targets"]), set(p1["targets"])
+    assert s0 and s1
+    assert s0.isdisjoint(s1)
+    assert len(s0 | s1) == 20
+    assert any("assigned to shard" in r["reason"] for r in p0["selection"] if r["state"] == "excluded")
+
+
+@_requires_crypto
+def test_sse_post_ingest_authenticates_merges_peer_workers_and_batches(tmp_path):
+    from http.server import ThreadingHTTPServer
+    from threading import BoundedSemaphore, Event, Thread
+    from urllib.error import HTTPError
+    from urllib.request import Request, urlopen
+
+    now = datetime.now(timezone.utc)
+    now_iso = live._utc_text(now)
+    earlier_iso = live._utc_text(now - timedelta(minutes=10))
+    latest_iso = live._utc_text(now - timedelta(minutes=2))
+
+    local_prog = tmp_path / "cloud_progress.json"
+    local_prog.write_text(json.dumps({
+        "target_goal": 1000,
+        "batches": [{
+            "cycle": "sweep-1000-v7-b11", "exit_code": 0, "finished_utc": earlier_iso,
+            "elapsed_s": 120.0, "counts": {"T0": 4, "T2": 1},
+        }],
+    }), encoding="utf-8")
+    local_workers = tmp_path / "cloud_workers.json"
+    local_workers.write_text(json.dumps({
+        "workers": [{
+            "lane": 0, "target": "TOI-111.01", "slug": "toi-111-01", "tic": 1111,
+            "ra_deg": 45.0, "dec_deg": 10.0, "stage": "screen",
+            "cycle": "sweep-1000-v7-b12", "updated_utc": now_iso,
+        }],
+        "recent_events": [],
+    }), encoding="utf-8")
+
+    peer_prog = tmp_path / "colab_progress.json"
+    peer_target = dict(_target(), slug="toi-222-01", name="TOI-222.01", tic=2222, batch="sweep-1000-v7-b101",
+                       source_url="https://exofop.ipac.caltech.edu/tess/target.php?id=2222")
+    peer_prog.write_text(json.dumps({
+        "target_goal": 2000,
+        "batches": [{
+            "cycle": "sweep-1000-v7-b101", "exit_code": 0, "finished_utc": latest_iso,
+            "elapsed_s": 95.0, "counts": {"T0": 3, "T2": 2}, "targets": [peer_target],
+            "stderr_tail": "/private/colab/secret.log",
+        }],
+    }), encoding="utf-8")
+    peer_workers = tmp_path / "colab_workers.json"
+    peer_workers.write_text(json.dumps({
+        "workers": [{
+            "lane": 0, "target": "TOI-333.01", "slug": "toi-333-01", "tic": 3333,
+            "ra_deg": 120.0, "dec_deg": -20.0, "stage": "t2_vet",
+            "cycle": "sweep-1000-v7-b102", "updated_utc": now_iso,
+        }],
+        "recent_events": [{
+            "lane": 0, "target": "TOI-333.01", "slug": "toi-333-01", "tic": 3333,
+            "ra_deg": 120.0, "dec_deg": -20.0, "stage": "t2_vet",
+            "cycle": "sweep-1000-v7-b102", "updated_utc": now_iso,
+        }],
+    }), encoding="utf-8")
+
+    ingest_dir = tmp_path / "live_peers"
+    ingest_dir.mkdir()
+    token = "cygnus_test_shared_relay_token_2026"
+    samples = []
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), live._SSEHandler) as server:
+        port = server.server_address[1]
+        server.ring = live._SSERing()
+        server.slots = BoundedSemaphore(4)
+        server.allowed_origins = set(live._SSE_ORIGINS)
+        server.stopped = Event()
+        server.run_name = "v7"
+        server.ingest_token = token
+        server.ingest_dir = ingest_dir
+        server.sample_now = lambda: samples.append(1)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{port}/ingest"
+            # Missing auth -> 401
+            with pytest.raises(HTTPError) as exc:
+                urlopen(Request(url, data=b'{"peer":"colab-shard1"}', method="POST"))
+            assert exc.value.code == 401
+            # Bad payload -> 400
+            with pytest.raises(HTTPError) as exc:
+                urlopen(Request(
+                    url, data=b'{"peer":"colab-shard1","extra":"nope"}', method="POST",
+                    headers={"Authorization": f"Bearer {token}"},
+                ))
+            assert exc.value.code == 400
+            # Valid push via push_peer_snapshot -> 200 and strips private fields
+            assert live.push_peer_snapshot(
+                url, token, "colab-shard1",
+                progress_path=peer_prog, workers_path=peer_workers, run="v7",
+            ) is True
+            assert len(samples) == 1
+        finally:
+            server.shutdown()
+            thread.join(timeout=2)
+
+    persisted = (ingest_dir / "colab-shard1.progress.json").read_text(encoding="utf-8")
+    assert "/private/colab/secret.log" not in persisted
+
+    snap = live._progress_snapshot(
+        local_prog, "v7", workers_path=local_workers, host="Cloud CPU (1 vCPU)",
+        include_events=True, ingest_dir=ingest_dir,
+    )
+    assert snap["n_batches"] == 2
+    assert snap["processed_targets"] == 10
+    assert [b["cycle"] for b in snap["recent_batches"]] == ["sweep-1000-v7-b11", "sweep-1000-v7-b101"]
+    assert [t["slug"] for t in snap["targets"]] == ["toi-222-01"]
+    # Both local Cloud CPU lane 0 and Colab peer worker (remapped to lane 1) appear live simultaneously
+    assert [(w["lane"], w["stage"], w["target"]) for w in snap["workers"]] == [
+        (0, "screen", "TOI-111.01"),
+        (1, "t2_vet", "TOI-333.01"),
+    ]
+    assert snap["recent_events"][0]["lane"] == 1
+    assert snap["recent_events"][0]["cycle"] == "sweep-1000-v7-b102"
+
+

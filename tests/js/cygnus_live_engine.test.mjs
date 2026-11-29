@@ -1198,5 +1198,165 @@ test('full observatory auto-promotes from history to live and punches live batch
   assert.equal(byClass('cl-badge')[0].dataset.mode, 'live');
   assert.equal(byClass('cl-run')[0].firstElementChild.value, 'v7');
   assert.deepEqual(byClass('cl-batch-button').map(b => b.textContent), ['01', '02']);
-  assert.deepEqual(byClass('cl-punch-cell').map(c => c.dataset.outcome), ['T2', 'T0', 'T0', 'T0', 'T0']);
+  assert.deepEqual(byClass('cl-punch-summary').map(c => c.dataset.outcome), ['T2', 'T0', 'T0', 'T0', 'T0']);
 });
+
+test('unchanged heartbeats refresh liveness without incrementing frameCount or stats.accepted, and selecting a recent batch holds the cursor', async (t) => {
+  const { engine, clock, connections } = harness(t, { streamUrl: 'https://live.example.test/events' });
+  engine.start();
+  const send = (body) => connections[0].onmessage({ data: envelope(body, { schema: 'cygnus.live_frame/3' }) });
+  const base = {
+    expected_interval_s: 2,
+    processed_targets: 5,
+    n_batches: 1,
+    tier_totals: { T0: 4, T2: 1 },
+    current_cycle: 'sweep-1000-v7-b02',
+    recent_batches: [batch('sweep-1000-v7-b01')],
+    workers: [{ lane: 0, target: null, stage: 'deliver', ra_deg: null, dec_deg: null }],
+  };
+  send(frame(1, { ...base, utc: utc(NOW) }));
+  await until(() => engine.getState().stats.accepted === 1);
+  assert.equal(engine.getState().frameCount, 1);
+
+  clock.tick(2000);
+  send(frame(2, { ...base, utc: utc(NOW + 2000) }));
+  await until(() => engine.getState().lastVerifiedUtc === new Date(NOW + 2000).toISOString());
+  assert.equal(engine.getState().connState, 'FRESH');
+  assert.equal(engine.getState().frameCount, 1);
+  assert.equal(engine.getState().stats.accepted, 1);
+
+  engine.selectBatch('sweep-1000-v7-b01');
+  assert.equal(engine.getState().cursorMode, 'PAUSED');
+  assert.equal(engine.getState().activeBatch, 'sweep-1000-v7-b01');
+
+  clock.tick(2000);
+  send(frame(3, {
+    ...base,
+    kind: 'delta',
+    processed_targets: 10,
+    n_batches: 2,
+    current_cycle: 'sweep-1000-v7-b03',
+    utc: utc(NOW + 4000),
+  }));
+  await until(() => engine.getState().stats.accepted === 2);
+  assert.equal(engine.getState().frameCount, 2);
+  assert.equal(engine.getState().cursorMode, 'PAUSED');
+  assert.equal(engine.getState().activeBatch, 'sweep-1000-v7-b01');
+});
+
+test('computes findings/hr and 24h, 7d, and project rollups from verified batches and history', async (t) => {
+  const { fetchFn } = historyFixture();
+  const { byClass, draw, send } = await mountConsole(t, { fetchFn });
+  await until(() => {
+    draw();
+    return byClass('cl-run')[0].firstElementChild.value === 'v6';
+  });
+  const nowMs = Date.now();
+  const fmtUtc = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const recentUtc = fmtUtc(nowMs - 60_000);
+  const twoDaysAgoUtc = fmtUtc(nowMs - 2 * 86_400_000);
+  await send(1, {
+    utc: recentUtc,
+    processed_targets: 10,
+    n_batches: 2,
+    tier_totals: { T0: 7, T2: 3 },
+    current_cycle: 'sweep-1000-v7-b03',
+    recent_batches: [
+      {
+        cycle: 'sweep-1000-v7-b01',
+        finished_utc: twoDaysAgoUtc,
+        counts: { T0: 3, T2: 2 },
+        elapsed_s: 1800,
+      },
+      {
+        cycle: 'sweep-1000-v7-b02',
+        finished_utc: recentUtc,
+        counts: { T0: 4, T2: 1 },
+        elapsed_s: 1800,
+      },
+    ],
+    workers: [],
+    targets: [],
+  });
+  draw();
+  const values = byClass('cl-cadence-value').map(el => el.textContent);
+  assert.equal(values[0], '3.0/hr');
+  assert.equal(values[1], '1 · 5 tgt');
+  assert.match(values[2], /^3 · (?:10|14) tgt$/);
+  assert.equal(values[3], '7 · 14 tgt');
+});
+
+test('accumulates verified live target coordinates across recent batches while preserving summary cells for older batches', async (t) => {
+  const { byClass, draw, send } = await mountConsole(t);
+  await send(1, {
+    processed_targets: 10,
+    n_batches: 2,
+    tier_totals: { T0: 8, T2: 2 },
+    current_cycle: 'sweep-1000-v7-b02',
+    recent_batches: [
+      { cycle: 'sweep-1000-v7-b01', finished_utc: UTC, counts: { T0: 1, T2: 1 }, elapsed_s: 300 },
+      { cycle: 'sweep-1000-v7-b02', finished_utc: UTC, counts: { T2: 1 }, elapsed_s: 300 },
+    ],
+    targets: [target('sweep-1000-v7-b02', 'toi-b02-01')],
+  });
+  await send(2, {
+    processed_targets: 15,
+    n_batches: 3,
+    tier_totals: { T0: 12, T2: 3 },
+    current_cycle: 'sweep-1000-v7-b03',
+    recent_batches: [
+      { cycle: 'sweep-1000-v7-b01', finished_utc: UTC, counts: { T0: 1, T2: 1 }, elapsed_s: 300 },
+      { cycle: 'sweep-1000-v7-b02', finished_utc: UTC, counts: { T2: 1 }, elapsed_s: 300 },
+      { cycle: 'sweep-1000-v7-b03', finished_utc: UTC, counts: { T2: 1 }, elapsed_s: 300 },
+    ],
+    targets: [target('sweep-1000-v7-b03', 'toi-b03-01')],
+  });
+  draw();
+  assert.equal(byClass('cl-punch-summary').length, 2);
+  assert.equal(byClass('cl-punch-cell').length, 2);
+  const choices = byClass('cl-sky-select')[0].children[1];
+  // In LIVE mode, all accumulated verified targets remain visible on the radar
+  assert.equal(choices.children.length, 2);
+  // Clicking a specific batch header holds on that batch and filters the radar to it
+  byClass('cl-batch-button')[1].dispatchEvent(new Event('click'));
+  draw();
+  assert.equal(choices.children.length, 1);
+});
+
+test('formats Colab shard headers as C1/C2, fills remaining cells in partial named batches, keeps radar populated during in-progress cycle, and clarifies Ductus Sidereus', async (t) => {
+  const { byClass, draw, send } = await mountConsole(t);
+  await send(1, {
+    processed_targets: 25,
+    n_batches: 2,
+    tier_totals: { T0: 19, T1: 1, T2: 4, closed: 1 },
+    current_cycle: 'sweep-1000-v7-b15',
+    recent_batches: [
+      { cycle: 'sweep-1000-v7-b14', finished_utc: UTC, counts: { T0: 4, T2: 1 }, elapsed_s: 300 },
+      { cycle: 'sweep-1000-v7-b102', finished_utc: UTC, counts: { T0: 15, T1: 1, T2: 3, closed: 1 }, elapsed_s: 730 },
+    ],
+    targets: [
+      { ...target('sweep-1000-v7-b102', 'toi-7200-01'), tier: 'T0', disposition: null },
+      { ...target('sweep-1000-v7-b102', 'toi-7485-01'), tier: 'T0', disposition: null },
+    ],
+    workers: [
+      { lane: 0, target: null, stage: 'deliver', ra_deg: null, dec_deg: null },
+      { lane: 1, target: 'TOI-427.01', stage: 'screen', ra_deg: 64.657, dec_deg: -17.42 },
+    ],
+  });
+  draw();
+  // Cloud shard 14 -> '14', Colab shard 102 -> 'C2', in-progress Cloud 15 -> '15'
+  assert.deepEqual(byClass('cl-batch-button').map(b => b.textContent), ['14', 'C2', '15']);
+  assert.equal(byClass('cl-batch-button')[1].dataset.shard, 'colab');
+  // b14 (5 summary) + b102 (2 named + 18 summary = 20 total) => 25 marked cells total, zero unmarked
+  assert.equal(byClass('cl-punch-cell').length, 2);
+  assert.equal(byClass('cl-punch-summary').length, 23);
+  // Radar keeps both b102 verified targets visible even while current_cycle is in-progress b15
+  assert.equal(byClass('cl-sky-select')[0].children[1].children.length, 2);
+  // Ductus Sidereus explains active lanes with stage detail and coordinates
+  const lanes = byClass('cl-lane-label');
+  assert.equal(lanes[0].children[0].textContent, 'L00 · DELIVER');
+  assert.match(lanes[0].children[1].textContent, /capsule/i);
+  assert.equal(lanes[1].children[0].textContent, 'L01 · SCREEN');
+  assert.match(lanes[1].children[1].textContent, /TOI-427\.01.*64\.7°.*-17\.4°/);
+});
+
