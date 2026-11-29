@@ -8,6 +8,7 @@ import {
   bvToRgb, createCupolaState, cupolaMarkers, icrsToUnitVector, loadSkyCatalogue, parseSkyCatalogue,
   mountSpaceCupola, starProfileFor,
 } from '../../src/cygnus/publish/static/cygnus-live-cupola.js';
+import { companionCertaintyFor } from '../../src/cygnus/publish/static/cygnus-live-anim.js';
 import { attachXoHelp, createXoWelcome, XO_HELP } from '../../src/cygnus/publish/static/cygnus-live-xo.js';
 import { Raycaster, Vector2, Vector3 } from '../../src/cygnus/publish/static/vendor/three.module.min.js';
 
@@ -282,10 +283,13 @@ class TestEventTarget extends EventTarget {
 
 function canvasContext() {
   const commands = [];
+  const stack = [];
   return {
     commands,
     paints: 0,
     lineWidth: 1,
+    globalAlpha: 1,
+    dash: [],
     clearRect() { this.paints++; commands.length = 0; },
     setTransform(...args) { this.transform = args; },
     fillText(...args) { commands.push(['text', ...args]); },
@@ -294,11 +298,15 @@ function canvasContext() {
     lineTo(...args) { this.path.push(['line', ...args]); },
     arc(...args) { this.path.push(['arc', ...args]); },
     ellipse(...args) { this.path.push(['ellipse', ...args]); },
-    fill() { commands.push(['fill', this.fillStyle, this.path]); },
-    stroke() { commands.push(['stroke', this.strokeStyle, this.path, this.lineWidth]); },
-    save() {},
+    fill() { commands.push(['fill', this.fillStyle, this.path, this.globalAlpha]); },
+    stroke() { commands.push(['stroke', this.strokeStyle, this.path, this.lineWidth, this.globalAlpha, this.dash]); },
+    setLineDash(dash) { this.dash = dash; },
+    save() {
+      const { globalAlpha, dash, fillStyle, strokeStyle, lineWidth } = this;
+      stack.push({ globalAlpha, dash, fillStyle, strokeStyle, lineWidth });
+    },
     clip() {},
-    restore() {},
+    restore() { Object.assign(this, stack.pop()); },
     createRadialGradient() {
       const stops = [];
       return { stops, addColorStop: (...args) => stops.push(args) };
@@ -723,7 +731,7 @@ test('the picker populates and refreshes the target briefer from recorded teleme
 
 test('the briefer draws both diagrams at device resolution and updates them for each target', async t => {
   const deeper = {
-    ...colab, name: 'TIC 3003', slug: 'tic-3003', tic: 3003, tmag: 9.86, depth_ppm: 40000, period_days: 4,
+    ...colab, name: 'TIC 3003', slug: 'tic-3003', tic: 3003, tier: 'T2', tmag: 9.86, depth_ppm: 40000, period_days: 4,
   };
   const { briefer, control, paint } = await mountFixture(t, { targets: [cloud, deeper, colab], devicePixelRatio: 2 });
   const visuals = briefer('visuals'), curve = briefer('curve'), system = briefer('system');
@@ -764,7 +772,7 @@ test('the briefer draws both diagrams at device resolution and updates them for 
   assert.equal(curve.parentNode.hidden, true);
   assert.equal(curve.context.paints, 2);
   assert.equal(system.parentNode.hidden, false);
-  assert.match(systemNote.textContent, /0\.11 \(assumed\)/);
+  assert.equal(systemNote.textContent, `Visual model · ${starProfileFor(colab).spectralClass}-type · T0 null (no companion)`);
 });
 
 test('canvas selection flies to 14 degrees and repeated selection zooms to the 4 degree floor', async t => {
@@ -1151,7 +1159,7 @@ test('the simulated system fades in at deep zoom and stays on the target in redu
   assert.equal(orbit.type, 'LineLoop');
   assert.equal(corona.geometry.type, 'PlaneGeometry');
   assert.equal(corona.material.uniforms.opacity, opacity);
-  assert.equal(planet.material.uniforms.opacity, opacity);
+  assert.notEqual(planet.material.uniforms.opacity, opacity);
   assert.equal(group.visible, false);
   assert.equal(control.getState().fov, 58);
   assert.equal(opacity.value, 0);
@@ -1162,7 +1170,8 @@ test('the simulated system fades in at deep zoom and stays on the target in redu
     paint();
     assert.equal(group.visible, alpha > 0);
     close(opacity.value, alpha);
-    close(orbit.material.opacity, alpha * 0.32);
+    close(orbit.material.opacity, alpha * 0.36);
+    close(planet.material.uniforms.opacity.value, alpha * 0.68);
     if (!alpha) continue;
     const direction = icrsToUnitVector(cloud.ra_deg, cloud.dec_deg);
     vectorClose(group.position.toArray(), direction.map(v => 856 * v));
@@ -1204,6 +1213,100 @@ test('switching targets at deep zoom updates the shader uniforms and system posi
   close(contrast.value, profile.granulation);
   close(limbPower.value, profile.limbDarkening);
   vectorClose(group.position.toArray(), icrsToUnitVector(next.ra_deg, next.dec_deg).map(v => v * 856));
+});
+
+test('Cupola and Briefer remove the companion, orbit, and transit model after a rejection or T0 refresh', async t => {
+  const { control, canvas, briefer, paint } = await mountFixture(t, { targets: [cloud] });
+  const group = canvas.renderer.scenes[0].getObjectByName('Simulated target system');
+  const star = group.getObjectByName('Simulated host star');
+  const corona = group.getObjectByName('Stellar corona');
+  const planet = group.getObjectByName('Simulated transiting companion');
+  const orbit = group.getObjectByName('Simulated companion orbit');
+  const system = briefer('system'), curve = briefer('curve');
+  const spectral = starProfileFor(cloud).spectralClass;
+  control.focusTarget(cloud);
+  for (const [metadata, state, label] of [
+    [{ tier: 'closed' }, 'rejected', 'Closed'],
+    [{ disposition: 'rejected_artifact' }, 'rejected', 'Closed'],
+    [{ tier: 'incomplete' }, 'rejected', 'Incomplete'],
+    [{ tier: 'T0' }, 'null', 'T0 null'],
+    [{ tier: undefined }, 'none', 'Evidence unavailable'],
+  ]) {
+    control.setTargets([cloud]);
+    paint();
+    assert.equal(planet.visible, true);
+    assert.equal(orbit.visible, true);
+    assert.equal(curve.parentNode.hidden, false);
+
+    // Only the evidence metadata changes. The target and its measured depth stay the same.
+    const refreshed = { ...cloud, ...metadata };
+    control.setTargets([refreshed]);
+    paint();
+    const { certainty } = starProfileFor(refreshed);
+    assert.equal(certainty, companionCertaintyFor(refreshed));
+    assert.deepEqual([certainty.state, certainty.showCompanion, certainty.showOrbit, certainty.opacity],
+      [state, false, false, 0]);
+    assert.equal(group.visible, true);
+    assert.deepEqual(group.children.filter(child => child.visible), [star, corona]);
+    assert.equal(star.material.uniforms.opacity.value, 1);
+    assert.equal(planet.material.uniforms.opacity.value, 0);
+    assert.equal(orbit.material.opacity, 0);
+    assert.equal(system.parentNode.hidden, false);
+    const caption = `Visual model · ${spectral}-type · ${label} (no companion)`;
+    assert.equal(system.getAttribute('aria-label'), caption);
+    assert.equal(system.parentNode.querySelector('figcaption').textContent, caption);
+    assert.equal(curve.parentNode.hidden, true);
+    const { commands } = system.context;
+    const disks = commands.filter(([op, , path]) => op === 'fill' && path[0][0] === 'arc');
+    assert.equal(disks.length, 1);
+    assert.ok(disks[0][1].stops.some(([, color]) => color === starProfileFor(refreshed).coreColor));
+    assert.ok(!commands.some(([op]) => op === 'stroke'));
+  }
+});
+
+test('Cupola and Briefer grade companion opacity and orbit style from T1 through confirmed', async t => {
+  const { control, canvas, briefer, paint } = await mountFixture(t, { targets: [cloud] });
+  const group = canvas.renderer.scenes[0].getObjectByName('Simulated target system');
+  const planet = group.getObjectByName('Simulated transiting companion');
+  const orbit = group.getObjectByName('Simulated companion orbit');
+  const system = briefer('system');
+  const grades = [
+    [{ tier: 'T1' }, 'Potential companion', 0.36, 0.20],
+    [{ tier: 'T2' }, 'Indicative companion', 0.68, 0.36],
+    [{ tier: 'T3' }, 'Strong candidate (T3)', 0.88, 0.55],
+    [{ tier: 'T4' }, 'Certain companion', 1, 0.70],
+    [{ tier: 'T2', disposition: 'confirmed' }, 'Certain companion', 1, 0.70],
+  ];
+  control.focusTarget(cloud);
+  control.flyTo(cloud.ra_deg, cloud.dec_deg, 19);
+  for (const [metadata, label, opacity, orbitOpacity] of grades) {
+    const row = { ...cloud, ...metadata };
+    control.setTargets([row]);
+    paint();
+    assert.equal(planet.visible, true);
+    assert.equal(orbit.visible, true);
+    const outline = row.tier === 'T1';
+    const dashed = opacity <= 0.68;
+    const { certainty, limbColor } = starProfileFor(row);
+    assert.equal(certainty.label, label);
+    assert.equal(certainty.opacity, opacity);
+    assert.equal(planet.material.uniforms.outlineOnly.value, Number(outline));
+    close(planet.material.uniforms.opacity.value, 0.5 * opacity);
+    close(orbit.material.opacity, 0.5 * orbitOpacity);
+    assert.ok(orbit.geometry.hasAttribute('lineDistance'));
+    assert.equal(orbit.material.gapSize > 0, dashed);
+    assert.ok(system.getAttribute('aria-label').endsWith(label));
+    const { commands } = system.context;
+    const disk = commands.find(([op, fill]) => op === 'fill' && fill === '#071018');
+    assert.equal(disk?.[3], outline ? undefined : opacity);
+    const [, , path, , rimAlpha, rimDash] = commands.find(([op, stroke]) => op === 'stroke' && stroke === limbColor);
+    close(path[0][5] - path[0][4], dashed ? 2 * Math.PI : 1.64);
+    assert.equal(rimAlpha, outline ? 0.42 : opacity);
+    assert.deepEqual(rimDash, dashed ? [2, 2] : []);
+    const track = commands.find(([op, , path]) => op === 'stroke' && path.length === 65);
+    assert.equal(track[4], orbitOpacity);
+    assert.deepEqual(track[5], dashed ? [3, 4] : []);
+  }
 });
 
 test('close-up opacity fades the pinned marker and preserves the other target and worker', async t => {

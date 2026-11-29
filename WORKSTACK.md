@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Evidence-Graded Companion Certainty across 2D Transitus Lucis & 3D Cupola
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Implemented `companionCertaintyFor(target)` across 2D `Transitus Lucis`, the 3D Cupola close-up, and the Cupola Briefer (`fix/companion-evidence-grading`): closed/rejected/incomplete/ungraded targets show only the host star model (no companion, flat 2D baseline, hidden briefer transit dip); `T0` null shows only the host star plus a faint 2D search chord (no definitive companion); and `T1 -> T2 -> T3 -> T4/confirmed` progress monotonically in visual certainty (`0.36` hollow dashed Potential -> `0.68` semi-solid Indicative -> `0.88` Strong -> `1.00` Certain with lit rim and solid orbit). Added regression tests in `tests/js/cygnus_live_{anim,cupola}.test.mjs`.
+Next: Review and squash-merge `fix/companion-evidence-grading` into `main` in `ad_astra` and `mariyaholic.github.io`.
+Files: src/cygnus/publish/static/{cygnus-live-anim.js,cygnus-live-cupola.js,cygnus-live-diagrams.js}, tests/js/cygnus_live_{anim,cupola}.test.mjs, WORKSTACK.md.
+Verify: `node --test tests/js/cygnus_live_{audio,anim,cupola,engine,fuzz}.test.mjs` (191/191 passed), `uika session check`, and `uika encore lint` passed; no new SIM incident.
+Blockers: none.
+
 ## Wide 3D Cupola Framing, Deep-Zoom 3D Star+Planet Simulation, Briefer Diagrams & 2D Host-Star Variance
 
 From→To: gemini.tower → gemini.review   model: gemini-pro
