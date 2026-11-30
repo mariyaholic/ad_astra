@@ -32,7 +32,7 @@ def build_sweep_argv(repo_dir, config, progress_file, workers_file=None):
     return argv
 
 
-def resolve_relay_token(config, drive_state_dir, *, env=None, secret_getter=None):
+def resolve_relay_token(config, drive_state_dir, *, env=None, secret_getter=None, extra_dirs=()):
     """Resolve the live relay bearer token without embedding it in logs or git."""
     direct = (config.get('LIVE_RELAY_TOKEN') or '').strip()
     if len(direct) >= 16:
@@ -54,14 +54,17 @@ def resolve_relay_token(config, drive_state_dir, *, env=None, secret_getter=None
                 return secret
         except Exception:
             pass
-    token_file = Path(drive_state_dir) / 'live_ingest_token.txt'
-    if token_file.is_file():
-        try:
-            from_drive = token_file.read_text(encoding='utf-8').strip()
-            if len(from_drive) >= 16:
-                return from_drive
-        except OSError:
-            pass
+    for candidate_dir in (drive_state_dir, *extra_dirs):
+        if not candidate_dir:
+            continue
+        token_file = Path(candidate_dir) / 'live_ingest_token.txt'
+        if token_file.is_file():
+            try:
+                from_drive = token_file.read_text(encoding='utf-8').strip()
+                if len(from_drive) >= 16:
+                    return from_drive
+            except OSError:
+                pass
     return ''
 
 
@@ -429,9 +432,21 @@ def sync_triage_to_drive(local, drive_state, cygnus, *, live_ingest=False):
 def run_triage_loop(repo_dir, drive_state, local, cygnus, config, spoc_db, handback_paths, *,
                     popen=subprocess.Popen, secret_getter=None, sync=sync_triage_to_drive):
     """Stream the triage runner and persist its per-target and per-batch checkpoints."""
-    local, repo_dir = Path(local), Path(repo_dir)
-    token = resolve_relay_token(config, drive_state, secret_getter=secret_getter)
+    local, repo_dir, cygnus_dir = Path(local), Path(repo_dir), Path(cygnus)
+    extra_token_dirs = [cygnus_dir / config['DRIVE_STATE_REL'], cygnus_dir] if config.get('DRIVE_STATE_REL') else [cygnus_dir]
+    token = resolve_relay_token(config, drive_state, secret_getter=secret_getter, extra_dirs=extra_token_dirs)
     relay = bool(config.get('LIVE_RELAY_URL') and token)
+    if relay:
+        print(
+            f"[Live relay] streaming colab-t2-triage updates every {config['LIVE_RELAY_INTERVAL_S']}s to {config['LIVE_RELAY_URL']}.",
+            flush=True,
+        )
+    elif config.get('LIVE_RELAY_URL'):
+        print(
+            '[Live relay] token not found (set Colab Secret CYGNUS_LIVE_INGEST_TOKEN or save '
+            f"{config['TRIAGE_STATE_REL']}/live_ingest_token.txt or {config['DRIVE_STATE_REL']}/live_ingest_token.txt in Drive); running Drive-only.",
+            flush=True,
+        )
     argv = build_triage_argv(repo_dir, local, config, spoc_db, handback_paths, relay=relay)
     env = {**os.environ, 'MPLBACKEND': 'Agg', 'CYGNUS_DRIVE': str(cygnus)}
     if relay:
