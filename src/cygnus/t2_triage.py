@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import math
@@ -13,9 +14,11 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Event, Lock
+from urllib.parse import quote
 from urllib.request import urlopen
 
 from . import spoc_index, t3_packets
+from .coordinates import sep_arcsec
 from .fileio import atomic_write_json, atomic_write_text, sha256_file
 from .ledger import now_utc
 from .throttle import file_lock
@@ -42,6 +45,10 @@ CHECKS = {
 _STATES = {"passed", "failed", "inconclusive", "not_tested"}
 _SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 _LC_ID = re.compile(r"tess[0-9]{13}-s([0-9]{4})-([0-9]{16})-[0-9]{4}-s_lc\.fits")
+_HLSP_LC = {
+    "QLP": re.compile(r"hlsp_qlp_tess_ffi_s(?P<sector>\d{4})-(?P<tic>\d{16})_tess_v(?P<version>\d+)_llc\.fits"),
+    "TESS-SPOC": re.compile(r"hlsp_tess-spoc_tess_phot_(?P<tic>\d{16})-s(?P<sector>\d{4})_tess_v(?P<version>\d+)_lc\.fits"),
+}
 _SECTOR = re.compile(r"(?:^|-)s([0-9]{1,4})(?:-|$)")
 _REJECTED_TOI = {"FP", "FA", "APC"}
 
@@ -53,6 +60,7 @@ class Options:
     max_held_out_sectors: int = 4
     top_inconclusive: int = 4
     purge_scratch: bool = True
+    use_hlsp: bool = True
 
 
 class Interrupted(Exception):
@@ -150,6 +158,42 @@ def _t2_rows(handback):
             yield slug
 
 
+def _discovery_footprint(record, vet):
+    """Retain every discovery product and explicit sector, flagging unknown footprints."""
+    events = vet.get("events", [])
+    explicit = {}
+    products = set()
+    sectors = set()
+    unknown = []
+    for event in events:
+        product = event.get("product")
+        sector = event.get("sector")
+        if isinstance(product, str) and product:
+            products.add(product)
+        if type(sector) is int and sector > 0:
+            sectors.add(sector)
+            if isinstance(product, str) and product:
+                explicit.setdefault(product, set()).add(sector)
+        elif _sector(product) is None:
+            unknown.append("event without an identifiable sector")
+    for item in record.get("products", []):
+        product = item.get("id", item.get("product_id")) if isinstance(item, dict) else None
+        if isinstance(product, str) and product:
+            products.add(product)
+        else:
+            unknown.append("product without an identifier")
+    for product in products:
+        sector = _sector(product)
+        if sector is not None and sector > 0:
+            sectors.add(sector)
+        elif product not in explicit:
+            unknown.append("product without an identifiable sector: " + product)
+    if not sectors:
+        unknown.append("no discovery sectors identified")
+    return {"product_ids": sorted(products), "sectors": sorted(sectors),
+            "complete": not unknown, "unknown": sorted(set(unknown))}
+
+
 def discover_targets(handbacks_dirs, *, peer_plans_dir: Path | None = None) -> list[dict]:
     """Read compact T2 summaries from completed sweep and recovery capsules.
 
@@ -179,6 +223,10 @@ def discover_targets(handbacks_dirs, *, peer_plans_dir: Path | None = None) -> l
             if record.get("status") != "completed":
                 continue
             position = next(iter(record.get("targets", [])), {})
+            footprint = _discovery_footprint(record, _read(stage / "vetting/vetting.json"))
+            footprint.update({"handback": hid, "slug": slug, "handback_sha256": digest,
+                              "sky_record_sha256": sha256_file(stage / "sky_record.json"),
+                              "vetting_sha256": sha256_file(stage / "vetting/vetting.json")})
             source_path = stage / "SOURCE_ROW.json"
             source = {**peer.get(slug, {}), **lineage.get(slug, {}),
                       **(_read(source_path, {}) if not source_path.is_symlink() else {})}
@@ -193,7 +241,7 @@ def discover_targets(handbacks_dirs, *, peer_plans_dir: Path | None = None) -> l
                 "tmag": _number(source.get("tmag")), "source_row": source,
                 "handback": hid, "stage": str(stage.resolve()),
                 "packed_utc": handback.get("packed_utc") or handback.get("verified_utc"),
-                "handback_sha256": digest,
+                "handback_sha256": digest, "discovery_footprint": footprint,
             })
 
     # Keep the newest completed capsule and unify every slug observed for a TIC.
@@ -207,9 +255,11 @@ def discover_targets(handbacks_dirs, *, peer_plans_dir: Path | None = None) -> l
         known = tics_by_slug.get(slug, set())
         if tic is None and len(known) == 1:
             target["tic"] = next(iter(known))
-        prior = unique.setdefault(_key(target), dict(target, identity_slugs=[]))
+        prior = unique.setdefault(_key(target), dict(target, identity_slugs=[], discovery_footprints=[]))
         if slug not in prior["identity_slugs"]:
             prior["identity_slugs"].append(slug)
+        prior["discovery_footprints"].append(target["discovery_footprint"])
+        prior.pop("discovery_footprint", None)
     return list(unique.values())
 
 
@@ -263,6 +313,8 @@ def sync_drive_summaries(paths, dest: Path) -> list[Path]:
 
 
 def _sector(product):
+    if identity := _hlsp_identity(str(product)):
+        return identity[2]
     m = _SECTOR.search(str(product))
     return int(m[1]) if m else None
 
@@ -275,15 +327,48 @@ def _state(value):
     return value if isinstance(value, str) and value in _STATES else "not_tested"
 
 
-def _phase_hit(mid, row, wanted, duration_h):
-    period, epoch = row.get("period_days"), row.get("t0_bjd")
-    if not period or period <= 0 or epoch is None:
-        return None
+def _phase_assessment(mid, row, wanted, duration_h):
+    """Assess phase with an unknown-covariance bound and explicit ambiguous states."""
+    period, epoch = _number(row.get("period_days")), _number(row.get("t0_bjd"))
+    if period is None or period <= 0 or epoch is None:
+        return {"state": "uncertain", "reason": "missing ephemeris"}
     cycles = (mid - epoch) / period - wanted
-    offset = abs(cycles - round(cycles)) * period
-    duration = max(duration_h, row.get("duration_h") or 0) / 24
-    error = math.hypot(row.get("epoch_err_days") or 0, cycles * (row.get("period_err_days") or 0))
-    return offset if offset <= min(0.10 * period, max(0.025 * period, 0.5 * duration + 3 * error)) else None
+    cycle = round(cycles)
+    offset = abs(cycles - cycle) * period
+    event_duration = _number(duration_h)
+    catalog_duration = _number(row.get("duration_h"))
+    if (event_duration is None or event_duration <= 0 or event_duration / 24 >= 0.1 * period
+            or catalog_duration is not None and (catalog_duration <= 0 or catalog_duration / 24 >= 0.1 * period)):
+        return {"state": "uncertain", "reason": "invalid or poorly resolved transit duration",
+                "offset_days": offset}
+    # A midpoint coincidence must lie inside a transit-scale window; a fixed
+    # percentage of period would wrongly expand the window for long periods.
+    window = 0.5 * max(event_duration, catalog_duration or event_duration) / 24
+    epoch_error = _number(row.get("epoch_err_days"))
+    period_error = _number(row.get("period_err_days"))
+    missing = epoch_error is None or period_error is None or epoch_error < 0 or period_error < 0
+    # The epoch/period covariance is unavailable. Summing the one-sigma
+    # contributions bounds every correlation rather than assuming independence.
+    error = None if missing else epoch_error + abs(cycle + wanted) * period_error
+    assessment = {"offset_days": offset, "nominal_window_days": window,
+                  "forecast_sigma_days": error, "uncertainty_model": "sum bound; covariance unknown"}
+    if missing:
+        state = "match" if offset <= math.ulp(mid) else "uncertain"
+        reason = "missing ephemeris uncertainty"
+    elif 3 * error >= 0.1 * period or (offset <= window and 3 * error > window):
+        state, reason = "uncertain", "forecast uncertainty spans a substantial phase range"
+    elif offset <= window:
+        state, reason = "match", "nominal ephemeris overlap"
+    elif offset <= 0.5 * (event_duration + (catalog_duration or event_duration)) / 24 + 3 * error:
+        state, reason = "uncertain", "forecast uncertainty overlaps the event"
+    else:
+        state, reason = "clear", "forecast does not overlap the event"
+    return {**assessment, "state": state, "reason": reason}
+
+
+def _phase_hit(mid, row, wanted, duration_h):
+    assessment = _phase_assessment(mid, row, wanted, duration_h)
+    return assessment.get("offset_days") if assessment["state"] == "match" else None
 
 
 def _match_null(product, mid, duration, nulls):
@@ -328,11 +413,15 @@ def _measure_gate(event, sky_checks, nulls, siblings, own):
                                  else "inconclusive" if scatter else
                                  "passed" if "flags_within_pad" in quality else "not_tested")
     collision = {"primary": [], "secondary": []}
+    uncertain = []
     for row in siblings:
         for key, phase in (("primary", 0), ("secondary", 0.5)):
-            distance = _phase_hit(mid, row, phase, duration)
-            if distance is not None:
-                collision[key].append({"toi": row["toi"], "offset_days": distance, "disp": row["disp"]})
+            assessment = _phase_assessment(mid, row, phase, duration)
+            if assessment["state"] == "match":
+                collision[key].append({"toi": row["toi"], "offset_days": assessment["offset_days"],
+                                       "disp": row["disp"]})
+            elif assessment["state"] == "uncertain":
+                uncertain.append({"toi": row["toi"], "kind": key, **assessment})
     snr = depth / error if error and error > 0 else 0.0
     clean_null = k == 0 and n >= 20
     acceptable_null = n is not None and n >= 20 and k / n <= 0.05
@@ -343,10 +432,11 @@ def _measure_gate(event, sky_checks, nulls, siblings, own):
     rejected_catalog_source = own and own["disp"] in _REJECTED_TOI
     if collision["primary"]:
         known = "closed_known_toi"
-    elif states["secondary"] == "failed" or any(row["disp"] in {"EB", "NEB"} for row in collision["secondary"]):
+    elif any(row["disp"] in {"EB", "NEB"} for row in collision["secondary"]):
         known = "closed_secondary_eb"
 
-    if known or rejected_catalog_source or collision["secondary"] or states["siblings"] == "failed":
+    if (known or rejected_catalog_source or collision["secondary"] or uncertain
+            or states["siblings"] == "failed" or states["secondary"] == "failed"):
         bucket = "KNOWN_OR_SECONDARY"
     elif (failed or loc == "failed" or snr < 4 or any(states[k] == "failed" for k in
           ("background", "common_mode", "variability", "red_noise", "detrending"))):
@@ -363,6 +453,7 @@ def _measure_gate(event, sky_checks, nulls, siblings, own):
         "label": label, "product": product, "mid_bjd": mid, "duration_h": duration,
         "depth_ppm": depth, "depth_err_ppm": error, "snr": snr, "localization": loc,
         "displacement_sigma": displacement, "checks": states, "phase_collisions": collision,
+        "uncertain_ephemerides": uncertain,
         "null_exceed": k, "null_covered": n, "injection": injection, "clean_null": clean_null,
         "bucket": bucket, "closure": failed or known,
         "exofop_disposition": own["disp"] if own else None,
@@ -391,30 +482,40 @@ def build_inventory(targets, catalog, *, spoc_db: Path) -> list[dict]:
         sky_checks = {c["name"]: c["state"] for c in sky.get("checks", [])}
         prior = sky_checks.get("Event-time prior art", "not_tested")
         events = []
+        exclusions = Counter()
         for ev in vet.get("events", []):
             product = ev.get("product")
             products.add(product)
             fit = ev.get("fit") or {}
             mid, duration = _number(fit.get("mid_bjd")), _number(fit.get("duration_h"))
-            if (not ev.get("label") or ev["label"] in sky.get("rejected_events", []) or mid is None
-                    or not duration or type(fit.get("n_in")) is not int or fit["n_in"] < 4):
+            if ev.get("label") in sky.get("rejected_events", []):
+                exclusions["rejected_event"] += 1
+                continue
+            if (not ev.get("label") or mid is None or not duration
+                    or type(fit.get("n_in")) is not int or fit["n_in"] < 4):
+                exclusions["missing_fit_or_insufficient_cadences"] += 1
                 continue
             if not any(row.get("product") == product and (
                 (epoch := _number(row.get("event_bjd"))) is not None and abs(epoch - mid) <= duration / 48
             ) for row in candidates):
+                exclusions["no_matching_product_and_epoch_in_alias_table"] += 1
                 continue
             result = _measure_gate(ev, sky_checks, null.get("events", []), siblings, own)
             if result:
                 events.append(result)
-        sectors = {value for product in products if (value := _sector(product)) is not None}
-        sectors.update(ev["sector"] for ev in vet.get("events", []) if type(ev.get("sector")) is int)
+            else:
+                exclusions["invalid_measured_event"] += 1
+        footprints = target.get("discovery_footprints") or [_discovery_footprint(sky, vet)]
+        sectors = {sector for footprint in footprints for sector in footprint["sectors"]}
+        products.update(product for footprint in footprints for product in footprint["product_ids"])
+        footprint_complete = all(footprint["complete"] for footprint in footprints)
         # A clean event can outrank other events from the same TIC. A known or
         # rejected event cannot close a TIC with a separate unresolved event.
         events.sort(key=lambda ev: (ev["closure"] is not None, BUCKETS.index(ev["bucket"]),
                                     not ev["clean_null"], -ev["snr"], ev["mid_bjd"], ev["label"] or ""))
         best = events[0] if events else None
         extra = {}
-        if target["tic"]:
+        if target["tic"] and footprint_complete:
             for row in spoc_index.lookup_spoc_lcs(target["tic"], max_products=4096, db_path=spoc_db):
                 match = _LC_ID.fullmatch(row["product_id"])
                 if (match and int(match[1]) == row["sector"] and int(match[2]) == target["tic"]
@@ -423,7 +524,11 @@ def build_inventory(targets, catalog, *, spoc_db: Path) -> list[dict]:
         inventory.append({
             **target, "bucket": best["bucket"] if best else "ARTIFACT_OR_WEAK",
             "best_event": best, "events": events, "catalog_tois": siblings, "event_time_prior_art": prior,
+            "event_time_prior_art_note": next((c.get("note") for c in sky.get("checks", [])
+                                               if c["name"] == "Event-time prior art"), None),
+            "event_exclusions": dict(exclusions),
             "used_sectors": sorted(sectors), "products": sorted(products - {None}),
+            "discovery_footprint_complete": footprint_complete,
             "held_out_products": [{"sector": sec, "product_id": pid} for sec, pid in sorted(extra.items())],
             "inputs": _source_inputs(stage),
         })
@@ -438,52 +543,126 @@ def _checkpoint(stop: Event):
         raise Interrupted
 
 
+def _hlsp_identity(pid):
+    """Parse the pipeline, TIC, sector, release and canonical MAST path."""
+    for pipeline, pattern in _HLSP_LC.items():
+        match = pattern.fullmatch(pid)
+        if match:
+            tic, sector = match["tic"], match["sector"]
+            folder = f"{pipeline.lower()}/s{sector}/"
+            if pipeline == "TESS-SPOC":
+                folder += "target/"
+            folder += "/".join(tic[i:i + 4] for i in range(0, 16, 4))
+            return pipeline, int(tic), int(sector), int(match["version"]), f"{folder}/{pid}"
+    return None
+
+
+def _query_hlsp(filters, columns):
+    from .multi.steps import query_mast_caom_get
+
+    return query_mast_caom_get(filters, columns=columns)
+
+
+def _discover_hlsp(target, receipt):
+    """Choose one exact light curve per unused sector, preferring TESS-SPOC over QLP."""
+    filters = {"target_name": str(target["tic"]), "provenance_name": list(_HLSP_LC)}
+    columns = "target_name,provenance_name,sequence_number,dataURL"
+    receipt.update(endpoint="https://mast.stsci.edu/api/v0/invoke", service="Mast.Caom.Filtered",
+                   filters=filters, columns=columns, queried_utc=now_utc())
+    rows = _query_hlsp(filters, columns)
+    selected = {}
+    used = set(target["used_sectors"])
+    for row in rows:
+        uri = str(row["dataURL"])
+        pid = uri.rsplit("/", 1)[-1]
+        identity = _hlsp_identity(pid)
+        if identity is None:
+            if pid.endswith(("lc.fits", "lc.fits.gz")) or not pid.endswith(".fits"):
+                raise ValueError(f"Unrecognized MAST light curve metadata for TIC {target['tic']}")
+            continue
+        pipeline, tic, sector, version, path = identity
+        if (row["provenance_name"] != pipeline or tic != target["tic"] or _tic(row["target_name"]) != tic
+                or sector != row["sequence_number"] or sector < 1 or uri != f"mast:HLSP/{path}"):
+            raise ValueError(f"Inconsistent MAST metadata for {pid}")
+        if sector in used:
+            continue
+        priority = (pipeline != "TESS-SPOC", -version, pid)
+        if sector not in selected or priority < selected[sector][0]:
+            selected[sector] = priority, {"product_id": pid, "pipeline": pipeline, "sector": sector, "data_uri": uri}
+    products = [selected[sector][1] for sector in sorted(selected)]
+    receipt.update(state="completed", n_rows=len(rows), products=products,
+                   rows_sha256=hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest())
+    return products
+
+
 def _fetch_product(product: str, destination: Path, cap: int) -> dict:
     urls = spoc_index.spoc_urls_for_product(product)
+    identity = _hlsp_identity(product)
+    if identity:
+        rel = identity[-1]
+        urls = ["https://archive.stsci.edu/hlsps/" + rel,
+                "https://mast.stsci.edu/api/v0.1/Download/file?uri=" + quote("mast:HLSP/" + rel, safe="")]
     if not urls:
-        raise ValueError("Unrecognized SPOC product ID")
+        raise ValueError("Unrecognized TESS product ID")
     url, receipt = spoc_index.fetch_spoc_product(urls, destination, timeout_s=30, max_bytes=cap)
     if receipt.get("truncated") or not destination.is_file() or destination.stat().st_size > cap:
-        raise ValueError("SPOC product exceeds its byte cap")
+        raise ValueError("TESS product exceeds its byte cap")
     return {"product_id": product, "archive": "MAST", "url": url, "bytes": receipt["bytes"],
             "sha256": receipt["sha256"], "retrieved_utc": now_utc()}
 
 
 def _load_spoc(path, target, sector):
-    """Read one SPOC sector, verifying the header before constructing BJD_TDB times."""
+    """Validate one sector and map the pipeline's corrected flux to the vetting interface."""
     from types import SimpleNamespace
 
     import numpy as np
     from astropy.io import fits
 
+    identity = _hlsp_identity(path.name)
+    pipeline = identity[0] if identity else "SPOC"
+    corrected = "KSPSAP_FLUX" if pipeline == "QLP" else "PDCSAP_FLUX"
     with fits.open(path, memmap=True) as hdus:
         header, primary, tab = hdus[1].header, hdus[0].header, hdus[1].data
         if (primary.get("TICID") != target["tic"] or primary.get("SECTOR") != sector
+                or (identity and identity[1:3] != (target["tic"], sector))
                 or header.get("TIMESYS") != "TDB" or header.get("TIMEUNIT") != "d"
                 or header.get("TIMEREF") != "SOLARSYSTEM" or header.get("BJDREFI") != 2457000):
-            raise ValueError("Unexpected SPOC TIC, sector or time convention")
+            raise ValueError("Unexpected TESS TIC, sector or time convention")
         ref = header["BJDREFI"] + header.get("BJDREFF", 0) + header.get("TIMEZERO", 0)
         t = np.asarray(tab["TIME"], float) + ref
         q = np.asarray(tab["QUALITY"], int)
-        cols = {key: np.asarray(tab[key], float) for key in
-                ("SAP_FLUX", "PDCSAP_FLUX", "PDCSAP_FLUX_ERR", "SAP_BKG") if key in tab.names}
-        meta = {key: primary.get(key) for key in ("PROCVER", "DATA_REL", "CAMERA", "CCD", "DATE-OBS", "DATE-END")}
+        cols = {"SAP_FLUX": np.asarray(tab["SAP_FLUX"], float),
+                "PDCSAP_FLUX": np.asarray(tab[corrected], float)}
+        for key, source in (("PDCSAP_FLUX_ERR", corrected + "_ERR"), ("SAP_BKG", "SAP_BKG")):
+            if source in tab.names:
+                cols[key] = np.asarray(tab[source], float)
+        meta = {key: primary.get(key) for key in ("ORIGIN", "PROCVER", "DATA_REL", "CAMERA", "CCD", "DATE-OBS", "DATE-END")}
+        timedel = _number(header.get("TIMEDEL"))
+        meta.update(corrected_flux=corrected, quality_mask="QUALITY == 0", pipeline=pipeline, TIMEDEL=timedel,
+                    bjd_reference_days=ref, TIMESYS=header["TIMESYS"], TIMEREF=header["TIMEREF"])
     idx = np.argsort(t, kind="stable")
     t, q, cols = t[idx], q[idx], {key: col[idx] for key, col in cols.items()}
     spacing = np.diff(t[np.isfinite(t)])
-    if spacing.size < 30 or not 110 <= np.median(spacing) * 86400 <= 130:
-        raise ValueError("SPOC light curve does not have verified two-minute cadences")
+    cadence = float(np.median(spacing) * 86400) if spacing.size >= 30 else 0
+    expected = (200, 600, 1800) if identity else (120,)
+    if not any(abs(cadence - nominal) < 0.05 * nominal for nominal in expected):
+        raise ValueError("Light curve cadence falls outside the supported range for this product")
+    if identity and (timedel is None or abs(timedel * 86400 - cadence) > 0.05 * cadence):
+        raise ValueError("FFI header cadence disagrees with time sampling")
+    meta["cadence_s"] = cadence
     ok = np.isfinite(t) & (q == 0)
     for key in ("SAP_FLUX", "PDCSAP_FLUX"):
         ok &= np.isfinite(cols[key]) & (cols[key] > 0)
     if not np.any(ok):
-        raise ValueError("SPOC light curve contains no good-quality positive fluxes")
+        raise ValueError("TESS light curve contains no good-quality positive fluxes")
+    meta.update(first_good_bjd_tdb=float(t[ok][0]), last_good_bjd_tdb=float(t[ok][-1]))
     for key in ("SAP_FLUX", "PDCSAP_FLUX"):
         scale = np.median(cols[key][ok])
         cols[key] /= scale
         if key == "PDCSAP_FLUX" and "PDCSAP_FLUX_ERR" in cols:
             cols["PDCSAP_FLUX_ERR"] /= scale
-    return SimpleNamespace(t=t, q=q, ok=ok, col=cols), meta
+    return SimpleNamespace(t=t, q=q, ok=ok, col=cols, pipeline=pipeline,
+                           analysis_quality=np.where(ok, 0, 1)), meta
 
 
 def _series(lc, key):
@@ -493,6 +672,7 @@ def _series(lc, key):
 
 def _event_guards(lc, tmid, duration, measure):
     import numpy as np
+
     from .campaign.vet import flank_gap_and_sap_guard, robust_sigma
 
     pdc = measure(_series(lc, "PDCSAP_FLUX"), tmid, duration, None)
@@ -501,8 +681,11 @@ def _event_guards(lc, tmid, duration, measure):
     if "depth_ppm" not in sap and gap["state"] == "passed":
         gap.update(state="inconclusive", note="SAP depth is unavailable.")
     delta = np.abs(lc.t - tmid)
-    scatter = int(np.count_nonzero((delta <= duration) & ((lc.q & (2048 | 4096)) != 0)))
-    state = "inconclusive" if scatter else "passed"
+    qlp = getattr(lc, "pipeline", None) == "QLP"
+    # QLP has additional pipeline-specific flags. Use any flagged cadence as a veto.
+    flagged = lc.q != 0 if qlp else (lc.q & (2048 | 4096)) != 0
+    scatter = int(np.count_nonzero((delta <= duration) & flagged))
+    state = "inconclusive" if scatter else "not_tested"
     z = None
     if "SAP_BKG" in lc.col:
         bkg = lc.col["SAP_BKG"]
@@ -512,16 +695,20 @@ def _event_guards(lc, tmid, duration, measure):
             noise = robust_sigma(bkg[flank])
             if noise > 0:
                 z = float((np.median(bkg[inside]) - np.median(bkg[flank])) / noise)
-                state = ("failed" if scatter and abs(z) >= 5 else
+                state = ("failed" if not qlp and scatter and abs(z) >= 5 else
                          "inconclusive" if scatter or abs(z) >= 3 else "passed")
     return {"gap_sap": gap, "scattered_light": {"state": state, "flagged": scatter, "background_z": z},
             "sap_depth_ppm": sap.get("depth_ppm")}
 
 
 def _nearest_catalog(mid, duration_h, siblings):
-    return [{"toi": row["toi"], "kind": name, "offset_days": offset}
-            for row in siblings for name, phase in (("primary", 0), ("half_period", 0.5))
-            if (offset := _phase_hit(mid, row, phase, duration_h)) is not None]
+    matches = []
+    for row in siblings:
+        for name, phase in (("primary", 0), ("half_period", 0.5)):
+            assessment = _phase_assessment(mid, row, phase, duration_h)
+            if assessment["state"] != "clear":
+                matches.append({"toi": row["toi"], "kind": name, **assessment})
+    return matches
 
 
 def _sliding_boxes(lc, event, siblings, stop):
@@ -555,6 +742,65 @@ def _clean_guards(row):
     return all(row[key]["state"] == "passed" for key in ("gap_sap", "scattered_light"))
 
 
+def _catalog_phase_recovery(lc, event, row, siblings, series, start, end):
+    """Test fixed discovery phase for a catalog orbit without asserting event identity."""
+    period, epoch = _number(row.get("period_days")), _number(row.get("t0_bjd"))
+    epoch_err, period_err = _number(row.get("epoch_err_days")), _number(row.get("period_err_days"))
+    mid, duration_h, depth = (_number(event.get(key)) for key in ("mid_bjd", "duration_h", "depth_ppm"))
+    result = {"state": "not_tested", "ambiguous_repeat": False, "trials": [],
+              "note": "Needs an exact catalog ephemeris, uncertainties and a positive measured event."}
+    if (period is None or period <= 0 or epoch is None or epoch_err is None or epoch_err < 0
+            or period_err is None or period_err < 0 or mid is None or duration_h is None
+            or duration_h <= 0 or depth is None or depth <= 0):
+        return result
+    duration = duration_h / 24
+    catalog_duration = _number(row.get("duration_h"))
+    if (duration >= 0.1 * period or catalog_duration is None or catalog_duration <= 0
+            or catalog_duration / 24 >= 0.1 * period):
+        result["note"] = "The discovery and catalog durations must be positive and below one tenth of the period."
+        return result
+    event_cycle = round((mid - epoch) / period)
+    first = math.ceil((start - mid) / period)
+    last = math.floor((end - mid) / period)
+    truncated = last - first + 1 > 128
+    result.update(state="inconclusive", period_days=period, phase=((mid - epoch) / period) % 1,
+                  duration_days=duration, truncated=truncated,
+                  note="Fixed discovery-phase windows assume its fitted duration; timing and catalog identity remain uncertain.")
+    if truncated:
+        result["note"] += " The 128-window budget was exceeded."
+    for delta_cycle in range(first, min(last + 1, first + 128)):
+        if delta_cycle == 0:
+            continue
+        predicted = mid + delta_cycle * period
+        cycle = event_cycle + delta_cycle
+        bound = epoch_err + max(abs(cycle), abs(event_cycle), abs(delta_cycle)) * period_err
+        trial = {"cycle": cycle, "predicted_bjd_tdb": predicted, "forecast_sigma_bound_days": bound}
+        if 3 * bound > duration / 2:
+            result["trials"].append({**trial, "state": "uncertain_ephemeris"})
+            continue
+        primary = [{"toi": sibling["toi"], **assessment}
+                   for sibling in siblings
+                   if (assessment := _phase_assessment(predicted, sibling, 0, duration_h))["state"] != "clear"]
+        if primary:
+            result["trials"].append({**trial, "state": "primary_contamination", "catalog_primaries": primary})
+            continue
+        measurement = t3_packets._measure_window(series, predicted, duration, depth)
+        trial.update(measurement)
+        if measurement["state"] == "detected":
+            guards = _event_guards(lc, predicted, duration, t3_packets._measure_window)
+            trial["guards"] = guards
+            background = _number(guards.get("scattered_light", {}).get("background_z"))
+            trial["guarded_detection"] = (_clean_guards(guards) and background is not None and abs(background) < 3)
+        result["trials"].append(trial)
+    clean = sum(bool(trial.get("guarded_detection")) for trial in result["trials"])
+    contradicted = any(trial["state"] in {"ruled_out", "inconsistent_dip"} for trial in result["trials"])
+    result["clean_detections"] = clean
+    result["ambiguous_repeat"] = clean >= 2 and not contradicted and not truncated
+    if result["ambiguous_repeat"]:
+        result["note"] += " Two guarded repeats at the catalog phase leave the source ambiguous."
+    return result
+
+
 def _catalog_recovery(lc, event, siblings, dips):
     """Measure predicted TOI primaries and look for repeats with a coherent phase shift."""
     series = _series(lc, "PDCSAP_FLUX")
@@ -586,7 +832,11 @@ def _catalog_recovery(lc, event, siblings, dips):
                  and depth and 0.4 <= event["depth_ppm"] / depth <= 2.5)
         results.append({"toi": row["toi"], "trials": trials, "coherent_offset_days": event_shift if drift else None,
                         "shifted_cycles": sorted(unique_cycles), "truncated": first + 512 < stop,
-                        "state": "failed" if drift else "passed" if any(
+                        "phase_diagnostic": _catalog_phase_recovery(lc, event, row, siblings, series, start, end),
+                        "drift_candidate": bool(drift),
+                        "identity_note": ("Coherent offset alone does not identify the discovery event with this TOI."
+                                          if drift else None),
+                        "state": "inconclusive" if drift else "passed" if any(
                             v["state"] == "detected" for v in trials) else "inconclusive"})
     return results
 
@@ -600,37 +850,51 @@ def analyze_sector(path, provenance, target, aliases, stop):
     dips = _sliding_boxes(lc, event, siblings, stop)
     _checkpoint(stop)
     variability = sinusoidal_variability_guard(lc, siblings)
-    item = {**provenance, "mission": "TESS", "instrument": "TESS SPOC 120-s",
+    item = {**provenance, "mission": "TESS", "instrument": provenance.get("pipeline", "TESS SPOC 120-s"),
             "time_bjd_tdb": lc.t, "flux": lc.col["PDCSAP_FLUX"],
-            "flux_err": lc.col.get("PDCSAP_FLUX_ERR"), "quality": lc.q}
-    independent = t3_packets.check_independent_sky(
-        target, defining_events=[dict(event, fit=event)], period_aliases=aliases,
-        discovery_products=target["products"], discovery_sectors=target["used_sectors"],
-        adapters={"MAST": [item]}, max_products=1,
-    )
+            "flux_err": lc.col.get("PDCSAP_FLUX_ERR"), "quality": getattr(lc, "analysis_quality", lc.q)}
+    if provenance.get("pipeline") in _HLSP_LC and event["duration_h"] * 3600 < 5 * header["cadence_s"]:
+        independent = {"ran": False, "state": "not_tested", "tested_epochs": [],
+                       "note": "The discovery duration spans fewer than five FFI cadences. "
+                               "An exposure-integrated model is needed to compare depths."}
+    else:
+        independent = t3_packets.check_independent_sky(
+            target, defining_events=[dict(event, fit=event)], period_aliases=aliases,
+            discovery_products=target["products"], discovery_sectors=target["used_sectors"],
+            adapters={"MAST": [item]}, max_products=1,
+        )
     for trial in independent["tested_epochs"]:
         if trial["state"] != "detected":
             continue
         mid = trial["predicted_bjd_tdb"]
         trial["guards"] = _event_guards(lc, mid, trial["duration_days"], t3_packets._measure_window)
         trial["catalog_matches"] = _nearest_catalog(mid, trial["duration_days"] * 24, siblings)
-    return {**provenance, "headers": header, "time_standard": "BJD_TDB", "cadence_s": 120,
+    return {**provenance, "headers": header, "time_standard": "BJD_TDB", "cadence_s": header.get("cadence_s", 120),
             "n_good": int(lc.ok.sum()), "sliding_dips": dips, "variability": variability,
             "catalog_recovery": _catalog_recovery(lc, event, siblings, dips), "independent": independent}
 
 
-def _held_out(target, aliases, scratch, options, stop):
+def _held_out(target, aliases, scratch, options, stop, products):
     results = []
-    for product in target["held_out_products"][:options.max_held_out_sectors]:
+    for product in products[:options.max_held_out_sectors]:
         _checkpoint(stop)
-        pid = product["product_id"]
+        pid, sector = product["product_id"], product["sector"]
+        spoc = _LC_ID.fullmatch(pid)
+        hlsp = _hlsp_identity(pid)
+        identity = hlsp[1:3] if hlsp else None
+        if spoc:
+            identity = int(spoc[2]), int(spoc[1])
+        if identity != (target["tic"], sector) or sector in target["used_sectors"]:
+            results.append({**product, "error": "Product identity or sector conflicts with the discovery footprint"})
+            continue
         path = scratch / pid
+        provenance = {}
         try:
             provenance = _fetch_product(pid, path, MAX_LC_BYTES)
             _checkpoint(stop)
             results.append(analyze_sector(path, {**provenance, **product}, target, aliases, stop))
         except (ImportError, OSError, RuntimeError, ValueError, KeyError) as exc:
-            results.append({**product, "error": f"{type(exc).__name__}: {exc}"})
+            results.append({**provenance, **product, "error": f"{type(exc).__name__}: {exc}"})
         finally:
             if options.purge_scratch:
                 path.unlink(missing_ok=True)
@@ -640,6 +904,10 @@ def _held_out(target, aliases, scratch, options, stop):
 def _held_out_decision(results, event):
     if any(row["state"] == "failed" for result in results for row in result.get("catalog_recovery", [])):
         return "closed_ephemeris_drift", False
+    if any(row.get("drift_candidate") or row.get("phase_diagnostic", {}).get("ambiguous_repeat")
+           for result in results for row in result.get("catalog_recovery", [])):
+        # A coherent catalog-phase sequence leaves the discovery identity unresolved.
+        return None, False
     vetoed = set()
     clean = set()
     for result in results:
@@ -667,49 +935,92 @@ def _held_out_decision(results, event):
 
 
 def _gaia_field(target, event, out):
-    """Fetch a small Gaia DR3 field when the T2 vet has no reusable census."""
+    """Fetch a bounded Gaia DR3 census, trying ESA then the GAVO DR3 mirror."""
     from urllib.parse import urlencode
+
     from .throttle import wait as throttle
 
-    ra, dec = target["ra_deg"], target["dec_deg"]
-    if ra is None or dec is None:
+    ra, dec = _number(target.get("ra_deg")), _number(target.get("dec_deg"))
+    if ra is None or dec is None or not (0 <= ra < 360 and -90 <= dec <= 90):
         return None
     center = f"POINT('ICRS',{ra:.9f},{dec:.9f})"
-    query = (
-        "SELECT TOP 100 source_id,ra,dec,pmra,pmdec,phot_g_mean_mag AS g, "
-        f"DISTANCE(POINT('ICRS',ra,dec),{center}) AS separation "
-        "FROM gaiadr3.gaia_source WHERE 1=CONTAINS(POINT('ICRS',ra,dec),"
-        f"CIRCLE('ICRS',{ra:.9f},{dec:.9f},0.017)) ORDER BY separation"
-    )
-    endpoint = "https://gea.esac.esa.int/tap-server/tap/sync"
-    url = f"{endpoint}?{urlencode({'REQUEST': 'doQuery', 'LANG': 'ADQL', 'FORMAT': 'csv', 'QUERY': query})}"
-    throttle(endpoint)
-    with urlopen(url, timeout=25) as response:
-        body = response.read(1024**2 + 1)
-    if len(body) > 1024**2:
-        raise ValueError("Gaia census exceeds its byte cap")
-    text = body.decode("utf-8-sig")
-    reader = csv.DictReader(io.StringIO(text))
-    if not {"source_id", "separation", "ra", "dec", "pmra", "pmdec"} <= set(reader.fieldnames or ()):
-        raise ValueError("Invalid Gaia census response")
-    rows = list(reader)
-    if not rows:
-        return None
-    known = str(target["source_row"].get("gaia_dr3_id") or "")
-    primary = next((row for row in rows if row["source_id"] == known), None) if known else rows[0]
-    if primary is None or float(primary["separation"]) * 3600 > 3:
-        return None
-    if not known and len(rows) > 1 and float(rows[1]["separation"]) * 3600 < 3:
-        return None
-    if len(rows) >= 100:
-        return None
-    field = out / "gaia_dr3.csv"
-    atomic_write_text(field, text)
-    atomic_write_json(out / "gaia_dr3.receipt.json", {"archive": "Gaia DR3", "query": query,
-                      "endpoint": endpoint, "retrieved_utc": now_utc(), "sha256": sha256_file(field)})
-    event["gaia_neighbours"] = {"state": "done", "target_gaia": primary["source_id"], "source_file": field.name,
-                                "neighbours": [{"source_id": row["source_id"]} for row in rows if row is not primary][:19]}
-    return field
+    endpoints = (("https://gea.esac.esa.int/tap-server/tap/sync", "gaiadr3.gaia_source"),
+                 ("https://dc.g-vo.org/tap/sync", "gaia.dr3lite"))
+    attempts = []
+    receipt_path = out / "gaia_dr3.receipt.json"
+    record = {"archive": "Gaia DR3", "reference_epoch": "J2016.0", "frame": "ICRS",
+              "query_center": {"ra_deg": ra, "dec_deg": dec, "epoch": target.get("epoch")},
+              "radius_deg": 0.017, "row_limit": 100, "byte_limit": 1024**2,
+              "identity_note": "A positional association is provisional without an exact Gaia identifier.",
+              "attempts": attempts}
+    for endpoint, table in endpoints:
+        query = (
+            "SELECT TOP 100 source_id,ra,dec,pmra,pmdec,phot_g_mean_mag AS g, "
+            f"DISTANCE(POINT('ICRS',ra,dec),{center}) AS separation "
+            f"FROM {table} WHERE 1=CONTAINS(POINT('ICRS',ra,dec),"
+            f"CIRCLE('ICRS',{ra:.9f},{dec:.9f},0.017)) ORDER BY separation"
+        )
+        url = f"{endpoint}?{urlencode({'REQUEST': 'doQuery', 'LANG': 'ADQL', 'FORMAT': 'csv', 'QUERY': query})}"
+        attempt = {"endpoint": endpoint, "table": table, "query": query, "retrieved_utc": now_utc()}
+        attempts.append(attempt)
+        try:
+            throttle(endpoint)
+            with urlopen(url, timeout=25) as response:
+                attempt["http_status"] = getattr(response, "status", None)
+                attempt["http_date"] = getattr(response, "headers", {}).get("Date")
+                body = response.read(1024**2 + 1)
+            attempt.update(bytes_read=len(body), body_sha256=hashlib.sha256(body).hexdigest(),
+                           body_complete=len(body) <= 1024**2)
+            if len(body) > 1024**2:
+                raise ValueError("Gaia census exceeds its byte cap")
+            text = body.decode("utf-8-sig")
+            reader = csv.DictReader(io.StringIO(text))
+            if not {"source_id", "separation", "ra", "dec", "pmra", "pmdec"} <= set(reader.fieldnames or ()):
+                raise ValueError("Invalid Gaia census response")
+            rows = list(reader)
+            if len(rows) > 100:
+                raise ValueError("Gaia census exceeds its row cap")
+            seen = set()
+            for row in rows:
+                sid = str(row.get("source_id") or "")
+                row_ra, row_dec, separation = (_number(row.get(key)) for key in ("ra", "dec", "separation"))
+                if (not re.fullmatch(r"[0-9]+", sid) or sid in seen or row_ra is None or row_dec is None
+                        or separation is None or not (0 <= row_ra < 360 and -90 <= row_dec <= 90)
+                        or not 0 <= separation <= 0.01701):
+                    raise ValueError("Invalid Gaia census row")
+                seen.add(sid)
+                # Recompute angular distance for identity rather than trusting the server's ordering.
+                row["_separation_arcsec"] = sep_arcsec(ra, dec, row_ra, row_dec)
+                if row["_separation_arcsec"] > 0.01701 * 3600:
+                    raise ValueError("Gaia census row outside the query cone")
+            rows.sort(key=lambda row: (row["_separation_arcsec"], int(row["source_id"])))
+            attempt.update(status="ok", rows=len(rows))
+            record.update(endpoint=endpoint, query=query, retrieved_utc=attempt["retrieved_utc"])
+            if not rows or len(rows) >= 100:
+                record["status"] = "inconclusive_empty_or_row_limit"
+                atomic_write_json(receipt_path, record)
+                return None
+            known = str(target.get("source_row", {}).get("gaia_dr3_id") or "").strip()
+            primary = next((row for row in rows if row["source_id"] == known), None) if known else rows[0]
+            if (primary is None or primary["_separation_arcsec"] > 3
+                    or (not known and len(rows) > 1 and rows[1]["_separation_arcsec"] < 3)):
+                record["status"] = "inconclusive_identity"
+                atomic_write_json(receipt_path, record)
+                return None
+            field = out / "gaia_dr3.csv"
+            atomic_write_text(field, text)
+            record.update(status="ok", sha256=sha256_file(field), target_gaia=primary["source_id"],
+                          target_separation_arcsec=primary["_separation_arcsec"],
+                          match_method="exact Gaia DR3 ID and position" if known else "unique position within 3 arcsec")
+            atomic_write_json(receipt_path, record)
+            event["gaia_neighbours"] = {"state": "done", "target_gaia": primary["source_id"],
+                                        "source_file": field.name,
+                                        "neighbours": [{"source_id": row["source_id"]} for row in rows if row is not primary]}
+            return field
+        except (OSError, RuntimeError, ValueError, UnicodeError, csv.Error) as exc:
+            attempt.update(status="error", error=f"{type(exc).__name__}: {exc}")
+            atomic_write_json(receipt_path, record)
+    raise OSError("Gaia DR3 census unavailable from both ESA and GAVO; see gaia_dr3.receipt.json")
 
 
 def _prf_fit(root, target, event, out, scratch, options, stop):
@@ -831,28 +1142,61 @@ def _supports_variability(results, event):
     return False
 
 
+def _stage_b(target, aliases, scratch, options, stop):
+    event = target["best_event"]
+    products = target["held_out_products"]
+    hlsp = {"state": "not_tested"}
+    search = {"availability": "not_tested", "hlsp": hlsp, "indexed_unused_sectors": len(products)}
+    if not event:
+        search["reason"] = "no_defining_event"
+    elif event["closure"]:
+        search["reason"] = "discovery_event_closed"
+    elif event["depth_ppm"] <= 0:
+        search["reason"] = "nonpositive_discovery_depth"
+    elif not target["follow_held_out"] or not options.max_held_out_sectors:
+        search["reason"] = "outside_followup_budget"
+    elif not target["tic"] or not target.get("discovery_footprint_complete", bool(target["used_sectors"])):
+        search["reason"] = "missing_identity_or_discovery_footprint"
+    else:
+        if not products and options.use_hlsp:
+            try:
+                products = _discover_hlsp(target, hlsp)
+            except (ImportError, KeyError, OSError, RuntimeError, ValueError) as exc:
+                hlsp.update(error=f"{type(exc).__name__}: {exc}")
+                search["reason"] = "archive_lookup_error"
+                return [], search
+        if products:
+            search["availability"] = "available"
+            return _held_out(target, aliases, scratch, options, stop, products), search
+        search.update(availability="no_independent_data", reason="no_unused_sector_in_sources_searched")
+    return [], search
+
+
 def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catalog_receipt):
     _checkpoint(stop)
     emit("triage_gate")
     event = target["best_event"]
     disposition = event["closure"] if event else None
-    held, prf = [], {"state": "not_tested", "note": "The calibrated PRF check was outside this target's gate."}
+    prf = {"state": "not_tested", "note": "The calibrated PRF check was outside this target's gate."}
     follow = target["follow_held_out"] and event is not None
     stage = Path(target["stage"])
     if _source_inputs(stage) != target["inputs"]:
         raise ValueError("T2 inputs changed after inventory")
     repeated = False
-    if follow:
+    aliases = _read(stage / "period_aliases.json")
+    periods = (t3_packets._periods_for_event(aliases, event["product"], event["mid_bjd"], event["duration_h"] / 24)
+               if event else [])
+    if follow and not disposition:
         emit("held_out")
-        held = _held_out(target, _read(stage / "period_aliases.json"), scratch, options, stop)
+    held, search = _stage_b(target, aliases, scratch, options, stop)
+    if held:
         held_disposition, repeated = _held_out_decision(held, event)
         disposition = disposition or held_disposition
-        if not disposition and _supports_variability(held, event):
-            disposition = "closed_variability"
     _checkpoint(stop)
     loc = event["localization"] if event else "not_tested"
     crowded = event is not None and event["checks"]["crowding"] in {"inconclusive", "failed"}
-    want_prf = options.run_prf and event is not None and (crowded or loc == "inconclusive" or repeated)
+    want_prf = (options.run_prf and event is not None and event["depth_ppm"] > 0
+                and (crowded or loc == "inconclusive" or repeated))
     if not disposition and want_prf:
         emit("prf_fit")
         try:
@@ -866,17 +1210,33 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
     _checkpoint(stop)
     emit("dispose")
     errors = [item["error"] for item in held if "error" in item]
+    errors.extend(err for item in held for err in item.get("independent", {}).get("archive_errors", []))
+    if "error" in search["hlsp"]:
+        errors.append(search["hlsp"]["error"])
     if prf.get("retryable"):
         errors.append(prf["note"])
+    event_disposition = disposition
+    other_events = (len(target["identity_slugs"]) > 1 or
+                    any(other != event and not other["closure"] for other in target["events"]))
+    if disposition and other_events:
+        disposition = None
+    prf_on_target = prf.get("preference") == "target_preferred"
+    gates = {
+        "admissible_discovery_bucket": target["bucket"] in BUCKETS[:2],
+        "clean_discovery_null": bool(event and event["clean_null"]),
+        "injection_recovery": bool(event and event["injection"] == "passed"),
+        "reviewed_event_time_prior_art": target["event_time_prior_art"] == "passed",
+        "discovery_artifact_guards": bool(event and event["checks"]["gap"] == event["checks"]["scattered_light"] == "passed"),
+        "localization": loc == "passed" or (loc != "failed" and prf_on_target),
+        "crowding": bool(event and (event["checks"]["crowding"] == "passed" or prf_on_target)),
+        "one_preselected_alias": len(periods) == 1,
+        "guarded_independent_repeat": repeated,
+    }
     if disposition:
         tier = "closed"
     elif errors:
         tier, disposition = "incomplete", "incomplete_archive"
-    elif (repeated and event["bucket"] in BUCKETS[:2] and event["clean_null"]
-          and event["injection"] == "passed" and target["event_time_prior_art"] == "passed"
-          and event["checks"]["gap"] == event["checks"]["scattered_light"] == "passed"
-          and (loc == "passed" or prf.get("preference") == "target_preferred")
-          and (not crowded or prf.get("preference") == "target_preferred")):
+    elif not event_disposition and all(gates.values()):
         tier, disposition = "T3", "promoted_t3"
     else:
         tier, disposition = "T2", "t2_held_inconclusive"
@@ -890,11 +1250,22 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
         "event_bjd": (event or {}).get("mid_bjd"), "period_days": None, "tier": tier, "disposition": disposition,
         "prior_tier": "T2", "transitions": [transition] if tier != "incomplete" else [],
     }
+    diagnostics = {
+        "bucket": target["bucket"], "availability": search["availability"], "reason": search.get("reason"),
+        "indexed_unused_sectors": search["indexed_unused_sectors"],
+        "hlsp_unused_sectors": len(search["hlsp"]["products"]) if "products" in search["hlsp"] else None,
+        "attempted_sectors": len(held), "analyzed_sectors": sum("independent" in item for item in held),
+        "event_alias_count": len(periods), "guarded_repeat": repeated, "prf_state": _state(prf),
+        "event_time_prior_art": target["event_time_prior_art"], "event_disposition": event_disposition,
+        "variability_period_agreement": bool(held and _supports_variability(held, event)),
+        "unmet_promotion_gates": [key for key, passed in gates.items() if not passed],
+    }
     return {"schema": "cygnus.t2_triage_target/1", "from_tier": "T2",
             "to_tier": tier if tier != "incomplete" else "T2", "disposition": disposition,
             "transitions": summary["transitions"], "target": summary, "bucket": target["bucket"],
             "discovery": {key: value for key, value in target.items() if key != "stage"},
-            "exofop": catalog_receipt, "held_out": held, "prf": prf, "errors": errors}
+            "exofop": catalog_receipt, "held_out": held, "held_out_search": search, "diagnostics": diagnostics,
+            "options": asdict(options), "prf": prf, "errors": errors}
 
 
 def _write_target(out, result):
@@ -908,10 +1279,16 @@ def _write_target(out, result):
     ]
     checks += [
         {"name": "Discovery localization", "state": target["loc"]},
-        {"name": "Discovery event null", "state": "passed" if event.get("clean_null") else "inconclusive"},
+        {"name": "Discovery event null", "state": "passed" if event.get("clean_null") else
+         "inconclusive" if event.get("null_covered") else "not_tested"},
         {"name": "Discovery event-time prior art", "state": _state(result["discovery"]["event_time_prior_art"])},
-        {"name": "Calibrated PRF source preference", "state": _state(result["prf"]["state"])},
+        {"name": "Calibrated PRF source preference", "state":
+         "failed" if result["prf"].get("preference") == "neighbor_preferred" else
+         "passed" if result["prf"].get("preference") == "target_preferred" else
+         "not_tested" if _state(result["prf"]) == "not_tested" else "inconclusive"},
     ]
+    if not result["held_out"]:
+        checks.append({"name": "Independent alias windows", "state": "not_tested"})
     for sector in result["held_out"]:
         independent = sector.get("independent", {})
         for label, state in (
@@ -941,11 +1318,16 @@ def _write_target(out, result):
     lines = [f"# T2 triage of {target['name']}", "",
              f"The target earned {target['tier']} with disposition {target['disposition']}.",
              f"Stage A ranked it in {result['bucket']}.",
-             f"Discovery event BJD_TDB {target['event_bjd']} and depth {target['depth_ppm']} ± {target['depth_err_ppm']} ppm.",
-             f"The empirical null recorded {event.get('null_exceed')}/{event.get('null_covered')} exceedances "
-             "among covered trials. That count has finite resolution.", "",
+             (f"Discovery event BJD_TDB {target['event_bjd']} and depth {target['depth_ppm']} ± {target['depth_err_ppm']} ppm."
+              if event else "The handback supplied no admissible defining event."),
+             (f"The empirical null recorded {event['null_exceed']}/{event['null_covered']} exceedances "
+              "among covered trials. That count has finite resolution." if event.get("null_covered")
+              else "The discovery event has no covered empirical null trials."), "",
              "| Check | State |", "| --- | --- |"]
     lines.extend(f"| {row['name']} | {row['state']} |" for row in checks)
+    if target["tier"] == "T2":
+        gates = ", ".join(key.replace("_", " ") for key in result["diagnostics"]["unmet_promotion_gates"])
+        lines.extend(["", f"Open promotion checks include {gates}." if gates else "The source assignment needs review."])
     lines += ["", "[Measurements and receipts](TRIAGE.json)", "[Search log](SEARCH_LOG.md)"]
     atomic_write_text(out / "REPORT.md", "\n".join(lines) + "\n")
     n_candidates = len(result["discovery"]["held_out_products"])
@@ -953,8 +1335,11 @@ def _write_target(out, result):
         f"# Archive search for {target['name']}\n\n"
         f"Source capsule {result['discovery']['handback']}. Discovery SPOC sectors "
         f"{result['discovery']['used_sectors']}. The local SPOC index returned {n_candidates} unused sectors "
-        f"and this batch attempted {len(result['held_out'])}.\n\n"
-        "Held-out windows use quality-zero 120-s photometry, a two-sided baseline and full flank scatter. "
+        f"and this batch attempted {len(result['held_out'])} distinct sectors. "
+        f"Stage B availability was {result['diagnostics']['availability']} "
+        f"({result['diagnostics']['reason'] or 'see product receipts'}).\n\n"
+        "Held-out windows use quality-zero photometry, a two-sided baseline and full flank scatter. "
+        "TRIAGE.json records the measured cadence and corrected flux column for each analyzed product. "
         "Sliding box thresholds are 300 ppm and S/N 5. Empirical null counts apply to the discovery epoch. "
         "Coverage, exceptions, exact product names, checksums, and ExoFOP TOI rows are in TRIAGE.json.\n"
     ))
@@ -1036,7 +1421,7 @@ class WorkerStatus:
 
 
 def _run_jobs(root, batch, state_dir, output_dir, workers, status, stop, finish):
-    options = Options(**batch["options"])
+    options = Options(**{"use_hlsp": False, **batch["options"]})
     cycle = batch["cycle"]
     tasks = iter(batch["pending"])
     inflight = {}
@@ -1052,13 +1437,20 @@ def _run_jobs(root, batch, state_dir, output_dir, workers, status, stop, finish)
         try:
             receipt = out / "TRIAGE.json"
             result = _read(receipt)
-            if result is not None and _key(result["target"]) != _key(target):
-                raise ValueError(f"Triage receipt identity differs from the target in {receipt}")
+            if result is not None and (
+                result.get("schema") != "cygnus.t2_triage_target/1" or _key(result["target"]) != _key(target)
+                or result["target"].get("batch") != cycle
+                or result.get("discovery", {}).get("inputs") != target["inputs"]
+                or result.get("exofop") != batch["exofop"]
+                or ("options" in result and result["options"] != asdict(options))
+                or ("capabilities" in batch and "options" not in result)
+            ):
+                raise ValueError(f"Triage receipt differs from the frozen batch in {receipt}")
             if result is None:
                 result = _triage_target(root, target, cycle, out, scratch, options, stop, emit, batch["exofop"])
                 emit("deliver")
                 receipt = _write_target(out, result)
-            return result["target"], sha256_file(receipt)
+            return result["target"], sha256_file(receipt), result.get("diagnostics")
         finally:
             status.update(lane, cycle, "idle")
 
@@ -1075,11 +1467,59 @@ def _run_jobs(root, batch, state_dir, output_dir, workers, status, stop, finish)
             for future in completed:
                 lane, target = inflight.pop(future)
                 try:
-                    row, digest = future.result()
+                    row, digest, diagnostics = future.result()
                 except Interrupted:
                     continue
-                finish(target, row, digest)
+                finish(target, row, digest, diagnostics)
                 submit(pool, lane)
+
+
+def _triage_capabilities(target, options):
+    """Describe the work this frozen attempt can perform, for later requeue decisions."""
+    event = target.get("best_event")
+    dip = event is not None and not event.get("closure") and event.get("depth_ppm", 1) > 0
+    follow = bool(target.get("follow_held_out") and dip and target.get("tic")
+                  and target.get("discovery_footprint_complete", True))
+    selection = {k: target.get(k) for k in ("inputs", "used_sectors", "held_out_products", "identity_slugs")}
+    selection["catalog"] = [{k: v for k, v in row.items() if k not in ("row", "comments")}
+                            for row in target.get("catalog_tois", [])]
+    digest = hashlib.sha256(json.dumps(selection, sort_keys=True).encode()).hexdigest()
+    return {
+        "stage_a": 2, "inputs_sha256": digest,
+        "held_out_sectors": options.max_held_out_sectors if follow else 0,
+        "hlsp": bool(follow and not target.get("held_out_products") and options.max_held_out_sectors and options.use_hlsp),
+        "prf": 2 if dip and options.run_prf else False,
+    }
+
+
+def _prior_triage_entry(target, entries):
+    """Resolve the previous checkpoint without merging conflicting known TICs."""
+    key = _key(target)
+    aliases = set(target.get("identity_slugs", ()))
+    matches = [(old_key, entry) for old_key, entry in entries.items()
+               if old_key == key or aliases.intersection(entry.get("identity_slugs", ()))]
+    if len(matches) > 1:
+        raise ValueError(f"Ambiguous previous triage identities for {key}")
+    if matches:
+        old_key, entry = matches[0]
+        old_tic = entry.get("target", {}).get("tic")
+        if old_tic and target.get("tic") and old_tic != target["tic"]:
+            raise ValueError(f"Conflicting previous triage TIC for {key}")
+        return old_key, entry
+    return None, None
+
+
+def _triage_needs_retry(entry, capabilities):
+    """Only a held target with newly available, applicable work is requeued."""
+    if entry.get("target", {}).get("tier") != "T2":
+        return False
+    attempts = [*entry.get("history", []), entry]
+    stamps = [attempt.get("capabilities", {}) for attempt in attempts]
+    return not any(
+        s.get("inputs_sha256") == capabilities.get("inputs_sha256")
+        and all(s.get(name, 0) >= capabilities[name] for name in ("stage_a", "held_out_sectors", "hlsp", "prf"))
+        for s in stamps
+    )
 
 
 def run_batches(*, root: Path, handbacks_dirs, peer_plans_dir, spoc_db: Path, state_dir: Path,
@@ -1098,7 +1538,21 @@ def run_batches(*, root: Path, handbacks_dirs, peer_plans_dir, spoc_db: Path, st
         try:
             status.clear()
             ledger = _load_document(ledger_file, LEDGER_SCHEMA, {"targets": {}, "active": None})
-            progress = _load_document(progress_file, PROGRESS_SCHEMA, {"batches": []})
+            # A Drive ledger commits its matching progress last. Consume that snapshot
+            # on a direct CLI restore just as the notebook does on a fresh Colab VM.
+            if "checkpoint_progress" in ledger:
+                committed = ledger.pop("checkpoint_progress")
+                if committed is not None:
+                    if (not isinstance(committed, dict) or committed.get("schema") != PROGRESS_SCHEMA
+                            or not isinstance(committed.get("batches"), list)):
+                        raise ValueError("Invalid committed triage progress in Drive ledger")
+                    progress = committed
+                else:
+                    progress = {"schema": PROGRESS_SCHEMA, "batches": []}
+                atomic_write_json(progress_file, progress)
+                atomic_write_json(ledger_file, ledger)
+            else:
+                progress = _load_document(progress_file, PROGRESS_SCHEMA, {"batches": []})
             finished = {row["cycle"] for row in progress["batches"]}
             attempted = set()
             inventory = None
@@ -1122,30 +1576,66 @@ def run_batches(*, root: Path, handbacks_dirs, peer_plans_dir, spoc_db: Path, st
                         inventory = build_inventory(discovered, catalog, spoc_db=spoc_db)
                         for rank, target in enumerate((r for r in inventory if r["bucket"] == "TOP_INCONCLUSIVE"), 1):
                             target["runner_up_rank"] = rank
-                    slugs_done = {alias for result in ledger["targets"].values() for alias in result["identity_slugs"]}
-                    pending = [target for target in inventory if _key(target) not in attempted
-                               and _key(target) not in ledger["targets"]
-                               and not slugs_done.intersection(target["identity_slugs"])][:batch_size]
-                    if not pending:
-                        break
-                    for target in pending:
+                    pending, capabilities, previous_keys = [], {}, {}
+                    for target in inventory:
+                        key = _key(target)
+                        if key in attempted:
+                            continue
                         target["follow_held_out"] = (options.exhaustive or target["bucket"] == "T3_PRIORITY_1"
                                                      or target.get("runner_up_rank", math.inf) <= options.top_inconclusive)
-                    index = max((int(cycle.removeprefix(prefix)) for cycle in finished if cycle.startswith(prefix)),
-                                default=0) + 1
+                        stamp = _triage_capabilities(target, options)
+                        previous_key, previous = _prior_triage_entry(target, ledger["targets"])
+                        if previous is not None and not _triage_needs_retry(previous, stamp):
+                            continue
+                        pending.append(target)
+                        capabilities[key] = stamp
+                        if previous_key is not None:
+                            previous_keys[key] = previous_key
+                        if len(pending) == batch_size:
+                            break
+                    if not pending:
+                        break
+                    # Include ledger history when progress was restored separately or
+                    # is absent; never reuse a cycle holding a checkpointed receipt.
+                    cycles = set(finished)
+                    for entry in ledger["targets"].values():
+                        cycles.update(item.get("cycle", "") for item in [*entry.get("history", []), entry])
+                    index = max((int(cycle[len(prefix):]) for cycle in cycles
+                                 if cycle.startswith(prefix) and cycle[len(prefix):].isdigit()), default=0) + 1
                     batch = {"cycle": f"{prefix}{index:02d}", "started_utc": now_utc(), "pending": pending,
                              "options": asdict(options), "exofop": receipt,
+                             "capabilities": capabilities, "previous_keys": previous_keys,
                              "inventory_buckets": dict(Counter(r["bucket"] for r in inventory)), "results": {}}
                     ledger["active"] = batch
                     atomic_write_json(ledger_file, ledger)
 
-                def finish(target, row, digest):
+                def finish(target, row, digest, diagnostics=None, *, batch=batch):
                     key = _key(target)
                     batch["results"][key] = row
+                    if diagnostics is not None:
+                        batch.setdefault("diagnostics", {})[key] = diagnostics
                     batch["pending"].remove(target)
                     if row["tier"] != "incomplete":
-                        ledger["targets"][key] = {"cycle": batch["cycle"], "result_sha256": digest,
-                                                  "identity_slugs": target["identity_slugs"], "target": row}
+                        # Legacy active batches have no frozen capabilities; their reused
+                        # receipts must never be credited with the upgraded checks.
+                        previous_key = batch.get("previous_keys", {}).get(key)
+                        if previous_key is None:
+                            previous_key, _ = _prior_triage_entry(target, ledger["targets"])
+                        previous = ledger["targets"].get(previous_key) if previous_key else None
+                        entry = {"cycle": batch["cycle"], "result_sha256": digest,
+                                 "identity_slugs": list(dict.fromkeys(
+                                     [*(previous or {}).get("identity_slugs", []), *target["identity_slugs"]])),
+                                 "target": row}
+                        if key in batch.get("capabilities", {}):
+                            entry["capabilities"] = batch["capabilities"][key]
+                        if diagnostics is not None:
+                            entry["diagnostics"] = diagnostics
+                        if previous is not None:
+                            entry["history"] = [*previous.get("history", []),
+                                                {k: v for k, v in previous.items() if k != "history"}]
+                            if previous_key != key:
+                                del ledger["targets"][previous_key]
+                        ledger["targets"][key] = entry
                     atomic_write_json(ledger_file, ledger)
                     attempted.add(key)
                     notify(f"Checkpointed {target['slug']} in {batch['cycle']} ({row['disposition']})")
@@ -1157,6 +1647,8 @@ def run_batches(*, root: Path, handbacks_dirs, peer_plans_dir, spoc_db: Path, st
                     break
                 rows = [batch["results"][key] for key in sorted(batch["results"])]
                 summary = _summarize_batch(batch["cycle"], batch["started_utc"], rows, batch["inventory_buckets"])
+                if batch.get("diagnostics"):
+                    summary["diagnostics"] = batch["diagnostics"]
                 atomic_write_json(output_dir / batch["cycle"] / "BATCH.json", summary)
                 progress["batches"].append(summary)
                 atomic_write_json(progress_file, progress)

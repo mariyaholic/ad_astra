@@ -370,6 +370,8 @@ def restore_triage_state(repo_dir, cygnus, config):
             committed_progress = checkpoint.pop('checkpoint_progress')
             if committed_progress is not None:
                 restore_journal(source_ledger, progress, committed_progress)
+            else:
+                progress.unlink(missing_ok=True)
             restore_journal(source_ledger, ledger, checkpoint)
     elif checkpoint is not None:
         source_progress = _triage_drive_path(cygnus, drive_state / progress.name)

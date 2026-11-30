@@ -35,7 +35,9 @@ def build(output: Path = OUTPUT, *, cygnus_folder_id: str = '') -> Path:
         'Completed `PLAN.json` files and `sweep_1000_progress_colab.json` sync to '
         '`Cygnus/colab_runs/shard1_state/` after every batch so restarting after a Colab disconnect resumes '
         'without repeating completed targets.\n\n'
-        'Set `MODE = "t2_triage"` to follow up completed T2 handbacks with held-out SPOC sectors and optional PRF fits. '
+        'Set `MODE = "t2_triage"` to follow up completed T2 handbacks. When the local SPOC index has no unused '
+        'sector, Stage B can search TESS-SPOC and QLP full-frame light curves. Held targets become eligible '
+        'when the runner gains an applicable check. Existing closed and T3 entries keep their receipts. '
         'Triage journals and compact reports sync to `Cygnus/colab_runs/t2_triage_state/` by default.\n\n'
         f'Notebook build `{revision}`.\n'
     ).splitlines(keepends=True)}]

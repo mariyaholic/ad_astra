@@ -194,6 +194,191 @@ def test_stage_a_ranks_and_matches_events_deterministically(tmp_path, monkeypatc
     assert rows[109]["best_event"] is None
 
 
+def test_uncertain_ephemeris_does_not_close_or_promote_event(tmp_path):
+    _, stage = _stage(tmp_path / "cloud-a", 101)
+    event = _read(stage / "vetting/vetting.json")["events"][0]
+    nulls = _read(stage / "event_null.json")["events"]
+    row = {"toi": "101.01", "disp": "PC", "period_days": 7.0,
+           "t0_bjd": MID - 700, "duration_h": 2.0,
+           "epoch_err_days": 0.001, "period_err_days": 0.01}
+    gated = triage._measure_gate(event, {}, nulls, [row], row)
+    assert gated["closure"] is None
+    assert gated["bucket"] not in ("T3_PRIORITY_1", "TOP_INCONCLUSIVE")
+    primary = next(x for x in gated["uncertain_ephemerides"] if x["kind"] == "primary")
+    assert primary["forecast_sigma_days"] > 0.7
+    assert "uncertainty" in primary["reason"]
+    matches = triage._nearest_catalog(MID, 2.0, [row])
+    assert any(x["kind"] == "primary" and x["state"] == "uncertain" for x in matches)
+
+
+def test_missing_ephemeris_errors_do_not_clear_nonmatching_forecast():
+    row = {"toi": "101.01", "disp": "PC", "period_days": 7.0,
+           "t0_bjd": MID, "duration_h": 2.0, "epoch_err_days": None, "period_err_days": None}
+    assert triage._phase_hit(MID, row, 0, 2.0) == 0
+    forecast = triage._phase_assessment(MID + 1, row, 0, 2.0)
+    assert forecast["state"] == "uncertain"
+    assert forecast["reason"] == "missing ephemeris uncertainty"
+    assert triage._nearest_catalog(MID + 1, 2.0, [row])[0]["state"] == "uncertain"
+
+
+def test_long_period_phase_window_is_transit_scale_and_covariance_safe():
+    row = {"toi": "101.01", "disp": "PC", "period_days": 100.0,
+           "t0_bjd": MID, "duration_h": 2.0, "epoch_err_days": 0.01, "period_err_days": 0.02}
+    forecast = triage._phase_assessment(MID + 100 + 0.1, row, 0, 2.0)
+    assert forecast["state"] == "uncertain"
+    assert forecast["nominal_window_days"] == pytest.approx(1 / 24)
+    assert forecast["forecast_sigma_days"] == pytest.approx(0.03)
+    assert "covariance unknown" in forecast["uncertainty_model"]
+    assert triage._phase_hit(MID + 100 + 0.1, row, 0, 2.0) is None
+    row["duration_h"] = 300.0
+    assert triage._phase_assessment(MID, row, 0, 2.0)["state"] == "uncertain"
+
+
+def test_catalog_drift_candidate_does_not_identify_discovery_event(monkeypatch):
+    class Times:
+        def __getitem__(self, index):
+            return [MID, MID + 40] if isinstance(index, list) else self
+
+    lc = SimpleNamespace(t=Times(), ok=True)
+    monkeypatch.setattr(triage, "_series", lambda *args: None)
+    sibling = {"toi": "101.02", "disp": "PC", "period_days": 7.0, "t0_bjd": MID,
+               "duration_h": 2.0, "depth_ppm": 800}
+    event = {"mid_bjd": MID + 0.5, "depth_ppm": 800}
+    dips = [{"mid_bjd": MID + k * 7 + 0.5, "depth_ppm": 800, "catalog_matches": [],
+             "gap_sap": {"state": "passed"}, "scattered_light": {"state": "passed"}} for k in (1, 2)]
+    monkeypatch.setattr(triage.t3_packets, "_measure_window", lambda *args: {"state": "ruled_out"})
+    recovery, = triage._catalog_recovery(lc, event, [sibling], dips)
+    assert recovery["drift_candidate"] is True
+    assert recovery["state"] == "inconclusive"
+    assert recovery["shifted_cycles"] == [1, 2]
+    assert "does not identify" in recovery["identity_note"]
+    repeat = _held_out_result({"sector": 3}, detected=True)
+    repeat["catalog_recovery"] = [recovery]
+    assert triage._held_out_decision([repeat], {"duration_h": 2.0}) == (None, False)
+
+
+def test_duplicate_handbacks_union_discovery_footprints(tmp_path, monkeypatch):
+    old, new = tmp_path / "cloud-old", tmp_path / "cloud-new"
+    old_slug, old_stage = _stage(old, 101, slug="toi-201-01")
+    new_slug, _ = _stage(new, 101)
+    sky_file = old_stage / "sky_record.json"
+    sky = _read(sky_file)
+    sky["products"] = [{"id": _product(101, 2)}]
+    _json(sky_file, sky)
+    vet_file = old_stage / "vetting/vetting.json"
+    vet = _read(vet_file)
+    vet["events"][0]["product"] = _product(101, 4)
+    vet["events"][0]["sector"] = 4
+    _json(vet_file, vet)
+    _handback(old, [(old_slug, "completed", "T2")], packed="2026-11-27T00:00:00Z")
+    _handback(new, [(new_slug, "completed", "T2")], packed="2026-11-28T00:00:00Z")
+    monkeypatch.setattr(triage.spoc_index, "lookup_spoc_lcs", lambda *a, **kw: [
+        {"product_id": _product(101, sec), "sector": sec} for sec in (1, 2, 3, 4, 5)])
+    target, = triage.discover_targets([tmp_path])
+    assert target["slug"] == new_slug and set(target["identity_slugs"]) == {old_slug, new_slug}
+    inventory, = triage.build_inventory([target], {}, spoc_db=tmp_path / "spoc.sqlite")
+    assert inventory["discovery_footprint_complete"] is True
+    assert inventory["used_sectors"] == [1, 2, 4]
+    assert [x["sector"] for x in inventory["held_out_products"]] == [3, 5]
+    footprints = {item["handback"]: item for item in inventory["discovery_footprints"]}
+    assert footprints["cloud-old"]["slug"] == old_slug
+    assert footprints["cloud-old"]["sectors"] == [2, 4]
+    assert footprints["cloud-old"]["vetting_sha256"] == triage.sha256_file(vet_file)
+    assert _product(101, 4) in inventory["products"]
+
+
+def test_unknown_discovery_footprint_blocks_held_out_products(tmp_path, monkeypatch):
+    old, new = tmp_path / "cloud-old", tmp_path / "cloud-new"
+    old_slug, old_stage = _stage(old, 101, slug="toi-201-01")
+    new_slug, _ = _stage(new, 101)
+    sky_file = old_stage / "sky_record.json"
+    sky = _read(sky_file)
+    sky["products"] = [{"id": "unknown-discovery-product"}]
+    _json(sky_file, sky)
+    vet_file = old_stage / "vetting/vetting.json"
+    vet = _read(vet_file)
+    vet["events"][0]["product"] = "unknown-discovery-product"
+    vet["events"][0].pop("sector")
+    _json(vet_file, vet)
+    _handback(old, [(old_slug, "completed", "T2")], packed="2026-11-27T00:00:00Z")
+    _handback(new, [(new_slug, "completed", "T2")], packed="2026-11-28T00:00:00Z")
+    lookup = Mock(side_effect=AssertionError("Unknown discovery footprint cannot be independently screened"))
+    monkeypatch.setattr(triage.spoc_index, "lookup_spoc_lcs", lookup)
+    inventory, = triage.build_inventory(triage.discover_targets([tmp_path]), {}, spoc_db=tmp_path / "spoc.sqlite")
+    assert inventory["used_sectors"] == [1]
+    assert inventory["discovery_footprint_complete"] is False
+    assert inventory["held_out_products"] == []
+    assert any(not item["complete"] for item in inventory["discovery_footprints"])
+    lookup.assert_not_called()
+
+
+def test_gaia_field_preserves_all_sources_until_projection(tmp_path, monkeypatch):
+    header = "source_id,ra,dec,pmra,pmdec,g,separation\n"
+    body = header + "".join(f"{i},15,-2,0,0,12,{0 if i == 1 else i / 10000}\n" for i in range(1, 26))
+    monkeypatch.setattr(triage, "urlopen", lambda *args, **kwargs: io.BytesIO(body.encode()))
+    monkeypatch.setattr("cygnus.throttle.wait", lambda *args: None)
+    event = {}
+    target = {"ra_deg": 15., "dec_deg": -2., "source_row": {"gaia_dr3_id": "1"}}
+    triage._gaia_field(target, event, tmp_path)
+    assert event["gaia_neighbours"]["target_gaia"] == "1"
+    assert len(event["gaia_neighbours"]["neighbours"]) == 24
+    assert event["gaia_neighbours"]["neighbours"][-1]["source_id"] == "25"
+
+
+def _catalog_phase_fixture(depths, *, background=True):
+    np = pytest.importorskip("numpy")
+    rng = np.random.default_rng(1947)
+    times = MID + np.arange(4 * 720, 22 * 720, dtype=float) / 720
+    flux = 1 + rng.normal(0, 40e-6, len(times))
+    for index, depth in enumerate(depths, 1):
+        flux[np.abs(times - (MID + 5 * index)) <= 1 / 24] -= depth * 1e-6
+    columns = {"PDCSAP_FLUX": flux.copy(), "SAP_FLUX": flux.copy(),
+               "PDCSAP_FLUX_ERR": np.full(len(times), 40e-6)}
+    if background:
+        columns["SAP_BKG"] = 1000 + rng.normal(0, 2, len(times))
+    lc = SimpleNamespace(t=times, q=np.zeros(len(times), dtype=int),
+                         ok=np.ones(len(times), dtype=bool), col=columns)
+    event = {"mid_bjd": MID, "duration_h": 2., "depth_ppm": 1200.}
+    row = {"toi": "101.01", "period_days": 5., "t0_bjd": MID - 2., "duration_h": 2.,
+           "depth_ppm": 1600., "epoch_err_days": 0., "period_err_days": 0., "disp": "PC"}
+    return lc, event, row
+
+
+def test_catalog_phase_repeats_veto_promotion_without_closing():
+    lc, event, row = _catalog_phase_fixture([1200, 800, 1500, 1000])
+    recovery, = triage._catalog_recovery(lc, event, [row], [])
+    diagnostic = recovery["phase_diagnostic"]
+    assert diagnostic["state"] == "inconclusive"
+    assert diagnostic["phase"] == pytest.approx(0.4)
+    assert diagnostic["clean_detections"] == 4
+    assert diagnostic["ambiguous_repeat"] is True
+    assert all(trial.get("guarded_detection") for trial in diagnostic["trials"])
+    repeat = _held_out_result({"sector": 3}, detected=True)
+    repeat["catalog_recovery"] = [recovery]
+    assert triage._held_out_decision([repeat], event) == (None, False)
+
+
+@pytest.mark.parametrize("depths,background", [([0, 0, 0, 0], True), ([1200, 1200, 1200, 1200], False)])
+def test_catalog_phase_weak_or_unmeasured_background_is_not_a_repeat(depths, background):
+    lc, event, row = _catalog_phase_fixture(depths, background=background)
+    recovery, = triage._catalog_recovery(lc, event, [row], [])
+    assert recovery["phase_diagnostic"]["ambiguous_repeat"] is False
+    assert recovery["phase_diagnostic"]["state"] == "inconclusive"
+
+
+def test_catalog_phase_forecast_and_known_primary_are_not_clean_repeats():
+    lc, event, row = _catalog_phase_fixture([1200, 1200, 1200, 1200])
+    row["period_err_days"] = 0.1
+    recovery, = triage._catalog_recovery(lc, event, [row], [])
+    assert all(t["state"] == "uncertain_ephemeris" for t in recovery["phase_diagnostic"]["trials"])
+    assert not recovery["phase_diagnostic"]["ambiguous_repeat"]
+    row["period_err_days"] = 0.
+    other = dict(row, toi="101.02", t0_bjd=MID)
+    recovery, _ = triage._catalog_recovery(lc, event, [row, other], [])
+    assert all(t["state"] == "primary_contamination" for t in recovery["phase_diagnostic"]["trials"])
+    assert not recovery["phase_diagnostic"]["ambiguous_repeat"]
+
+
 def _guards():
     return {"gap_sap": {"state": "passed"}, "scattered_light": {"state": "passed"}}
 
@@ -561,3 +746,490 @@ def test_cli_signal_clears_lanes_and_resumes_active_batch(archive, monkeypatch, 
     assert batch["cycle"] == "t2-triage-v7-b01"
     ledger = _read(ledger_file)
     assert ledger["active"] is None and ledger["targets"]["tic:101"] == checkpoint
+
+
+def test_triage_capability_migration_and_selective_requeue():
+    target = {"tic": 101, "slug": "toi-101-01", "identity_slugs": ["toi-101-01"],
+              "best_event": {"label": "E1"}, "follow_held_out": True}
+    restricted = triage.Options(run_prf=False, max_held_out_sectors=0, use_hlsp=False)
+    full = triage.Options(run_prf=True, max_held_out_sectors=2, use_hlsp=True)
+    legacy = {"target": {"tier": "T2"}}
+    assert triage._triage_needs_retry(legacy, triage._triage_capabilities(target, restricted))
+    first = {**legacy, "capabilities": triage._triage_capabilities(target, restricted)}
+    assert not triage._triage_needs_retry(first, triage._triage_capabilities(target, restricted))
+    assert triage._triage_needs_retry(first, triage._triage_capabilities(target, full))
+    updated = {**legacy, "history": [first], "capabilities": triage._triage_capabilities(target, full)}
+    assert not triage._triage_needs_retry(updated, triage._triage_capabilities(target, full))
+    assert not triage._triage_needs_retry(updated, triage._triage_capabilities(target, restricted))
+    for tier in ("closed", "T3"):
+        assert not triage._triage_needs_retry({"target": {"tier": tier}}, triage._triage_capabilities(target, full))
+    no_follow = {**target, "follow_held_out": False}
+    stamp = triage._triage_capabilities(no_follow, full)
+    assert stamp["hlsp"] is False and stamp["held_out_sectors"] == 0
+    assert triage._triage_capabilities({**target, "tic": None}, full)["hlsp"] is False
+    assert triage._triage_capabilities({**target, "best_event": None}, full)["prf"] is False
+
+
+def test_triage_retry_preserves_legacy_receipts_and_migrates_alias(archive, monkeypatch):
+    import copy
+
+    source = {"tic": 101, "slug": "new-alias", "identity_slugs": ["new-alias", "old-alias"],
+              "best_event": {"label": "E1"}, "bucket": "T3_PRIORITY_1"}
+    old_target = {"tic": None, "slug": "old-alias", "tier": "T2", "batch": "t2-triage-v7-b01"}
+    old_entry = {"cycle": old_target["batch"], "target": old_target,
+                 "identity_slugs": ["old-alias"], "result_sha256": "a" * 64}
+    ledger_file = archive["state_dir"] / "t2_triage_ledger.json"
+    _json(ledger_file, {"schema": triage.LEDGER_SCHEMA, "targets": {"slug:old-alias": old_entry}, "active": None})
+    _json(archive["progress_file"], {"schema": triage.PROGRESS_SCHEMA,
+                                     "batches": [{"cycle": old_target["batch"], "targets": [old_target]}]})
+    monkeypatch.setattr(triage, "discover_targets", lambda *a, **kw: [source])
+    monkeypatch.setattr(triage, "fetch_exofop_tois", lambda *a, **kw: ({}, {}))
+    monkeypatch.setattr(triage, "build_inventory", lambda *a, **kw: [copy.deepcopy(source)])
+    observed = []
+
+    def jobs(root, batch, state_dir, output_dir, workers, status, stop, finish):
+        for target in batch["pending"]:
+            observed.append(batch["cycle"])
+            finish(target, {"tic": 101, "slug": target["slug"], "tier": "T2",
+                            "disposition": "t2_held_inconclusive", "batch": batch["cycle"]}, "b" * 64)
+
+    monkeypatch.setattr(triage, "_run_jobs", jobs)
+    reduced = triage.Options(run_prf=False, max_held_out_sectors=0, use_hlsp=False)
+    expanded = triage.Options(run_prf=True, max_held_out_sectors=1, use_hlsp=True)
+    assert triage.run_batches(**archive, options=reduced, workers=1) == 1
+    assert triage.run_batches(**archive, options=reduced, workers=1) == 0
+    entry = _read(ledger_file)["targets"]["tic:101"]
+    assert entry["history"] == [old_entry]
+    assert set(entry["identity_slugs"]) == {"old-alias", "new-alias"}
+    assert entry["cycle"] == "t2-triage-v7-b02"
+    assert triage.run_batches(**archive, options=expanded, workers=1) == 1
+    assert triage.run_batches(**archive, options=expanded, workers=1) == 0
+    final = _read(ledger_file)["targets"]["tic:101"]
+    assert [e["cycle"] for e in final["history"]] == ["t2-triage-v7-b01", "t2-triage-v7-b02"]
+    assert final["cycle"] == "t2-triage-v7-b03"
+    assert observed == ["t2-triage-v7-b02", "t2-triage-v7-b03"]
+
+
+def test_triage_retry_rejects_conflicting_known_tic_aliases():
+    previous = {"tic:101": {"target": {"tic": 101, "tier": "closed"}, "identity_slugs": ["same"]}}
+    with pytest.raises(ValueError, match="Conflicting previous triage TIC"):
+        triage._prior_triage_entry({"tic": 102, "slug": "same", "identity_slugs": ["same"]}, previous)
+
+
+def test_triage_legacy_active_receipt_is_not_stamped_on_resume(archive, monkeypatch):
+    import copy
+
+    source = {"tic": 101, "slug": "toi-101-01", "identity_slugs": ["toi-101-01"],
+              "best_event": {"label": "E1"}, "bucket": "T3_PRIORITY_1", "follow_held_out": True}
+    cycle = "t2-triage-v7-b01"
+    active = {"cycle": cycle, "started_utc": "2026-11-30T00:00:00Z", "pending": [source],
+              "options": {"run_prf": False, "exhaustive": False, "max_held_out_sectors": 0,
+                          "top_inconclusive": 4, "purge_scratch": True},
+              "exofop": {}, "inventory_buckets": {}, "results": {}}
+    ledger_file = archive["state_dir"] / "t2_triage_ledger.json"
+    _json(ledger_file, {"schema": triage.LEDGER_SCHEMA, "targets": {}, "active": active})
+    monkeypatch.setattr(triage, "discover_targets", lambda *a, **kw: [source])
+    monkeypatch.setattr(triage, "fetch_exofop_tois", lambda *a, **kw: ({}, {}))
+    monkeypatch.setattr(triage, "build_inventory", lambda *a, **kw: [copy.deepcopy(source)])
+
+    def jobs(root, batch, state_dir, output_dir, workers, status, stop, finish):
+        for target in batch["pending"]:
+            finish(target, {"tic": 101, "slug": target["slug"], "tier": "T2",
+                            "disposition": "t2_held_inconclusive", "batch": batch["cycle"]}, "c" * 64,
+                   {"hlsp": {"attempted": 0}})
+
+    monkeypatch.setattr(triage, "_run_jobs", jobs)
+    options = triage.Options(run_prf=False, max_held_out_sectors=0, use_hlsp=False)
+    assert triage.run_batches(**archive, options=options, workers=1, max_batches=1) == 1
+    resumed = _read(ledger_file)["targets"]["tic:101"]
+    assert "capabilities" not in resumed
+    assert resumed["diagnostics"] == {"hlsp": {"attempted": 0}}
+    assert _read(archive["progress_file"])["batches"][0]["diagnostics"]["tic:101"] == resumed["diagnostics"]
+    assert triage.run_batches(**archive, options=options, workers=1, max_batches=1) == 1
+    upgraded = _read(ledger_file)["targets"]["tic:101"]
+    assert upgraded["capabilities"]["stage_a"] == 2
+    assert upgraded["history"][0] == resumed
+    assert triage.run_batches(**archive, options=options, workers=1) == 0
+
+
+@pytest.mark.parametrize("upgrade", ["prf", "hlsp", "held_out_sectors"])
+def test_triage_requeues_only_each_new_applicable_capability(upgrade):
+    base = {"stage_a": 2, "prf": False, "hlsp": False, "held_out_sectors": 0}
+    entry = {"target": {"tier": "T2"}, "capabilities": base}
+    candidate = {**base, upgrade: 1 if upgrade == "held_out_sectors" else True}
+    assert triage._triage_needs_retry(entry, candidate)
+    upgraded = {"target": {"tier": "T2"}, "capabilities": candidate, "history": [entry]}
+    assert not triage._triage_needs_retry(upgraded, candidate)
+    assert not triage._triage_needs_retry(upgraded, base)
+
+
+def test_triage_incomplete_recheck_retains_held_checkpoint_for_next_run(archive, monkeypatch):
+    import copy
+
+    source = {"tic": 101, "slug": "toi-101-01", "identity_slugs": ["toi-101-01"],
+              "best_event": {"label": "E1"}, "bucket": "T3_PRIORITY_1"}
+    original = {"cycle": "t2-triage-v7-b01", "result_sha256": "d" * 64,
+                "identity_slugs": source["identity_slugs"],
+                "target": {"tic": 101, "slug": source["slug"], "tier": "T2", "batch": "t2-triage-v7-b01"}}
+    ledger_file = archive["state_dir"] / "t2_triage_ledger.json"
+    _json(ledger_file, {"schema": triage.LEDGER_SCHEMA, "targets": {"tic:101": original}, "active": None})
+    monkeypatch.setattr(triage, "discover_targets", lambda *a, **kw: [source])
+    monkeypatch.setattr(triage, "fetch_exofop_tois", lambda *a, **kw: ({}, {}))
+    monkeypatch.setattr(triage, "build_inventory", lambda *a, **kw: [copy.deepcopy(source)])
+    calls = []
+
+    def jobs(root, batch, state_dir, output_dir, workers, status, stop, finish):
+        for target in batch["pending"]:
+            calls.append(batch["cycle"])
+            tier = "incomplete" if len(calls) == 1 else "T2"
+            finish(target, {"tic": 101, "slug": target["slug"], "tier": tier, "batch": batch["cycle"],
+                            "disposition": "incomplete_archive" if tier == "incomplete" else "t2_held_inconclusive"},
+                   "e" * 64)
+
+    monkeypatch.setattr(triage, "_run_jobs", jobs)
+    options = triage.Options(run_prf=False, max_held_out_sectors=0, use_hlsp=False)
+    assert triage.run_batches(**archive, options=options, workers=1) == 1
+    assert _read(ledger_file)["targets"]["tic:101"] == original
+    assert triage.run_batches(**archive, options=options, workers=1) == 1
+    entry = _read(ledger_file)["targets"]["tic:101"]
+    assert entry["history"] == [original] and entry["cycle"] == "t2-triage-v7-b03"
+    assert calls == ["t2-triage-v7-b02", "t2-triage-v7-b03"]
+
+
+@pytest.mark.parametrize("esa_failure", ["transport", "oversize", "html", "bad_row"])
+def test_gaia_field_uses_mirror_on_bounded_esa_failure(tmp_path, monkeypatch, esa_failure):
+    from hashlib import sha256
+
+    csv_body = (b"source_id,ra,dec,pmra,pmdec,g,separation\n"
+                b"111,15,-2,1,2,12,0\n222,15.001,-2,2,3,14,0.001\n")
+    bodies = {"oversize": b"x" * (1024**2 + 1), "html": b"<html>maintenance</html>",
+              "bad_row": b"source_id,ra,dec,pmra,pmdec,g,separation\nbad,15,-2,1,2,12,0\n"}
+    calls = []
+
+    def fetch(url, timeout):
+        calls.append(url)
+        if "gea.esac.esa.int" in url:
+            if esa_failure == "transport":
+                raise OSError("ESA unavailable")
+            return io.BytesIO(bodies[esa_failure])
+        return io.BytesIO(csv_body)
+
+    monkeypatch.setattr(triage, "urlopen", fetch)
+    monkeypatch.setattr("cygnus.throttle.wait", lambda *a: None)
+    target = {"ra_deg": 15., "dec_deg": -2., "epoch": "J2015.5", "source_row": {"gaia_dr3_id": "111"}}
+    event = {}
+    field = triage._gaia_field(target, event, tmp_path)
+    receipt = _read(tmp_path / "gaia_dr3.receipt.json")
+    first, second = receipt["attempts"]
+    assert [entry["status"] for entry in receipt["attempts"]] == ["error", "ok"]
+    assert first["table"] == "gaiadr3.gaia_source" and second["table"] == "gaia.dr3lite"
+    assert receipt["reference_epoch"] == "J2016.0" and receipt["frame"] == "ICRS"
+    assert receipt["target_gaia"] == "111" and receipt["match_method"] == "exact Gaia DR3 ID and position"
+    assert second["body_sha256"] == sha256(csv_body).hexdigest()
+    assert receipt["sha256"] == triage.sha256_file(field)
+    assert len(calls) == 2 and len(event["gaia_neighbours"]["neighbours"]) == 1
+    if esa_failure == "oversize":
+        assert first["body_complete"] is False and first["bytes_read"] == 1024**2 + 1
+
+
+def test_gaia_field_both_failed_routes_raise_retryable_and_retain_receipts(tmp_path, monkeypatch):
+    def fetch(url, timeout):
+        if "gea.esac.esa.int" in url:
+            raise OSError("ESA transport")
+        return io.BytesIO(b"<html>mirror refused</html>")
+
+    monkeypatch.setattr(triage, "urlopen", fetch)
+    monkeypatch.setattr("cygnus.throttle.wait", lambda *a: None)
+    target = {"ra_deg": 15., "dec_deg": -2., "source_row": {}}
+    with pytest.raises(OSError, match="both ESA and GAVO"):
+        triage._gaia_field(target, {}, tmp_path)
+    receipt = _read(tmp_path / "gaia_dr3.receipt.json")
+    assert [item["status"] for item in receipt["attempts"]] == ["error", "error"]
+    assert "ESA transport" in receipt["attempts"][0]["error"]
+    assert "Invalid Gaia census" in receipt["attempts"][1]["error"]
+
+
+def test_gaia_field_does_not_guess_when_two_sources_are_close(tmp_path, monkeypatch):
+    body = (b"source_id,ra,dec,pmra,pmdec,g,separation\n"
+            b"111,15,-2,1,2,12,0\n222,15.0001,-2,2,3,14,0.0001\n")
+    monkeypatch.setattr(triage, "urlopen", lambda *a, **kw: io.BytesIO(body))
+    monkeypatch.setattr("cygnus.throttle.wait", lambda *a: None)
+    target = {"ra_deg": 15., "dec_deg": -2., "source_row": {}}
+    event = {}
+    assert triage._gaia_field(target, event, tmp_path) is None
+    assert not event and _read(tmp_path / "gaia_dr3.receipt.json")["status"] == "inconclusive_identity"
+
+
+def test_gaia_double_failure_keeps_prf_attempt_incomplete(archive, monkeypatch):
+    monkeypatch.setitem(sys.modules, "numpy", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "cygnus.analysis.prf", SimpleNamespace(fit_deficit=Mock(), source_model=Mock()))
+    monkeypatch.setitem(sys.modules, "cygnus.cloud_diagnostics", SimpleNamespace(_prf=Mock()))
+    inventory = triage.build_inventory
+    monkeypatch.setattr(triage, "build_inventory", lambda *a, **kw: [
+        row for row in inventory(*a, **kw) if row["tic"] == 102
+    ])
+    monkeypatch.setattr(triage.t3_packets, "_stage_events", lambda *a: ([{"label": "E1"}], None))
+    monkeypatch.setattr("cygnus.throttle.wait", lambda *a: None)
+    monkeypatch.setattr(triage, "urlopen", Mock(side_effect=OSError("archive unavailable")))
+    options = triage.Options(max_held_out_sectors=0)
+    assert triage.run_batches(**archive, batch_size=1, max_batches=1, workers=1, options=options) == 1
+    progress = _read(archive["progress_file"])
+    batch, = progress["batches"]
+    assert [(row["tic"], row["tier"]) for row in batch["targets"]] == [(102, "incomplete")]
+    assert "tic:102" not in _read(archive["state_dir"] / "t2_triage_ledger.json")["targets"]
+    folder = archive["output_dir"] / batch["cycle"] / "tic-102"
+    result = _read(folder / "TRIAGE.json")
+    assert result["prf"]["retryable"] is True
+    assert "both ESA and GAVO" in result["prf"]["note"]
+    assert len(_read(folder / "gaia_dr3.receipt.json")["attempts"]) == 2
+
+
+def _ffi_row(tic, sector, pipeline, version=1):
+    prefix = f"{tic:016d}"
+    chunks = "/".join(prefix[i:i + 4] for i in range(0, 16, 4))
+    if pipeline == "QLP":
+        pid = f"hlsp_qlp_tess_ffi_s{sector:04d}-{prefix}_tess_v{version:02d}_llc.fits"
+        uri = f"mast:HLSP/qlp/s{sector:04d}/{chunks}/{pid}"
+    else:
+        pid = f"hlsp_tess-spoc_tess_phot_{prefix}-s{sector:04d}_tess_v{version}_lc.fits"
+        uri = f"mast:HLSP/tess-spoc/s{sector:04d}/target/{chunks}/{pid}"
+    return {"target_name": str(tic), "sequence_number": sector, "provenance_name": pipeline, "dataURL": uri}
+
+
+def test_hlsp_lookup_uses_one_exact_product_per_unused_sector(monkeypatch):
+    rows = [_ffi_row(101, 1, "QLP"), _ffi_row(101, 2, "QLP"), _ffi_row(101, 2, "TESS-SPOC"),
+            _ffi_row(101, 3, "QLP"), _ffi_row(101, 3, "QLP", 10),
+            {**_ffi_row(101, 5, "TESS-SPOC"), "dataURL": "mast:HLSP/test_dvt.fits"}]
+    query = Mock(return_value=rows)
+    monkeypatch.setattr(triage, "_query_hlsp", query)
+    receipt = {}
+    products = triage._discover_hlsp({"tic": 101, "used_sectors": [1]}, receipt)
+    query.assert_called_once_with({"target_name": "101", "provenance_name": ["QLP", "TESS-SPOC"]},
+                                  "target_name,provenance_name,sequence_number,dataURL")
+    assert [p["data_uri"] for p in products] == [rows[2]["dataURL"], rows[4]["dataURL"]]
+    assert receipt["n_rows"] == 6 and receipt["products"] == products and receipt["queried_utc"]
+    for p in products:
+        assert triage._sector(p["product_id"]) == p["sector"]
+
+
+@pytest.mark.parametrize("change", [{"sequence_number": 2}, {"target_name": "100"}, {"provenance_name": "QLP"},
+                                    {"dataURL": "mast:HLSP/other/hlsp_tess-spoc_tess_phot_0000000000000101-s0001_tess_v1_lc.fits"}])
+def test_hlsp_lookup_rejects_inconsistent_identity(monkeypatch, change):
+    monkeypatch.setattr(triage, "_query_hlsp", lambda *args: [_ffi_row(101, 1, "TESS-SPOC") | change])
+    with pytest.raises(ValueError, match="Inconsistent MAST metadata"):
+        triage._discover_hlsp({"tic": 101, "used_sectors": [9]}, {})
+
+
+@pytest.mark.parametrize(("lookup", "availability", "tier"), [
+    ("empty", "no_independent_data", "T2"), ("outage", "not_tested", "incomplete"),
+    ("sector", "available", "T3"),
+])
+def test_hlsp_fallback_journals_outcomes_and_dispositions(archive, monkeypatch, lookup, availability, tier):
+    monkeypatch.setattr(triage.spoc_index, "lookup_spoc_lcs", lambda *a, **kw: [])
+    row = _ffi_row(101, 7, "QLP")
+    query = Mock(side_effect=OSError("outage")) if lookup == "outage" else Mock(return_value=[row] if lookup == "sector" else [])
+    monkeypatch.setattr(triage, "_query_hlsp", query)
+    monkeypatch.setattr(triage, "_fetch_product", lambda pid, *args: {"archive": "MAST", "sha256": "1" * 64})
+    monkeypatch.setattr(triage, "analyze_sector", lambda path, p, *args: _held_out_result(p, detected=True))
+    options = triage.Options(run_prf=False)
+    assert triage.run_batches(**archive, options=options, workers=1, batch_size=1, max_batches=1) == 1
+    batch, = _read(archive["progress_file"])["batches"]
+    receipt = _read(archive["output_dir"] / batch["cycle"] / "tic-101/TRIAGE.json")
+    assert receipt["target"]["tier"] == tier
+    assert receipt["diagnostics"]["availability"] == availability
+    assert receipt["diagnostics"] == batch["diagnostics"]["tic:101"]
+    assert receipt["diagnostics"]["attempted_sectors"] == (lookup == "sector")
+    assert query.call_count == 1
+    if lookup != "sector":
+        sky = _read(archive["output_dir"] / batch["cycle"] / "tic-101/sky_record.json")
+        assert {"name": "Independent alias windows", "state": "not_tested"} in sky["checks"]
+
+
+@pytest.mark.parametrize(("change", "reason"), [
+    ({"best_event": None}, "no_defining_event"), ({"follow_held_out": False}, "outside_followup_budget"),
+    ({"discovery_footprint_complete": False}, "missing_identity_or_discovery_footprint"),
+    ({"best_event": {"closure": None, "depth_ppm": -200}}, "nonpositive_discovery_depth"),
+    ({"best_event": {"closure": "closed_gap_artifact"}}, "discovery_event_closed"),
+])
+def test_ineligible_target_skips_ffi_without_claiming_absence(monkeypatch, tmp_path, change, reason):
+    target = {"tic": 101, "used_sectors": [1], "held_out_products": [], "follow_held_out": True,
+              "best_event": {"closure": None, "depth_ppm": 800}} | change
+    monkeypatch.setattr(triage, "_query_hlsp", Mock(side_effect=AssertionError("Unexpected query")))
+    results, search = triage._stage_b(target, {}, tmp_path, triage.Options(), Event())
+    assert not results and search["availability"] == "not_tested" and search["reason"] == reason
+
+
+@pytest.mark.parametrize("pipeline,cadence", [("QLP", 1800), ("TESS-SPOC", 600), ("QLP", 200)])
+def test_ffi_fits_time_flux_quality_and_cadence(tmp_path, pipeline, cadence):
+    np = pytest.importorskip("numpy")
+    fits = pytest.importorskip("astropy.io.fits")
+    pid = _ffi_row(101, 2, pipeline)["dataURL"].rsplit("/", 1)[1]
+    path = tmp_path / pid
+    corrected = "KSPSAP_FLUX" if pipeline == "QLP" else "PDCSAP_FLUX"
+    sap = np.full(90, 100.)
+    sap[1] = np.nan
+    cols = [fits.Column(name=k, format="D", array=v) for k, v in {
+        "TIME": 1900 + np.arange(90) * cadence / 86400, "SAP_FLUX": sap,
+        corrected: np.full(90, 20.), corrected + "_ERR": np.ones(90),
+    }.items()]
+    quality = np.zeros(90, dtype=int)
+    quality[2] = 1
+    cols.append(fits.Column(name="QUALITY", format="J", array=quality))
+    primary = fits.PrimaryHDU()
+    primary.header.update(TICID=101, SECTOR=2)
+    table = fits.BinTableHDU.from_columns(cols)
+    table.header.update(TIMEUNIT="d", TIMESYS="TDB", TIMEREF="SOLARSYSTEM",
+                        BJDREFI=2457000, TIMEDEL=cadence / 86400)
+    hdus = fits.HDUList([primary, table])
+    hdus.writeto(path)
+    lc, meta = triage._load_spoc(path, {"tic": 101}, 2)
+    assert meta["cadence_s"] == pytest.approx(cadence, abs=.02)
+    assert meta["corrected_flux"] == corrected and lc.t[0] == 2458900 and lc.ok.sum() == 88
+    assert np.array_equal(lc.analysis_quality == 0, lc.ok)
+    assert lc.col["PDCSAP_FLUX_ERR"][0] == pytest.approx(.05)
+    for kw, value in (("TICID", 102), ("SECTOR", 1), ("TIMESYS", "UTC"), ("TIMEDEL", .5)):
+        header = primary.header if kw in primary.header else table.header
+        old = header[kw]
+        header[kw] = value
+        hdus.writeto(path, overwrite=True)
+        with pytest.raises(ValueError):
+            triage._load_spoc(path, {"tic": 101}, 2)
+        header[kw] = old
+
+
+def test_ffi_download_uses_bounded_exact_archive_route(tmp_path, monkeypatch):
+    row = _ffi_row(101, 7, "QLP")
+    pid = row["dataURL"].rsplit("/", 1)[1]
+    def fetch(urls, dest, *, timeout_s, max_bytes):
+        assert urls[0] == "https://archive.stsci.edu/hlsps/" + row["dataURL"].removeprefix("mast:HLSP/")
+        assert timeout_s == 30 and max_bytes == triage.MAX_LC_BYTES
+        dest.write_bytes(b"fixture")
+        return urls[0], {"bytes": 7, "sha256": triage.sha256_file(dest)}
+    monkeypatch.setattr(triage.spoc_index, "fetch_spoc_product", fetch)
+    rec = triage._fetch_product(pid, tmp_path / pid, triage.MAX_LC_BYTES)
+    assert rec["archive"] == "MAST" and rec["sha256"] == triage.sha256_file(tmp_path / pid)
+
+
+def test_reviewed_prior_art_and_preselected_alias_are_required(archive, monkeypatch):
+    stage = archive["handbacks_dirs"][0] / "cloud-a/targets/toi-101-01/T2"
+    sky = _read(stage / "sky_record.json")
+    sky["checks"][0]["state"] = "inconclusive"
+    _json(stage / "sky_record.json", sky)
+    aliases = _read(stage / "period_aliases.json")
+    aliases["candidates"][0]["allowed_periods_days"].append(3.5)
+    _json(stage / "period_aliases.json", aliases)
+    monkeypatch.setattr(triage, "_fetch_product", lambda *args: {"archive": "MAST", "sha256": "a" * 64})
+    monkeypatch.setattr(triage, "analyze_sector", lambda path, p, *args: _held_out_result(p, detected=True))
+    triage.run_batches(**archive, options=triage.Options(run_prf=False), max_batches=1, batch_size=1)
+    b, = _read(archive["progress_file"])["batches"]
+    assert b["targets"][0]["tier"] == "T2"
+    assert set(b["diagnostics"]["tic:101"]["unmet_promotion_gates"]) == {"one_preselected_alias", "reviewed_event_time_prior_art"}
+
+
+def test_held_retry_matches_capabilities_from_one_attempt_on_same_inputs():
+    full = {"stage_a": 2, "prf": 2, "hlsp": True, "held_out_sectors": 4, "inputs_sha256": "x"}
+    entry = {"target": {"tier": "T2"}, "capabilities": full | {"held_out_sectors": 1},
+             "history": [{"capabilities": full | {"hlsp": False}}]}
+    assert triage._triage_needs_retry(entry, full)
+    assert not triage._triage_needs_retry(entry, full | {"hlsp": False})
+    assert triage._triage_needs_retry(entry, full | {"inputs_sha256": "y"})
+
+
+def test_cli_restore_consumes_progress_committed_in_drive_ledger(archive):
+    cycle = 't2-triage-v7-b01'
+    old = {'cycle': cycle, 'counts': {'T2': 3}, 'targets': []}
+    ledger = archive['state_dir'] / 't2_triage_ledger.json'
+    _json(ledger, {'schema': triage.LEDGER_SCHEMA, 'active': None, 'targets': {},
+                   'checkpoint_progress': {'schema': triage.PROGRESS_SCHEMA, 'batches': [old]}})
+    archive['progress_file'].write_text('partial external copy')
+    assert run_t2_triage.main(_cli_args(archive) + ['--once', '--no-hlsp']) == 0
+    first, second = _read(archive['progress_file'])['batches']
+    assert first == old and second['cycle'] == 't2-triage-v7-b02'
+    assert 'checkpoint_progress' not in _read(ledger)
+    rec = _read(archive['output_dir'] / second['cycle'] / 'tic-101/TRIAGE.json')
+    assert rec['options']['use_hlsp'] is False
+
+
+def test_closed_event_preserves_sibling_identity_at_t2(archive):
+    capsule = archive['handbacks_dirs'][0] / 'cloud-z'
+    slug, _ = _stage(capsule, 104, slug='toi-401-01')
+    _handback(capsule, [(slug, 'completed', 'T2')], packed='2026-11-29T10:23:40Z')
+    triage.run_batches(**archive, options=triage.Options(run_prf=False, max_held_out_sectors=0))
+    b, = _read(archive['progress_file'])['batches']
+    info = b['diagnostics']['tic:104']
+    assert info['event_disposition'] == 'closed_known_toi'
+    assert info['attempted_sectors'] == 0 and info['reason'] == 'discovery_event_closed'
+    assert next(r['tier'] for r in b['targets'] if r['tic'] == 104) == 'T2'
+
+
+def test_stale_orphan_receipt_cannot_finish_active_checkpoint(archive, monkeypatch):
+    options = triage.Options(run_prf=False, max_held_out_sectors=0)
+    runner = triage._run_jobs
+    def interrupted(root, batch, state_dir, output_dir, workers, status, stop, finish):
+        def crash_after_delivery(*args):
+            raise RuntimeError('interrupted before ledger commit')
+        runner(root, batch, state_dir, output_dir, workers, status, stop, crash_after_delivery)
+    monkeypatch.setattr(triage, '_run_jobs', interrupted)
+    with pytest.raises(RuntimeError, match='interrupted before'):
+        triage.run_batches(**archive, workers=1, max_batches=1, batch_size=1, options=options)
+    receipt = next(archive['output_dir'].rglob('TRIAGE.json'))
+    saved = _read(receipt)
+    saved['discovery']['inputs'] = {}
+    _json(receipt, saved)
+    monkeypatch.setattr(triage, '_run_jobs', runner)
+    with pytest.raises(ValueError, match='differs from the frozen batch'):
+        triage.run_batches(**archive, workers=1, max_batches=1, batch_size=1, options=options)
+    assert not _read(archive['state_dir'] / 't2_triage_ledger.json')['targets']
+
+
+def test_held_out_rechecks_sector_and_tic_before_download(tmp_path, monkeypatch):
+    monkeypatch.setattr(triage, '_fetch_product', Mock(side_effect=AssertionError('Unexpected fetch')))
+    target = {'tic': 101, 'used_sectors': [1]}
+    products = [{'sector': 1, 'product_id': _product(101, 1)}, {'sector': 2, 'product_id': _product(102, 2)}]
+    results = triage._held_out(target, {}, tmp_path, triage.Options(), Event(), products)
+    assert len(results) == 2 and all('error' in item for item in results)
+
+
+def test_ffi_short_discovery_duration_cannot_veto_or_confirm_alias(monkeypatch, tmp_path):
+    class Mask:
+        def sum(self):
+            return 72
+
+    lc = SimpleNamespace(t=[], q=[], ok=Mask(), col={'PDCSAP_FLUX': []})
+    header = {'cadence_s': 1800}
+    monkeypatch.setattr(triage, '_load_spoc', lambda *a: (lc, header))
+    monkeypatch.setattr(triage, '_sliding_boxes', lambda *a: [])
+    monkeypatch.setattr(triage, '_catalog_recovery', lambda *a: [])
+    monkeypatch.setitem(sys.modules, 'cygnus.campaign.vet',
+                        SimpleNamespace(sinusoidal_variability_guard=lambda *a: {'state': 'passed'}))
+    monkeypatch.setattr(triage.t3_packets, 'check_independent_sky', Mock(side_effect=AssertionError('Unresolved duration')))
+    target = {'best_event': {'duration_h': 1}, 'catalog_tois': [], 'products': [], 'used_sectors': [1]}
+    result = triage.analyze_sector(tmp_path, {'pipeline': 'QLP', 'sector': 2}, target, {}, Event())
+    assert result['independent']['state'] == 'not_tested' and not result['independent']['tested_epochs']
+    assert triage._held_out_decision([result], target['best_event']) == (None, False)
+
+
+def test_circular_alias_dip_without_catalog_eb_stays_unresolved(tmp_path):
+    _, stage = _stage(tmp_path, 101, checks={triage.CHECKS["secondary"]: ["failed", "dip at a circular alias"]})
+    ev, = _read(stage / 'vetting/vetting.json')['events']
+    nulls = _read(stage / 'event_null.json')['events']
+    gate = triage._measure_gate(ev, {}, nulls, [], None)
+    assert gate['bucket'] == 'KNOWN_OR_SECONDARY' and gate['closure'] is None
+    eb = {'toi': '101.02', 'disp': 'EB', 'period_days': 7., 't0_bjd': MID - 3.5,
+          'duration_h': 2., 'period_err_days': 0., 'epoch_err_days': 0.}
+    assert triage._measure_gate(ev, {}, nulls, [eb], None)['closure'] == 'closed_secondary_eb'
+
+
+def test_period_agreement_with_stellar_modulation_is_diagnostic(archive, monkeypatch):
+    stage = archive['handbacks_dirs'][0] / 'cloud-a/targets/toi-101-01/T2'
+    vet = _read(stage / 'vetting/vetting.json')
+    vet['events'][0]['checks'][triage.CHECKS['variability']] = ['failed', 'fixture']
+    _json(stage / 'vetting/vetting.json', vet)
+    monkeypatch.setattr(triage, '_fetch_product', lambda *a: {'archive': 'MAST', 'sha256': 'a' * 64})
+    def analyze(path, rec, *args):
+        return _held_out_result(rec, detected=True) | {'variability': {'state': 'failed', 'peak_period_days': PERIOD}}
+    monkeypatch.setattr(triage, 'analyze_sector', analyze)
+    triage.run_batches(**archive, options=triage.Options(run_prf=False, exhaustive=True))
+    batch, = _read(archive['progress_file'])['batches']
+    assert next(row['tier'] for row in batch['targets'] if row['tic'] == 101) == 'T2'
+    assert batch['diagnostics']['tic:101']['variability_period_agreement']

@@ -4,6 +4,24 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### T2 held results and Gaia archive failures
+
+- **Area:** state-machines
+- **Problem cluster:** The v1 ledger settled all 139 inconclusive targets. Thirty PRF attempts reported the Gaia byte cap and recorded an empty error list.
+- **Root cause:** Scheduling excluded every completed TIC and alias. The pixel loader let a size-validation exception reach the generic unbuilt-packet handler, which returned a reason without setting a retry flag.
+- **Rationale:** Keep the old result and digest, compare the checks available on each attempt, and record archive failures before converting them into scientific states. Missing data and missing coverage require different follow-up.
+- **Predicted vs observed:** All 139 had exhaustive follow-up enabled. Only 20 had an admissible event and an unused indexed sector. The capability check on the copied ledger selected 139 holds and skipped 116 closures.
+- **Provenance:** 2026-11-30 v7 batches 01–13, the 255 ledger-verified Drive receipts, and the local audit under `state/triage_research/`.
+
+### Triage verification in the shared Linux checkout
+
+- **Area:** cli
+- **Problem cluster:** Bare Python lacked the science stack. A live control initially encountered a read-only throttle scratch directory. An initial broad test run saw a stale generated notebook and a supervised worker import failure.
+- **Root cause:** The standard test interpreter uses external dependency paths, the worker changes its working directory, and the notebook source changed during the initial run.
+- **Rationale:** Rebuild the notebook before verification. Use writable scratch and absolute module paths for the full science suite and subprocesses. Keep the user-specified command as a separate compatibility check.
+- **Predicted vs observed:** Relative `src` worked in the parent test process. The worker log showed `ModuleNotFoundError: cygnus` from its temporary working directory. The rebuilt notebook matched its generator byte for byte.
+- **Provenance:** 2026-11-30, `test_real_supervised_worker_records_unavailable_without_a_completion_checkpoint`, `test_deterministic_build`, and the Gaia mirror controls.
+
 ### Live startup and the empty run selector fixture
 
 - **Area:** state-machines
