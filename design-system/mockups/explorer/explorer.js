@@ -3,6 +3,8 @@
 (() => {
   const D = Math.PI / 180;
   const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => r.querySelectorAll(s);
+  const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   const cv = $('#sky');
@@ -39,7 +41,7 @@
 
   function orderMarkers() {
     const priority = t => Number(t === selected || t === hover || t.map_group === 'leads');
-    drawOrder = shownTargets.slice().sort((a, b) => priority(b) - priority(a));
+    drawOrder = [...shownTargets].sort((a, b) => priority(b) - priority(a));
   }
 
   function updateTargetFilters() {
@@ -52,18 +54,13 @@
     const groups = new Set(shownTargets.map(t => t.map_group));
     orderMarkers();
     $('#visible-count').textContent = `${shownTargets.length} / ${SKY.targets.length}`;
-    for (const [group] of targetGroups) {
-      const input = document.querySelector(`[data-target-group="${group}"]`);
-      if (input) input.checked = shownGroups.has(group);
+    for (const input of $$('[data-target-group]')) input.checked = shownGroups.has(input.dataset.targetGroup);
+    for (const btn of $$('.rail button.t[data-id], .lead-pill')) {
+      if (btn.classList.contains('t')) btn.hidden = !ids.has(btn.dataset.id);
+      if (btn.dataset.id === selected?.id) btn.setAttribute('aria-current', 'true');
+      else btn.removeAttribute('aria-current');
     }
-    document.querySelectorAll('.rail button.t[data-id]').forEach(b => {
-      b.hidden = !ids.has(b.dataset.id);
-      if (b.dataset.id === selected?.id) b.setAttribute('aria-current', 'true');
-      else b.removeAttribute('aria-current');
-    });
-    document.querySelectorAll('.rail h2[data-group]').forEach(h => {
-      h.hidden = !groups.has(h.dataset.group);
-    });
+    for (const heading of $$('.rail h2[data-group]')) heading.hidden = !groups.has(heading.dataset.group);
     $('#rail-empty').hidden = shownTargets.length !== 0;
     invalidate();
   }
@@ -71,7 +68,6 @@
   const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   const SVC_COL = {}, STATUS_COL = {}, fonts = {};
 
-  // ------------------------------------------------------------ vectors & projection
   function vec(ra, dec, out = [0, 0, 0]) {
     const c = Math.cos(dec);
     out[0] = c * Math.cos(ra);
@@ -80,12 +76,17 @@
     return out;
   }
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-  const radec = p => [Math.atan2(p[1], p[0]) < 0 ? Math.atan2(p[1], p[0]) + 2 * Math.PI : Math.atan2(p[1], p[0]), Math.asin(Math.max(-1, Math.min(1, p[2])))];
+  function radec([x, y, z]) {
+    const ra = Math.atan2(y, x);
+    return [ra < 0 ? ra + 2 * Math.PI : ra, Math.asin(clamp(z, -1, 1))];
+  }
+  const east = ra => [-Math.sin(ra), Math.cos(ra), 0];
+  const north = (ra, dec) => [-Math.sin(dec) * Math.cos(ra), -Math.sin(dec) * Math.sin(ra), Math.cos(dec)];
   let C, E, N, scale, cosLimit, nearby;
   function setup() {
     C = vec(view.ra, view.dec);
-    E = [-Math.sin(view.ra), Math.cos(view.ra), 0];
-    N = [-Math.sin(view.dec) * Math.cos(view.ra), -Math.sin(view.dec) * Math.sin(view.ra), Math.cos(view.dec)];
+    E = east(view.ra);
+    N = north(view.ra, view.dec);
     scale = (W / 2) / (2 * Math.tan(view.fov / 4));
     const diag = Math.hypot(W, H) / 2 / scale;          // stereographic radius of the corner
     cosLimit = Math.cos(Math.min(Math.PI * 0.92, 2 * Math.atan(diag / 2) + 2 * D));
@@ -110,7 +111,7 @@
   }
   // point offset from (ra,dec) by x east, y north (radians, gnomonic tangent plane)
   function offset(ra, dec, x, y) {
-    const c = vec(ra, dec), e = [-Math.sin(ra), Math.cos(ra), 0], n = [-Math.sin(dec) * Math.cos(ra), -Math.sin(dec) * Math.sin(ra), Math.cos(dec)];
+    const c = vec(ra, dec), e = east(ra), n = north(ra, dec);
     const p = [0, 1, 2].map(i => c[i] + e[i] * x + n[i] * y), m = Math.hypot(...p);
     return p.map(v => v / m);
   }
@@ -120,22 +121,22 @@
       const [ra0, de0] = radec(p0), [ra1, de1] = radec(unproject(sx, sy));
       let dra = ra0 - ra1; if (dra > Math.PI) dra -= 2 * Math.PI; if (dra < -Math.PI) dra += 2 * Math.PI;
       view.ra = (view.ra + dra + 2 * Math.PI) % (2 * Math.PI);
-      view.dec = Math.max(-89.9 * D, Math.min(89.9 * D, view.dec + (de0 - de1)));
+      view.dec = clamp(view.dec + (de0 - de1), -89.9 * D, 89.9 * D);
     }
     setup();
   }
 
-  // ------------------------------------------------------------ colour
   function kelvinRGB(T) { // blackbody approximation (Helland), good to a few per cent in hue
-    const t = Math.max(1000, Math.min(40000, T)) / 100;
+    const t = clamp(T, 1000, 40000) / 100;
     let r = t <= 66 ? 255 : 329.698727446 * Math.pow(t - 60, -0.1332047592);
     let g = t <= 66 ? 99.4708025861 * Math.log(t) - 161.1195681661 : 288.1221695283 * Math.pow(t - 60, -0.0755148492);
     let b = t >= 66 ? 255 : t <= 19 ? 0 : 138.5177312231 * Math.log(t - 10) - 305.0447927307;
-    return [r, g, b].map(v => Math.max(0, Math.min(255, v)));
+    return [r, g, b].map(v => clamp(v, 0, 255));
   }
   const teffFromBV = bv => 4600 * (1 / (0.92 * bv + 1.7) + 1 / (0.92 * bv + 0.62));           // Ballesteros 2012
   const teffFromBpRp = c => 5040 / (0.4929 + 0.5092 * c - 0.0353 * c * c);                     // Mucciarelli & Bellazzini 2020, dwarfs
   function starRGB(T, mix = 0.45) { const c = kelvinRGB(T); return c.map(v => Math.round(v * (1 - mix) + 255 * mix)); }
+  const gaiaColour = (c, mix) => starRGB(c == null ? 5600 : teffFromBpRp(clamp(c, -0.3, 4.5)), mix);
   const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 
   let glow, mwSprite;
@@ -150,24 +151,26 @@
     return canvas;
   }
 
-  // ------------------------------------------------------------ formatting
-  function hms(raDeg, prec = 1) {
-    let h = ((raDeg % 360) + 360) % 360 / 15, hh = Math.floor(h), m = (h - hh) * 60, mm = Math.floor(m), s = (m - mm) * 60;
-    if (+s.toFixed(prec) >= 60) { s = 0; mm += 1; } if (mm >= 60) { mm = 0; hh = (hh + 1) % 24; }
-    return `${String(hh).padStart(2, '0')}ʰ${String(mm).padStart(2, '0')}ᵐ${s.toFixed(prec).padStart(prec ? prec + 3 : 2, '0')}ˢ`;
+  function sexagesimal(value, prec, [major, minute, second], cycle = Infinity) {
+    let degrees = Math.floor(value), minutes = Math.floor((value - degrees) * 60);
+    const seconds = ((value - degrees) * 60 - minutes) * 60;
+    const carry = +seconds.toFixed(prec) >= 60;
+    if (carry && ++minutes === 60) {
+      degrees = (degrees + 1) % cycle;
+      minutes = 0;
+    }
+    const pad = n => String(n).padStart(2, '0');
+    const fraction = (carry ? 0 : seconds).toFixed(prec).padStart(prec ? prec + 3 : 2, '0');
+    return `${pad(degrees)}${major}${pad(minutes)}${minute}${fraction}${second}`;
   }
-  function dms(decDeg, prec = 0) {
-    const sg = decDeg < 0 ? '−' : '+'; let d = Math.abs(decDeg), dd = Math.floor(d), m = (d - dd) * 60, mm = Math.floor(m), s = (m - mm) * 60;
-    if (+s.toFixed(prec) >= 60) { s = 0; mm += 1; } if (mm >= 60) { mm = 0; dd += 1; }
-    return `${sg}${String(dd).padStart(2, '0')}°${String(mm).padStart(2, '0')}′${s.toFixed(prec).padStart(prec ? prec + 3 : 2, '0')}″`;
-  }
+  const hms = (ra, prec = 1) => sexagesimal(((ra % 360) + 360) % 360 / 15, prec, 'ʰᵐˢ', 24);
+  const dms = (dec, prec = 0) => (dec < 0 ? '−' : '+') + sexagesimal(Math.abs(dec), prec, '°′″');
   function angle(deg) {
     if (deg >= 1) return `${+deg.toFixed(deg >= 10 ? 0 : 1)}°`;
     if (deg * 60 >= 1) return `${+(deg * 60).toFixed(deg * 60 >= 10 ? 0 : 1)}′`;
     return `${+(deg * 3600).toFixed(deg * 3600 >= 10 ? 0 : 1)}″`;
   }
 
-  // ------------------------------------------------------------ canvas sizing & loop
   function resize() {
     const r = cv.getBoundingClientRect(); DPR = Math.min(2, window.devicePixelRatio || 1);
     W = r.width; H = r.height; cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
@@ -196,7 +199,6 @@
     }
   });
 
-  // ------------------------------------------------------------ drawing
   function polyline(pts, close = false) {
     let prevX, prevY, started = false;
     ctx.beginPath();
@@ -211,7 +213,7 @@
     if (close && started) ctx.closePath();
   }
   const fovDeg = () => view.fov / D;
-  const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
   function draw() {
     setup();
@@ -293,7 +295,7 @@
     for (let r = rStart; r <= r1 + 1e-9; r += rs) {
       for (let i = 0; i <= 120; i++) {
         const d = dLo + (dHi - dLo) * i / 120;
-        vec(r * D, Math.max(-89.99, Math.min(89.99, d)) * D, meridian[i]);
+        vec(r * D, clamp(d, -89.99, 89.99) * D, meridian[i]);
       }
       polyline(meridian); ctx.stroke();
       const s = project(vec(r * D, labDec * D));
@@ -367,13 +369,13 @@
   const targetVisibleAt = (t, f, fmax) => f < fmax && dot(t.v, C) > nearby;
 
   function surveyImage(t) {
-    if (!images[t.id]) {
-      const image = images[t.id] = new Image();
-      image.onload = invalidate;
-      image.src = t.image.file;
-    }
-    return images[t.id];
+    if (images[t.id]) return images[t.id];
+    const image = images[t.id] = new Image();
+    image.onload = invalidate;
+    image.src = t.image.file;
+    return image;
   }
+  const surveyAlt = t => `${t.image.short} image of the ${t.name} field`;
 
   function drawImages(f) {
     if (!on('image')) return;
@@ -530,7 +532,6 @@
     $('#ro-fov').textContent = `field ${angle(f)}`;
   }
 
-  // ------------------------------------------------------------ data
   async function loadField(t, { retry = false } = {}) {
     if (fields[t.id] && !(retry && fields[t.id] === 'error')) return;
     fields[t.id] = 'loading';
@@ -541,7 +542,7 @@
       const n = j.ra.length, v = new Float64Array(n * 3), col = new Array(n);
       for (let i = 0; i < n; i++) {
         v.set(vec(j.ra[i] * D, j.dec[i] * D), i * 3);
-        col[i] = rgb(starRGB(j.bp_rp[i] == null ? 5600 : teffFromBpRp(Math.max(-0.3, Math.min(4.5, j.bp_rp[i]))), 0.35));
+        col[i] = rgb(gaiaColour(j.bp_rp[i], 0.35));
       }
       fields[t.id] = { n, v, col, g: j.g, bp_rp: j.bp_rp, raw: j };
     } catch (e) {
@@ -559,9 +560,8 @@
     }
   }
 
-  // ------------------------------------------------------------ animation
   function slerp(a, b, t) {
-    const d = Math.acos(Math.max(-1, Math.min(1, dot(a, b))));
+    const d = Math.acos(clamp(dot(a, b), -1, 1));
     if (d < 1e-9) return a.slice();
     const s = Math.sin(d);
     if (Math.PI - d < 1e-6 || s < 1e-9) {
@@ -576,10 +576,10 @@
   }
   function flyTo(ra, dec, fov, ms = 1800) {
     cancelFlight();
-    const to = { v: vec(ra, dec), fov: Math.max(MIN_FOV, Math.min(MAX_FOV, fov)) };
+    const to = { v: vec(ra, dec), fov: clamp(fov, MIN_FOV, MAX_FOV) };
     if (reduceMotion) { [view.ra, view.dec] = radec(to.v); view.fov = to.fov; invalidate(); return Promise.resolve(); }
     const from = { v: vec(view.ra, view.dec), fov: view.fov };
-    const sep = Math.acos(Math.max(-1, Math.min(1, dot(from.v, to.v))));
+    const sep = Math.acos(clamp(dot(from.v, to.v), -1, 1));
     const peak = Math.max(from.fov, to.fov, Math.min(MAX_FOV * 0.7, sep * 1.6));
     return new Promise(res => {
       anim = { from, to, peak, t0: performance.now(), ms: ms + Math.min(1400, sep / D * 8), res };
@@ -601,31 +601,36 @@
     if (u >= 1) cancelFlight();
   }
 
-  // ------------------------------------------------------------ interaction
-  let drag = null; const pointers = new Map();
+  let drag = null;
+  const pointers = new Map();
+  const zoom = factor => { view.fov = clamp(view.fov * factor, MIN_FOV, MAX_FOV); };
+  const coordinates = e => [e.offsetX, e.offsetY];
+  const separation = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   cv.addEventListener('pointerdown', e => {
     if (!SKY || !C) return;
-    cv.setPointerCapture(e.pointerId); pointers.set(e.pointerId, [e.offsetX, e.offsetY]);
+    const at = coordinates(e);
+    cv.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, at);
     stopTour();
-    if (pointers.size === 1) drag = { p0: unproject(e.offsetX, e.offsetY), x: e.offsetX, y: e.offsetY, moved: false };
-    else if (pointers.size === 2) { const [a, b] = [...pointers.values()]; drag = { pinch: Math.hypot(a[0] - b[0], a[1] - b[1]), fov: view.fov }; }
+    if (pointers.size === 1) drag = { start: at, sky: unproject(...at), moved: false };
+    else if (pointers.size === 2) drag = { pinch: separation(...pointers.values()), fov: view.fov };
   });
   cv.addEventListener('pointermove', e => {
     if (!SKY || !C) return;
-    const hadPointer = pointers.has(e.pointerId);
-    if (hadPointer) pointers.set(e.pointerId, [e.offsetX, e.offsetY]);
+    const at = coordinates(e), hadPointer = pointers.has(e.pointerId);
+    if (hadPointer) pointers.set(e.pointerId, at);
     if (drag && drag.pinch && pointers.size === 2) {
       stopTour();
-      const [a, b] = [...pointers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      const [a, b] = pointers.values(), d = separation(a, b);
       const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, p0 = unproject(mx, my);
-      view.fov = Math.max(MIN_FOV, Math.min(MAX_FOV, drag.fov * drag.pinch / d)); keepUnder(p0, mx, my); invalidate(); return;
+      view.fov = clamp(drag.fov * drag.pinch / d, MIN_FOV, MAX_FOV); keepUnder(p0, mx, my); invalidate(); return;
     }
     if (drag && hadPointer && !drag.pinch) {
-      if (Math.hypot(e.offsetX - drag.x, e.offsetY - drag.y) > 3) { drag.moved = true; cv.classList.add('dragging'); }
-      if (drag.moved) { stopTour(); keepUnder(drag.p0, e.offsetX, e.offsetY); invalidate(); }
+      if (separation(at, drag.start) > 3) { drag.moved = true; cv.classList.add('dragging'); }
+      if (drag.moved) { stopTour(); keepUnder(drag.sky, ...at); invalidate(); }
       return;
     }
-    hoverAt(e.offsetX, e.offsetY);
+    hoverAt(...at);
   });
   const end = e => {
     pointers.delete(e.pointerId); cv.classList.remove('dragging');
@@ -636,13 +641,13 @@
     }
     if (pointers.size === 0) drag = null;
   };
-  cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+  for (const event of ['pointerup', 'pointercancel']) cv.addEventListener(event, end);
   cv.addEventListener('pointerleave', () => { $('#ro-pos').textContent = '—'; $('#tip').hidden = true; });
   cv.addEventListener('wheel', e => {
     if (!SKY || !C) return;
     e.preventDefault(); stopTour();
     const p0 = unproject(e.offsetX, e.offsetY);
-    view.fov = Math.max(MIN_FOV, Math.min(MAX_FOV, view.fov * Math.exp(e.deltaY * (e.deltaMode ? 0.05 : 0.0015))));
+    zoom(Math.exp(e.deltaY * (e.deltaMode ? 0.05 : 0.0015)));
     keepUnder(p0, e.offsetX, e.offsetY); invalidate();
   }, { passive: false });
   cv.addEventListener('keydown', e => {
@@ -650,9 +655,8 @@
     const step = view.fov * 0.12;
     const k = { ArrowLeft: () => { view.ra += step / Math.max(0.1, Math.cos(view.dec)); }, ArrowRight: () => { view.ra -= step / Math.max(0.1, Math.cos(view.dec)); },
       ArrowUp: () => { view.dec = Math.min(89.9 * D, view.dec + step); }, ArrowDown: () => { view.dec = Math.max(-89.9 * D, view.dec - step); },
-      '+': () => { view.fov = Math.max(MIN_FOV, view.fov / 1.4); }, '=': () => { view.fov = Math.max(MIN_FOV, view.fov / 1.4); },
-      '-': () => { view.fov = Math.min(MAX_FOV, view.fov * 1.4); },
-      Enter: () => { const t = nearestTarget(); if (t) select(t); } }[e.key];
+      '+': () => { view.fov = Math.max(MIN_FOV, view.fov / 1.4); }, '-': () => zoom(1.4),
+      Enter: () => { const t = nearestTarget(); if (t) select(t); } }[e.key === '=' ? '+' : e.key];
     if (k) { e.preventDefault(); stopTour(); k(); view.ra = (view.ra + 2 * Math.PI) % (2 * Math.PI); invalidate(); }
   });
   document.addEventListener('keydown', e => {
@@ -721,7 +725,6 @@
     else flyTo(view.ra, view.dec, view.fov * (z === 'in' ? 1 / 2 : 2), 450);
   }));
 
-  // ------------------------------------------------------------ UI: layers, rail, search, mode
   function buildUI() {
     const lg = h('div', { class: 'lg' });
     let group = null;
@@ -746,13 +749,11 @@
     const strip = $('#lead-strip');
     if (shortcuts.size) strip.append(h('span', { class: 'lead-strip-label' }, 'Leads'));
     for (const t of shortcuts) {
-      const btn = h('button', { type: 'button', class: 'lead-pill', 'data-id': t.id }, t.name,
-        t.id === 'wasp-12' ? h('small', { class: 'lead-control' }, 'control') : null);
-      btn.addEventListener('click', () => {
+      const label = [t.name, t.id === 'wasp-12' ? h('small', { class: 'lead-control' }, 'control') : null];
+      strip.append(button(label, trigger => {
         if (lightbox) closeCompare();
-        select(t, { trigger: btn });
-      });
-      strip.append(btn);
+        select(t, { trigger });
+      }, { class: 'lead-pill', 'data-id': t.id }));
     }
     const list = $('#rail-list'), groupControls = $('#target-groups');
     for (const [group, label] of targetGroups) {
@@ -811,13 +812,10 @@
   }
 
   function railButton(label, status, count, click, attrs, title) {
-    const b = h('button', { type: 'button', class: 't', ...attrs },
-      h('span', { class: `dot ${status}` }), label, h('span', { class: 'n', title }, count || null));
-    b.addEventListener('click', () => click(b));
-    return b;
+    return button([h('span', { class: `dot ${status}` }), label, h('span', { class: 'n', title }, count || null)],
+      click, { class: 't', ...attrs });
   }
 
-  // ------------------------------------------------------------ tour
   async function startTour() {
     stopTour();
     hideIntro();
@@ -844,13 +842,26 @@
     cancelFlight();
   }
 
-  // ------------------------------------------------------------ panel
-  const h = (tag, attrs = {}, ...kids) => {
-    const el = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs)) { if (v == null) continue; if (k === 'class') el.className = v; else if (k === 'text') el.textContent = v; else el.setAttribute(k, v); }
-    for (const k of kids.flat()) if (k != null) el.append(k.nodeType ? k : document.createTextNode(String(k)));
+  function attributes(el, attrs) {
+    for (const [key, value] of Object.entries(attrs)) if (value != null) el.setAttribute(key, value);
+    return el;
+  }
+  const children = (el, kids) => {
+    el.append(...kids.flat().filter(k => k != null));
     return el;
   };
+  const h = (tag, attrs = {}, ...kids) => children(attributes(document.createElement(tag), attrs), kids);
+  const svgEl = (tag, attrs, ...kids) =>
+    children(attributes(document.createElementNS('http://www.w3.org/2000/svg', tag), attrs), kids);
+  function button(label, click, attrs) {
+    const el = h('button', { type: 'button', ...attrs }, label);
+    el.addEventListener('click', () => click(el));
+    return el;
+  }
+  const note = (...content) => h('p', { class: 'note' }, ...content);
+  const caption = (image, text, attrs) => h('figure', attrs, image, h('figcaption', {}, text));
+  const cells = (tag, values) => h('tr', {}, values.map(value => h(tag, {}, value)));
+  const table = (headings, rows) => h('table', {}, h('thead', {}, cells('th', headings)), h('tbody', {}, rows));
   function hideIntro({ focusMap = true } = {}) {
     $('#intro').hidden = true;
     const strip = $('#lead-strip');
@@ -863,10 +874,6 @@
   function setSelected(t) {
     selected = t;
     updateTargetFilters();
-    for (const btn of $('#lead-strip').querySelectorAll('.lead-pill')) {
-      if (btn.dataset.id === selected?.id) btn.setAttribute('aria-current', 'true');
-      else btn.removeAttribute('aria-current');
-    }
     const url = new URL(location.href);
     url.hash = t?.id || '';
     if (url.href !== location.href) history.replaceState(null, '', url);
@@ -901,7 +908,7 @@
     if (tf && !fromTour) tf.open = false;
     showPanel(trigger, !fromTour);
     if (t.image) surveyImage(t);
-    return flyTo(t.ra * D, t.dec * D, fitFov(t) * D, fromTour ? 2600 : 1800);
+    return centre(t, fitFov(t), fromTour ? 2600 : 1800);
   }
 
   const KIND = { field: 'Benchmark field', tess: 'Star on the TESS target list', bench: 'Benchmark object', other: 'Engineering sample (JWST / HST)', analysis: 'Target of a recorded analysis' };
@@ -929,10 +936,12 @@
 
   function renderPanel(t) {
     describeTarget(t);
-    const P = $('#p-body'); P.replaceChildren();
+    const P = $('#p-body'), rend = h('section', { id: 'rend' });
     const tiers = ['T0', 'T1', 'T2', 'T3', 'T4'];
     const earned = tiers.indexOf(t.tier_audit?.tier);
-    P.append(
+    const zooms = [['Whole sky', 140], ['Constellation', 25], ['Field', fitFov(t)]];
+    if (t.central) zooms.push(['Star (2′)', 2 / 60]);
+    P.replaceChildren(
       h('h2', { id: 'p-title' }, t.name),
       h('p', { class: 'kind' }, KIND[t.cat] + (t.system ? ` · ${t.system.planets.length} known planet${t.system.planets.length > 1 ? 's' : ''} in the NASA Exoplanet Archive` : '')),
       h('p', { class: 'coord' }, `α ${hms(t.ra, 2)}   δ ${dms(t.dec, 1)}`,
@@ -945,27 +954,17 @@
           return h('li', { class: state, 'aria-current': i === earned ? 'step' : null }, tier,
             i === earned ? null : h('span', { class: 'vh' }, ` ${state}`));
         })),
-        h('p', { class: 'note' }, 'The earned tier gate comes from saved sky records. Eligibility differs from confirmation.')) : null,
-      t.tier_audit ? h('p', { class: 'note' }, `The ${t.tier_audit.run} audit records ${t.tier_audit.tier} eligibility. ${t.tier_audit.run_at ? 'The saved run used ' + t.tier_audit.run_at + '.' : 'The saved record lacks a checkpoint.'}`,
+        note('The earned tier gate comes from saved sky records. Eligibility differs from confirmation.')) : null,
+      t.tier_audit ? note(`The ${t.tier_audit.run} audit records ${t.tier_audit.tier} eligibility. ${t.tier_audit.run_at ? 'The saved run used ' + t.tier_audit.run_at + '.' : 'The saved record lacks a checkpoint.'}`,
         t.tier_audit.blockers.length ? [h('br'), t.tier_audit.blockers.join('. ')] : null) : null,
-      h('div', { class: 'zooms' },
-        zoomBtn('Whole sky', () => flyTo(t.ra * D, t.dec * D, 140 * D)),
-        zoomBtn('Constellation', () => flyTo(t.ra * D, t.dec * D, 25 * D)),
-        zoomBtn('Field', () => flyTo(t.ra * D, t.dec * D, fitFov(t) * D)),
-        t.central ? zoomBtn('Star (2′)', () => flyTo(t.ra * D, t.dec * D, 2 / 60 * D)) : null),
+      h('div', { class: 'zooms' }, zooms.map(([label, fov]) => zoomBtn(label, () => centre(t, fov)))),
+      rend, ...[t.records && recordsSection(t), t.image && imageSection(t)].filter(Boolean),
+      patchSection(t), sourceSection(t),
     );
-    const rend = h('section', { id: 'rend' }); P.append(rend);
-    if (t.records) P.append(recordsSection(t));
-    if (t.image) P.append(imageSection(t));
-    P.append(patchSection(t));
-    P.append(sourceSection(t));
     renderPanelExtras(t);
   }
-  function zoomBtn(label, fn) {
-    const b = h('button', { type: 'button', class: 'btn' }, label);
-    b.addEventListener('click', () => { stopTour(); fn(b); });
-    return b;
-  }
+  const centre = (t, fov, ms) => flyTo(t.ra * D, t.dec * D, fov * D, ms);
+  const zoomBtn = (label, click) => button(label, el => { stopTour(); click(el); }, { class: 'btn' });
 
   const isCluster = t => t.cat === 'field' || /^(NGC|M)\s?\d/.test(t.name);
   function renderPanelExtras(t) {
@@ -974,11 +973,10 @@
     if (t.system) rend.append(...systemRendition(t));
     else if (isCluster(t)) rend.append(clusterRendition(t));
     else if (t.central) rend.append(starRendition(t));
-    else if (t.status === 'analysed') rend.append(h('p', { class: 'note' }, 'This analysis used archival light curves. The Explorer has no catalogue parameters for a system rendition.'));
-    else if (t.cat === 'other') rend.append(h('p', { class: 'note' }, 'The project recorded this position for an archive access check.'));
+    else if (t.status === 'analysed') rend.append(note('This analysis used archival light curves. The Explorer has no catalogue parameters for a system rendition.'));
+    else if (t.cat === 'other') rend.append(note('The project recorded this position for an archive access check.'));
   }
 
-  // --- renditions -------------------------------------------------------
   function limbPainter(g, x, y, R, T, glowAmt = 1) {
     const c = starRGB(T, 0.18);
     const halo = g.createRadialGradient(x, y, R * 0.9, x, y, R * 2.6);
@@ -1099,12 +1097,12 @@
     if (!st.st_rad) notes.push('The rendition assumes a stellar radius of 1 R☉.');
     if (pls.some(p => p.aDerived)) notes.push(`Where the archive lacks a semi-major axis, the rendition uses Kepler’s third law with the period and ${st.st_mass ? 'the published stellar mass' : 'an assumed stellar mass of 1 M☉'}.`);
     notes.push(`The star colour approximates a blackbody at ${st.st_teff ? 'the published effective temperature' : 'an assumed temperature of 5700 K'}. Equilibrium temperatures set the illustrative planet colours.`);
-    const out = [h('h3', {}, 'System rendition from catalogue values'), h('figure', {}, c1, h('figcaption', {}, notes.join(' ')))];
+    const out = [h('h3', {}, 'System rendition from catalogue values'), caption(c1, notes.join(' '))];
     const tr = pls.filter(p => p.transits && p.rade);
     if (tr.length) out.push(transitRendition(t, tr, Rs, Ts));
     out.push(hostStarCard(t));
     out.push(h('h3', {}, 'Planet parameters'),
-      h('p', { class: 'note' }, 'The NASA Exoplanet Archive composite table (pscomppars) can combine values for one planet from several papers. Measured values come from observations. Calculated values come from archive estimates or calculations. Derived values use arithmetic on archive values here. Expected traits follow general physics for the planet’s regime. The portraits use schematic colours, bands and textures. The archive values provide no surface or cloud maps.'),
+      note('The NASA Exoplanet Archive composite table (pscomppars) can combine values for one planet from several papers. Measured values come from observations. Calculated values come from archive estimates or calculations. Derived values use arithmetic on archive values here. Expected traits follow general physics for the planet’s regime. The portraits use schematic colours, bands and textures. The archive values provide no surface or cloud maps.'),
       ...t.system.planets.map(planetCard));
     return out;
   }
@@ -1137,12 +1135,10 @@
       cap.push(...meas.map(f => `The ${f.label} depth is ${depthLabel(f.depth.value)} from ${f.depth.n_in} in-transit cadences (${f.depth.method}).`));
       cap.push('Limb darkening and impact parameter can make the measured depth differ from (Rp/R★)².');
     }
-    return h('figure', {}, c, h('figcaption', {}, cap.join(' ')));
+    return caption(c, cap.join(' '));
   }
 
-  // --- planet portraits and characteristics -------------------------------------
-  const TAG = { measured: 'measured', calculated: 'calculated', derived: 'derived', expected: 'expected' };
-  const tag = k => h('span', { class: `tag tag-${k}` }, TAG[k]);
+  const tag = kind => h('span', { class: `tag tag-${kind}` }, kind);
   function seeded(str) { let x = 2166136261; for (const c of str) x = Math.imul(x ^ c.charCodeAt(0), 16777619); return () => ((x = Math.imul(x ^ (x >>> 15), 2246822507) ^ Math.imul(x ^ (x >>> 13), 3266489909)) >>> 0) / 4294967296; }
   function sizeClass(pl) { const R = pl.rade; return R == null ? null : R < 1.6 ? 'rocky' : R < 4 ? 'subnep' : R < 8 ? 'neptune' : 'giant'; }
   function measuredTb(pl) {
@@ -1213,10 +1209,9 @@
       if (sp.transmission.length) atm.push(spectrumPlot(sp.transmission, 'transmission', pl.name));
       if (sp.emission.length) atm.push(spectrumPlot(sp.emission, 'emission', pl.name));
       if (sp.skipped) atm.push(h('p', { class: 'cnote' }, `The plot omits ${sp.skipped} archive transmission entries with implausible Rp/R★ values.`));
-      const tb2 = h('tbody');
-      for (const x of sp.catalogue) tb2.append(h('tr', {}, h('td', {}, x.type), h('td', {}, x.instrument), h('td', { class: 'num' }, x.wl[0] != null ? `${fmt(x.wl[0])}–${fmt(x.wl[1])} µm` : '—'),
+      const rows = sp.catalogue.map(x => h('tr', {}, h('td', {}, x.type), h('td', {}, x.instrument), h('td', { class: 'num' }, x.wl[0] != null ? `${fmt(x.wl[0])}–${fmt(x.wl[1])} µm` : '—'),
         h('td', {}, x.bibcode ? h('a', { href: `https://ui.adsabs.harvard.edu/abs/${encodeURIComponent(x.bibcode)}/abstract`, rel: 'noopener', target: '_blank' }, x.authors) : x.authors)));
-      atm.push(h('details', {}, h('summary', {}, 'All published spectra'), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Type'), h('th', {}, 'Instrument'), h('th', {}, 'Range'), h('th', {}, 'Reference'))), tb2)));
+      atm.push(h('details', {}, h('summary', {}, 'All published spectra'), table(['Type', 'Instrument', 'Range', 'Reference'], rows)));
       atm.push(h('p', { class: 'cnote' }, 'The archive tables provide measurements. Follow the paper references for interpretations about the molecules present.'));
     } else {
       atm.push(h('p', { class: 'cnote' }, 'The archive query returned zero atmospheric spectra for this planet on the fetch date.'));
@@ -1230,8 +1225,7 @@
   }
   const REFCOL = ['#f0c27a', '#6ad1c8', '#b99cff', '#ff8fa3', '#b6e06a', '#9fd3ff', '#f2b25c', '#e3906f', '#c9a6ff', '#8fd6a3'];
   function spectrumPlot(pts, kind, name) {
-    const NS = 'http://www.w3.org/2000/svg', W2 = 440, H2 = 210, ml = 48, mr = 10, mt = 10, mb = 34;
-    const el = (tg, at = {}) => { const e = document.createElementNS(NS, tg); for (const [k, v] of Object.entries(at)) e.setAttribute(k, v); return e; };
+    const W2 = 440, H2 = 210, ml = 48, mr = 10, mt = 10, mb = 34;
     const ok = pts.filter(p => p.depth != null && !p.lim);
     if (!ok.length) return h('p', { class: 'cnote' }, `The ${kind} entries contain only limits.`);
     const wls = ok.map(p => p.wl), lo = Math.log10(Math.min(...wls) * 0.85), hi = Math.log10(Math.max(...wls) * 1.15);
@@ -1239,22 +1233,30 @@
     const q = f => ys[Math.max(0, Math.min(ys.length - 1, Math.round(f * (ys.length - 1))))];
     let y0 = q(0.02), y1 = q(0.98); const pad = (y1 - y0) * 0.12 || 0.01; y0 -= pad; y1 += pad;
     const X = w => ml + (Math.log10(w) - lo) / (hi - lo) * (W2 - ml - mr), Y = v => mt + (1 - (v - y0) / (y1 - y0)) * (H2 - mt - mb);
-    const svg = el('svg', { viewBox: `0 0 ${W2} ${H2}`, class: 'plot', role: 'img', 'aria-label': `${name} published ${kind} spectrum, ${ok.length} points` });
-    svg.append(el('rect', { class: 'plot-frame', x: ml, y: mt, width: W2 - ml - mr, height: H2 - mt - mb }));
+    const svg = svgEl('svg', { viewBox: `0 0 ${W2} ${H2}`, class: 'plot', role: 'img', 'aria-label': `${name} published ${kind} spectrum, ${ok.length} points` });
+    svg.append(svgEl('rect', { class: 'plot-frame', x: ml, y: mt, width: W2 - ml - mr, height: H2 - mt - mb }));
     for (const w of [0.3, 0.5, 1, 2, 3, 5, 10, 20]) if (Math.log10(w) > lo && Math.log10(w) < hi) {
-      svg.append(el('line', { class: 'gridline', x1: X(w), x2: X(w), y1: mt, y2: H2 - mb }));
-      const t = el('text', { class: 'tick', x: X(w), y: H2 - mb + 14, 'text-anchor': 'middle' }); t.textContent = w; svg.append(t);
+      svg.append(svgEl('line', { class: 'gridline', x1: X(w), x2: X(w), y1: mt, y2: H2 - mb }));
+      svg.append(svgEl('text', { class: 'tick', x: X(w), y: H2 - mb + 14, 'text-anchor': 'middle' }, w));
     }
-    for (let k = 0; k <= 3; k++) { const v = y0 + (y1 - y0) * k / 3; const t = el('text', { class: 'tick', x: ml - 5, y: Y(v) + 4, 'text-anchor': 'end' }); t.textContent = v.toFixed(kind === 'emission' ? 3 : 2); svg.append(t); }
-    const xl = el('text', { class: 'axlab', x: ml + (W2 - ml - mr) / 2, y: H2 - 4, 'text-anchor': 'middle' }); xl.textContent = 'Wavelength (µm, log scale)'; svg.append(xl);
-    const yl = el('text', { class: 'axlab', transform: `translate(11 ${mt + (H2 - mt - mb) / 2}) rotate(-90)`, 'text-anchor': 'middle' }); yl.textContent = kind === 'emission' ? 'Eclipse depth (%)' : 'Transit depth (%)'; svg.append(yl);
+    for (let k = 0; k <= 3; k++) {
+      const v = y0 + (y1 - y0) * k / 3;
+      svg.append(svgEl('text', { class: 'tick', x: ml - 5, y: Y(v) + 4, 'text-anchor': 'end' },
+        v.toFixed(kind === 'emission' ? 3 : 2)));
+    }
+    svg.append(
+      svgEl('text', { class: 'axlab', x: ml + (W2 - ml - mr) / 2, y: H2 - 4, 'text-anchor': 'middle' }, 'Wavelength (µm, log scale)'),
+      svgEl('text', { class: 'axlab', transform: `translate(11 ${mt + (H2 - mt - mb) / 2}) rotate(-90)`, 'text-anchor': 'middle' },
+        kind === 'emission' ? 'Eclipse depth (%)' : 'Transit depth (%)'));
+
     const refs = [...new Set(ok.map(p => p.ref || 'unattributed'))], col = r => REFCOL[refs.indexOf(r) % REFCOL.length];
-    const clip = el('clipPath', { id: `cp-${kind}-${name.replace(/\W/g, '')}` }); clip.append(el('rect', { x: ml, y: mt, width: W2 - ml - mr, height: H2 - mt - mb })); svg.append(clip);
-    const gg = el('g', { 'clip-path': `url(#cp-${kind}-${name.replace(/\W/g, '')})` }); svg.append(gg);
+    const id = `cp-${kind}-${name.replace(/\W/g, '')}`;
+    const gg = svgEl('g', { 'clip-path': `url(#${id})` });
+    svg.append(svgEl('clipPath', { id }, svgEl('rect', { x: ml, y: mt, width: W2 - ml - mr, height: H2 - mt - mb })), gg);
     for (const p of ok) {
       const c2 = col(p.ref || 'unattributed'), x = X(p.wl), y = Y(p.depth);
-      if (p.e1 != null || p.e2 != null) gg.append(el('line', { x1: x, x2: x, y1: Y(p.depth + (p.e1 || 0)), y2: Y(p.depth - Math.abs(p.e2 || 0)), stroke: c2, 'stroke-opacity': 0.55, 'stroke-width': 1 }));
-      gg.append(el(p.from_ratror ? 'rect' : 'circle', p.from_ratror ? { x: x - 2, y: y - 2, width: 4, height: 4, fill: 'none', stroke: c2 } : { cx: x, cy: y, r: 2.4, fill: c2 }));
+      if (p.e1 != null || p.e2 != null) gg.append(svgEl('line', { x1: x, x2: x, y1: Y(p.depth + (p.e1 || 0)), y2: Y(p.depth - Math.abs(p.e2 || 0)), stroke: c2, 'stroke-opacity': 0.55, 'stroke-width': 1 }));
+      gg.append(svgEl(p.from_ratror ? 'rect' : 'circle', p.from_ratror ? { x: x - 2, y: y - 2, width: 4, height: 4, fill: 'none', stroke: c2 } : { cx: x, cy: y, r: 2.4, fill: c2 }));
     }
     const legend = h('p', { class: 'legend' }, ...refs.map(r => { const pt = ok.find(p => (p.ref || 'unattributed') === r); const sw = h('i', {}); sw.style.background = col(r);
       return h('span', {}, sw, pt && pt.url ? h('a', { href: pt.url, rel: 'noopener', target: '_blank' }, r) : r); }));
@@ -1305,9 +1307,8 @@
     const status = fieldStatus(t);
     if (!status) return null;
     if (fields[t.id] !== 'error') return h('span', { class: className, role: 'status' }, status);
-    const retry = h('button', { type: 'button' }, 'Retry Gaia sources');
-    retry.addEventListener('click', () => {
-      retry.disabled = true;
+    const retry = button('Retry Gaia sources', el => {
+      el.disabled = true;
       loadField(t, { retry: true });
     });
     return h('div', { class: `${className} field-error` }, h('span', { role: 'status' }, status), retry);
@@ -1340,42 +1341,30 @@
     return wrap;
   }
 
-  // --- sections -----------------------------------------------------------
   const OUTCOME = { not_run: 'Not run', pipeline_check: 'Pipeline check', bounded_null: 'Bounded null', lead: 'Lead', candidate: 'Candidate' };
   const STATE = { passed: 'passed', failed: 'failed', inconclusive: 'inconclusive', not_tested: 'not tested' };
   function attachPlotCrosshair(figure, svg) {
-    const { dataset, namespaceURI: ns } = svg;
+    const { dataset } = svg;
     const [x0, x1, y0, y1, ml, mt, pw, ph] = ['x0', 'x1', 'y0', 'y1', 'ml', 'mt', 'pw', 'ph'].map(key => Number(dataset[key]));
     if (![x0, x1, y0, y1, ml, mt, pw, ph].every(Number.isFinite) || pw <= 0 || ph <= 0) return;
     const right = ml + pw, bottom = mt + ph;
-    const crosshair = document.createElementNS(ns, 'g');
-    const vertical = document.createElementNS(ns, 'line');
-    const horizontal = document.createElementNS(ns, 'line');
-    crosshair.setAttribute('class', 'plot-crosshair');
-    crosshair.setAttribute('hidden', '');
-    crosshair.setAttribute('aria-hidden', 'true');
-    vertical.setAttribute('y1', mt);
-    vertical.setAttribute('y2', bottom);
-    horizontal.setAttribute('x1', ml);
-    horizontal.setAttribute('x2', right);
-    crosshair.append(vertical, horizontal);
+    const vertical = svgEl('line', { y1: mt, y2: bottom });
+    const horizontal = svgEl('line', { x1: ml, x2: right });
+    const crosshair = svgEl('g', { class: 'plot-crosshair', hidden: '', 'aria-hidden': 'true' }, vertical, horizontal);
     svg.append(crosshair);
-    svg.setAttribute('tabindex', '0');
-    svg.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight Escape');
+    attributes(svg, { tabindex: 0, 'aria-keyshortcuts': 'ArrowLeft ArrowRight Escape' });
     const prompt = 'Move the cursor or use the arrow keys to inspect plot coordinates.';
     const readout = h('p', { class: 'plot-readout', 'aria-live': 'polite' }, prompt);
     figure.append(readout);
 
     let x = ml + pw / 2, y = mt + ph / 2;
     const showAt = (localX, localY) => {
-      x = Math.max(ml, Math.min(right, localX));
-      y = Math.max(mt, Math.min(bottom, localY));
+      x = clamp(localX, ml, right);
+      y = clamp(localY, mt, bottom);
       const xVal = x0 + (x1 - x0) * (x - ml) / pw;
       const yVal = y0 + (y1 - y0) * (bottom - y) / ph;
-      vertical.setAttribute('x1', x);
-      vertical.setAttribute('x2', x);
-      horizontal.setAttribute('y1', y);
-      horizontal.setAttribute('y2', y);
+      attributes(vertical, { x1: x, x2: x });
+      attributes(horizontal, { y1: y, y2: y });
       crosshair.removeAttribute('hidden');
       const time = xVal.toFixed(2).replace('-', '−');
       const coordinate = dataset.plotType === 'fold' ? `Δt ${time} ${dataset.xunit}` : `${dataset.xunit} ${time}`;
@@ -1431,13 +1420,15 @@
       card.append(f);
     }
     if (r.checks && r.checks.length) {
-      const tb = h('tbody');
-      for (const c of r.checks) tb.append(h('tr', {}, h('td', {}, c.name, c.note ? h('span', { class: 'cnote' }, c.note) : null),
-        h('td', {}, h('span', { class: `state s-${c.state}` }, STATE[c.state]), c.reported_as ? h('span', { class: 'cnote' }, `report: “${c.reported_as}”`) : null)));
+      const rows = r.checks.map(c => cells('td', [
+        [c.name, c.note ? h('span', { class: 'cnote' }, c.note) : null],
+        [h('span', { class: `state s-${c.state}` }, STATE[c.state]),
+          c.reported_as ? h('span', { class: 'cnote' }, `report: “${c.reported_as}”`) : null],
+      ]));
       const n = st => r.checks.filter(c => c.state === st).length;
       card.append(h('details', { class: 'checks' },
         h('summary', {}, 'Checks ', ...['passed', 'failed', 'inconclusive', 'not_tested'].map(st => h('span', { class: `state s-${st}` }, `${n(st)} ${STATE[st]}`))),
-        h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Check'), h('th', {}, 'State'))), tb)));
+        table(['Check', 'State'], rows)));
     }
     const paths = [['Spec', r.spec], ['Report', r.report], ['Search log', r.search_log], ['Record', r._path]].filter(x => x[1]);
     if (paths.length || (r.products || []).length) {
@@ -1449,15 +1440,17 @@
   function recordsSection(t) {
     const rs = t.records || [];
     return h('section', {}, h('h3', {}, `Analyses · ${rs.length} record${rs.length === 1 ? '' : 's'}`), ...rs.map(recordCard),
-      h('p', { class: 'note' }, 'The Explorer copies each check state from the sky_record.json beside its report.'));
+      note('The Explorer copies each check state from the sky_record.json beside its report.'));
   }
   function openCampaign(r, trigger) {
+    openTextPanel(trigger, r.title, recordCard(r),
+      note('A campaign needs a recorded target position to appear on the map.'));
+  }
+  function openTextPanel(trigger, title, ...content) {
     stopTour();
     setSelected(null);
     clearRend();
-    const P = $('#p-body'); P.replaceChildren();
-    P.append(h('h2', { id: 'p-title' }, r.title), recordCard(r),
-      h('p', { class: 'note' }, 'A campaign needs a recorded target position to appear on the map.'));
+    $('#p-body').replaceChildren(h('h2', { id: 'p-title' }, title), ...content);
     showPanel(trigger);
   }
   // The Gaia rendition uses the survey cutout's recorded centre, field of view and orientation.
@@ -1478,7 +1471,7 @@
       const x = size / 2 - xi * pxPerRad, y = size / 2 - eta * pxPerRad;
       if (x < -60 || x > size + 60 || y < -60 || y > size + 60) continue;
       const dm = Math.max(0, gmax - fs.g[i]), k = size / 768;       // magnitudes brighter than the faintest kept
-      const col = starRGB(j.bp_rp[i] == null ? 5600 : teffFromBpRp(Math.max(-0.3, Math.min(4.5, j.bp_rp[i]))), 0.18);
+      const col = gaiaColour(j.bp_rp[i], 0.18);
       const Rc = (1.5 + 0.32 * dm + 0.03 * dm * dm) * k, core = Math.min(1, 0.3 + 0.075 * dm);
       let gr = g.createRadialGradient(x, y, 0, x, y, Rc * 1.6);
       gr.addColorStop(0, rgb([255, 255, 255], core)); gr.addColorStop(0.3, rgb(col, core * 0.95)); gr.addColorStop(1, rgb(col, 0));
@@ -1511,26 +1504,23 @@
     return canvas;
   }
   function imageSection(t) {
-    const real = h('button', { type: 'button', class: 'pair-item', 'aria-label': `Open the survey image of ${t.name}` },
-      h('img', { src: t.image.file, alt: `${t.image.short} image of the ${t.name} field`, loading: 'lazy' }), h('span', { class: 'pair-label' }, 'Survey image'));
-    const compare = t.field ? h('button', { type: 'button', class: 'pair-open', id: 'field-compare',
-      'aria-label': `Open the Gaia comparison for ${t.name}` }, h('span', { class: 'pair-label' }, 'Gaia DR3 rendition')) : null;
+    const open = trigger => openCompare(t, 'side', trigger);
+    const label = text => h('span', { class: 'pair-label' }, text);
+    const real = button([h('img', { src: t.image.file, alt: surveyAlt(t), loading: 'lazy' }), label('Survey image')],
+      open, { class: 'pair-item', 'aria-label': `Open the survey image of ${t.name}` });
+    const compare = t.field ? button(label('Gaia DR3 rendition'), open, { class: 'pair-open', id: 'field-compare',
+      'aria-label': `Open the Gaia comparison for ${t.name}` }) : null;
     const generated = compare ? h('div', { class: 'pair-item' },
       h('div', { class: 'field-preview', id: 'field-preview' }, fieldPreview(t, 360)), compare) : null;
-    real.addEventListener('click', () => openCompare(t, 'side', real));
-    if (compare) {
-      compare.hidden = fields[t.id] === 'error';
-      compare.addEventListener('click', () => openCompare(t, 'side', compare));
-    }
+    if (compare) compare.hidden = fields[t.id] === 'error';
     return h('section', {}, h('h3', {}, 'Survey image and Gaia rendition'), h('div', { class: 'pair' }, real, generated),
       h('div', { class: 'zooms' },
-        t.field ? zoomBtn('Compare', b => openCompare(t, 'side', b)) : null,
+        t.field ? zoomBtn('Compare', open) : null,
         t.field ? zoomBtn('Blink', b => openCompare(t, 'blink', b)) : null,
-        zoomBtn('Show on sky', () => flyTo(t.ra * D, t.dec * D, t.image.fov * 1.3 * D))),
-      h('p', { class: 'note' }, `The ${t.image.source} cutout spans ${angle(t.image.fov)} with north up and east left. ${t.field ? `The Gaia rendition draws sources brighter than G = ${t.field.gmax} at their J2016.0 positions using catalogue brightness and estimated colours. ` : ''}The project retrieved the image on ${t.image.retrieved}. ${t.image.terms}.`));
+        zoomBtn('Show on sky', () => centre(t, t.image.fov * 1.3))),
+      note(`The ${t.image.source} cutout spans ${angle(t.image.fov)} with north up and east left. ${t.field ? `The Gaia rendition draws sources brighter than G = ${t.field.gmax} at their J2016.0 positions using catalogue brightness and estimated colours. ` : ''}The project retrieved the image on ${t.image.retrieved}. ${t.image.terms}.`));
   }
 
-  // --- comparison viewer ---------------------------------------------------
   let lightbox = null;
   function clearBlink(box) {
     clearInterval(box.timer);
@@ -1541,7 +1531,7 @@
     closeCompare();
     if (t.field) loadField(t, { retry: true });
     const lb = h('div', { class: 'lightbox', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'lb-title', id: 'lightbox' });
-    const real = h('img', { src: t.image.file, alt: `${t.image.short} image of the ${t.name} field` });
+    const real = h('img', { src: t.image.file, alt: surveyAlt(t) });
     const preview = h('div', {}, fieldPreview(t, 768));
     const A = h('figure', { class: 'lb-a' }, real, h('figcaption', {}, `${t.image.short} · survey years ${/Pan-STARRS/.test(t.image.short) ? '2010–2014' : '1997–2001'}`));
     const B = h('figure', { class: 'lb-b' }, preview,
@@ -1552,8 +1542,7 @@
     const slider = h('input', { type: 'range', min: '0', max: '100', value: '50', class: 'lb-slider', 'aria-label': 'Swipe position' });
     slider.addEventListener('input', () => stage.style.setProperty('--cut', slider.value + '%'));
     stage.style.setProperty('--cut', '50%');
-    const swap = h('button', { type: 'button', class: 'lb-swap' }, 'Switch image');
-    swap.addEventListener('click', () => stage.classList.toggle('show-b'));
+    const swap = button('Switch image', () => stage.classList.toggle('show-b'), { class: 'lb-swap' });
     const setMode = m => {
       clearBlink(box);
       stage.className = `lb-stage mode-${m}`;
@@ -1563,16 +1552,13 @@
       if (m === 'blink' && !reduceMotion) box.timer = setInterval(() => stage.classList.toggle('show-b'), 800);
     };
     const modes = h('div', { class: 'seg', role: 'group', 'aria-label': 'Comparison mode' },
-      ...[['side', 'Side by side'], ['swipe', 'Swipe'], ['blink', 'Blink']].map(([m, l]) => {
-        const b = h('button', { type: 'button', 'data-mode': m, 'aria-pressed': String(m === mode) }, l);
-        b.addEventListener('click', () => setMode(m)); return b;
-      }));
-    const close = h('button', { type: 'button', class: 'lb-close', 'aria-label': 'Close comparison' }, '×');
-    close.addEventListener('click', closeCompare);
+      [['side', 'Side by side'], ['swipe', 'Swipe'], ['blink', 'Blink']].map(([mode, label]) =>
+        button(label, () => setMode(mode), { 'data-mode': mode })));
+    const close = button('×', closeCompare, { class: 'lb-close', 'aria-label': 'Close comparison' });
     lb.append(h('div', { class: 'lb-card' },
       h('header', {}, h('div', {}, h('p', { class: 'kicker' }, `${angle(t.image.fov)} field · north up, east left`), h('h2', { id: 'lb-title' }, t.name)), t.field ? modes : null, close),
       stage, slider, swap,
-      t.field ? h('p', { class: 'note' }, 'Blink alternates the survey cutout with the Gaia rendition at the same scale and orientation. The rendition draws only Gaia catalogue sources above the query’s brightness limit. Nebulosity, galaxies, faint stars, survey artefacts such as diffraction spikes and tile seams, and proper motion between epochs can all produce differences. This comparison is for inspection and provides no detection test.') : null));
+      t.field ? note('Blink alternates the survey cutout with the Gaia rendition at the same scale and orientation. The rendition draws only Gaia catalogue sources above the query’s brightness limit. Nebulosity, galaxies, faint stars, survey artefacts such as diffraction spikes and tile seams, and proper motion between epochs can all produce differences. This comparison is for inspection and provides no detection test.') : null));
     lb.addEventListener('click', e => { if (e.target === lb) closeCompare(); });
     background.forEach(el => { el.inert = true; });
     document.body.append(lb);
@@ -1591,26 +1577,23 @@
 
   function patchSection(t) {
     const box = h('section', {}, h('h3', {}, 'Archive query footprints'));
-    if (!t.patches.length && !t.unshaped.length) { box.append(h('p', { class: 'note' }, 'The manifest lists no archive requests for this position.')); return box; }
-    const tb = h('tbody');
-    for (const p of t.patches) {
+    if (!t.patches.length && !t.unshaped.length) { box.append(note('The manifest lists no archive requests for this position.')); return box; }
+    const rows = t.patches.map(p => {
       const ok = p.states.drive_only || 0, bad = (p.states.failed || 0) + (p.states.excluded || 0);
       const sw = h('span', { class: 'svc' }); sw.style.borderColor = SVC_COL[p.svc];
-      const query = h('button', { type: 'button', class: 'footprint-link', title: p.products.join('\n') }, p.what);
-      query.addEventListener('click', () => {
+      const query = button(p.what, () => {
         stopTour();
-        flyTo(p.ra * D, p.dec * D, Math.max(0.6 / 60, (p.r ? p.r * 2 : p.w) * 1.8) * D);
-      });
-      const row = h('tr', {},
+        centre(p, Math.max(0.6 / 60, (p.r ? p.r * 2 : p.w) * 1.8));
+      }, { class: 'footprint-link', title: p.products.join('\n') });
+      return h('tr', {},
         h('td', {}, sw, SKY.services[p.svc] || p.svc),
         h('td', {}, query),
         h('td', { class: 'num' }, p.r ? `r ${angle(p.r)}` : `${angle(p.w)}²`),
         h('td', { class: 'num' }, `${ok}`, bad ? h('span', { class: 'st-failed' }, ` +${bad}✗`) : null));
-      tb.append(row);
-    }
-    box.append(h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Archive'), h('th', {}, 'Query'), h('th', {}, 'Size'), h('th', {}, 'Held'))), tb),
-      h('p', { class: 'note' }, 'Footprints use the shapes recorded in the Tier-1 manifest. Select a query to centre the map on its footprint. The ✗ marks failed or excluded requests. Dashed outlines mark footprints with no held products. The manifest lists the checksums for products in private storage.'));
-    if (t.unshaped.length) box.append(h('p', { class: 'note' }, `The map omits ${t.unshaped.length} archived request${t.unshaped.length > 1 ? 's' : ''} with no recorded footprint size (${t.unshaped.map(u => u.id).join(', ')}).`));
+    });
+    box.append(table(['Archive', 'Query', 'Size', 'Held'], rows),
+      note('Footprints use the shapes recorded in the Tier-1 manifest. Select a query to centre the map on its footprint. The ✗ marks failed or excluded requests. Dashed outlines mark footprints with no held products. The manifest lists the checksums for products in private storage.'));
+    if (t.unshaped.length) box.append(note(`The map omits ${t.unshaped.length} archived request${t.unshaped.length > 1 ? 's' : ''} with no recorded footprint size (${t.unshaped.map(u => u.id).join(', ')}).`));
     return box;
   }
   function sourceSection(t) {
@@ -1626,20 +1609,15 @@
     return h('section', {}, h('h3', {}, 'Provenance'), d);
   }
   function openSources(trigger) {
-    stopTour();
-    setSelected(null);
-    clearRend();
-    const P = $('#p-body'); P.replaceChildren();
-    P.append(h('h2', { id: 'p-title' }, 'Sources'),
-      h('p', {}, 'Project records supply target positions, query footprints and analyses. The map uses the following public catalogue extracts for its background layers and renditions.'));
-    const ul = h('ul');
-    for (const [k, v] of Object.entries(SKY.provenance)) ul.append(h('li', {}, h('strong', {}, k), ` — ${v.source}. ${v.rows != null ? v.rows + ' rows. ' : ''}Retrieved ${v.retrieved_utc}. ${v.terms || ''}`));
-    P.append(ul, h('p', { class: 'note' }, `The map omits ${SKY.unassigned.length} requests without a recorded position, including table schemas, all-sky extracts and service probes (${SKY.unassigned.map(u => u.id).join(', ')}).`),
-      h('p', { class: 'note' }, 'The map uses a stereographic projection in ICRS with east to the left. Gaia source positions use epoch J2016.0. Target panels list their recorded epochs. For stars with high proper motion, the closest zoom shows the offset between Gaia and Sesame positions.'));
-    showPanel(trigger);
+    const sources = Object.entries(SKY.provenance).map(([name, source]) =>
+      h('li', {}, h('strong', {}, name), ` — ${source.source}. ${source.rows != null ? source.rows + ' rows. ' : ''}Retrieved ${source.retrieved_utc}. ${source.terms || ''}`));
+    openTextPanel(trigger, 'Sources',
+      h('p', {}, 'Project records supply target positions, query footprints and analyses. The map uses the following public catalogue extracts for its background layers and renditions.'),
+      h('ul', {}, sources),
+      note(`The map omits ${SKY.unassigned.length} requests without a recorded position, including table schemas, all-sky extracts and service probes (${SKY.unassigned.map(u => u.id).join(', ')}).`),
+      note('The map uses a stereographic projection in ICRS with east to the left. Gaia source positions use epoch J2016.0. Target panels list their recorded epochs. For stars with high proper motion, the closest zoom shows the offset between Gaia and Sesame positions.'));
   }
 
-  // ------------------------------------------------------------ boot
   function hashTargetId() {
     try { return decodeURIComponent(location.hash.slice(1)); } catch (_) { return ''; }
   }
@@ -1654,7 +1632,7 @@
     const response = await fetch('data/sky.json');
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     SKY = await response.json();
-    SKY.stars = SKY.stars.map(([ra, dec, V, bv, label]) => ({ v: vec(ra * D, dec * D), V, label, col: rgb(starRGB(bv == null ? 5800 : teffFromBV(Math.max(-0.4, Math.min(2, bv))), 0.5)) }));
+    SKY.stars = SKY.stars.map(([ra, dec, V, bv, label]) => ({ v: vec(ra * D, dec * D), V, label, col: rgb(starRGB(bv == null ? 5800 : teffFromBV(clamp(bv, -0.4, 2)), 0.5)) }));
     SKY.consts = SKY.consts.map(([, name, ra, dec]) => ({ label: name.toUpperCase().split('').join(' '), v: vec(ra * D, dec * D) }));
     let lo = Infinity, hi = -Infinity;
     const mw = new Float64Array(SKY.mw.length * 4);
@@ -1691,5 +1669,5 @@
     });
   }
   window.addEventListener('resize', resize);
-  boot().catch(e => { console.error(e); $('#intro').append(h('p', { class: 'note' }, `The Explorer could not load the sky data (${e.message}).`)); });
+  boot().catch(e => { console.error(e); $('#intro').append(note(`The Explorer could not load the sky data (${e.message}).`)); });
 })();

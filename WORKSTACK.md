@@ -2,15 +2,6 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
-## Round 2 local Python code reduction
-
-From→To: codex.impl → codex.review
-Done: Shared manifest row handling, catalogue CSV adapters, product verification, score metadata, and selected report builders. The 22,516-line Python scope fell to 22,229 lines and from 1,109,088 to 1,091,287 bytes. The 12,000-line target remains open.
-Next: Review the remaining large modules for code that can be shared while preserving the distinct archive and science behaviors.
-Files: `src/cygnus/` local campaign, ingest, multi-archive and tier modules, `tools/compose_live_audio.py`, `LEARNINGS.md`.
-Verify: All 1,163 baseline-passing tests passed on rerun. The full runs had identical IDs for 92 failures and 30 collection errors, with 19 skipped and 26 deselected in each. Byte comparison matched 21 MIDI files, 21 MusicXML files, the audio manifest, four generated campaign specs, and five mocked catalogue fetches. Uika wrap checks passed.
-Blockers: Five requested test files are absent. NumPy, Astropy and loopback access are unavailable in this harness.
-
 ## T2→T3 Colab Triage Automation, Deduplicated `/live/` Console, Observatory Wiki & Animated Analytics
 
 From→To: gemini.tower → gemini.review   model: gemini-pro

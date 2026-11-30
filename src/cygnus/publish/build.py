@@ -100,9 +100,9 @@ class SiteBuilder:
         self.register_url: str | None = None
         self.entries: list[dict[str, Any]] = []
         self.page_ids: dict[str, str] = {}
-        self._pending_docs: list[tuple[Collection, Item, dict[str, Any]]] = []
-        self._pending_campaigns: list[tuple[Collection, Item, dict[str, Any]]] = []
-        self._pending_candidates: list[tuple[Collection, Item, dict[str, Any]]] = []
+        self._pending_pages: dict[str, list[tuple[Collection, Item, dict[str, Any]]]] = {
+            kind: [] for kind in ("document", "campaign", "candidate")
+        }
         self._log_runs: list[dict[str, Any]] = []
 
     # ---------------------------------------------------------------- helpers
@@ -216,7 +216,7 @@ class SiteBuilder:
                 continue
             for it in c.items:
                 if it.kind == "module_register" and it.access == "public":
-                    path = resolve_source(self.cfg.worktree, it.kind, it.source)
+                    path = self._source(it)
                     self._register_key = (path, it.params.get("heading", "Layer-2 module register"))
                     self.register = sources.load_module_register(*self._register_key)
                     self.register_url = self.url(f"collections/{c.id}/#{it.id}")
@@ -229,11 +229,10 @@ class SiteBuilder:
             "published": c.published, "updated": c.updated, "license": c.license,
             "research_status": c.research_status, "citation": c.citation,
             "description_html": markdown.render(redact(c.description_md)).html if c.description_md else None,
-            "url": self.url(f"collections/{c.id}/"), "items": [], "related": [],
+            "url": self.url(f"collections/{c.id}/"), "related": [],
             "manifest_path": c.manifest_path,
         }
-        for it in c.items:
-            view["items"].append(self._item_view(c, it))
+        view["items"] = [self._item_view(c, item) for item in c.items]
         total = [i["size"] for i in view["items"] if i.get("size")]
         view["size"] = sum(total) if total else None
         view["downloads"] = [f for i in view["items"] for f in i["files"]]
@@ -253,10 +252,8 @@ class SiteBuilder:
             v["title"] = it.title or it.id
             v["availability"] = "restricted"
             v["entry_type"] = {"document": "document", "campaign": "campaign", "candidate": "candidate"}.get(it.kind, c.type if c.type != "documents" else "document")
-            self._add_entry(c, v)
-            return v
-        loader = getattr(self, f"_item_{it.kind}")
-        loader(c, it, v)
+        else:
+            getattr(self, f"_item_{it.kind}")(c, it, v)
         self._add_entry(c, v)
         return v
 
@@ -276,19 +273,25 @@ class SiteBuilder:
         self.claim_page(page, c.id)
         v.update(title=it.title or title, data=data, page_url=self.url(f"{page}/"),
                  entry_type=it.kind, availability="online", **extra)
+        self._pending_pages[it.kind].append((c, it, v))
+
+    def _source(self, it: Item) -> Path:
+        return resolve_source(self.cfg.worktree, it.kind, it.source)
+
+    def _item_download(self, c: Collection, it: Item, v: dict, filename: str, text: str,
+                       label: str, media: str, *, origin: str | None = None) -> None:
+        if it.download:
+            self._add_download(c, it, v, filename, text.encode(), label, media, origin=origin)
+            v["availability"] = "download"
 
     def _item_document(self, c: Collection, it: Item, v: dict[str, Any]) -> None:
-        path = resolve_source(self.cfg.worktree, it.kind, it.source)
-        doc = sources.load_document(path)
+        doc = sources.load_document(self._source(it))
         self._item_page(c, it, v, f"documents/{it.id}", doc["title"], doc, size=doc["bytes"], date=doc["maintained"])
-        if it.download:
-            self._add_download(c, it, v, doc["filename"], doc["text"].encode(),
-                               "Markdown source (public copy)", "text/markdown")
-            v["availability"] = "download"
-        self._pending_docs.append((c, it, v))
+        self._item_download(c, it, v, doc["filename"], doc["text"],
+                            "Markdown source (public copy)", "text/markdown")
 
     def _item_campaign(self, c: Collection, it: Item, v: dict[str, Any]) -> None:
-        path = resolve_source(self.cfg.worktree, it.kind, it.source)
+        path = self._source(it)
         camp = sources.load_campaign(path, it.params.get("status"))
         self._item_page(c, it, v, f"campaigns/{camp['id']}", camp["id"], camp, size=camp["bytes"])
         for step in camp["steps"]:
@@ -296,14 +299,11 @@ class SiteBuilder:
             if name not in self._step_modules:
                 self._step_modules[name] = sources.module_for_step(name, self.register or [])
             step["module"] = self._step_modules[name]
-        if it.download:
-            self._add_download(c, it, v, camp["filename"], camp["text"].encode(),
-                               "Campaign specification (YAML)", "application/yaml")
-            v["availability"] = "download"
-        self._pending_campaigns.append((c, it, v))
+        self._item_download(c, it, v, camp["filename"], camp["text"],
+                            "Campaign specification (YAML)", "application/yaml")
 
     def _item_archive_manifest(self, c: Collection, it: Item, v: dict[str, Any]) -> None:
-        path = resolve_source(self.cfg.worktree, it.kind, it.source)
+        path = self._source(it)
         snap_bytes = path.read_bytes()
         man = sources.load_archive_manifest(path, data=snap_bytes)
         v.update(title=it.title or f"{man['pack_dir']} manifest", data=man, entry_type="dataset",
@@ -347,7 +347,7 @@ class SiteBuilder:
         self._log_runs.append({"collection": c, "item": v, "runs": log["runs"]})
 
     def _item_module_register(self, c: Collection, it: Item, v: dict[str, Any]) -> None:
-        path = resolve_source(self.cfg.worktree, it.kind, it.source)
+        path = self._source(it)
         key = (path, it.params.get("heading", "Layer-2 module register"))
         rows = self.register if self.register is not None and key == self._register_key else sources.load_module_register(*key)
         counts = Counter(r["status_class"] for r in rows)
@@ -355,7 +355,7 @@ class SiteBuilder:
                  "source": path.name}, entry_type="software", availability="online")
 
     def _item_candidate(self, c: Collection, it: Item, v: dict[str, Any]) -> None:
-        path = resolve_source(self.cfg.worktree, it.kind, it.source)
+        path = self._source(it)
         has_depiction = "depiction" in it.params
         try:
             cand = sources.load_candidate(path, self.ledger)
@@ -376,14 +376,11 @@ class SiteBuilder:
                 asset = self.write_file(c, it.id, image.name, image.read_bytes(),
                                         label="Model-constrained artist’s impression", media=media, origin="derived")
                 plate["image_url"] = asset["url"]
-        if it.download:
-            self._add_download(c, it, v, f"{cand['id']}-dossier.md", cand["dossier_md"].encode(),
-                               "Dossier (Markdown, generated by cygnus.reporting)", "text/markdown", origin="derived")
-            v["availability"] = "download"
-        self._pending_candidates.append((c, it, v))
+        self._item_download(c, it, v, f"{cand['id']}-dossier.md", cand["dossier_md"],
+                            "Dossier (Markdown, generated by cygnus.reporting)", "text/markdown", origin="derived")
 
     def _item_file(self, c: Collection, it: Item, v: dict[str, Any]) -> None:
-        path = resolve_source(self.cfg.worktree, it.kind, it.source)
+        path = self._source(it)
         size = path.stat().st_size
         if size > MAX_FILE_BYTES:
             raise PublicationError(f"{it.source}: {size} bytes exceeds the {MAX_FILE_BYTES}-byte limit")
@@ -452,8 +449,8 @@ class SiteBuilder:
                 backlinks.setdefault(ref, []).append({"title": view["title"], "url": view["url"], "type": "collection"})
 
         overview = sources.ledger_overview(self.ledger) if self.ledger else None
-        campaigns = [v for _, _, v in self._pending_campaigns]
-        ranked = sorted(self._pending_candidates, key=lambda row: (
+        campaigns = [v for _, _, v in self._pending_pages["campaign"]]
+        ranked = sorted(self._pending_pages["candidate"], key=lambda row: (
             -EVIDENCE_ORDER.get(row[2]["data"]["evidence_level"], -1), row[2]["data"]["id"]))
         candidates = [view for _, _, view in ranked]
         active_lead_slugs = {
@@ -479,12 +476,12 @@ class SiteBuilder:
                             register_url=self.register_url, **common)
         for c in withdrawn:
             self.write_page(f"collections/{c.id}/index.html", "withdrawn.html.j2", c=c, **common)
-        for c, it, v in self._pending_docs:
+        for c, it, v in self._pending_pages["document"]:
             self.write_page(f"documents/{it.id}/index.html", "document.html.j2", item=v,
                             coll=by_id[c.id], **common)
         self.write_page("campaigns/index.html", "campaigns.html.j2", campaigns=[
-            (by_id[c.id], v) for c, _, v in self._pending_campaigns], **common)
-        for c, it, v in self._pending_campaigns:
+            (by_id[c.id], v) for c, _, v in self._pending_pages["campaign"]], **common)
+        for c, it, v in self._pending_pages["campaign"]:
             camp = v["data"]
             locator = None
             if len(camp["targets"]) <= 1:
@@ -496,7 +493,7 @@ class SiteBuilder:
                             backlinks=backlinks.get(f"campaign:{camp['id']}", []), locator=locator, **common)
         self.write_page("candidates/index.html", "candidates.html.j2", candidates=[
             (by_id[c.id], v) for c, _, v in ranked], **common)
-        for c, it, v in self._pending_candidates:
+        for c, it, v in self._pending_pages["candidate"]:
             provenance = v["data"]["provenance"]
             target_name = atlas.extract_target_name(provenance.get("target"))
             target_slug = atlas.slug(target_name)
@@ -512,19 +509,17 @@ class SiteBuilder:
                             backlinks=backlinks.get(f"candidate:{v['data']['id']}", []), locator=locator, **common)
         self.write_page("log/index.html", "log.html.j2", groups=self._log_runs, manifests=manifests, **common)
         methods_path = self.cfg.publish_root / "pages" / "methods.md"
-        methods = None
-        methods_full = None
-        if methods_path.is_file():
-            text = redact(methods_path.read_text(encoding="utf-8")).replace("](/", "](" + self.base)
-            methods = markdown.render(text, demote_h1=True)
-            full_path = methods_path.with_name("methods-full.md")
-            if full_path.is_file():
-                full_text = redact(full_path.read_text(encoding="utf-8")).replace("](/", "](" + self.base)
-                methods_full = markdown.render(full_text, demote_h1=True)
-        self.write_page("methods/index.html", "methods.html.j2", methods=methods,
-                        methods_full=methods_full, **common)
+        methods = self._render_method(methods_path)
+        self.write_page("methods/index.html", "methods.html.j2", methods=methods, **common,
+                        methods_full=self._render_method(methods_path.with_name("methods-full.md")) if methods else None)
         self.write_page("404.html", "404.html.j2", **common)
         self._write_catalog(views, withdrawn)
+
+    def _render_method(self, path: Path) -> markdown.Rendered | None:
+        if path.is_file():
+            text = redact(path.read_text(encoding="utf-8")).replace("](/", "](" + self.base)
+            return markdown.render(text, demote_h1=True)
+        return None
 
     def _write_catalog(self, views: list[dict[str, Any]], withdrawn: list[Collection]) -> None:
         def item_meta(it: dict[str, Any]) -> dict[str, Any]:
@@ -551,13 +546,12 @@ class SiteBuilder:
             "withdrawn": [{"id": c.id, "title": c.title, "url": self.url(f"collections/{c.id}/"),
                            "withdrawn": c.withdrawn} for c in withdrawn],
         }
-        for view in catalog["collections"]:
-            data = (json.dumps(view, indent=1, ensure_ascii=False) + "\n").encode("utf-8")
-            dest = self.cfg.out_dir / "collections" / view["id"] / "collection.json"
-            dest.write_bytes(data)
-        dest = self.cfg.out_dir / "data" / "catalog.json"
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(json.dumps(catalog, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        exports = {f"collections/{view['id']}/collection.json": view for view in catalog["collections"]}
+        exports["data/catalog.json"] = catalog
+        for rel, data in exports.items():
+            dest = self.cfg.out_dir / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
 
 
 def build_site(cfg: BuildConfig | None = None) -> BuildResult:
