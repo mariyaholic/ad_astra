@@ -2114,7 +2114,6 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
   let pendingLinkTimer = null;
   let applyingLink = false;
   let historySettled = !historyUrl;
-  let autoPromoteLive = !pendingLink;
   let dirty = true;
   let previewDirty = true;
   let colors;
@@ -2178,7 +2177,7 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
       el.addEventListener('blur', () => view.preview(el, null));
     },
     navigate(action) {
-      cancelAutomaticNavigation();
+      clearPendingLink();
       action();
       if (compact) return;
       const state = view.state;
@@ -2462,13 +2461,8 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
     pendingLinkTimer = null;
   }
 
-  function cancelAutomaticNavigation() {
-    autoPromoteLive = false;
-    clearPendingLink();
-  }
-
   function armPendingLinkTimeout() {
-    if (!historySettled && pendingLink.target && !pendingLink.run && pendingLink.mode !== 'live') return;
+    if (!historySettled && (pendingLink.target || pendingLink.batch) && !pendingLink.run && pendingLink.mode !== 'live') return;
     pendingLinkTimer ??= window.setTimeout(clearPendingLink, 15_000);
   }
 
@@ -2479,7 +2473,9 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
     let requestedRun = run || (mode === 'live' ? 'v7' : activeRun);
     const wantsLive = mode === 'live';
     let wantsHistory = false;
-    if (!run && target && !wantsLive && !findLinkedTarget(target, batch)) {
+    const needsBatchRun = batch && (!activeRun || (view.state.usingHistory &&
+      !list(view.state.batches).some(row => batchId(row) === batch)));
+    if (!run && !wantsLive && (target ? !findLinkedTarget(target, batch) : needsBatchRun)) {
       if (historySettled) {
         const historicalRun = engine.findHistoryRun(target, batch);
         if (historicalRun) {
@@ -2523,7 +2519,9 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
         return;
       }
       clearPendingLink();
-      if (entry && (activeRun !== requestedRun || (entry.history && !view.state.usingHistory))) engine.selectRun(requestedRun);
+      if (entry && (activeRun !== requestedRun || (entry.history && (!view.state.usingHistory || view.state.autoHistory)))) {
+        engine.selectRun(requestedRun);
+      }
       if (view.state.cursorMode === 'SCRUB' || (mode === 'replay' && isLive(view.state))) engine.pause();
       if (batch) engine.selectBatch(batch);
       setPin(findLinkedTarget(target, batch) ?? null);
@@ -2682,10 +2680,6 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
       }
     }
     dirty = previewDirty = true;
-    if (autoPromoteLive && state.stats.accepted > 0) {
-      autoPromoteLive = false;
-      engine.goLive();
-    }
     applyLink();
     if (pinned && !pinned.workerOnly && cellKey(pinned) !== cellKey(previousPin)) syncRecordedPin();
     requestPaint();
@@ -2711,7 +2705,7 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
   }, 1000) : null;
   if (compact) {
     consoleEl.addEventListener('click', event => {
-      if (event.target.closest('a')) cancelAutomaticNavigation();
+      if (event.target.closest('a')) clearPendingLink();
     }, {signal: events.signal});
   } else {
     window.addEventListener('hashchange', () => {

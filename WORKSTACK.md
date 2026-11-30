@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Live observatory startup and replay fallback
+
+From→To: codex.impl → codex.review
+Done: Kept the live cursor active during startup, added replay fallback for a failed or silent stream, and preserved explicit archive navigation during recovery.
+Next: Update the fuzz fixture for live-first startup if the operator approves the additional test file.
+Files: `src/cygnus/publish/static/cygnus-live-engine.js`, `src/cygnus/publish/static/cygnus-live-diagrams.js`, `tests/js/cygnus_live_engine.test.mjs`, `WORKSTACK.md`, `LEARNINGS.md`.
+Verify: `node --test tests/js/*.test.mjs`, `PYTHONPATH=src:.:/usr/lib/python3/dist-packages:/opt/pipx/venvs/conan/lib/python3.12/site-packages /opt/pipx/bin/pytest -q tests/test_publish_live.py`, and `git diff --check`.
+Blockers: The full Node suite's fuzz test for the empty live run selector still waits for history to auto-select while connecting.
+
 ## Self-Hosted Strait + Dosis ExtraLight Site Typography
 
 From→To: gemini.impl → gemini.review   model: gemini-pro

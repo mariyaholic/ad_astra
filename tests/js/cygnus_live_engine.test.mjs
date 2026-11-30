@@ -974,6 +974,137 @@ function historyFixture() {
   return { url, files, fetchFn: async (path) => new Response(files.get(path), { status: files.has(path) ? 200 : 404 }) };
 }
 
+test('loading history before the first signed frame keeps the cursor live and publishes the archive options', async (t) => {
+  const { url, fetchFn } = historyFixture();
+  const { engine, connections } = harness(t, { fetchFn, historyUrl: url });
+  const updates = [];
+  engine.subscribe(state => updates.push(state));
+  assert.equal(engine.getState().cursorMode, 'LIVE');
+  engine.start();
+  connections[0].onopen();
+  await engine.loadHistory();
+  const history = updates.at(-1);
+  assert.equal(history.historyLoaded, true);
+  assert.equal(history.connState, 'CONNECTING');
+  assert.equal(history.cursorMode, 'LIVE');
+  assert.equal(history.activeRun, null);
+  assert.equal(history.autoHistory, false);
+  assert.deepEqual(history.runs.map(({ run }) => run), ['v6', 'pre-v6']);
+
+  connections[0].send(envelope(frame()), 'live-1');
+  await until(() => engine.getState().stats.accepted === 1);
+  await engine.loadHistory();
+  const live = updates.at(-1);
+  assert.equal(live.connState, 'FRESH');
+  assert.equal(live.cursorMode, 'LIVE');
+  assert.equal(live.activeRun, 'v7');
+  assert.equal(live.activeBatch, 'cycle-1');
+  assert.equal(live.autoHistory, false);
+});
+
+test('history already loaded when the stream fails falls back and follows the first verified frame after reconnect', async (t) => {
+  const { url, fetchFn } = historyFixture();
+  const { engine, clock, connections } = harness(t, { fetchFn, historyUrl: url });
+  engine.start();
+  await engine.loadHistory();
+  connections[0].onerror();
+  const fallback = engine.getState();
+  assert.equal(fallback.connState, 'OFFLINE');
+  assert.equal(fallback.cursorMode, 'PAUSED');
+  assert.equal(fallback.activeRun, 'v6');
+  assert.equal(fallback.usingHistory, true);
+  assert.equal(fallback.autoHistory, true);
+
+  clock.tick(2_000);
+  const retry = connections[1];
+  retry.onopen();
+  assert.equal(engine.getState().connState, 'CONNECTING');
+  assert.equal(engine.getState().autoHistory, true);
+  retry.send(envelope(frame(1, { run: 'v6' })), 'live-1');
+  await until(() => engine.getState().stats.accepted === 1);
+  const live = engine.getState();
+  assert.equal(live.cursorMode, 'LIVE');
+  assert.equal(live.activeRun, 'v6');
+  assert.equal(live.activeBatch, 'cycle-1');
+  assert.equal(live.usingHistory, false);
+  assert.equal(live.autoHistory, false);
+
+  retry.onerror();
+  assert.equal(engine.getState().activeBatch, 'cycle-1');
+  assert.equal(engine.getState().cursorMode, 'LIVE');
+});
+
+test('a stream that times out without a verified run can fall back and then recover on the same connection', async (t) => {
+  const { url, fetchFn } = historyFixture();
+  const { engine, clock, connections } = harness(t, { fetchFn, historyUrl: url, streamUrl: 'https://offline.test/events' });
+  engine.start();
+  connections[0].onopen();
+  await engine.loadHistory();
+  clock.tick(3_999);
+  assert.equal(engine.getState().cursorMode, 'LIVE');
+  clock.tick(1);
+  assert.equal(engine.getState().connState, 'STALE');
+  assert.equal(engine.getState().activeRun, 'v6');
+  assert.equal(engine.getState().autoHistory, true);
+
+  connections[0].sendDirect(1, { utc: utc(clock.nowFn()) });
+  await until(() => engine.getState().stats.accepted === 1);
+  assert.equal(engine.getState().connState, 'FRESH');
+  assert.equal(engine.getState().cursorMode, 'LIVE');
+  assert.equal(engine.getState().activeRun, 'v7');
+  assert.equal(engine.getState().autoHistory, false);
+});
+
+const archiveActions = [
+  ['selecting the fallback run', engine => engine.selectRun('v6'), 'PAUSED', 'cycle-a'],
+  ['playing replay', engine => engine.playReplay(), 'REPLAY', 'cycle-a'],
+  ['scrubbing the archive', engine => {
+    engine.beginScrub();
+    engine.scrubTo(1);
+    engine.endScrub();
+  }, 'PAUSED', 'cycle-b'],
+];
+
+for (const [action, navigate, mode, batch] of archiveActions) {
+  test(`${action} keeps the visitor in history when live frames return`, async (t) => {
+    const { url, fetchFn } = historyFixture();
+    const { engine, clock, connections } = harness(t, { fetchFn, historyUrl: url });
+    engine.start();
+    connections[0].onerror();
+    await engine.loadHistory();
+    assert.equal(engine.getState().autoHistory, true);
+
+    clock.tick(2_000);
+    navigate(engine);
+    assert.equal(engine.getState().autoHistory, false);
+    await engine.loadHistory();
+    connections[1].send(envelope(frame()), 'live-1');
+    await until(() => engine.getState().stats.accepted === 1);
+    const selected = engine.getState();
+    assert.equal(selected.connState, 'FRESH');
+    assert.equal(selected.cursorMode, mode);
+    assert.equal(selected.activeRun, 'v6');
+    assert.equal(selected.activeBatch, batch);
+    assert.equal(selected.usingHistory, true);
+    assert.equal(selected.autoHistory, false);
+  });
+}
+
+test('a replay action during connection prevents fallback while history loads', async (t) => {
+  const { url, fetchFn } = historyFixture();
+  const { engine, connections } = harness(t, { fetchFn, historyUrl: url });
+  engine.start();
+  const loading = engine.loadHistory();
+  engine.playReplay();
+  connections[0].onerror();
+  await loading;
+  const state = engine.getState();
+  assert.equal(state.historyLoaded, true);
+  assert.equal(state.cursorMode, 'PAUSED');
+  assert.equal(state.activeRun, null);
+  assert.equal(state.autoHistory, false);
+});
+
 test('verifies history SHA-256 and replays multiple chunks without any SSE connection', async (t) => {
   const { url, files, fetchFn } = historyFixture();
   const { engine, clock } = harness(t, { EventSourceCtor: null, fetchFn, historyUrl: url });
@@ -984,6 +1115,7 @@ test('verifies history SHA-256 and replays multiple chunks without any SSE conne
   assert.equal(state.historyLoaded, true);
   assert.equal(state.activeRun, 'v6');
   assert.equal(state.cursorMode, 'PAUSED');
+  assert.equal(state.autoHistory, true);
   assert.equal(state.frameCount, 3);
   assert.deepEqual(state.runStats, {
     frameSeq: 1, totalFrames: 3, bufferedFrames: 3, verifiedTotal: 3, sessionVerified: 3, dropped: 0,
@@ -1308,7 +1440,7 @@ class Element extends EventTarget {
 
 async function mountConsole(t, {
   compact = false, fullUrl = '/live/', hash = '', fetchFn, reduced = false,
-  audioManifest, audioUrl, AudioCtor, AudioContextCtor, direct = false,
+  audioManifest, audioUrl, AudioCtor, AudioContextCtor, direct = false, streamClock,
 } = {}) {
   const root = new Element('div');
   root.connected = true;
@@ -1376,7 +1508,11 @@ async function mountConsole(t, {
   t.mock.method(crypto.subtle, 'importKey', (format, _pinnedKey, ...args) =>
     importKey(format, base64ToBytes(pubkeySpkiB64), ...args));
   const { mountLiveDiagrams } = await import('../../src/cygnus/publish/static/cygnus-live-diagrams.js');
-  destroy = mountLiveDiagrams(root);
+  const engine = streamClock && createLiveEngine({
+    ...streamClock, nowFn: Date.now, randomFn: () => 0,
+    historyUrl: root.dataset.historyUrl, streamUrl: root.dataset.streamUrl,
+  });
+  destroy = mountLiveDiagrams(root, { engine });
 
   function draw() {
     const callbacks = [...paints.values()];
@@ -1389,8 +1525,8 @@ async function mountConsole(t, {
   async function send(seq, overrides = {}) {
     lastSentMs = Math.max(lastSentMs + 1000, Date.now());
     const body = frame(seq, { utc: utc(lastSentMs), ...overrides });
-    if (direct) connections[0].sendDirect(seq, body);
-    else connections[0].send(envelope(body), `id-${seq}`);
+    if (direct) connections.at(-1).sendDirect(seq, body);
+    else connections.at(-1).send(envelope(body), `id-${seq}`);
     const expected = `Last verified ${new Date(body.utc).toISOString()}`;
     await until(() => {
       draw();
@@ -1399,6 +1535,13 @@ async function mountConsole(t, {
   }
 
   return { window, clock, connections, paints, draw, byClass, send, destroy, resize, intervalClock, storage };
+}
+
+async function waitForArchiveOption(byClass, draw) {
+  await until(() => {
+    draw();
+    return byClass('cl-run')[0].firstElementChild.children.some(option => option.value === 'v6' && !option.disabled);
+  });
 }
 
 function punchCardViewport(t, byClass) {
@@ -2413,13 +2556,11 @@ test('resolves a replay hash when its live batch and target arrive in separate f
   const { byClass, draw, send } = await mountConsole(t, {
     hash: '#run=v7&batch=cycle-2&target=toi-5633-01&mode=replay', fetchFn,
   });
-  await until(() => {
-    draw();
-    return byClass('cl-run')[0].firstElementChild.value === 'v6';
-  });
+  await waitForArchiveOption(byClass, draw);
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'live');
   await send(1);
   await send(2, { targets: [target('cycle-1')] });
-  assert.equal(byClass('cl-run')[0].firstElementChild.value, 'v6');
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'live');
   await send(3, { current_cycle: 'cycle-2', targets: [target('cycle-2')] });
   assert.equal(byClass('cl-run')[0].firstElementChild.value, 'v7');
   assert.equal(byClass('cl-badge')[0].dataset.mode, 'replay');
@@ -2427,6 +2568,64 @@ test('resolves a replay hash when its live batch and target arrive in separate f
   assert.equal(cells.find(cell => cell.dataset.key === 'cycle-2/toi-5633-01').getAttribute('aria-pressed'), 'true');
   assert.equal(cells.some(cell => cell.dataset.key === 'cycle-1/toi-5633-01'), false);
   assert.equal(byClass('cl-batch-button').find(button => button.title === 'cycle-2').getAttribute('aria-pressed'), 'true');
+});
+
+test('a pending run link makes the matching automatic fallback an explicit archive selection', async (t) => {
+  const { url, fetchFn } = historyFixture();
+  const manifest = Promise.withResolvers();
+  const streamClock = fakeClock();
+  const { byClass, connections, draw, send } = await mountConsole(t, {
+    hash: '#run=v6', streamClock, fetchFn: path => path === url ? manifest.promise : fetchFn(path),
+  });
+  connections[0].onerror();
+  manifest.resolve(await fetchFn(url));
+  await waitForArchiveOption(byClass, draw);
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'replay');
+  streamClock.tick(2_000);
+  await send(1);
+  assert.equal(byClass('cl-run')[0].firstElementChild.value, 'v6');
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'replay');
+});
+
+test('a batch-only hash selects its archive while connecting and survives the first live frame', async (t) => {
+  const { fetchFn } = historyFixture();
+  const { byClass, draw, send } = await mountConsole(t, { hash: '#batch=cycle-b', fetchFn });
+  const batchButton = () => byClass('cl-batch-button').find(button => button.title === 'cycle-b');
+  await until(() => { draw(); return batchButton()?.getAttribute('aria-pressed') === 'true'; });
+  await send(1);
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'replay');
+  assert.equal(byClass('cl-run')[0].firstElementChild.value, 'v6');
+  assert.equal(batchButton().getAttribute('aria-pressed'), 'true');
+});
+
+test('a batch hash opened after fallback holds the selected archive when the stream returns', async (t) => {
+  const { fetchFn } = historyFixture();
+  const streamClock = fakeClock();
+  const { byClass, connections, draw, send, window } = await mountConsole(t, { fetchFn, streamClock });
+  connections[0].onerror();
+  await waitForArchiveOption(byClass, draw);
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'replay');
+  window.location.hash = '#batch=cycle-a';
+  window.dispatchEvent(new Event('hashchange'));
+  streamClock.tick(2_000);
+  await send(1);
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'replay');
+  assert.equal(byClass('cl-run')[0].firstElementChild.value, 'v6');
+  assert.equal(byClass('cl-batch-button').find(button => button.title === 'cycle-a').getAttribute('aria-pressed'), 'true');
+});
+
+test('the run selector opens an archive while the live stream has no frames', async (t) => {
+  const { fetchFn } = historyFixture();
+  const { byClass, draw, send } = await mountConsole(t, { fetchFn });
+  await waitForArchiveOption(byClass, draw);
+  const select = byClass('cl-run')[0].firstElementChild;
+  assert.equal(select.value, 'v7');
+  assert.ok(!select.disabled);
+  select.value = 'pre-v6';
+  select.dispatchEvent(new Event('change'));
+  await send(1);
+  assert.equal(select.value, 'pre-v6');
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'replay');
 });
 
 test('resolves a target-only hash after replay history takes more than 15 seconds to load', async (t) => {
@@ -2535,8 +2734,9 @@ test('history run with the same ID does not consume a mode=live deep link', asyn
     fetchFn,
     hash: '#run=v6&batch=cycle-live&target=toi-live&mode=live',
   });
-  await until(() => { draw(); return byClass('cl-punch-cell').length === 3; });
-  assert.equal(byClass('cl-badge')[0].dataset.mode, 'replay');
+  await waitForArchiveOption(byClass, draw);
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'live');
+  assert.equal(byClass('cl-punch-cell').length, 0);
   await send(1, { run: 'v6', current_cycle: 'cycle-live', targets: [target('cycle-live', 'toi-live')] });
   assert.equal(byClass('cl-badge')[0].dataset.mode, 'live');
   assert.equal(byClass('cl-punch-cell')[0].getAttribute('aria-pressed'), 'true');
@@ -2549,20 +2749,23 @@ test('history run with the same ID does not consume a mode=live deep link', asyn
   assert.equal(byClass('cl-punch-cell').length, 3);
 });
 
-test('compact history previews promote to live once and use the current mode in cell URLs', async (t) => {
+test('compact offline history previews follow the recovered live stream and use the current mode in cell URLs', async (t) => {
   const { fetchFn } = historyFixture();
-  const { byClass, connections, draw, send } = await mountConsole(t, { compact: true, fetchFn });
+  const streamClock = fakeClock();
+  const { byClass, connections, draw, send } = await mountConsole(t, { compact: true, fetchFn, streamClock });
   assert.equal(connections.length, 1);
   assert.equal(byClass('cl-backdrop').length, 0);
+  connections[0].onerror();
   await until(() => { draw(); return byClass('cl-punch-cell').length === 3; });
   const link = () => parseDeepLink(new URL(byClass('cl-punch-cell')[0].href).hash);
   assert.deepEqual(link(), { run: 'v6', batch: 'cycle-a', target: 'toi-cycle-a', mode: 'replay' });
+  streamClock.tick(2_000);
   await send(1, { targets: [target()] });
   assert.deepEqual(link(), { run: 'v7', batch: 'cycle-1', target: 'toi-5633-01', mode: 'live' });
   await send(2, { targets: [target('cycle-2')] });
   assert.equal(link().batch, 'cycle-2');
-  assert.equal(connections.length, 1);
-  assert.equal(connections[0].closed, false);
+  assert.equal(connections.length, 2);
+  assert.equal(connections[1].closed, false);
 });
 
 test('compact history loading after the first signed frame keeps the strip live', async (t) => {
@@ -2581,9 +2784,12 @@ test('compact history loading after the first signed frame keeps the strip live'
 
 test('a compact preview selection keeps the selected history visible when live frames arrive', async (t) => {
   const { fetchFn } = historyFixture();
-  const { byClass, draw, send } = await mountConsole(t, { compact: true, fullUrl: null, fetchFn });
+  const streamClock = fakeClock();
+  const { byClass, connections, draw, send } = await mountConsole(t, { compact: true, fullUrl: null, fetchFn, streamClock });
+  connections[0].onerror();
   await until(() => { draw(); return byClass('cl-punch-cell').length === 3; });
   byClass('cl-punch-cell')[0].dispatchEvent(new Event('click'));
+  streamClock.tick(2_000);
   await send(1, { targets: [target()] });
   assert.equal(byClass('cl-punch-cell').length, 3);
   assert.equal(byClass('cl-punch-cell')[0].getAttribute('aria-pressed'), 'true');
@@ -2632,14 +2838,12 @@ test('the observatory paints static control changes in reduced motion and resume
   assert.equal(intervalClock.size(), 0);
 });
 
-test('full observatory auto-promotes from history to live and punches live batch counts when target rows are absent', async (t) => {
+test('full observatory opens live while history loads and punches live batch counts when target rows are absent', async (t) => {
   const { fetchFn } = historyFixture();
   const { byClass, draw, send } = await mountConsole(t, { fetchFn });
-  await until(() => {
-    draw();
-    return byClass('cl-run')[0].firstElementChild.value === 'v6';
-  });
-  assert.equal(byClass('cl-badge')[0].dataset.mode, 'replay');
+  await waitForArchiveOption(byClass, draw);
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'live');
+  assert.equal(byClass('cl-run')[0].firstElementChild.value, 'v7');
   await send(1, {
     n_batches: 1,
     processed_targets: 5,
@@ -2741,15 +2945,7 @@ test('toolbar and verification totals show signed run counts, buffered scrubs, a
     assert.equal(counts.lastElementChild.textContent, text);
     assert.equal(counts.title, text);
   };
-  await until(() => {
-    draw();
-    return readout.textContent === 'FRAME 1 / 3';
-  });
-  assertReadout('FRAME 1 / 3', '2');
-  assertCounts('3 / 0', '3 verified across run · 3 archived batches · 0 dropped');
-  byClass('cl-history-bar')[0].dispatchEvent(new Event('click'));
-  assert.equal(byClass('cl-history-point').length, 3);
-  assert.match(byClass('cl-history-summary')[0].textContent, /3 \/ 3 · 100%$/);
+  await waitForArchiveOption(byClass, draw);
 
   const base = {
     processed_targets: 20, n_batches: 1, tier_totals: { T0: 20 },
@@ -2782,15 +2978,15 @@ test('toolbar and verification totals show signed run counts, buffered scrubs, a
   draw();
   assertReadout('FRAME 1 / 3', '2');
   assertCounts('3 / 0', '3 verified across run · 3 archived batches · 0 dropped');
+  byClass('cl-history-bar')[0].dispatchEvent(new Event('click'));
+  assert.equal(byClass('cl-history-point').length, 3);
+  assert.match(byClass('cl-history-summary')[0].textContent, /3 \/ 3 · 100%$/);
 });
 
 test('computes findings/hr and 24h, 7d, and project rollups from verified batches and history', async (t) => {
   const { fetchFn } = historyFixture();
   const { byClass, draw, send } = await mountConsole(t, { fetchFn });
-  await until(() => {
-    draw();
-    return byClass('cl-run')[0].firstElementChild.value === 'v6';
-  });
+  await waitForArchiveOption(byClass, draw);
   const nowMs = Date.now();
   const fmtUtc = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
   const recentUtc = fmtUtc(nowMs - 60_000);

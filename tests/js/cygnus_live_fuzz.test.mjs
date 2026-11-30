@@ -999,7 +999,7 @@ test('Interleaved Cloud and Colab punch-card clicks preserve columns and scroll 
 test('History run selector remains usable when LIVE has no frames', async t => {
   const h = await mount(t);
   h.releaseHistory();
-  await waitFor(() => h.engine.getState().usingHistory, 'recorded history');
+  await waitFor(() => h.engine.getState().historyLoaded, 'recorded history');
   h.draw();
   dispatch(view(h).mode.firstElementChild, 'click');
   h.draw();

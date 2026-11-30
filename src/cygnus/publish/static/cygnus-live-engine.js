@@ -656,7 +656,9 @@ export function createLiveEngine({
   const pending = [];
   let frames = [];
   let history = new Map();
+  let historyDefaultRun = null;
   let usingHistory = false;
+  let autoHistory = false;
   let historyLoad = null;
   let started = false;
   let destroyed = false;
@@ -838,7 +840,7 @@ export function createLiveEngine({
     const activeCycles = recorded || !catalog ? [] : Array.from(catalog.activeCycles.values())
       .filter(cycle => !catalog.liveBatchCatalog.has(cycle)).sort(CYCLE_ORDER.compare);
     return structuredClone({
-      cursorMode, connState, activeRun, usingHistory, frameIndex, frameCount: frames.length, activeBatch,
+      cursorMode, connState, activeRun, usingHistory, autoHistory, frameIndex, frameCount: frames.length, activeBatch,
       activeCycles,
       activeTarget, activeTargetBatch, selectedWorkerLane, replaySpeed,
       activeUtc,
@@ -912,6 +914,7 @@ export function createLiveEngine({
   }
 
   function followHead() {
+    hold('LIVE');
     const head = liveRing.at(-1);
     const run = head?.run ?? null;
     if (activeRun !== run) pinTarget(null);
@@ -944,6 +947,7 @@ export function createLiveEngine({
   function hold(mode = 'PAUSED') {
     stopReplay();
     cursorMode = mode;
+    autoHistory = false;
   }
 
   function scheduleReplay() {
@@ -972,6 +976,7 @@ export function createLiveEngine({
     if (remaining <= 0) stale();
     else staleTimer = setTimeoutFn(() => {
       stale();
+      selectHistoryFallback();
       notify();
     }, remaining);
   }
@@ -1145,7 +1150,7 @@ export function createLiveEngine({
     liveRing.push(body);
     const evicted = liveRing.length > MAX_LIVE_RING ? liveRing.shift() : null;
     stats.accepted += 1;
-    if (cursorMode === 'LIVE') followHead();
+    if (cursorMode === 'LIVE' || autoHistory) followHead();
     else if (!usingHistory && (body.run === activeRun || evicted?.run === activeRun)) refreshTimeline();
   }
 
@@ -1223,6 +1228,7 @@ export function createLiveEngine({
       }, Math.min(60000, retryDelay + jitter));
       retryDelay = Math.min(60000, retryDelay * 2);
     }
+    selectHistoryFallback();
     notify();
   }
 
@@ -1257,18 +1263,25 @@ export function createLiveEngine({
     notify();
   }
 
-  function selectRun(run) {
-    if (!matches(run, RUN)) return;
+  function activateRun(run) {
+    if (!matches(run, RUN)) return false;
     const recorded = history.get(run);
     const nextFrames = recorded?.batches ?? framesForRun(run);
-    if (!recorded && !nextFrames.length) return;
+    if (!recorded && !nextFrames.length) return false;
     hold();
     if (activeRun !== run) pinTarget(null);
     activeRun = run;
     usingHistory = Boolean(recorded);
     frames = nextFrames;
     seek(0);
-    notify();
+    return true;
+  }
+
+  function selectHistoryFallback() {
+    if (cursorMode === 'LIVE' && !activeRun && historyDefaultRun &&
+        (connState === 'OFFLINE' || connState === 'STALE')) {
+      autoHistory = activateRun(historyDefaultRun);
+    }
   }
 
   return {
@@ -1297,22 +1310,30 @@ export function createLiveEngine({
       try {
         const record = await readHistory(fetchFn, url, load.signal);
         if (load.signal.aborted) return;
-        history = record.history;
-        historyLoaded = true;
-        if (!activeRun || usingHistory) {
-          const run = history.has(activeRun) ? activeRun : record.defaultRun;
-          selectRun(run);
-        } else {
-          notify();
+        if (usingHistory && !record.history.has(activeRun)) {
+          record.history.set(activeRun, history.get(activeRun));
         }
+        history = record.history;
+        historyDefaultRun = record.defaultRun;
+        historyLoaded = true;
+        if (usingHistory) {
+          frames = history.get(activeRun).batches;
+          const index = frames.findIndex(frame => frame.cycle === activeBatch);
+          seek(index >= 0 ? index : frameIndex);
+        } else {
+          selectHistoryFallback();
+        }
+        notify();
       } finally {
         if (historyLoad === load) historyLoad = null;
       }
     },
-    selectRun,
+    selectRun(run) {
+      if (activateRun(run)) notify();
+    },
     findHistoryRun(slug, batch) {
       for (const [run, record] of history) {
-        if (findTarget(run, slug, batch, record)) return run;
+        if (slug ? findTarget(run, slug, batch, record) : record.batches.some(frame => frame.cycle === batch)) return run;
       }
       return null;
     },
@@ -1357,6 +1378,7 @@ export function createLiveEngine({
         }
         activeBatch = cycle;
       }
+      autoHistory = false;
       notify();
     },
     selectTarget(slug, batch) {
@@ -1365,6 +1387,7 @@ export function createLiveEngine({
         (batch == null ? findTarget(activeRun, slug, null, recorded) : null);
       if (slug !== null && !target) return;
       pinTarget(target);
+      autoHistory = false;
       notify();
     },
     filterWorker(lane) {
@@ -1378,6 +1401,7 @@ export function createLiveEngine({
     },
     playReplay() {
       if (destroyed || cursorMode === 'REPLAY') return;
+      autoHistory = false;
       refreshTimeline();
       if (frames.length < 2) {
         hold();
@@ -1411,7 +1435,6 @@ export function createLiveEngine({
       notify();
     },
     goLive() {
-      hold('LIVE');
       followHead();
       notify();
     },
