@@ -314,7 +314,9 @@ def _measure_gate(event, sky_checks, nulls, siblings, own):
     difference = event.get("difference_image") or {}
     loc = _state(sky_checks.get(f"Vetting difference-image localization ({label})",
                                 event.get("checks", {}).get("Difference-image centroid", difference)))
-    displacement = _number(difference.get("bootstrap_ratio") or difference.get("displacement_sigma"))
+    displacement = _number(difference.get("oot_offset_over_sigma"))
+    if displacement is None:
+        displacement = _number(difference.get("bootstrap_ratio") or difference.get("displacement_sigma"))
     if displacement is not None and displacement >= 3 and loc == "passed":
         loc = "inconclusive"
     k, n, injection = _match_null(product, mid, duration, nulls)
@@ -604,7 +606,7 @@ def analyze_sector(path, provenance, target, aliases, stop):
     independent = t3_packets.check_independent_sky(
         target, defining_events=[dict(event, fit=event)], period_aliases=aliases,
         discovery_products=target["products"], discovery_sectors=target["used_sectors"],
-        adapters=[lambda _target, _limit: [item]], max_products=1,
+        adapters={"MAST": [item]}, max_products=1,
     )
     for trial in independent["tested_epochs"]:
         if trial["state"] != "detected":

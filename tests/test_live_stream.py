@@ -228,12 +228,13 @@ def test_body_rejection(change):
 
 def test_cycle_ids_share_the_frame_target_batch_and_event_contract():
     event = dict(_worker(), slug="toi-5633-01", tic=119131709, updated_utc=live._utc_text(_NOW))
-    for cycle in ("sweep-1000-v7-b105", "cycle_1", "cycle.1", "cycle 1", "cycle-1\n", "x" * 49):
+    valid_cycles = {"sweep-1000-v7-b105", "t2-triage-v7-b01", "cycle_1"}
+    for cycle in (*sorted(valid_cycles), "cycle.1", "cycle 1", "cycle-1\n", "x" * 49):
         for fields in (
             {"current_cycle": cycle}, {"recent_events": [dict(event, cycle=cycle)]},
             {"recent_batches": [_batch(cycle)]}, {"targets": [dict(_target(), batch=cycle)]},
         ):
-            if cycle in {"sweep-1000-v7-b105", "cycle_1"}:
+            if cycle in valid_cycles:
                 live.validate_frame_body(_body(**fields), schema=live._SSE_SCHEMA)
             else:
                 with pytest.raises(ValueError):
@@ -710,6 +711,8 @@ def test_sse_targets_cors_and_empty_catalog(tmp_path, origin, allowed):
     live._utc(catalog.pop("utc"))
     assert catalog == {
         "schema": "cygnus.live_targets/1", "run": "v7", "n_batches": 0, "batches": [], "targets": [],
+        "flows": {"t1_to_t0": 0, "t1_to_t2": 0, "t1_to_t3": 0, "t1_to_closed": 0,
+                  "t2_to_t3": 0, "t2_to_closed": 0, "t2_held": 0, "dispositions": {}},
     }
     assert body == live._json(json.loads(body)).encode()
     assert headers == {
@@ -725,18 +728,18 @@ def test_sse_targets_merges_all_public_batches_and_targets(tmp_path):
         return dict(
             _batch(cycle), finished_utc=live._utc_text(_NOW + timedelta(minutes=minute)), exit_code=0,
             handback="/private/handback", stderr_tail="private-trace", targets=[
-                dict(_target(), batch=cycle),
-                dict(_target(), batch=cycle, slug=f"toi-{number}-01"),
+                dict(_target(), batch=cycle, tic=number * 10, source_url=None),
+                dict(_target(), batch=cycle, slug=f"toi-{number}-01", tic=number * 10 + 1, source_url=None),
             ],
         )
 
     cloud = [row(i, i) for i in range(1, 16)]
     older_target = cloud[0]["targets"][0]
     cloud[0]["targets"].extend([
-        dict(older_target, slug="extra-field", log="/private/target"),
-        dict(older_target, slug="private-url", source_url="https://example.test/private?token=secret"),
-        dict(older_target, slug="invalid-position", dec_deg=91),
-        dict(older_target, slug="wrong-batch", batch="sweep-1000-v6-b01"),
+        dict(older_target, slug="extra-field", tic=901, log="/private/target"),
+        dict(older_target, slug="private-url", tic=902, source_url="https://example.test/private?token=secret"),
+        dict(older_target, slug="invalid-position", tic=903, dec_deg=91),
+        dict(older_target, slug="wrong-batch", tic=904, batch="sweep-1000-v6-b01"),
         None,
     ])
     colab = [row(101, 2), row(102, 3)]
@@ -787,10 +790,11 @@ def test_peer_progress_keeps_batches_omitted_by_trimmed_pushes(tmp_path):
     ingest_dir = tmp_path / "peers"
     cycles = [f"sweep-1000-v7-b{i}" for i in (101, 102, 103)]
     first, second, third = (
-        dict(_batch(cycle), targets=[dict(_target(), batch=cycle)]) for cycle in cycles
+        dict(_batch(cycle), targets=[dict(_target(), batch=cycle, tic=tic, source_url=None)])
+        for tic, cycle in enumerate(cycles, 101)
     )
     updated = dict(second, finished_utc=live._utc_text(_NOW + timedelta(minutes=1)), elapsed_s=99,
-                   targets=[dict(_target(), batch=cycles[1], depth_ppm=450)])
+                   targets=[dict(second["targets"][0], depth_ppm=450)])
 
     def push(*rows):
         peer, progress, workers = live._sanitize_peer_payload({
@@ -1024,7 +1028,7 @@ def test_partially_completed_recovery_progress_requires_handback_and_completed_c
     assert snap["tier_totals"] == {"T1": 1, "T2": 1}
 
 
-def test_recovery_progress_keeps_all_batches_and_applies_latest_tier_per_slug(tmp_path):
+def test_recovery_progress_keeps_all_batches_and_applies_latest_tier_per_tic(tmp_path):
     progress = tmp_path / "sweep_1000_progress.json"
     recovery = tmp_path / "t1_recovery_progress.json"
     sweep = _batch()
@@ -1058,9 +1062,16 @@ def test_recovery_progress_keeps_all_batches_and_applies_latest_tier_per_slug(tm
     catalog = json.loads(payload)
     assert catalog["n_batches"] == 4
     assert catalog["batches"] == snap["recent_batches"]
-    assert catalog["targets"] == snap["targets"]
-    assert [(row["batch"], row["tier"]) for row in catalog["targets"] if row["slug"] == target_a["slug"]] == [
+    assert [(row["batch"], row["tier"]) for row in snap["targets"] if row["slug"] == target_a["slug"]] == [
         (sweep["cycle"], "T1"), (first, "T2"), (second, "T0"),
+    ]
+    canonical = {row["tic"]: row for row in catalog["targets"]}
+    assert len(catalog["targets"]) == len(canonical) == 3
+    assert {tic: (row["batch"], row["tier"]) for tic, row in canonical.items()} == {
+        target_a["tic"]: (second, "T0"), target_b["tic"]: (first, "T2"), target_c["tic"]: (second, "T1"),
+    }
+    assert [(row["batch"], row["to_tier"]) for row in canonical[target_a["tic"]]["transitions"]] == [
+        (first, "T2"), (second, "T0"),
     ]
 
 
@@ -1100,6 +1111,95 @@ def test_named_recovery_transfers_at_most_the_remaining_t1_count(tmp_path, avail
     assert snap["processed_targets"] == 4 + available_t1
     assert snap["tier_totals"] == {"T0": 4, "incomplete": 1, **upgrades}
     assert sum(count for tier, count in snap["tier_totals"].items() if tier != "incomplete") == snap["processed_targets"]
+
+
+def test_triage_worker_events_merge_and_validate_in_sse_snapshot(tmp_path):
+    path = tmp_path / "progress.json"
+    workers = tmp_path / "live_workers_t2_triage.json"
+    cycle = "t2-triage-v7-b01"
+    updated = live._utc_text(datetime.now(timezone.utc))
+    stages = ("triage_gate", "held_out", "prf_fit", "dispose", "deliver", "idle")
+    events = [_event(stage=stage, lane=lane, cycle=cycle, updated_utc=updated) for lane, stage in enumerate(stages)]
+    events[-1].update(target=None, slug=None, tic=None)
+    workers.write_text(json.dumps({"workers": events, "recent_events": [
+        _event(cycle="t2-triage-v6-b01", updated_utc=updated), *events,
+        _event(stage="unknown_stage", cycle=cycle, updated_utc=updated),
+    ]}))
+    snapshot = live._progress_snapshot(path, "v7", extra_workers_paths=[workers], include_events=True)
+    assert snapshot["current_cycle"] == cycle
+    assert [worker["stage"] for worker in snapshot["workers"]] == list(stages)
+    assert snapshot["recent_events"] == events
+    live.validate_frame_body(_body(**snapshot), schema=live._SSE_SCHEMA)
+
+
+@pytest.mark.parametrize(("available_t2", "transfers"), [
+    (0, {}), (2, {"T3": 1, "closed": 1}), (8, {"T3": 1, "closed": 6, "T2": 1}),
+])
+def test_triage_transfers_unique_tics_and_caps_summary_upgrades(tmp_path, available_t2, transfers):
+    path = tmp_path / "sweep_progress.json"
+    path.write_text(json.dumps({"batches": [dict(_batch(), counts={"T0": 4, "T2": available_t2, "incomplete": 1})]}))
+    first, second, anonymous, retry = (f"t2-triage-v7-b{i:02d}" for i in range(1, 5))
+    promoted = dict(_target(), batch=first, tier="T3", disposition="promoted_t3")
+    closed = dict(_target(), batch=second, slug="toi-2-01", tic=2, source_url=None, tier="closed",
+                  disposition="closed_prf_blend")
+    triage_progress = tmp_path / "t2_triage_progress.json"
+    triage_progress.write_text(json.dumps({"batches": [
+        dict(_batch(first), counts={"T3": 1}, targets=[promoted]),
+        dict(_batch(second), counts={"T3": 1, "closed": 1}, targets=[dict(promoted, batch=second, slug="toi-1-02"), closed]),
+        dict(_batch(anonymous), counts={"closed": 5, "T2": 1, "incomplete": 4}),
+        dict(_batch(retry), counts={"incomplete": 1}, targets=[dict(promoted, batch=retry, tier="incomplete")]),
+        dict(_batch("t2-triage-v6-b01"), counts={"T3": 7}),
+        dict(_batch("t2-triage-v7-04"), counts={"T3": 7}),
+    ]}))
+    snap = live._progress_snapshot(path, "v7", extra_progress_paths=[triage_progress])
+    assert [row["cycle"] for row in snap["recent_batches"]] == [_batch()["cycle"], first, second, anonymous, retry]
+    assert snap["processed_targets"] == 4 + available_t2
+    assert snap["tier_totals"] == {"T0": 4, "incomplete": 1, **transfers}
+
+
+def test_targets_catalog_prefers_triage_then_recovery_by_tic_and_reports_flows(tmp_path):
+    sweep, recovery = "sweep-1000-v7-b101", "t1-recovery-v7-b02"
+    triage, retry = "t2-triage-v7-b01", "t2-triage-v7-b02"
+    swept = [dict(_target(), batch=sweep, tic=tic, slug=f"toi-{tic}-01", tier=tier, source_url=None)
+             for tic, tier in ((1, "T1"), (2, "T2"), (3, "T1"), (4, "T2"))]
+    recovered = [dict(swept[tic - 1], batch=recovery, slug=f"toi-{tic}-02", tier="T2") for tic in (1, 3)]
+    first = _batch(recovery)["finished_utc"]
+    last = "2026-11-27T16:39:00Z"
+    promoted_history = {"batch": triage, "from_tier": "T2", "to_tier": "T3", "disposition": "promoted_t3", "utc": last}
+    recovery_history = {"batch": recovery, "from_tier": "T1", "to_tier": "T2", "disposition": None, "utc": first}
+    promoted = dict(swept[0], batch=triage, slug="toi-1-03", tier="T3", disposition="promoted_t3",
+                    prior_tier="T2", transitions=[recovery_history, promoted_history])
+    closed = dict(swept[1], batch=triage, tier="closed", disposition="closed_gap_artifact", prior_tier="T2", tic=None)
+    held = dict(swept[3], batch=triage, tier="T2", disposition="t2_held_inconclusive")
+    path = tmp_path / "progress.json"
+    path.write_text(json.dumps({"batches": [
+        dict(_batch(sweep), finished_utc="2026-11-27T16:44:00Z", counts={"T1": 2, "T2": 2}, targets=swept),
+        dict(_batch(recovery), counts={"T2": 2}, targets=recovered),
+    ]}))
+    ingest = tmp_path / "peers"
+    peer, progress, workers = live._sanitize_peer_payload({"peer": "colab-t2-triage", "progress": {"batches": [
+        dict(_batch(triage), finished_utc=last, counts={"T3": 1, "closed": 2, "T2": 1}, targets=[promoted, closed, held]),
+        dict(_batch(retry), counts={"incomplete": 1}, targets=[dict(promoted, batch=retry, tier="incomplete",
+             disposition="incomplete_archive", transitions=[])]),
+    ]}}, "v7")
+    live._write_peer_snapshot(ingest, peer, progress, workers)
+    payload, _ = _get_targets(path, ingest_dir=ingest)
+    catalog = json.loads(payload)
+    canonical = {row["tic"]: row for row in catalog["targets"]}
+    assert len(catalog["targets"]) == len(canonical) == 4
+    assert canonical[1] == promoted
+    assert canonical[2] == dict(closed, tic=2, transitions=[
+        {"batch": triage, "from_tier": "T2", "to_tier": "closed", "disposition": closed["disposition"], "utc": last},
+    ])
+    assert canonical[3] == dict(recovered[1], prior_tier="T1", transitions=[recovery_history])
+    assert canonical[4] == dict(held, prior_tier="T2", transitions=[
+        {"batch": triage, "from_tier": "T2", "to_tier": "T2", "disposition": held["disposition"], "utc": last},
+    ])
+    assert catalog["flows"] == {
+        "t1_to_t0": 0, "t1_to_t2": 2, "t1_to_t3": 0, "t1_to_closed": 0,
+        "t2_to_t3": 1, "t2_to_closed": 2, "t2_held": 1,
+        "dispositions": {"closed_gap_artifact": 1, "promoted_t3": 1, "t2_held_inconclusive": 1},
+    }
 
 
 def test_extra_workers_file_merges_recovery_events_with_primary_and_peer_workers(tmp_path, monkeypatch):

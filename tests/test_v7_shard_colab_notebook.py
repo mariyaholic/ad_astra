@@ -1,12 +1,17 @@
 """Offline tests for the generated v7 shard Colab notebook and its cell helpers."""
 from __future__ import annotations
 
+import ast
 import hashlib
 import io
 import json
 import re
 import runpy
+import sqlite3
+import sys
+from contextlib import closing
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -50,6 +55,10 @@ def test_deterministic_build(notebook, tmp_path):
     assert revision == 'v7-shard-v1-' + hashlib.sha256(b''.join(payloads)).hexdigest()[:12]
     assert notebook['metadata']['cygnus']['kind'] == 'v7_shard'
     assert 'CYGNUS_SHARED_FOLDER_ID' not in NOTEBOOK.read_text(encoding='utf-8')
+    for number, raw in enumerate(payloads, 1):
+        assert cell_source(notebook, number) == raw.decode().replace('V7_SHARD_WORKFLOW_REVISION', revision).replace(
+            'CYGNUS_SHARED_FOLDER_ID', '',
+        )
 
 
 def test_every_code_cell_compiles(notebook):
@@ -61,6 +70,8 @@ def test_every_code_cell_compiles(notebook):
 
 def test_default_config_targets_gitlab_and_shard_1_of_2(cells):
     config = cells[1]['validate_config'](cells[1])
+    assert config['MODE'] == 'sweep'
+    assert cells[1]['validate_config']({key: value for key, value in config.items() if key != 'MODE'}) == config
     assert config['REPO_URL'] == 'https://gitlab.com/mariyaholic-group/ad_astra.git'
     assert config['SHARD'] == '1/2'
     assert config['START_BATCH'] == 101
@@ -89,6 +100,14 @@ def test_default_config_targets_gitlab_and_shard_1_of_2(cells):
     ('DRIVE_STATE_REL', 'handbacks/shard1'),
     ('DRIVE_STATE_REL', 'colab_runs/../escape'),
     ('CYGNUS_FOLDER_ID', 'short'),
+    ('MODE', 'triage'),
+    ('TRIAGE_BATCH_SIZE', 0),
+    ('TRIAGE_MAX_BATCHES', -1),
+    ('TRIAGE_WORKERS', 17),
+    ('TRIAGE_RUN_PRF', 'yes'),
+    ('TRIAGE_MAX_HELD_OUT_SECTORS', 5),
+    ('TRIAGE_STATE_REL', 'colab_runs/../escape'),
+    ('TRIAGE_HANDBACKS_RELS', ['../escape']),
 ])
 def test_validate_config_rejects_invalid_values(cells, key, value):
     with pytest.raises(ValueError, match=key):
@@ -104,6 +123,178 @@ def test_build_sweep_argv_uses_single_batch_and_shard_flags(cells, tmp_path):
     assert '--start-batch' in argv and argv[argv.index('--start-batch') + 1] == '101'
     assert '--max-batches' in argv and argv[argv.index('--max-batches') + 1] == '1'
     assert '--purge-handbacks' in argv
+
+
+def _run_cell_entrypoint(notebook, number, scope):
+    filename = f'{NOTEBOOK.name}:cell-{number}'
+    module = ast.parse(cell_source(notebook, number), filename)
+    entrypoint = ast.Module(body=module.body[-1:], type_ignores=[])
+    exec(compile(entrypoint, filename, 'exec'), scope)  # noqa: S102
+
+
+@pytest.mark.parametrize('mode', ['sweep', 't2_triage'])
+def test_notebook_mode_dispatch_across_all_cells(notebook, cells, tmp_path, monkeypatch, capsys, mode):
+    config_source = cell_source(notebook, 1)
+    if mode == 't2_triage':
+        config_source = config_source.replace('MODE = "sweep"', 'MODE = "t2_triage"', 1)
+    scope = {'__name__': '__main__', 'CYGNUS_TEST_MODE': False}
+    exec(compile(config_source, '01_config.py', 'exec'), scope)  # noqa: S102
+    config = scope['CONFIG']
+    assert config['MODE'] == mode
+    repo, cygnus = tmp_path / 'repo', tmp_path / 'Drive/Cygnus'
+    entry = repo / (config['RECIPE'] if mode == 'sweep' else 'tools/run_t2_triage.py')
+    entry.parent.mkdir(parents=True)
+    entry.touch()
+    colab = ModuleType('google.colab')
+    colab.drive = SimpleNamespace(mount=MagicMock())
+    google = ModuleType('google')
+    google.colab = colab
+    monkeypatch.setitem(sys.modules, 'google', google)
+    monkeypatch.setitem(sys.modules, 'google.colab', colab)
+    monkeypatch.delenv('COLAB_TPU_ADDR', raising=False)
+    monkeypatch.delenv('CYGNUS_DRIVE', raising=False)
+    monkeypatch.setattr(cells[2]['shutil'], 'which', lambda _command: None)
+    for name, value in {
+        'ensure_drive_cygnus': MagicMock(return_value=cygnus), 'ensure_checkout': MagicMock(return_value=repo),
+        'run_setup': MagicMock(), 'restore_state_from_drive': MagicMock(return_value=(2, 30)),
+        'retire_stale_local_cycles': MagicMock(return_value=[]),
+        'ensure_triage_spoc_index': MagicMock(return_value=repo / 'spoc.sqlite'),
+        'triage_handback_paths': MagicMock(return_value=['batches']),
+    }.items():
+        scope[name] = value
+    setup_scope = cells[2] | scope
+    _run_cell_entrypoint(notebook, 2, setup_scope)
+    colab.drive.mount.assert_called_once_with('/content/drive')
+    scope['run_setup'].assert_called_once_with(repo)
+    drive_state = setup_scope['DRIVE_STATE_DIR']
+    assert drive_state == cygnus / config['DRIVE_STATE_REL' if mode == 'sweep' else 'TRIAGE_STATE_REL']
+    if mode == 'sweep':
+        scope['restore_state_from_drive'].assert_called_with(repo, drive_state, peer_plans_dir=cygnus / config['PEER_PLANS_REL'])
+        scope['retire_stale_local_cycles'].assert_called_with(repo)
+        scope['ensure_triage_spoc_index'].assert_not_called()
+    else:
+        assert setup_scope['TRIAGE_LOCAL_DIR'] == repo / 'state/t2_triage'
+        scope['ensure_triage_spoc_index'].assert_called_with(repo, cygnus, setup_scope['TRIAGE_LOCAL_DIR'], config)
+        scope['triage_handback_paths'].assert_called_with(cygnus, config)
+        scope['restore_state_from_drive'].assert_not_called()
+
+    sweep_run = MagicMock(return_value={'processed_targets': 30})
+    triage_run = MagicMock(return_value={'batches': [{'cycle': 't2-triage-v7-b01'}]})
+    run_scope = cells[3] | setup_scope | {'run_shard_loop': sweep_run, 'run_triage_loop': triage_run}
+    _run_cell_entrypoint(notebook, 3, run_scope)
+    if mode == 'sweep':
+        sweep_run.assert_called_once_with(repo, drive_state, config)
+        triage_run.assert_not_called()
+        assert run_scope['FINAL_PROGRESS'] == sweep_run.return_value
+        progress = drive_state / 'sweep_1000_progress_colab.json'
+        progress.write_text(json.dumps(sweep_run.return_value), encoding='utf-8')
+        expected_text = 'Processed targets: 30'
+    else:
+        triage_run.assert_called_once_with(repo, drive_state, setup_scope['TRIAGE_LOCAL_DIR'], cygnus,
+                                           config, repo / 'spoc.sqlite', ['batches'])
+        sweep_run.assert_not_called()
+        assert run_scope['FINAL_PROGRESS'] == triage_run.return_value
+        progress = drive_state / 't2_triage_progress.json'
+        progress.write_text(json.dumps({'batches': [{
+            'cycle': 't2-triage-v7-b01', 'elapsed_s': 3, 'counts': {'T3': 1, 'closed': 1, 'T2': 2},
+            'inventory_buckets': {'TOP_INCONCLUSIVE': 4}, 'transitions': {'dispositions': {'promoted_t3': 1}},
+        }]}), encoding='utf-8')
+        expected_text = 'T2 → T3 promotions 1, closures 1, held at T2 2, incomplete attempts 0.'
+    _run_cell_entrypoint(notebook, 4, cells[4] | run_scope)
+    assert expected_text in capsys.readouterr().out
+
+
+def test_triage_loop_mirrors_checkpoints_and_restores_active_receipts(cells, tmp_path, monkeypatch):
+    config = cells[1]['validate_config'](cells[1]['CONFIG'] | {
+        'MODE': 't2_triage', 'TRIAGE_BATCH_SIZE': 3, 'TRIAGE_MAX_BATCHES': 2, 'TRIAGE_WORKERS': 4,
+        'TRIAGE_RUN_PRF': False, 'TRIAGE_EXHAUSTIVE': True, 'TRIAGE_MAX_HELD_OUT_SECTORS': 1,
+        'TRIAGE_LIVE_INGEST': True,
+    })
+    repo, cygnus = tmp_path / 'repo', tmp_path / 'Drive/Cygnus'
+    setup, run = cells[2], cells[3]
+    local, drive_state = setup['restore_triage_state'](repo, cygnus, config)
+    sweep_state = cygnus / config['DRIVE_STATE_REL']
+    sweep_state.mkdir(parents=True)
+    (cygnus / 'batches').mkdir()
+    (cygnus / 'colab_runs/cloud-capsule').mkdir()
+    (sweep_state / 'sweep_1000_progress_colab.json').write_text(json.dumps({'batches': [
+        {'exit_code': 0, 'location': 'colab_runs/cloud-capsule'},
+        {'exit_code': 75, 'location': 'colab_runs/cloud-capsule'},
+        {'exit_code': 1, 'location': 'batches'},
+        {'exit_code': 0, 'location': '../outside'},
+    ]}), encoding='utf-8')
+    handbacks = setup['triage_handback_paths'](cygnus, config)
+    assert handbacks == ['batches', 'colab_runs/cloud-capsule']
+
+    cached = cygnus / 'indexes/spoc_lc.sqlite'
+    cached.parent.mkdir()
+    with closing(sqlite3.connect(cached)) as conn, conn:
+        conn.execute('CREATE TABLE manifests (sector INTEGER)')
+        conn.execute('INSERT INTO manifests VALUES (3)')
+    monkeypatch.delenv('CYGNUS_SCRATCH', raising=False)
+    build_index = MagicMock(side_effect=AssertionError('Should reuse verified Drive index'))
+    db = setup['ensure_triage_spoc_index'](repo, cygnus, local, config, run=build_index)
+    assert db == local / 'spoc_lc.sqlite'
+    build_index.assert_not_called()
+
+    cycle = 't2-triage-v7-b01'
+    progress = {'schema': 'cygnus.t2_triage_progress/1', 'batches': [
+        {'cycle': cycle, 'elapsed_s': 8.5, 'counts': {'T3': 1}, 'transitions': {'dispositions': {'promoted_t3': 1}}},
+    ]}
+    ledger = {'schema': 'cygnus.t2_triage_ledger/1', 'active': {'cycle': cycle}}
+    files = {
+        't2_triage_progress.json': progress, 't2_triage_ledger.json': ledger,
+        'live_workers_t2_triage.json': {'workers': [{'stage': 'idle'}]},
+        f'reports/{cycle}/BATCH.json': progress['batches'][0],
+        f'reports/{cycle}/tic-101/TRIAGE.json': {'disposition': 'promoted_t3'},
+        f'reports/{cycle}/tic-102/sky_record.json': {'status': 'draft'},
+    }
+    monkeypatch.delenv('CYGNUS_LIVE_INGEST_TOKEN', raising=False)
+
+    def popen(argv, **kwargs):
+        assert argv[:2] == [str(repo / '.venv/bin/python'), 'tools/run_t2_triage.py']
+        for flag, value in {
+            '--run': 'v7', '--state-dir': str(local), '--spoc-db': str(db), '--batch-size': '3', '--max-batches': '2',
+            '--workers': '4', '--max-held-out-sectors': '1', '--relay-url': config['LIVE_RELAY_URL'],
+            '--relay-peer': 'colab-t2-triage', '--relay-interval': str(config['LIVE_RELAY_INTERVAL_S']),
+        }.items():
+            assert argv[argv.index(flag) + 1] == value
+        assert [argv[i + 1] for i, flag in enumerate(argv) if flag == '--drive-handbacks-dir'] == handbacks
+        assert '--no-prf' in argv and '--exhaustive' in argv and '--shard' not in argv
+        assert kwargs['cwd'] == repo
+        assert kwargs['env']['CYGNUS_DRIVE'] == str(cygnus)
+        assert kwargs['env']['CYGNUS_LIVE_INGEST_TOKEN'] == 'mock_relay_token_1234'
+        assert 'mock_relay_token_1234' not in argv
+        for name, payload in files.items():
+            path = local / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(payload), encoding='utf-8')
+        (local / f'reports/{cycle}/tic-101/sector3.fits').touch()
+        lines = f'Checkpointed toi-101-01 in {cycle} (promoted_t3)\nCompleted {cycle} counters\n'
+        return SimpleNamespace(stdout=io.StringIO(lines), wait=lambda: 0)
+
+    synced = MagicMock(wraps=run['sync_triage_to_drive'])
+    assert run['run_triage_loop'](repo, drive_state, local, cygnus, config, db, handbacks, popen=popen,
+                                  secret_getter=lambda _key: 'mock_relay_token_1234', sync=synced) == progress
+    assert synced.call_args_list == [
+        ((local, drive_state, cygnus), {'live_ingest': True, 'cycle': cycle}),
+        ((local, drive_state, cygnus), {'live_ingest': True, 'cycle': cycle}),
+        ((local, drive_state, cygnus), {'live_ingest': True}),
+    ]
+    for name, payload in files.items():
+        if '/tic-102/' not in name:
+            assert json.loads((drive_state / name).read_text(encoding='utf-8')) == payload
+    assert not (drive_state / f'reports/{cycle}/tic-102').exists()
+    assert not list(drive_state.rglob('*.fits'))
+    for name, payload in (('progress', progress), ('workers', files['live_workers_t2_triage.json'])):
+        assert json.loads((cygnus / f'live_ingest/colab-t2-triage.{name}.json').read_text(encoding='utf-8')) == payload
+
+    restored, _ = setup['restore_triage_state'](tmp_path / 'fresh_repo', cygnus, config)
+    assert json.loads((restored / 't2_triage_ledger.json').read_text(encoding='utf-8')) == ledger
+    assert json.loads((restored / f'reports/{cycle}/tic-101/TRIAGE.json').read_text(encoding='utf-8')) == {
+        'disposition': 'promoted_t3',
+    }
+    assert not list(restored.rglob('*.fits'))
 
 
 def test_drive_state_sync_and_restore_roundtrip(cells, tmp_path):
@@ -460,7 +651,6 @@ def test_peer_plans_rel_validation(cells):
 
 
 def test_run_sweep_handles_no_target_selected_and_stdout_errors(tmp_path, monkeypatch, capsys):
-    from types import SimpleNamespace
     from tools import run_sweep_1000 as sweep
 
     monkeypatch.setattr(sweep, 'ROOT', tmp_path)

@@ -1124,7 +1124,8 @@ def _flow_key(lane: int, tier: str) -> str:
 
 def _lane_results(batches: list[dict], targets: list[dict], lane: int, *, partial: bool = False):
     named_cycles = {target["batch"] for target in targets}
-    latest = {_target_identity(target): target for target in sorted(targets, key=_target_order)}
+    latest = {_target_identity(target): target for target in sorted(targets, key=_target_order)
+              if target["tier"] != "incomplete"}
     tiers = _FLOW_TIERS[lane]
     named_counts = Counter((target["batch"], target["tier"]) for target in targets)
     anonymous = Counter()
