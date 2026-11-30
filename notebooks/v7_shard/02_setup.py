@@ -351,13 +351,31 @@ def restore_triage_state(repo_dir, cygnus, config):
     drive_state = _triage_drive_path(cygnus, config['TRIAGE_STATE_REL'])
     local.mkdir(parents=True, exist_ok=True)
     drive_state.mkdir(parents=True, exist_ok=True)
-    for name in ('t2_triage_ledger.json', 't2_triage_progress.json'):
-        src, dst = _triage_drive_path(cygnus, f"{config['TRIAGE_STATE_REL']}/{name}"), local / name
-        if src.is_file() and (not dst.is_file() or src.stat().st_mtime > dst.stat().st_mtime):
-            temporary = dst.with_suffix('.restore')
-            shutil.copy2(src, temporary)
-            temporary.replace(dst)
     ledger = local / 't2_triage_ledger.json'
+    progress = local / 't2_triage_progress.json'
+    source_ledger = _triage_drive_path(cygnus, drive_state / ledger.name)
+    checkpoint = json.loads(source_ledger.read_bytes()) if source_ledger.is_file() else {}
+
+    def restore_journal(src, dst, payload=None):
+        temporary = dst.with_suffix('.restore')
+        if payload is None:
+            shutil.copy2(src, temporary)
+        else:
+            temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding='utf-8')
+            shutil.copystat(src, temporary)
+        temporary.replace(dst)
+
+    if 'checkpoint_progress' in checkpoint:
+        if not ledger.is_file() or source_ledger.stat().st_mtime > ledger.stat().st_mtime:
+            committed_progress = checkpoint.pop('checkpoint_progress')
+            if committed_progress is not None:
+                restore_journal(source_ledger, progress, committed_progress)
+            restore_journal(source_ledger, ledger, checkpoint)
+    else:
+        source_progress = _triage_drive_path(cygnus, drive_state / progress.name)
+        for src, dst in ((source_progress, progress), (source_ledger, ledger)):
+            if src.is_file() and (not dst.is_file() or src.stat().st_mtime > dst.stat().st_mtime):
+                restore_journal(src, dst)
     active = (json.loads(ledger.read_text(encoding='utf-8')).get('active') or {}) if ledger.is_file() else {}
     cycle = active.get('cycle', '')
     if re.fullmatch(r't2-triage-[A-Za-z0-9_-]+-b[0-9]+', cycle):
@@ -442,7 +460,8 @@ if __name__ == '__main__' and not globals().get('CYGNUS_TEST_MODE'):
         print('GPU or TPU runtime detected; Cygnus runs on CPU only, so a CPU runtime conserves quota.', flush=True)
 
     config = globals()['CONFIG']
-    print(f"Cygnus v7 shard runner {globals()['NOTEBOOK_REVISION']} (shard {config['SHARD']})", flush=True)
+    run_label = 'T2 triage' if config['MODE'] == 't2_triage' else f"shard {config['SHARD']}"
+    print(f"Cygnus v7 shard runner {globals()['NOTEBOOK_REVISION']} ({run_label})", flush=True)
 
     from google.colab import drive
     drive.mount('/content/drive')

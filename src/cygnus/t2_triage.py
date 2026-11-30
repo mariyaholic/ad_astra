@@ -749,9 +749,20 @@ def _prf_fit(root, target, event, out, scratch, options, stop):
             if options.purge_scratch:
                 path.unlink(missing_ok=True)
 
+    def load_calibration(_, vetted, pixels):
+        calibration = vetted.get("prf_calibration")
+        if calibration is not None or not pixels.get("detector"):
+            return calibration
+        _checkpoint(stop)
+        try:
+            return t3_packets._mast_prf(pixels["detector"])
+        except OSError as exc:
+            input_errors.append(f"{type(exc).__name__}: {exc}")
+            return None
+
     definition = {**target, "defining_events": {event["label"]: event["mid_bjd"]}}
     built = t3_packets.build_prf_packet_from_stage(
-        out, Path(target["stage"]), out, target=definition, tpf_loader=load_pixels,
+        out, Path(target["stage"]), out, target=definition, tpf_loader=load_pixels, prf_loader=load_calibration,
     )
     if not built["built"]:
         return {"state": "not_tested", "note": input_errors[0] if input_errors else built["reason"],

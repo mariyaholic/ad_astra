@@ -392,7 +392,7 @@ def test_prf_loader_cleans_its_target_pixel_file(tmp_path, monkeypatch, download
         assert provenance["id"] == pixels_path.name
         return pixels
 
-    def build(root, stage, out, *, target, tpf_loader):
+    def build(root, stage, out, *, target, tpf_loader, prf_loader):
         assert target["defining_events"] == {"E1": MID}
         value = tpf_loader(target, {"gaia_neighbours": {"source_file": census.name}})
         if download_fails:
@@ -435,6 +435,42 @@ def test_retryable_held_out_error_is_cleaned_and_retried_on_restart(archive, mon
     assert failed["tier"] == "incomplete" and failed["transitions"] == [] and first["counts"]["incomplete"] == 1
     assert retried["disposition"] == "promoted_t3" and len(retried["transitions"]) == 1
     assert len(downloads) == 2 and downloads[0] != downloads[1]
+
+
+def test_prf_calibration_download_failure_leaves_tic_eligible(archive, monkeypatch):
+    monkeypatch.setitem(sys.modules, "numpy", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "cygnus.analysis.prf", SimpleNamespace(fit_deficit=Mock(), source_model=Mock()))
+    monkeypatch.setitem(sys.modules, "cygnus.cloud_diagnostics", SimpleNamespace(_prf=Mock()))
+    build_inventory = triage.build_inventory
+    monkeypatch.setattr(triage, "build_inventory", lambda *args, **kwargs: [
+        row for row in build_inventory(*args, **kwargs) if row["tic"] == 102
+    ])
+    census = archive["root"] / "gaia.csv"
+    census.touch()
+    monkeypatch.setattr(triage.t3_packets, "_stage_events", lambda *args: (
+        [{"label": "E1", "gaia_neighbours": {"source_file": census.name}}], None,
+    ))
+    monkeypatch.setattr(triage, "_fetch_product", lambda *args: {"url": "https://example.test/pixels"})
+    detector = {"sector": 1, "camera": 1, "ccd": 1, "row": 100, "column": 100}
+    monkeypatch.setattr(triage.t3_packets, "_tpf_inputs", lambda *args: {"detector": detector, "provenance": {}})
+    calibration = Mock(side_effect=[OSError("calibration download interrupted"), None])
+    monkeypatch.setattr(triage.t3_packets, "_mast_prf", calibration)
+    options = triage.Options(max_held_out_sectors=0)
+
+    ledger = archive["state_dir"] / "t2_triage_ledger.json"
+    assert triage.run_batches(**archive, batch_size=1, max_batches=1, workers=1, options=options) == 1
+    first, = _read(archive["progress_file"])["batches"]
+    assert [(row["tic"], row["tier"]) for row in first["targets"]] == [(102, "incomplete")]
+    assert "tic:102" not in _read(ledger)["targets"]
+    receipt = _read(archive["output_dir"] / first["cycle"] / "tic-102/TRIAGE.json")
+    assert receipt["prf"]["retryable"] is True
+    assert receipt["errors"] == ["OSError: calibration download interrupted"]
+
+    assert triage.run_batches(**archive, batch_size=1, max_batches=1, workers=1, options=options) == 1
+    _, second = _read(archive["progress_file"])["batches"]
+    assert [(row["tic"], row["tier"]) for row in second["targets"]] == [(102, "T2")]
+    assert _read(ledger)["targets"]["tic:102"]["cycle"] == second["cycle"]
+    assert calibration.call_count == 2
 
 
 def _cli_args(archive):

@@ -110,8 +110,21 @@ def test_default_config_targets_gitlab_and_shard_1_of_2(cells):
     ('TRIAGE_HANDBACKS_RELS', ['../escape']),
 ])
 def test_validate_config_rejects_invalid_values(cells, key, value):
+    mode = 't2_triage' if key.startswith('TRIAGE_') else 'sweep'
     with pytest.raises(ValueError, match=key):
-        cells[1]['validate_config'](cells[1]['CONFIG'] | {key: value})
+        cells[1]['validate_config'](cells[1]['CONFIG'] | {'MODE': mode, key: value})
+
+
+@pytest.mark.parametrize(('mode', 'unused'), [
+    ('sweep', {'TRIAGE_WORKERS': -1, 'TRIAGE_STATE_REL': '../escape'}),
+    ('t2_triage', {'SHARD': 'bad', 'PEER_PLANS_REL': '../escape', 'LIVE_RELAY_PEER': None}),
+])
+def test_only_selected_mode_and_shared_settings_are_validated(cells, mode, unused):
+    config = cells[1]['CONFIG'] | {'MODE': mode} | unused
+    validate = cells[1]['validate_config']
+    assert validate(config)['MODE'] == mode
+    with pytest.raises(ValueError, match='DRIVE_STATE_REL'):
+        validate(config | {'DRIVE_STATE_REL': '../escape'})
 
 
 def test_build_sweep_argv_uses_single_batch_and_shard_flags(cells, tmp_path):
@@ -137,6 +150,9 @@ def test_notebook_mode_dispatch_across_all_cells(notebook, cells, tmp_path, monk
     config_source = cell_source(notebook, 1)
     if mode == 't2_triage':
         config_source = config_source.replace('MODE = "sweep"', 'MODE = "t2_triage"', 1)
+        config_source = config_source.replace("SHARD = '1/2'", "SHARD = 'invalid'", 1)
+    else:
+        config_source = config_source.replace('TRIAGE_WORKERS = 6', 'TRIAGE_WORKERS = 0', 1)
     scope = {'__name__': '__main__', 'CYGNUS_TEST_MODE': False}
     exec(compile(config_source, '01_config.py', 'exec'), scope)  # noqa: S102
     config = scope['CONFIG']
@@ -241,12 +257,13 @@ def test_triage_loop_mirrors_checkpoints_and_restores_active_receipts(cells, tmp
     progress = {'schema': 'cygnus.t2_triage_progress/1', 'batches': [
         {'cycle': cycle, 'elapsed_s': 8.5, 'counts': {'T3': 1}, 'transitions': {'dispositions': {'promoted_t3': 1}}},
     ]}
-    ledger = {'schema': 'cygnus.t2_triage_ledger/1', 'active': {'cycle': cycle}}
+    target = {'tic': 101, 'disposition': 'promoted_t3'}
+    ledger = {'schema': 'cygnus.t2_triage_ledger/1', 'active': {'cycle': cycle, 'results': {'tic:101': target}}}
     files = {
         't2_triage_progress.json': progress, 't2_triage_ledger.json': ledger,
         'live_workers_t2_triage.json': {'workers': [{'stage': 'idle'}]},
         f'reports/{cycle}/BATCH.json': progress['batches'][0],
-        f'reports/{cycle}/tic-101/TRIAGE.json': {'disposition': 'promoted_t3'},
+        f'reports/{cycle}/tic-101/TRIAGE.json': {'target': target},
         f'reports/{cycle}/tic-102/sky_record.json': {'status': 'draft'},
     }
     monkeypatch.delenv('CYGNUS_LIVE_INGEST_TOKEN', raising=False)
@@ -276,13 +293,11 @@ def test_triage_loop_mirrors_checkpoints_and_restores_active_receipts(cells, tmp
     synced = MagicMock(wraps=run['sync_triage_to_drive'])
     assert run['run_triage_loop'](repo, drive_state, local, cygnus, config, db, handbacks, popen=popen,
                                   secret_getter=lambda _key: 'mock_relay_token_1234', sync=synced) == progress
-    assert synced.call_args_list == [
-        ((local, drive_state, cygnus), {'live_ingest': True, 'cycle': cycle}),
-        ((local, drive_state, cygnus), {'live_ingest': True, 'cycle': cycle}),
-        ((local, drive_state, cygnus), {'live_ingest': True}),
-    ]
+    assert synced.call_args_list == [((local, drive_state, cygnus), {'live_ingest': True})] * 3
     for name, payload in files.items():
-        if '/tic-102/' not in name:
+        if name == 't2_triage_ledger.json':
+            assert json.loads((drive_state / name).read_text(encoding='utf-8')) == dict(ledger, checkpoint_progress=progress)
+        elif '/tic-102/' not in name:
             assert json.loads((drive_state / name).read_text(encoding='utf-8')) == payload
     assert not (drive_state / f'reports/{cycle}/tic-102').exists()
     assert not list(drive_state.rglob('*.fits'))
@@ -291,10 +306,104 @@ def test_triage_loop_mirrors_checkpoints_and_restores_active_receipts(cells, tmp
 
     restored, _ = setup['restore_triage_state'](tmp_path / 'fresh_repo', cygnus, config)
     assert json.loads((restored / 't2_triage_ledger.json').read_text(encoding='utf-8')) == ledger
-    assert json.loads((restored / f'reports/{cycle}/tic-101/TRIAGE.json').read_text(encoding='utf-8')) == {
-        'disposition': 'promoted_t3',
-    }
+    assert json.loads((restored / f'reports/{cycle}/tic-101/TRIAGE.json').read_text(encoding='utf-8')) == {'target': target}
     assert not list(restored.rglob('*.fits'))
+
+
+def _triage_receipt(state, cycle, tic):
+    rel = Path('reports', cycle, f'tic-{tic}', 'TRIAGE.json')
+    path = state / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    target = {'tic': tic, 'tier': 'T2'}
+    data = json.dumps({'target': target}).encode('utf-8')
+    path.write_bytes(data)
+    return rel, {'cycle': cycle, 'target': target, 'result_sha256': hashlib.sha256(data).hexdigest()}
+
+
+def test_triage_drive_sync_freezes_the_ledger_before_copying_receipts(cells, tmp_path, monkeypatch):
+    local = tmp_path / 'local'
+    cygnus = tmp_path / 'Cygnus'
+    drive = cygnus / 'state'
+    cycle = 't2-triage-v7-b01'
+    rel_a, entry_a = _triage_receipt(local, cycle, 101)
+    ledger_path = local / 't2_triage_ledger.json'
+    ledger = {'targets': {'tic:101': entry_a}, 'active': None}
+    ledger_path.write_text(json.dumps(ledger), encoding='utf-8')
+    run = cells[3]
+    copyfile = run['shutil'].copyfile
+
+    def advance_worker(src, dst):
+        if src == local / rel_a:
+            _, entry_b = _triage_receipt(local, cycle, 102)
+            ledger['targets']['tic:102'] = entry_b
+            ledger_path.write_text(json.dumps(ledger), encoding='utf-8')
+        return copyfile(src, dst)
+
+    monkeypatch.setattr(run['shutil'], 'copyfile', advance_worker)
+    sync = run['sync_triage_to_drive']
+    sync(local, drive, cygnus)
+    drive_ledger = drive / ledger_path.name
+    assert set(json.loads(drive_ledger.read_bytes())['targets']) == {'tic:101'}
+    assert (drive / rel_a).read_bytes() == (local / rel_a).read_bytes()
+    rel_b = rel_a.parent.with_name('tic-102') / rel_a.name
+    assert not (drive / rel_b).exists()
+
+    actual_receipt = (local / rel_b).read_bytes()
+    (local / rel_b).write_bytes(b'altered receipt')
+    with pytest.raises(OSError, match='SHA-256'):
+        sync(local, drive, cygnus)
+    assert set(json.loads(drive_ledger.read_bytes())['targets']) == {'tic:101'}
+    assert not (drive / rel_b).exists()
+
+    (local / rel_b).write_bytes(actual_receipt)
+    sync(local, drive, cygnus)
+    assert set(json.loads(drive_ledger.read_bytes())['targets']) == {'tic:101', 'tic:102'}
+    assert (drive / rel_b).read_bytes() == actual_receipt
+
+
+def test_triage_restore_uses_progress_committed_with_the_ledger(cells, tmp_path, monkeypatch):
+    setup, run = cells[2], cells[3]
+    config = cells[1]['CONFIG']
+    cygnus = tmp_path / 'Cygnus'
+    local, drive = setup['restore_triage_state'](tmp_path / 'repo', cygnus, config)
+    ledger = local / 't2_triage_ledger.json'
+    progress = local / 't2_triage_progress.json'
+    ledger.write_text(json.dumps({'targets': {}, 'active': None}), encoding='utf-8')
+    progress.write_text(json.dumps({'batches': []}), encoding='utf-8')
+    run['sync_triage_to_drive'](local, drive, cygnus)
+
+    cycle = 't2-triage-v7-b01'
+    _, entry = _triage_receipt(local, cycle, 101)
+    ledger.write_text(json.dumps({'targets': {'tic:101': entry}, 'active': None}), encoding='utf-8')
+    progress.write_text(json.dumps({'batches': [{'cycle': cycle, 'targets': [entry['target']]}]}), encoding='utf-8')
+    replace = Path.replace
+
+    def interrupt_ledger(path, dst):
+        if dst == drive / ledger.name:
+            raise OSError('interrupted ledger publication')
+        return replace(path, dst)
+
+    monkeypatch.setattr(Path, 'replace', interrupt_ledger)
+    with pytest.raises(OSError, match='interrupted ledger publication'):
+        run['sync_triage_to_drive'](local, drive, cygnus)
+    assert (drive / progress.name).read_bytes() == progress.read_bytes()
+    restored, _ = setup['restore_triage_state'](tmp_path / 'fresh', cygnus, config)
+    assert json.loads((restored / ledger.name).read_bytes())['targets'] == {}
+    assert json.loads((restored / progress.name).read_bytes()) == {'batches': []}
+
+
+def test_triage_drive_sync_hashes_large_artifacts_without_file_digest(cells, tmp_path, monkeypatch):
+    monkeypatch.delattr(hashlib, 'file_digest', raising=False)
+    local = tmp_path / 'local'
+    cygnus = tmp_path / 'Cygnus'
+    drive = cygnus / 'state'
+    rel, entry = _triage_receipt(local, 't2-triage-v7-b01', 101)
+    (local / 't2_triage_ledger.json').write_text(json.dumps({'targets': {'tic:101': entry}}), encoding='utf-8')
+    artifact = rel.with_name('diagnostic.npz')
+    data = b'a' * (1 << 20) + b'b'
+    (local / artifact).write_bytes(data)
+    cells[3]['sync_triage_to_drive'](local, drive, cygnus)
+    assert (drive / artifact).read_bytes() == data
 
 
 def test_drive_state_sync_and_restore_roundtrip(cells, tmp_path):

@@ -45,30 +45,7 @@ def _is_relative_posix(value):
     )
 
 
-def validate_config(cfg):
-    """Return the validated shard runner options in a new dictionary."""
-    if not isinstance(cfg, Mapping):
-        raise ValueError('Configuration must be a mapping')  # noqa: TRY004
-    keys = (
-        'REPO_URL', 'GIT_REF', 'RECIPE', 'PREFIX', 'SHARD', 'START_BATCH',
-        'TARGET_GOAL', 'MAX_BATCHES_PER_SESSION', 'WORKERS', 'DELIVER',
-        'PURGE_HANDBACKS', 'OUTAGE_BACKOFF_S', 'MAX_CONSECUTIVE_OUTAGES',
-        'DRIVE_STATE_REL', 'PEER_PLANS_REL', 'CYGNUS_FOLDER_ID', 'LIVE_RELAY_URL',
-        'LIVE_RELAY_PEER', 'LIVE_RELAY_TOKEN', 'LIVE_RELAY_INTERVAL_S',
-    )
-    config = {key: cfg.get(key) for key in keys}
-
-    url = config['REPO_URL']
-    if (not isinstance(url, str)
-            or not re.fullmatch(r'https://(?:gitlab|github)\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9._-]+/?', url)
-            or url.rstrip('/').rsplit('/', 1)[-1] in ('.', '..')):
-        raise ValueError('REPO_URL must be an HTTPS repository URL on gitlab.com or github.com')
-
-    ref = config['GIT_REF']
-    if (not isinstance(ref, str) or not re.fullmatch(r'[A-Za-z0-9._/-]{1,80}', ref)
-            or ref.startswith('-') or '..' in ref):
-        raise ValueError('GIT_REF must be a safe Git branch, tag or commit')
-
+def _validate_sweep_config(config):
     recipe = config['RECIPE']
     if not (_is_relative_posix(recipe) and recipe.startswith('cloud/') and recipe.endswith(('.yaml', '.yml'))):
         raise ValueError('RECIPE must be a relative YAML path under cloud/')
@@ -104,12 +81,6 @@ def validate_config(cfg):
     if type(config['MAX_CONSECUTIVE_OUTAGES']) is not int or config['MAX_CONSECUTIVE_OUTAGES'] < 1:
         raise ValueError('MAX_CONSECUTIVE_OUTAGES must be an integer >= 1')
 
-    state_rel = config['DRIVE_STATE_REL']
-    if (not _is_relative_posix(state_rel) or not state_rel.startswith('colab_runs/')
-            or re.search(r'\s', state_rel)
-            or any(part.startswith('-') for part in state_rel.split('/'))):
-        raise ValueError('DRIVE_STATE_REL must be a relative path under colab_runs/')
-
     peer_rel = config['PEER_PLANS_REL']
     if peer_rel is None:
         peer_rel = ''
@@ -123,6 +94,46 @@ def validate_config(cfg):
             or any(part.startswith('-') for part in peer_rel.split('/'))):
         raise ValueError('PEER_PLANS_REL must be empty or a relative path under batches/, handbacks/, or colab_runs/')
 
+    relay_peer = config['LIVE_RELAY_PEER']
+    if not isinstance(relay_peer, str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,23}', relay_peer):
+        raise ValueError('LIVE_RELAY_PEER must be a lowercase slug of 1-24 characters')
+
+
+def validate_config(cfg):
+    """Validate the shared settings and the options for the selected mode."""
+    if not isinstance(cfg, Mapping):
+        raise ValueError('Configuration must be a mapping')  # noqa: TRY004
+    keys = (
+        'REPO_URL', 'GIT_REF', 'RECIPE', 'PREFIX', 'SHARD', 'START_BATCH',
+        'TARGET_GOAL', 'MAX_BATCHES_PER_SESSION', 'WORKERS', 'DELIVER',
+        'PURGE_HANDBACKS', 'OUTAGE_BACKOFF_S', 'MAX_CONSECUTIVE_OUTAGES',
+        'DRIVE_STATE_REL', 'PEER_PLANS_REL', 'CYGNUS_FOLDER_ID', 'LIVE_RELAY_URL',
+        'LIVE_RELAY_PEER', 'LIVE_RELAY_TOKEN', 'LIVE_RELAY_INTERVAL_S',
+    )
+    config = {key: cfg.get(key) for key in keys}
+
+    mode = cfg.get('MODE', 'sweep')
+    if mode not in ('sweep', 't2_triage'):
+        raise ValueError('MODE must be sweep or t2_triage')
+    config['MODE'] = mode
+
+    url = config['REPO_URL']
+    if (not isinstance(url, str)
+            or not re.fullmatch(r'https://(?:gitlab|github)\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9._-]+/?', url)
+            or url.rstrip('/').rsplit('/', 1)[-1] in ('.', '..')):
+        raise ValueError('REPO_URL must be an HTTPS repository URL on gitlab.com or github.com')
+
+    ref = config['GIT_REF']
+    if (not isinstance(ref, str) or not re.fullmatch(r'[A-Za-z0-9._/-]{1,80}', ref)
+            or ref.startswith('-') or '..' in ref):
+        raise ValueError('GIT_REF must be a safe Git branch, tag or commit')
+
+    state_rel = config['DRIVE_STATE_REL']
+    if (not _is_relative_posix(state_rel) or not state_rel.startswith('colab_runs/')
+            or re.search(r'\s', state_rel)
+            or any(part.startswith('-') for part in state_rel.split('/'))):
+        raise ValueError('DRIVE_STATE_REL must be a relative path under colab_runs/')
+
     folder_id = config['CYGNUS_FOLDER_ID']
     if not isinstance(folder_id, str) or (folder_id and not re.fullmatch(r'[A-Za-z0-9_-]{8,128}', folder_id)):
         raise ValueError('CYGNUS_FOLDER_ID must be empty or a valid Drive folder ID')
@@ -131,10 +142,6 @@ def validate_config(cfg):
     if not isinstance(relay_url, str) or (relay_url and not re.fullmatch(r'https://[A-Za-z0-9._-]+(?::[0-9]{1,5})?/[A-Za-z0-9._/-]+', relay_url)):
         raise ValueError('LIVE_RELAY_URL must be empty or an HTTPS URL')
 
-    relay_peer = config['LIVE_RELAY_PEER']
-    if not isinstance(relay_peer, str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,23}', relay_peer):
-        raise ValueError('LIVE_RELAY_PEER must be a lowercase slug of 1-24 characters')
-
     relay_token = config['LIVE_RELAY_TOKEN']
     if not isinstance(relay_token, str) or (relay_token and (len(relay_token) < 16 or re.search(r'\s', relay_token))):
         raise ValueError('LIVE_RELAY_TOKEN must be empty or >= 16 non-whitespace characters')
@@ -142,10 +149,6 @@ def validate_config(cfg):
     if type(config['LIVE_RELAY_INTERVAL_S']) is not int or not 2 <= config['LIVE_RELAY_INTERVAL_S'] <= 300:
         raise ValueError('LIVE_RELAY_INTERVAL_S must be an integer from 2 to 300')
 
-    mode = cfg.get('MODE', 'sweep')
-    if mode not in ('sweep', 't2_triage'):
-        raise ValueError('MODE must be sweep or t2_triage')
-    config['MODE'] = mode
     triage_keys = (
         'TRIAGE_BATCH_SIZE', 'TRIAGE_MAX_BATCHES', 'TRIAGE_WORKERS', 'TRIAGE_RUN_PRF',
         'TRIAGE_EXHAUSTIVE', 'TRIAGE_MAX_HELD_OUT_SECTORS', 'TRIAGE_STATE_REL',
@@ -153,6 +156,10 @@ def validate_config(cfg):
     )
     for key in triage_keys:
         config[key] = cfg.get(key, globals()[key])
+    if mode == 'sweep':
+        _validate_sweep_config(config)
+        return config
+
     for key, low, high in (
         ('TRIAGE_BATCH_SIZE', 1, 10000), ('TRIAGE_MAX_BATCHES', 0, 10000), ('TRIAGE_WORKERS', 1, 16),
         ('TRIAGE_MAX_HELD_OUT_SECTORS', 0, 4), ('TRIAGE_SPOC_LAST_SECTOR', 1, 9999),

@@ -274,53 +274,119 @@ def build_triage_argv(repo_dir, local, config, spoc_db, handback_paths, *, relay
     return argv
 
 
-def sync_triage_to_drive(local, drive_state, cygnus, *, live_ingest=False, cycle=None):
-    """Mirror compact state and receipts, checking the Drive copy before replacing it."""
+def sync_triage_to_drive(local, drive_state, cygnus, *, live_ingest=False):
+    """Publish a frozen checkpoint after verifying its target receipts on Drive."""
     import hashlib
 
     cygnus = Path(cygnus).resolve()
     drive_state = Path(drive_state)
     local = Path(local)
 
-    def copy(src, dst):
-        if not src.is_file():
-            return
+    def read(path):
+        try:
+            return path.read_bytes()
+        except FileNotFoundError:
+            return None
+
+    def sha256(path):
+        digest = hashlib.sha256()
+        with path.open('rb') as stream:
+            for chunk in iter(lambda: stream.read(1 << 20), b''):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    def inside_cygnus(dst):
         if not dst.resolve().is_relative_to(cygnus):
             raise ValueError('Triage output path must stay inside Cygnus/')
-        digest = hashlib.file_digest
-        with src.open('rb') as stream:
-            expected = digest(stream, 'sha256').digest()
-        if dst.is_file():
-            with dst.open('rb') as stream:
-                if digest(stream, 'sha256').digest() == expected:
-                    return
+
+    def publish(dst, expected, write):
+        inside_cygnus(dst)
+        if dst.is_file() and sha256(dst) == expected:
+            return
         dst.parent.mkdir(parents=True, exist_ok=True)
         temp = dst.with_name(f'.{dst.name}.tmp')
+        inside_cygnus(temp)
         try:
-            shutil.copyfile(src, temp)
-            with temp.open('rb') as stream:
-                if digest(stream, 'sha256').digest() != expected:
-                    raise OSError(f'Drive mirror failed its SHA-256 check for {dst.name}')
+            write(temp)
+            if sha256(temp) != expected:
+                raise OSError(f'Drive mirror failed its SHA-256 check for {dst.name}')
             temp.replace(dst)
         finally:
             temp.unlink(missing_ok=True)
 
-    reports = local / 'reports'
-    folders = [reports / cycle] if cycle else reports.glob('t2-triage-*-b*')
-    for folder in folders:
-        if not re.fullmatch(r't2-triage-[A-Za-z0-9_-]+-b[0-9]+', folder.name):
+    def copy(src, dst, expected=None):
+        if expected is not None or src.is_file():
+            publish(dst, expected if expected is not None else sha256(src), lambda temp: shutil.copyfile(src, temp))
+
+    def write_json_bytes(dst, data):
+        if data is not None:
+            publish(dst, hashlib.sha256(data).hexdigest(), lambda temp: temp.write_bytes(data))
+
+    ledger_name = 't2_triage_ledger.json'
+    progress_name = 't2_triage_progress.json'
+    ledger_path = local / ledger_name
+    # The runner replaces both journals atomically and writes progress before clearing the active batch.
+    while True:
+        ledger_bytes = read(ledger_path)
+        progress_bytes = read(local / progress_name)
+        if ledger_bytes == read(ledger_path):
+            break
+    ledger = json.loads(ledger_bytes) if ledger_bytes is not None else {}
+    progress = json.loads(progress_bytes) if progress_bytes is not None else None
+
+    receipts = {}
+
+    def register(cycle, target, digest=None):
+        tic = target.get('tic')
+        key = f'tic-{tic}' if tic else target['slug']
+        if (not re.fullmatch(r't2-triage-[A-Za-z0-9_-]+-b[0-9]+', cycle)
+                or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}', key)):
+            raise ValueError('Invalid triage receipt path in frozen checkpoint')
+        receipts[Path('reports', cycle, key, 'TRIAGE.json')] = target, digest
+
+    for batch in (progress or {}).get('batches', []):
+        for target in batch.get('targets', []):
+            register(batch['cycle'], target)
+    active = ledger.get('active') or {}
+    for target in active.get('results', {}).values():
+        register(active['cycle'], target)
+    for entry in ledger.get('targets', {}).values():
+        register(entry['cycle'], entry['target'], entry['result_sha256'])
+
+    for rel, (target, expected) in receipts.items():
+        src, dst = local / rel, drive_state / rel
+        inside_cygnus(dst)
+        has_source = src.is_file()
+        if expected is None:
+            data = read(src if has_source else dst)
+            if data is None or json.loads(data).get('target') != target:
+                raise OSError(f'Drive mirror cannot verify the checkpointed receipt {rel.as_posix()}')
+            expected = hashlib.sha256(data).hexdigest()
+        if dst.is_file() and sha256(dst) == expected:
             continue
-        # Copy only sealed target dossiers and batch results.
-        for receipt in sorted(folder.glob('*/TRIAGE.json')):
-            for src in sorted(receipt.parent.rglob('*'), key=lambda path: path.name == 'TRIAGE.json'):
-                if src.is_file() and src.suffix in {'.json', '.md', '.npz', '.csv'}:
-                    copy(src, drive_state / 'reports' / src.relative_to(reports))
-        copy(folder / 'BATCH.json', drive_state / 'reports' / folder.name / 'BATCH.json')
-    for name in ('t2_triage_progress.json', 't2_triage_ledger.json', 'live_workers_t2_triage.json'):
-        copy(local / name, drive_state / name)
+        if not has_source:
+            raise OSError(f'Drive mirror cannot verify the checkpointed receipt {rel.as_posix()}')
+        for artifact in sorted(src.parent.rglob('*')):
+            if artifact != src and artifact.suffix in {'.json', '.md', '.npz', '.csv'}:
+                copy(artifact, dst.parent / artifact.relative_to(src.parent))
+        copy(src, dst, expected)
+
+    for batch in (progress or {}).get('batches', []):
+        cycle = batch['cycle']
+        if re.fullmatch(r't2-triage-[A-Za-z0-9_-]+-b[0-9]+', cycle):
+            rel = Path('reports', cycle, 'BATCH.json')
+            copy(local / rel, drive_state / rel)
+
+    write_json_bytes(drive_state / progress_name, progress_bytes)
+    workers = read(local / 'live_workers_t2_triage.json')
+    write_json_bytes(drive_state / 'live_workers_t2_triage.json', workers)
     if live_ingest:
-        copy(local / 't2_triage_progress.json', cygnus / 'live_ingest/colab-t2-triage.progress.json')
-        copy(local / 'live_workers_t2_triage.json', cygnus / 'live_ingest/colab-t2-triage.workers.json')
+        write_json_bytes(cygnus / 'live_ingest/colab-t2-triage.progress.json', progress_bytes)
+        write_json_bytes(cygnus / 'live_ingest/colab-t2-triage.workers.json', workers)
+    if ledger_bytes is not None:
+        # Restore uses the progress committed with this ledger after an interrupted mirror.
+        ledger['checkpoint_progress'] = progress
+        write_json_bytes(drive_state / ledger_name, json.dumps(ledger, ensure_ascii=False).encode('utf-8'))
 
 
 def run_triage_loop(repo_dir, drive_state, local, cygnus, config, spoc_db, handback_paths, *,
@@ -343,8 +409,7 @@ def run_triage_loop(repo_dir, drive_state, local, cygnus, config, spoc_db, handb
                     line,
                 )
                 if checkpoint:
-                    sync(local, drive_state, cygnus, live_ingest=config['TRIAGE_LIVE_INGEST'],
-                         cycle=checkpoint[1])
+                    sync(local, drive_state, cygnus, live_ingest=config['TRIAGE_LIVE_INGEST'])
         rc = proc.wait()
     except BaseException:
         if proc.poll() is None:

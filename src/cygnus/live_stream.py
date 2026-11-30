@@ -29,6 +29,7 @@ PINNED_PUBKEY_SPKI_B64 = "MCowBQYDK2VwAyEAb5/bQEAnvnzHPS/oge7ib8Au7rX3jTVDiElduT
 MAX_ENVELOPE_BYTES = 3500
 _MAX_JOURNAL_BYTES = 2 * 1024**2
 _MAX_INGEST_BYTES = 131072
+_MAX_TARGET_HISTORY = 40
 _PEER_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,23}")
 _PEER_WRITE_LOCK = Lock()
 _HANDBACK_PATH = re.compile(r"docs/handbacks/cloud-[0-9a-f]{16}")
@@ -429,7 +430,7 @@ def _progress_target(item: dict, *, allow_slug: bool = False) -> dict:
     history = item.get("transitions")
     if isinstance(history, list):
         transitions = []
-        for row in history[-40:]:
+        for row in history[-_MAX_TARGET_HISTORY:]:
             try:
                 _fields(row, {"batch", "from_tier", "to_tier", "disposition", "utc"})
                 _label(row["batch"], 48, _ID)
@@ -1122,18 +1123,17 @@ def _flow_key(lane: int, tier: str) -> str:
     return "t2_held" if (lane, tier) == (2, "T2") else f"t{lane}_to_{tier.lower()}"
 
 
-def _lane_results(batches: list[dict], targets: list[dict], lane: int, *, partial: bool = False):
-    named_cycles = {target["batch"] for target in targets}
+def _lane_results(batches: list[dict], targets: list[dict], lane: int):
     latest = {_target_identity(target): target for target in sorted(targets, key=_target_order)
               if target["tier"] != "incomplete"}
     tiers = _FLOW_TIERS[lane]
-    named_counts = Counter((target["batch"], target["tier"]) for target in targets)
+    named_rows = {(target["batch"], target["tier"], _target_identity(target)) for target in targets}
+    named_counts = Counter((cycle, tier) for cycle, tier, _ in named_rows)
     anonymous = Counter()
     for batch in batches:
         cycle = batch["cycle"]
-        if partial or cycle not in named_cycles:
-            anonymous.update({tier: max(0, count - named_counts[cycle, tier])
-                              for tier, count in batch["counts"].items() if tier in tiers})
+        anonymous.update({tier: max(0, count - named_counts[cycle, tier])
+                          for tier, count in batch["counts"].items() if tier in tiers})
     return [target for target in latest.values() if target["tier"] in tiers], anonymous
 
 
@@ -1150,6 +1150,7 @@ def _catalog_targets(batches: list[dict], targets: list[dict]) -> tuple[list[dic
 
     latest = {}
     histories = defaultdict(list)
+    batch_history = defaultdict(dict)
     for target in targets:
         key = _target_identity(target)
         current = latest.get(key)
@@ -1157,7 +1158,11 @@ def _catalog_targets(batches: list[dict], targets: list[dict]) -> tuple[list[dic
             target["tier"] != "incomplete", _target_order(target)
         ):
             latest[key] = target
-        lane = _lane(target["batch"])
+        cycle = target["batch"]
+        previous = batch_history[key].get(cycle)
+        if previous is None or previous["tier"] == "incomplete" or target["tier"] != "incomplete":
+            batch_history[key][cycle] = {field: target[field] for field in ("batch", "tier", "disposition")}
+        lane = _lane(cycle)
         rows = target.get("transitions", [])
         if lane and target["tier"] in _FLOW_TIERS[lane] and not any(
             row["batch"] == target["batch"] and row["to_tier"] == target["tier"] for row in rows
@@ -1172,8 +1177,7 @@ def _catalog_targets(batches: list[dict], targets: list[dict]) -> tuple[list[dic
     flows = {}
     for lane, tiers in _FLOW_TIERS.items():
         lane_batches = [batch for batch in batches if _lane(batch["cycle"]) == lane]
-        named, anonymous = _lane_results(lane_batches, [t for t in targets if _lane(t["batch"]) == lane],
-                                         lane, partial=True)
+        named, anonymous = _lane_results(lane_batches, [t for t in targets if _lane(t["batch"]) == lane], lane)
         named_counts = Counter(target["tier"] for target in named)
         for tier in tiers:
             flows[_flow_key(lane, tier)] = named_counts[tier] + anonymous[tier]
@@ -1186,6 +1190,9 @@ def _catalog_targets(batches: list[dict], targets: list[dict]) -> tuple[list[dic
         if history:
             target["prior_tier"] = history[-1]["from_tier"]
             target["transitions"] = history
+        rows = batch_history[key]
+        if len(rows) > 1:
+            target["history"] = sorted(rows.values(), key=_target_order)[-_MAX_TARGET_HISTORY:]
     return list(latest.values()), dict(flows, dispositions=dict(sorted(dispositions.items())))
 
 
@@ -1226,10 +1233,11 @@ def _progress_snapshot(path: Path, run: str, workers_path: Path | None = None, h
         if not lane_batches:
             continue
         source = f"T{lane}"
-        named, anonymous = _lane_results(lane_batches, _public_progress_targets(lane_batches, cycles), lane)
+        lane_targets = _public_progress_targets(lane_batches, cycles, catalog=True)
+        named, anonymous = _lane_results(lane_batches, lane_targets, lane)
         counts = Counter(target["tier"] for target in named)
         remaining = totals.get(source, 0)
-        # Apply named results before transfers from summary-only batches.
+        # Apply named results before the remaining batch counts.
         for outcomes in (counts, anonymous):
             for tier, count in outcomes.items():
                 if tier != source:

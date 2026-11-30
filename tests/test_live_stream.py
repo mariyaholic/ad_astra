@@ -1157,6 +1157,27 @@ def test_triage_transfers_unique_tics_and_caps_summary_upgrades(tmp_path, availa
     assert snap["tier_totals"] == {"T0": 4, "incomplete": 1, **transfers}
 
 
+@_requires_crypto
+def test_signed_totals_include_anonymous_closures_in_a_partially_named_batch(tmp_path):
+    path = tmp_path / "progress.json"
+    cycle = "t2-triage-v7-b01"
+    closed = dict(_target(), batch=cycle, tier="closed", disposition="closed_prf_blend")
+    path.write_text(json.dumps({"batches": [
+        dict(_batch(), counts={"T2": 2}),
+        dict(_batch(cycle), counts={"closed": 2}, targets=[closed, dict(closed, slug="toi-5633-02")]),
+    ]}))
+    snap = live._progress_snapshot(path, "v7")
+    envelope = live.sign_frame(_body(**snap), _SEED, schema=live._SSE_SCHEMA)
+    signed = json.loads(json.loads(envelope)["payload"])
+    catalog = live._progress_catalog(path, "v7", (), None)
+    assert signed["processed_targets"] == 2
+    assert signed["tier_totals"] == {"closed": catalog["flows"]["t2_to_closed"]} == {"closed": 2}
+
+
+def _history_cells(*rows):
+    return [{key: row[key] for key in ("batch", "tier", "disposition")} for row in rows]
+
+
 def test_targets_catalog_prefers_triage_then_recovery_by_tic_and_reports_flows(tmp_path):
     sweep, recovery = "sweep-1000-v7-b101", "t1-recovery-v7-b02"
     triage, retry = "t2-triage-v7-b01", "t2-triage-v7-b02"
@@ -1187,19 +1208,60 @@ def test_targets_catalog_prefers_triage_then_recovery_by_tic_and_reports_flows(t
     catalog = json.loads(payload)
     canonical = {row["tic"]: row for row in catalog["targets"]}
     assert len(catalog["targets"]) == len(canonical) == 4
-    assert canonical[1] == promoted
+    assert canonical[1] == dict(promoted, history=_history_cells(
+        swept[0], recovered[0], promoted, dict(promoted, batch=retry, tier="incomplete", disposition="incomplete_archive"),
+    ))
     assert canonical[2] == dict(closed, tic=2, transitions=[
         {"batch": triage, "from_tier": "T2", "to_tier": "closed", "disposition": closed["disposition"], "utc": last},
-    ])
-    assert canonical[3] == dict(recovered[1], prior_tier="T1", transitions=[recovery_history])
+    ], history=_history_cells(swept[1], closed))
+    assert canonical[3] == dict(recovered[1], prior_tier="T1", transitions=[recovery_history],
+                                history=_history_cells(swept[2], recovered[1]))
     assert canonical[4] == dict(held, prior_tier="T2", transitions=[
         {"batch": triage, "from_tier": "T2", "to_tier": "T2", "disposition": held["disposition"], "utc": last},
-    ])
+    ], history=_history_cells(swept[3], held))
     assert catalog["flows"] == {
         "t1_to_t0": 0, "t1_to_t2": 2, "t1_to_t3": 0, "t1_to_closed": 0,
         "t2_to_t3": 1, "t2_to_closed": 2, "t2_held": 1,
         "dispositions": {"closed_gap_artifact": 1, "promoted_t3": 1, "t2_held_inconclusive": 1},
     }
+
+
+@_requires_crypto
+def test_fresh_targets_catalog_keeps_sweep_cells_outside_recent_frames(tmp_path):
+    path = tmp_path / "progress.json"
+    sweep = _target()
+    triage = dict(sweep, batch="t2-triage-v7-b01", slug="toi-5633-02", tier="T3", disposition="promoted_t3")
+    filler = [_batch(f"sweep-1000-v7-b{i:02}") for i in range(2, 11)]
+    path.write_text(json.dumps({"batches": [
+        dict(_batch(), targets=[sweep]), *filler,
+        dict(_batch(triage["batch"]), counts={"T3": 1}, targets=[triage]),
+    ]}))
+    catalog = json.loads(_get_targets(path)[0])
+    target, = catalog["targets"]
+    assert target["tic"] == sweep["tic"] and target["tier"] == "T3"
+    assert target["history"] == _history_cells(sweep, triage)
+
+    snapshot = live._progress_snapshot(path, "v7", include_events=True)
+    ring = live._SSERing()
+    producer = live._SSEProducer(_SEED, "v7", 5, ring)
+    assert producer.poll(snapshot, _NOW, 0) == "heartbeat"
+    _, frame = ring.next_after(None, timeout=0)
+    envelope = next(line.removeprefix(b"data: ") for line in frame.splitlines() if line.startswith(b"data: "))
+    assert len(envelope) <= live.MAX_ENVELOPE_BYTES
+    body = json.loads(json.loads(envelope)["payload"])
+    assert all(batch["cycle"] != sweep["batch"] for batch in body["recent_batches"])
+    assert body["targets"] == [triage]
+
+
+def test_catalog_bounds_per_target_batch_history(tmp_path):
+    path = tmp_path / "progress.json"
+    attempts = [dict(_target(), batch=f"t2-triage-v7-b{i:02}", tier="incomplete", disposition="incomplete_archive")
+                for i in range(1, live._MAX_TARGET_HISTORY + 2)]
+    path.write_text(json.dumps({"batches": [
+        dict(_batch(target["batch"]), counts={"incomplete": 1}, targets=[target]) for target in attempts
+    ]}))
+    target, = live._progress_catalog(path, "v7", (), None)["targets"]
+    assert target["history"] == _history_cells(*attempts[-live._MAX_TARGET_HISTORY:])
 
 
 def test_extra_workers_file_merges_recovery_events_with_primary_and_peer_workers(tmp_path, monkeypatch):
