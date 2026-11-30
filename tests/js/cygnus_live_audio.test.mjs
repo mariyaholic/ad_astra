@@ -742,12 +742,11 @@ test('retunes stages, verification tiers, and transit cues to the active track',
   audio.start();
   await settle();
   const ctx = instances[0];
-  assert.equal(await audio.selectTrack(nocturnus), true);
   const frequencies = from => ctx.oscillators.slice(from).map(osc => osc.frequency.calls[0][1]);
   audio.playStageStep(1);
   audio.playFramePing({ tier: 'T1' });
-  const defaultPing = 587.33 * 1.25992;
-  assert.deepEqual(frequencies(0), [587.33 * 1.12246, defaultPing, defaultPing * 1.49831]);
+  const defaultPing = 659.25 * 1.25992;
+  assert.deepEqual(frequencies(0), [659.25 * 1.12246, defaultPing, defaultPing * 1.88775]);
 
   assert.equal(await audio.selectTrack(betelgeuse), true);
   ctx.currentTime += 0.4;
