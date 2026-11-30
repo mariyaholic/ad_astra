@@ -379,6 +379,10 @@ def restore_triage_state(repo_dir, cygnus, config):
             restore_journal(source_progress, progress)
         if not ledger.is_file() or ledger_mtime > ledger.stat().st_mtime:
             restore_journal(source_ledger, ledger)
+    else:
+        for stale in (ledger, progress, local / 'live_workers_t2_triage.json'):
+            stale.unlink(missing_ok=True)
+        shutil.rmtree(local / 'reports', ignore_errors=True)
     active = (json.loads(ledger.read_text(encoding='utf-8')).get('active') or {}) if ledger.is_file() else {}
     cycle = active.get('cycle', '')
     if re.fullmatch(r't2-triage-[A-Za-z0-9_-]+-b[0-9]+', cycle):

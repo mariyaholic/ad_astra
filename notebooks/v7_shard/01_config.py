@@ -10,7 +10,7 @@ TRIAGE_RUN_PRF = True  # Download and purge an event TPF when a calibrated fit i
 TRIAGE_EXHAUSTIVE = True  # Run all stages (Stage A gate + Stage B held-out photometry + Stage C PRF).
 TRIAGE_MAX_HELD_OUT_SECTORS = 4
 TRIAGE_STATE_REL = "colab_runs/t2_triage_state"
-TRIAGE_HANDBACKS_RELS = ["batches", "colab_runs/shard1_state/handbacks"]
+TRIAGE_HANDBACKS_RELS = ["batches", "handbacks", "colab_runs/shard1_state/handbacks"]
 TRIAGE_SPOC_LAST_SECTOR = 98  # Build the local index through this sector only if a reusable DB is unavailable.
 TRIAGE_LIVE_INGEST = False  # Also write peer snapshots under Cygnus/live_ingest/ when enabled.
 
