@@ -2659,16 +2659,19 @@ test('Escape dismisses deck help before the open welcome briefing', async (t) =>
 });
 
 test('XO welcome briefing opens on every fresh mount even when localStorage records prior dismissal', async (t) => {
-  const first = await mountConsole(t, { reduced: true });
-  const [welcome1] = first.byClass('cl-xo-welcome');
-  assert.equal(welcome1.hidden, false);
-  first.window.localStorage.setItem('cygnus.live.xo.welcomed.v1', '1');
-  first.byClass('cl-xo-welcome-close')[0].dispatchEvent(new Event('click'));
-  assert.equal(welcome1.hidden, true);
-
-  const second = await mountConsole(t, { reduced: true });
-  const [welcome2] = second.byClass('cl-xo-welcome');
-  assert.equal(welcome2.hidden, false);
+  await t.test('first visit dismisses and writes localStorage', async (st) => {
+    const first = await mountConsole(st, { reduced: true });
+    const [welcome1] = first.byClass('cl-xo-welcome');
+    assert.equal(welcome1.hidden, false);
+    first.window.localStorage.setItem('cygnus.live.xo.welcomed.v1', '1');
+    first.byClass('cl-xo-welcome-close')[0].dispatchEvent(new Event('click'));
+    assert.equal(welcome1.hidden, true);
+  });
+  await t.test('fresh mount still opens welcome briefing', async (st) => {
+    const second = await mountConsole(st, { reduced: true });
+    const [welcome2] = second.byClass('cl-xo-welcome');
+    assert.equal(welcome2.hidden, false);
+  });
 });
 
 test('signed frame progress controls the astrolabe rim and telemetry readout', async (t) => {
