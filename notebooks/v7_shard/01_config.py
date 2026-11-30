@@ -2,6 +2,18 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
+MODE = "sweep"  # Set to "t2_triage" to follow up completed handbacks.
+TRIAGE_BATCH_SIZE = 20
+TRIAGE_MAX_BATCHES = 0  # 0 drains the available inventory once.
+TRIAGE_WORKERS = 6
+TRIAGE_RUN_PRF = True  # Download and purge an event TPF when a calibrated fit is warranted.
+TRIAGE_EXHAUSTIVE = False  # Download held-out photometry outside the priority gate.
+TRIAGE_MAX_HELD_OUT_SECTORS = 4
+TRIAGE_STATE_REL = "colab_runs/t2_triage_state"
+TRIAGE_HANDBACKS_RELS = ["batches", "colab_runs/shard1_state/handbacks"]
+TRIAGE_SPOC_LAST_SECTOR = 98  # Build the local index through this sector only if a reusable DB is unavailable.
+TRIAGE_LIVE_INGEST = False  # Also write peer snapshots under Cygnus/live_ingest/ when enabled.
+
 REPO_URL = 'https://gitlab.com/mariyaholic-group/ad_astra.git'
 GIT_REF = 'main'
 RECIPE = 'cloud/sweep_1000_batch.yaml'
@@ -129,6 +141,33 @@ def validate_config(cfg):
 
     if type(config['LIVE_RELAY_INTERVAL_S']) is not int or not 2 <= config['LIVE_RELAY_INTERVAL_S'] <= 300:
         raise ValueError('LIVE_RELAY_INTERVAL_S must be an integer from 2 to 300')
+
+    mode = cfg.get('MODE', 'sweep')
+    if mode not in ('sweep', 't2_triage'):
+        raise ValueError('MODE must be sweep or t2_triage')
+    config['MODE'] = mode
+    triage_keys = (
+        'TRIAGE_BATCH_SIZE', 'TRIAGE_MAX_BATCHES', 'TRIAGE_WORKERS', 'TRIAGE_RUN_PRF',
+        'TRIAGE_EXHAUSTIVE', 'TRIAGE_MAX_HELD_OUT_SECTORS', 'TRIAGE_STATE_REL',
+        'TRIAGE_HANDBACKS_RELS', 'TRIAGE_SPOC_LAST_SECTOR', 'TRIAGE_LIVE_INGEST',
+    )
+    for key in triage_keys:
+        config[key] = cfg.get(key, globals()[key])
+    for key, low, high in (
+        ('TRIAGE_BATCH_SIZE', 1, 10000), ('TRIAGE_MAX_BATCHES', 0, 10000), ('TRIAGE_WORKERS', 1, 16),
+        ('TRIAGE_MAX_HELD_OUT_SECTORS', 0, 4), ('TRIAGE_SPOC_LAST_SECTOR', 1, 9999),
+    ):
+        if type(config[key]) is not int or not low <= config[key] <= high:
+            raise ValueError(f'{key} must be an integer from {low} to {high}')
+    for key in ('TRIAGE_RUN_PRF', 'TRIAGE_EXHAUSTIVE', 'TRIAGE_LIVE_INGEST'):
+        if type(config[key]) is not bool:
+            raise ValueError(f'{key} must be a boolean')
+    if not _is_relative_posix(config['TRIAGE_STATE_REL']) or not config['TRIAGE_STATE_REL'].startswith('colab_runs/'):
+        raise ValueError('TRIAGE_STATE_REL must be a relative path under colab_runs/')
+    handbacks = config['TRIAGE_HANDBACKS_RELS']
+    if not isinstance(handbacks, (list, tuple)) or not all(_is_relative_posix(rel) for rel in handbacks):
+        raise ValueError('TRIAGE_HANDBACKS_RELS must contain paths relative to Cygnus/')
+    config['TRIAGE_HANDBACKS_RELS'] = list(handbacks)
 
     return config
 

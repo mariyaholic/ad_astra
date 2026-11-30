@@ -254,5 +254,119 @@ def run_shard_loop(repo_dir, drive_state_dir, config, *, popen=subprocess.Popen,
     return _read_progress(progress_file)
 
 
+def build_triage_argv(repo_dir, local, config, spoc_db, handback_paths, *, relay=False):
+    """Build the unattended triage command with logical Cygnus handback locations."""
+    argv = [
+        str(Path(repo_dir) / '.venv/bin/python'), 'tools/run_t2_triage.py',
+        '--run', 'v7', '--state-dir', str(local), '--spoc-db', str(spoc_db),
+        '--batch-size', str(config['TRIAGE_BATCH_SIZE']), '--max-batches', str(config['TRIAGE_MAX_BATCHES']),
+        '--workers', str(config['TRIAGE_WORKERS']),
+        '--max-held-out-sectors', str(config['TRIAGE_MAX_HELD_OUT_SECTORS']),
+        '--run-prf' if config['TRIAGE_RUN_PRF'] else '--no-prf',
+    ]
+    if config['TRIAGE_EXHAUSTIVE']:
+        argv.append('--exhaustive')
+    for path in handback_paths:
+        argv.extend(['--drive-handbacks-dir', path])
+    if relay:
+        argv.extend(['--relay-url', config['LIVE_RELAY_URL'], '--relay-peer', 'colab-t2-triage',
+                     '--relay-interval', str(config['LIVE_RELAY_INTERVAL_S'])])
+    return argv
+
+
+def sync_triage_to_drive(local, drive_state, cygnus, *, live_ingest=False, cycle=None):
+    """Mirror compact state and receipts, checking the Drive copy before replacing it."""
+    import hashlib
+
+    cygnus = Path(cygnus).resolve()
+    drive_state = Path(drive_state)
+    local = Path(local)
+
+    def copy(src, dst):
+        if not src.is_file():
+            return
+        if not dst.resolve().is_relative_to(cygnus):
+            raise ValueError('Triage output path must stay inside Cygnus/')
+        digest = hashlib.file_digest
+        with src.open('rb') as stream:
+            expected = digest(stream, 'sha256').digest()
+        if dst.is_file():
+            with dst.open('rb') as stream:
+                if digest(stream, 'sha256').digest() == expected:
+                    return
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        temp = dst.with_name(f'.{dst.name}.tmp')
+        try:
+            shutil.copyfile(src, temp)
+            with temp.open('rb') as stream:
+                if digest(stream, 'sha256').digest() != expected:
+                    raise OSError(f'Drive mirror failed its SHA-256 check for {dst.name}')
+            temp.replace(dst)
+        finally:
+            temp.unlink(missing_ok=True)
+
+    reports = local / 'reports'
+    folders = [reports / cycle] if cycle else reports.glob('t2-triage-*-b*')
+    for folder in folders:
+        if not re.fullmatch(r't2-triage-[A-Za-z0-9_-]+-b[0-9]+', folder.name):
+            continue
+        # Copy only sealed target dossiers and batch results.
+        for receipt in sorted(folder.glob('*/TRIAGE.json')):
+            for src in sorted(receipt.parent.rglob('*'), key=lambda path: path.name == 'TRIAGE.json'):
+                if src.is_file() and src.suffix in {'.json', '.md', '.npz', '.csv'}:
+                    copy(src, drive_state / 'reports' / src.relative_to(reports))
+        copy(folder / 'BATCH.json', drive_state / 'reports' / folder.name / 'BATCH.json')
+    for name in ('t2_triage_progress.json', 't2_triage_ledger.json', 'live_workers_t2_triage.json'):
+        copy(local / name, drive_state / name)
+    if live_ingest:
+        copy(local / 't2_triage_progress.json', cygnus / 'live_ingest/colab-t2-triage.progress.json')
+        copy(local / 'live_workers_t2_triage.json', cygnus / 'live_ingest/colab-t2-triage.workers.json')
+
+
+def run_triage_loop(repo_dir, drive_state, local, cygnus, config, spoc_db, handback_paths, *,
+                    popen=subprocess.Popen, secret_getter=None, sync=sync_triage_to_drive):
+    """Stream the triage runner and persist its per-target and per-batch checkpoints."""
+    local, repo_dir = Path(local), Path(repo_dir)
+    token = resolve_relay_token(config, drive_state, secret_getter=secret_getter)
+    relay = bool(config.get('LIVE_RELAY_URL') and token)
+    argv = build_triage_argv(repo_dir, local, config, spoc_db, handback_paths, relay=relay)
+    env = {**os.environ, 'MPLBACKEND': 'Agg', 'CYGNUS_DRIVE': str(cygnus)}
+    if relay:
+        env['CYGNUS_LIVE_INGEST_TOKEN'] = token
+    proc = popen(argv, cwd=repo_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    try:
+        if proc.stdout is not None:
+            for line in proc.stdout:
+                print(line, end='', flush=True)
+                checkpoint = re.match(
+                    r'^(?:Checkpointed [A-Za-z0-9_-]+ in|Completed) (t2-triage-[A-Za-z0-9_-]+-b[0-9]+) ',
+                    line,
+                )
+                if checkpoint:
+                    sync(local, drive_state, cygnus, live_ingest=config['TRIAGE_LIVE_INGEST'],
+                         cycle=checkpoint[1])
+        rc = proc.wait()
+    except BaseException:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=120)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        raise
+    finally:
+        sync(local, drive_state, cygnus, live_ingest=config['TRIAGE_LIVE_INGEST'])
+    if rc != 0:
+        raise RuntimeError(f'run_t2_triage.py exited with status {rc}')
+    return _read_progress(local / 't2_triage_progress.json')
+
+
 if __name__ == '__main__' and not globals().get('CYGNUS_TEST_MODE'):
-    FINAL_PROGRESS = run_shard_loop(globals()['REPO_DIR'], globals()['DRIVE_STATE_DIR'], globals()['CONFIG'])
+    if globals()['CONFIG']['MODE'] == 't2_triage':
+        FINAL_PROGRESS = run_triage_loop(
+            globals()['REPO_DIR'], globals()['DRIVE_STATE_DIR'], globals()['TRIAGE_LOCAL_DIR'],
+            globals()['CYGNUS_DIR'], globals()['CONFIG'], globals()['TRIAGE_SPOC_DB'], globals()['TRIAGE_HANDBACKS'],
+        )
+    else:
+        FINAL_PROGRESS = run_shard_loop(globals()['REPO_DIR'], globals()['DRIVE_STATE_DIR'], globals()['CONFIG'])

@@ -39,7 +39,7 @@ _TARGETS_SCHEMA = "cygnus.live_targets/1"
 _INTERVAL_MIN = {_FRAME_SCHEMA: 30, _SSE_SCHEMA: 2}
 _TIERS = {"T0", "T1", "T2", "T3", "closed", "incomplete"}
 _KINDS = {"heartbeat", "delta", "batch_done"}
-_STAGES = {"idle", "fetch", "screen", "null", "t2_vet", "deliver"}
+_STAGES = {"idle", "fetch", "screen", "null", "t2_vet", "deliver", "triage_gate", "held_out", "prf_fit", "dispose"}
 _ID = re.compile(r"[A-Za-z0-9_-]+")
 _UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 # Dots within labels are reserved for numeric suffixes such as TOI-5633.01.
@@ -72,7 +72,7 @@ _BODY_FIELDS = {
 _STAMP_FIELDS = {"run", "seq", "utc", "kind", "expected_interval_s"}
 _WORKER_FIELDS = {"lane", "target", "stage", "ra_deg", "dec_deg"}
 _EVENT_FIELDS = _WORKER_FIELDS | {"slug", "tic", "cycle", "updated_utc"}
-_CYCLE = re.compile(r"(?:sweep-1000|t1-recovery)-(?:(?P<run>[A-Za-z0-9_-]+)-)?b[0-9]+")
+_CYCLE = re.compile(r"(?:sweep-1000|t1-recovery|t2-triage)-(?:(?P<run>[A-Za-z0-9_-]+)-)?b[0-9]+")
 _SSE_ORIGINS = {
     "https://cygnus-sky.pages.dev",
     "https://mariyaholic.github.io",
@@ -397,6 +397,55 @@ def _batch(cycle: str, utc: str, counts: dict, elapsed_s: float = 0.0) -> dict:
 
 def _is_recovery_cycle(cycle: str) -> bool:
     return cycle.startswith("t1-recovery-")
+
+
+def _is_t2_triage_cycle(cycle: str) -> bool:
+    return cycle.startswith("t2-triage-")
+
+
+def _lane(cycle: str) -> int:
+    return 2 if _is_t2_triage_cycle(cycle) else int(_is_recovery_cycle(cycle))
+
+
+def _target_order(target: dict) -> tuple[int, int]:
+    cycle = target["batch"]
+    return _lane(cycle), int(cycle.rsplit("-b", 1)[1])
+
+
+def _target_identity(target: dict):
+    return target["tic"] or target["slug"]
+
+
+def _progress_target(item: dict, *, allow_slug: bool = False) -> dict:
+    """Validate telemetry and retain bounded transition metadata outside signed frames."""
+    if not isinstance(item, dict):
+        raise ValueError("invalid progress target")
+    _fields(item, _TARGET_FIELDS - ({"tic"} if allow_slug else set()), ("tic", "prior_tier", "transitions"))
+    clean = {key: item.get(key) for key in _TARGET_FIELDS}
+    missing_tic = allow_slug and clean["tic"] is None
+    _validate_target(dict(clean, tic=1) if missing_tic else clean)
+    if item.get("prior_tier") in ("T1", "T2"):
+        clean["prior_tier"] = item["prior_tier"]
+    history = item.get("transitions")
+    if isinstance(history, list):
+        transitions = []
+        for row in history[-40:]:
+            try:
+                _fields(row, {"batch", "from_tier", "to_tier", "disposition", "utc"})
+                _label(row["batch"], 48, _ID)
+                _choice(row["from_tier"], ("T1", "T2"))
+                _choice(row["to_tier"], _TIERS - {"incomplete"})
+                _utc(row["utc"])
+                if row["disposition"] is not None:
+                    _label(row["disposition"], 64)
+                if not _CYCLE.fullmatch(row["batch"]) or _lane(row["batch"]) != int(row["from_tier"][1]):
+                    continue
+                transitions.append(row)
+            except (TypeError, ValueError):
+                continue
+        if transitions:
+            clean["transitions"] = transitions
+    return clean
 
 
 def _completed_progress_rows(progress: object, run: str):
@@ -867,8 +916,9 @@ def _sanitize_peer_payload(raw: object, run: str) -> tuple[str, dict | None, dic
             if isinstance(raw_targets, list):
                 for item in raw_targets[:40]:
                     try:
-                        _validate_target(item)
-                        valid_targets.append({key: item[key] for key in _TARGET_FIELDS})
+                        target = _progress_target(item, allow_slug=True)
+                        if target["batch"] == cycle:
+                            valid_targets.append(target)
                     except (TypeError, ValueError, KeyError):
                         continue
             if valid_targets:
@@ -989,7 +1039,7 @@ def _merged_progress(path: Path, run: str, extra_progress_paths: Sequence[Path],
     batches = sorted(
         (rows[-1][0] for rows in cycles.values()),
         key=lambda batch: (
-            batch["finished_utc"], _is_recovery_cycle(batch["cycle"]), int(batch["cycle"].rsplit("-b", 1)[1]),
+            batch["finished_utc"], _lane(batch["cycle"]), int(batch["cycle"].rsplit("-b", 1)[1]),
         ),
     )
     return target_goal, batches, cycles
@@ -1043,7 +1093,8 @@ def _handback_targets(root: Path, handback: object, cycle: str):
         }
 
 
-def _public_progress_targets(batches: list[dict], cycles: dict, *, handback_root: Path | None = None) -> list[dict]:
+def _public_progress_targets(batches: list[dict], cycles: dict, *, handback_root: Path | None = None,
+                             catalog: bool = False) -> list[dict]:
     targets = {}
     for batch in batches:
         cycle = batch["cycle"]
@@ -1055,12 +1106,86 @@ def _public_progress_targets(batches: list[dict], cycles: dict, *, handback_root
                 raw_targets = _handback_targets(handback_root, entry.get("handback"), cycle)
             for item in raw_targets:
                 try:
-                    _validate_target(item)
+                    target = _progress_target(item, allow_slug=catalog)
                 except ValueError:
                     continue
-                if item["batch"] == cycle:
-                    targets[cycle, item["slug"]] = item
+                if target["batch"] == cycle:
+                    key = _target_identity(target) if catalog else target["slug"]
+                    targets[cycle, key] = target if catalog else {key: target[key] for key in _TARGET_FIELDS}
     return list(targets.values())
+
+
+_FLOW_TIERS = {1: ("T0", "T2", "T3", "closed"), 2: ("T3", "closed", "T2")}
+
+
+def _flow_key(lane: int, tier: str) -> str:
+    return "t2_held" if (lane, tier) == (2, "T2") else f"t{lane}_to_{tier.lower()}"
+
+
+def _lane_results(batches: list[dict], targets: list[dict], lane: int, *, partial: bool = False):
+    named_cycles = {target["batch"] for target in targets}
+    latest = {_target_identity(target): target for target in sorted(targets, key=_target_order)}
+    tiers = _FLOW_TIERS[lane]
+    named_counts = Counter((target["batch"], target["tier"]) for target in targets)
+    anonymous = Counter()
+    for batch in batches:
+        cycle = batch["cycle"]
+        if partial or cycle not in named_cycles:
+            anonymous.update({tier: max(0, count - named_counts[cycle, tier])
+                              for tier, count in batch["counts"].items() if tier in tiers})
+    return [target for target in latest.values() if target["tier"] in tiers], anonymous
+
+
+def _catalog_targets(batches: list[dict], targets: list[dict]) -> tuple[list[dict], dict]:
+    finished = {batch["cycle"]: batch["finished_utc"] for batch in batches}
+    identified_slugs = defaultdict(set)
+    for target in targets:
+        if target["tic"]:
+            identified_slugs[target["slug"]].add(target["tic"])
+    for target in targets:
+        tics = identified_slugs[target["slug"]]
+        if target["tic"] is None and len(tics) == 1:
+            target["tic"] = next(iter(tics))
+
+    latest = {}
+    histories = defaultdict(list)
+    for target in targets:
+        key = _target_identity(target)
+        current = latest.get(key)
+        if not current or (current["tier"] != "incomplete", _target_order(current)) <= (
+            target["tier"] != "incomplete", _target_order(target)
+        ):
+            latest[key] = target
+        lane = _lane(target["batch"])
+        rows = target.get("transitions", [])
+        if lane and target["tier"] in _FLOW_TIERS[lane] and not any(
+            row["batch"] == target["batch"] and row["to_tier"] == target["tier"] for row in rows
+        ):
+            rows = [*rows, {"batch": target["batch"], "from_tier": f"T{lane}", "to_tier": target["tier"],
+                            "disposition": target["disposition"], "utc": finished[target["batch"]]}]
+        for row in rows:
+            if row not in histories[key]:
+                histories[key].append(row)
+
+    dispositions = Counter()
+    flows = {}
+    for lane, tiers in _FLOW_TIERS.items():
+        lane_batches = [batch for batch in batches if _lane(batch["cycle"]) == lane]
+        named, anonymous = _lane_results(lane_batches, [t for t in targets if _lane(t["batch"]) == lane],
+                                         lane, partial=True)
+        named_counts = Counter(target["tier"] for target in named)
+        for tier in tiers:
+            flows[_flow_key(lane, tier)] = named_counts[tier] + anonymous[tier]
+        for target in named:
+            if target["disposition"] is not None:
+                dispositions[target["disposition"]] += 1
+
+    for key, target in latest.items():
+        history = sorted(histories[key], key=lambda row: _target_order({"batch": row["batch"]}))
+        if history:
+            target["prior_tier"] = history[-1]["from_tier"]
+            target["transitions"] = history
+    return list(latest.values()), dict(flows, dispositions=dict(sorted(dispositions.items())))
 
 
 def _progress_catalog(path: Path, run: str, extra_progress_paths: Sequence[Path], ingest_dir: Path | None,
@@ -1068,10 +1193,12 @@ def _progress_catalog(path: Path, run: str, extra_progress_paths: Sequence[Path]
     if merged_progress is None:
         merged_progress = _merged_progress(path, run, extra_progress_paths, ingest_dir)
     _, batches, cycles = merged_progress
+    targets = _public_progress_targets(batches, cycles, handback_root=path.parent.parent.resolve(), catalog=True)
+    targets, flows = _catalog_targets(batches, targets)
     return {
         "schema": _TARGETS_SCHEMA, "run": run, "utc": _utc_text(datetime.now(timezone.utc)),
         "n_batches": len(batches), "batches": batches,
-        "targets": _public_progress_targets(batches, cycles, handback_root=path.parent.parent.resolve()),
+        "targets": targets, "flows": flows,
     }
 
 
@@ -1085,39 +1212,34 @@ def _progress_snapshot(path: Path, run: str, workers_path: Path | None = None, h
         merged_progress = _merged_progress(path, run, extra_progress_paths, ingest_dir)
     target_goal, batches, cycles = merged_progress
     totals = Counter()
-    recovery_batches = []
+    upgrades = defaultdict(list)
     for batch in batches:
-        if _is_recovery_cycle(batch["cycle"]):
-            recovery_batches.append(batch)
+        lane = _lane(batch["cycle"])
+        if lane:
+            upgrades[lane].append(batch)
         else:
             totals.update(batch["counts"])
     processed_targets = sum(v for k, v in totals.items() if k != "incomplete")
-    if recovery_batches:
-        recovery_targets = _public_progress_targets(recovery_batches, cycles)
-        named_cycles = {target["batch"] for target in recovery_targets}
-        latest_tiers = {target["slug"]: target["tier"] for target in recovery_targets}
-        upgrades = Counter(tier for tier in latest_tiers.values() if tier in {"T0", "T2", "T3", "closed"})
-        remaining_t1 = totals.get("T1", 0)
-        for tier, count in upgrades.items():
-            transfer = min(remaining_t1, count)
-            if transfer:
-                totals[tier] += transfer
-                remaining_t1 -= transfer
-        # Named results take priority over transfers from the anonymous T1 balance.
-        for batch in recovery_batches:
-            if batch["cycle"] in named_cycles:
-                continue
-            for tier, count in batch["counts"].items():
-                if tier in {"T1", "incomplete"}:
-                    continue
-                transfer = min(remaining_t1, count)
-                if transfer:
-                    totals[tier] += transfer
-                    remaining_t1 -= transfer
-        if remaining_t1:
-            totals["T1"] = remaining_t1
+    for lane in (1, 2):
+        lane_batches = upgrades[lane]
+        if not lane_batches:
+            continue
+        source = f"T{lane}"
+        named, anonymous = _lane_results(lane_batches, _public_progress_targets(lane_batches, cycles), lane)
+        counts = Counter(target["tier"] for target in named)
+        remaining = totals.get(source, 0)
+        # Apply named results before transfers from summary-only batches.
+        for outcomes in (counts, anonymous):
+            for tier, count in outcomes.items():
+                if tier != source:
+                    transfer = min(remaining, count)
+                    if transfer:
+                        totals[tier] += transfer
+                        remaining -= transfer
+        if remaining:
+            totals[source] = remaining
         else:
-            totals.pop("T1", None)
+            totals.pop(source, None)
     recent = batches[-8:]
     recent_targets = _public_progress_targets(recent, cycles)
     snapshot["target_goal"] = target_goal
