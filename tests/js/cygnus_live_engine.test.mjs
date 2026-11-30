@@ -7,7 +7,8 @@ import {
   FIXED_TOPIC, FIXED_KEY_ID, PINNED_PUBKEY_SPKI_B64, MAX_ENVELOPE_BYTES,
   MAX_PENDING_VERIFY, MAX_LIVE_RING, base64ToBytes, bytesToBase64,
   base64urlToBytes, bytesToBase64url, verifySignedEnvelope, validateFrameBody,
-  createLiveEngine, parseDeepLink, formatDeepLink,
+  batchLaneKind, createLiveEngine, deduplicateTargets, parseDeepLink, formatDeepLink,
+  TRIAGE_STAGE_COLUMN, TRIAGE_STAGE_LABEL,
 } from '../../src/cygnus/publish/static/cygnus-live-engine.js';
 import { createXoVoice } from '../../src/cygnus/publish/static/cygnus-live-xo.js';
 
@@ -26,14 +27,19 @@ function batch(cycle) {
 }
 
 function target(cycle = 'cycle-1', slug = 'toi-5633-01') {
+  const tic = slug === 'toi-5633-01' ? 119131709
+    : Array.from(slug).reduce((id, char) => (31 * id + char.codePointAt(0)) % 1000000007, 1);
   return {
-    slug, name: 'TOI-5633.01', tic: 119131709, batch: cycle, ra_deg: 209.753998,
+    slug, name: 'TOI-5633.01', tic, batch: cycle, ra_deg: 209.753998,
     dec_deg: -2.513436, frame: 'ICRS', epoch: 'J2015.5', tier: 'T2',
     disposition: 'closed', depth_ppm: 300, depth_err_ppm: 90, event_bjd: 2459723.18555,
     time_scale: 'BJD_TDB', tmag: 11.1586, period_days: null, loc: 'inconclusive',
-    source_url: 'https://exofop.ipac.caltech.edu/tess/target.php?id=119131709',
+    source_url: `https://exofop.ipac.caltech.edu/tess/target.php?id=${tic}`,
   };
 }
+
+const transition = (batch, from_tier, to_tier, disposition = null, utc = null) =>
+  ({ batch, from_tier, to_tier, disposition, utc });
 
 function worker() {
   return { lane: 0, target: 'TOI-5633.01', stage: 'fetch', ra_deg: 0, dec_deg: 90 };
@@ -149,6 +155,86 @@ test('exports the fixed channel, pinned SPKI and strict base64 codecs', () => {
   assert.throws(() => base64ToBytes('APv/+g'));
   assert.throws(() => base64urlToBytes('APv_-g=='));
   assert.throws(() => base64urlToBytes('APv_-h'));
+});
+
+test('recognizes the triage lane and all five bus registers in signed worker telemetry', async () => {
+  const cycle = 't2-triage-v7-b01';
+  assert.equal(batchLaneKind(cycle), 't2_triage');
+  assert.equal(batchLaneKind('t1-recovery-v7-b03'), 't1_recovery');
+  for (const other of ['sweep-1000-v7-b42', 't2-triage', 'idle', '', null]) {
+    assert.equal(batchLaneKind(other), 'sweep');
+  }
+  assert.deepEqual(TRIAGE_STAGE_COLUMN, { triage_gate: 0, held_out: 1, prf_fit: 2, dispose: 3, deliver: 4 });
+  assert.deepEqual(TRIAGE_STAGE_LABEL, {
+    triage_gate: 'GATE', held_out: 'HELD-OUT', prf_fit: 'PRF FIT', dispose: 'DISPOSE', deliver: 'DELIVER', idle: 'IDLE',
+  });
+  const workers = [...Object.keys(TRIAGE_STAGE_COLUMN), 'idle'].map((stage, lane) => ({ ...worker(), lane, stage }));
+  const recent_events = workers.map(row => ({ ...row, cycle, slug: null, tic: null, updated_utc: UTC }));
+  const result = await verifySignedEnvelope(envelope(frame(1, {
+    expected_interval_s: 2, workers, recent_events, current_cycle: cycle,
+  }), { schema: 'cygnus.live_frame/3' }), verifyOptions);
+  assert.deepEqual(result.body.workers, workers);
+  assert.deepEqual(result.body.recent_events, recent_events);
+});
+
+test('validates optional target provenance without changing the legacy frame row shape', async () => {
+  const cycle = 't2-triage-v7-b01';
+  const move = transition(cycle, 'T2', 'closed', 'closed_ephemeris_drift', UTC);
+  const row = { ...target(cycle), tier: 'closed', prior_tier: 'T2', transitions: [move] };
+  const result = await verifySignedEnvelope(envelope(frame(1, {
+    targets: [target(), { ...row, transitions: [{ ...move, file: '/private.log' }] }],
+  })), verifyOptions);
+  assert.deepEqual(result.body.targets, [target(), row]);
+  const blank = { ...row, prior_tier: null, transitions: [transition(cycle, 'T2', 'T2')] };
+  assert.deepEqual(validateFrameBody(frame(1, { targets: [blank] }), verifyOptions).body.targets, [blank]);
+
+  for (const change of [
+    { prior_tier: 'T4' }, { prior_tier: '<img src=x>' }, { transitions: {} },
+    { transitions: Array(9).fill(move) }, { transitions: Array(1) },
+    ...[
+      { batch: '../../triage' }, { batch: 'private_key' }, { from_tier: 'T4' },
+      { to_tier: '<script>' }, { disposition: '<img src=x>' }, { disposition: 'api_key_123' },
+      { disposition: 'x'.repeat(65) }, { utc: '2026-11-31T00:00:00Z' }, { utc: 0 },
+    ].map(fields => ({ transitions: [{ ...move, ...fields }] })),
+  ]) {
+    assert.deepEqual(validateFrameBody(frame(1, { targets: [{ ...row, ...change }] }), verifyOptions),
+      { ok: false, reason: 'schema' }, JSON.stringify(change));
+  }
+});
+
+test('deduplicates by TIC and slug fallback using lane, numeric batch, and input order', () => {
+  const sweep = { ...target('sweep-1000-v7-b42'), tier: 'T1', disposition: null };
+  const recoveryBatch = 't1-recovery-v7-b103';
+  const triageBatch = 't2-triage-v7-b10';
+  const recovered = transition(recoveryBatch, 'T1', 'T2', 'recovered_t2', UTC);
+  const promoted = transition(triageBatch, 'T2', 'T3', 'promoted_t3', utc(NOW + 1000));
+  const recovery = { ...sweep, batch: recoveryBatch, tier: 'T2', disposition: recovered.disposition };
+  const triage = {
+    ...sweep, batch: triageBatch, slug: 'new-target-alias', tier: 'T3', prior_tier: 'T1',
+    disposition: promoted.disposition, transitions: [promoted, recovered, promoted],
+  };
+  const earlier = { ...triage, batch: 't2-triage-v7-b09', tier: 'T2', disposition: 'held_t2', transitions: [] };
+  const oldWinner = { ...triage, name: 'Earlier revision' };
+  const baseline = { ...sweep, slug: 'fallback', tic: null };
+  const lateSweep = { ...baseline, batch: 'sweep-1000-v7-b102' };
+  const third = { ...sweep, slug: triage.slug, tic: sweep.tic + 1, tier: 'T2' };
+  const data = [oldWinner, earlier, recovery, sweep, lateSweep, baseline, third, triage];
+  const results = deduplicateTargets(data);
+  assert.equal(results.length, 3);
+  assert.equal(new Set(results.filter(row => row.tic).map(row => row.tic)).size, 2);
+  assert.deepEqual(results[0], {
+    ...triage, prior_tier: 'T1', lane_kind: 't2_triage',
+    seen_batches: [sweep.batch, recoveryBatch, earlier.batch, triageBatch],
+    transitions: [recovered, transition(earlier.batch, 'T2', 'T2', earlier.disposition), promoted],
+  });
+  assert.deepEqual(results[1], {
+    ...lateSweep, prior_tier: null, lane_kind: 'sweep', transitions: [], seen_batches: [baseline.batch, lateSweep.batch],
+  });
+  assert.equal(results[2].tic, third.tic);
+  assert.deepEqual(deduplicateTargets(results), results);
+  assert.deepEqual(deduplicateTargets([{ ...triage, prior_tier: undefined }])[0].transitions, [recovered, promoted]);
+  assert.equal(deduplicateTargets([{ ...triage, prior_tier: undefined }])[0].prior_tier, 'T1');
+  assert.equal(data[0].name, 'Earlier revision');
 });
 
 test('verifies the exact UTF-8 payload before parsing and strips unknown fields', async () => {
@@ -659,7 +745,8 @@ test('bounds live catalog JSON by Content-Length, text length and UTF-8 bytes be
   assert.deepEqual(parsedOversize, []);
   connections[0].sendDirect(4);
   await until(() => engine.getState().targets.length === 1);
-  assert.deepEqual(engine.getState().targets, [row]);
+  assert.deepEqual(engine.getState().rawTargets, [row]);
+  assert.deepEqual(engine.getState().targets, deduplicateTargets([row]));
 });
 
 test('validates catalog target membership and retries until the expected distinct batches are present', async (t) => {
@@ -689,7 +776,7 @@ test('validates catalog target membership and retries until the expected distinc
   send(1);
   await until(() => engine.getState().targets.length > 0);
   assert.deepEqual(engine.getState().batches, batches);
-  assert.deepEqual(engine.getState().targets, validTargets);
+  assert.deepEqual(engine.getState().targets, deduplicateTargets(validTargets));
 
   clock.tick(4999);
   send(2);
@@ -705,7 +792,72 @@ test('validates catalog target membership and retries until the expected distinc
   send(4);
   await until(() => engine.getState().stats.accepted === 4);
   assert.equal(requests, 2);
-  assert.deepEqual(engine.getState().targets, validTargets);
+  assert.deepEqual(engine.getState().targets, deduplicateTargets(validTargets));
+});
+
+test('merges catalog flows without recounting named transitions, and discards invalid flow summaries', async (t) => {
+  const cycle = 't2-triage-v7-b01';
+  const batches = [{ ...batch(cycle), counts: { T3: 1, T2: 1 } }];
+  const move = transition(cycle, 'T2', 'T3', 'promoted_t3', UTC);
+  const raw = { ...target(cycle), tier: 'T3', disposition: move.disposition };
+  const hydrated = { ...raw, prior_tier: 'T2', transitions: [move] };
+  const flows = {
+    t1_to_t0: 0, t1_to_t2: 3, t1_to_t3: 0, t1_to_closed: 1,
+    t2_to_t3: 1, t2_to_closed: 1, t2_held: 0,
+    dispositions: { promoted_t3: 1, closed_ephemeris_drift: 1 },
+  };
+  const malformed = [
+    { ...flows, t2_to_closed: -1 }, { ...flows, t1_to_t2: 1.5 },
+    { ...flows, t1_to_t2: Number.MAX_SAFE_INTEGER + 1 }, { ...flows, t1_to_t2: '3' },
+    { ...flows, dispositions: { '<img src=x>': 1 } }, { ...flows, dispositions: { api_key_123: 1 } },
+    { ...flows, dispositions: { promoted_t3: -1 } }, { ...flows, dispositions: [] },
+    { ...flows, dispositions: JSON.parse('{"__proto__": 1}') },
+  ];
+  const { engine, clock, connections } = harness(t, {
+    streamUrl: 'https://offline.test/events',
+    fetchFn: async () => Response.json({
+      schema: 'cygnus.live_targets/1', run: 'v7', utc: utc(clock.nowFn()), n_batches: batches.length, batches,
+      targets: [hydrated, { ...target(cycle, 'invalid'), transitions: [{ ...move, disposition: '<svg>' }] }],
+      flows: malformed.length ? malformed.shift() : flows,
+    }),
+  });
+  engine.start();
+  const send = async (seq) => {
+    connections[0].sendDirect(seq, {
+      kind: 'delta', utc: utc(clock.nowFn()), current_cycle: cycle, n_batches: 1,
+      processed_targets: 2, tier_totals: { T2: 1, T3: 1 }, recent_batches: batches, targets: [raw],
+    });
+    await until(() => engine.getState().stats.accepted === seq);
+    await nextTurn();
+  };
+  const invalidCount = malformed.length;
+  for (let seq = 1; seq <= invalidCount; seq++) {
+    await send(seq);
+    const state = engine.getState();
+    assert.equal(state.targets.length, 1);
+    assert.equal(state.tierFlows.t1_to_t2, 0);
+    assert.equal(state.tierFlows.t2_to_closed, 0);
+    assert.deepEqual(state.tierFlows.dispositions, { promoted_t3: 1 });
+    clock.tick(5000);
+  }
+  await send(invalidCount + 1);
+  const state = engine.getState();
+  assert.deepEqual(state.rawTargets, [hydrated]);
+  assert.deepEqual(state.targets[0].transitions, [move]);
+  assert.deepEqual(state.tierFlows, { ...flows, t2_held: 1 });
+
+  const nextCycle = 't2-triage-v7-b02';
+  const promoted = { ...target(nextCycle, 'toi-late-target'), tier: 'T3', disposition: 'promoted_t3' };
+  connections[0].sendDirect(invalidCount + 2, {
+    kind: 'batch_done', utc: utc(clock.nowFn()), current_cycle: nextCycle, n_batches: 2, processed_targets: 3,
+    tier_totals: { T2: 1, T3: 2 }, recent_batches: [...batches, { ...batch(nextCycle), counts: { T3: 1 } }],
+    targets: [promoted],
+  });
+  await until(() => engine.getState().stats.accepted === invalidCount + 2);
+  const updated = engine.getState().tierFlows;
+  assert.equal(updated.t2_to_t3, 2);
+  assert.equal(updated.dispositions.promoted_t3, 2);
+  assert.equal(updated.t1_to_t2, flows.t1_to_t2);
 });
 
 test('uses the observatory data-stream-url when no streamUrl option is passed', (t) => {
@@ -857,12 +1009,17 @@ test('keeps recovery visible with its own batch counts while rollups count each 
   source.sendDirect(2, {
     utc: nextSweep.finished_utc, current_cycle: 'idle', kind: 'batch_done',
     processed_targets: 4, n_batches: 3, tier_totals: { T0: 1, T2: 2, T3: 1 },
-    recent_batches: [recovery, nextSweep, sweep], targets: [target(sweep.cycle), target(recovery.cycle)],
+    recent_batches: [recovery, nextSweep, sweep], targets: [
+      { ...target(sweep.cycle), tier: 'T1' }, target(recovery.cycle),
+    ],
   });
   await until(() => engine.getState().stats.accepted === 2);
   const state = engine.getState();
   assert.deepEqual(state.activeCycles, []);
-  assert.deepEqual(state.targets.map(row => row.batch), [sweep.cycle, recovery.cycle]);
+  assert.deepEqual(state.targets.map(row => row.batch), [recovery.cycle]);
+  assert.deepEqual(state.rawTargets.map(row => row.batch), [sweep.cycle, recovery.cycle]);
+  assert.equal(state.targets[0].prior_tier, 'T1');
+  assert.equal(state.tierFlows.t1_to_t2, 2);
   const series = state.rollups.historySeries;
   assert.deepEqual(series.map(row => row.cycle), [sweep.cycle, recovery.cycle, nextSweep.cycle]);
   assert.equal(series[1].shard, 'recovery');
@@ -875,6 +1032,60 @@ test('keeps recovery visible with its own batch counts while rollups count each 
   assert.deepEqual(state.rollups.day, { targets: 4, findings: 3, batches: 3 });
   assert.deepEqual(state.rollups.week, { targets: 4, findings: 3, batches: 3 });
   assert.deepEqual(state.rollups.project, { targets: 4, findings: 3, batches: 3, runs: 1 });
+});
+
+test('triage updates the roster and tier flows while 24H, 7D, and project retain unique target totals', async (t) => {
+  const { engine, connections } = harness(t, {
+    streamUrl: 'https://offline.test/events', fetchFn: async () => new Response(null, { status: 404 }),
+  });
+  const sweep = { ...batch('sweep-1000-v7-b42'), counts: { T0: 2, T1: 1, T2: 2 } };
+  const recovery = { ...batch('t1-recovery-v7-b01'), finished_utc: utc(NOW + 1000), counts: { T2: 1 } };
+  const triage = { ...batch('t2-triage-v7-b01'), finished_utc: utc(NOW + 2000), counts: { T3: 1, closed: 1, T2: 1 } };
+  const first = { ...target(sweep.cycle), tier: 'T1', disposition: null };
+  const second = { ...target(sweep.cycle, 'toi-second'), tier: 'T2', disposition: null };
+  const recovered = { ...first, batch: recovery.cycle, tier: 'T2', disposition: 'recovered_t2' };
+  const promoted = { ...first, batch: triage.cycle, tier: 'T3', disposition: 'promoted_t3' };
+  const closed = { ...second, batch: triage.cycle, tier: 'closed', disposition: 'closed_ephemeris_drift' };
+  const triageWorker = { ...worker(), stage: 'held_out', lane: 2 };
+
+  engine.start();
+  const source = connections[0];
+  source.sendDirect(1, {
+    current_cycle: sweep.cycle, workers: [worker(), triageWorker],
+    recent_events: [{ ...triageWorker, cycle: triage.cycle, updated_utc: UTC, slug: first.slug, tic: first.tic }],
+    processed_targets: 5, n_batches: 1, tier_totals: { T0: 2, T1: 1, T2: 2 },
+    recent_batches: [sweep], targets: [first, second],
+  });
+  await until(() => engine.getState().stats.accepted === 1);
+  assert.deepEqual(engine.getState().activeCycles, [triage.cycle]);
+
+  source.sendDirect(2, {
+    utc: triage.finished_utc, current_cycle: 'idle', kind: 'batch_done', processed_targets: 5, n_batches: 3,
+    tier_totals: { T0: 2, T2: 1, T3: 1, closed: 1 }, recent_batches: [triage, recovery, sweep],
+    targets: [promoted, closed, recovered],
+  });
+  await until(() => engine.getState().stats.accepted === 2);
+  const state = engine.getState();
+  assert.deepEqual(state.activeCycles, []);
+  assert.equal(state.processed, 5);
+  assert.deepEqual(state.tierTotals, { T0: 2, T2: 1, T3: 1, closed: 1 });
+  assert.deepEqual(state.targets.map(row => [row.tic, row.tier, row.prior_tier]), [
+    [first.tic, 'T3', 'T1'], [second.tic, 'closed', 'T2'],
+  ]);
+  assert.deepEqual(state.targets[0].transitions, [
+    transition(recovery.cycle, 'T1', 'T2', 'recovered_t2'), transition(triage.cycle, 'T2', 'T3', 'promoted_t3'),
+  ]);
+  assert.deepEqual(state.rawTargets, [first, second, recovered, promoted, closed]);
+  assert.deepEqual(state.tierFlows, {
+    t1_to_t0: 0, t1_to_t2: 1, t1_to_t3: 0, t1_to_closed: 0, t2_to_t3: 1, t2_to_closed: 1, t2_held: 1,
+    dispositions: { recovered_t2: 1, promoted_t3: 1, closed_ephemeris_drift: 1 },
+  });
+  assert.deepEqual(state.rollups.historySeries.map(row => [row.lane_kind, row.targets, row.newTargets, row.cumulativeTargets]), [
+    ['sweep', 5, 5, 5], ['t1_recovery', 1, 0, 5], ['t2_triage', 3, 0, 5],
+  ]);
+  assert.deepEqual(state.rollups.day, { targets: 5, findings: 3, batches: 3 });
+  assert.deepEqual(state.rollups.week, { targets: 5, findings: 3, batches: 3 });
+  assert.deepEqual(state.rollups.project, { targets: 5, findings: 2, batches: 3, runs: 1 });
 });
 
 test('rejects history when the SHA-256 digest is unavailable', async (t) => {
@@ -1454,9 +1665,9 @@ test('batch history snaps pointer and keyboard highlights to shard points and sh
 test('Astrolabe tier buttons filter plotted radar and globe targets even while pinned', async (t) => {
   const {byClass, draw, send} = await mountConsole(t, {reduced: true});
   await send(1, {targets: [
-    {...target(), slug: 'null-source', name: 'Null source', tier: 'T0', disposition: null},
-    {...target(), slug: 'candidate', name: 'Candidate', disposition: 'T2', ra_deg: 60, dec_deg: 20},
-    {...target(), slug: 'closed-source', name: 'Closed source', ra_deg: 120, dec_deg: 10},
+    {...target('cycle-1', 'null-source'), name: 'Null source', tier: 'T0', disposition: null},
+    {...target('cycle-1', 'candidate'), name: 'Candidate', disposition: 'T2', ra_deg: 60, dec_deg: 20},
+    {...target('cycle-1', 'closed-source'), name: 'Closed source', ra_deg: 120, dec_deg: 10},
   ]});
   const [filters] = byClass('cl-tier-filters');
   const [sky] = byClass('cl-sky');
@@ -1911,7 +2122,7 @@ test('resolves a replay hash when its live batch and target arrive in separate f
   assert.equal(byClass('cl-badge')[0].dataset.mode, 'replay');
   const cells = byClass('cl-punch-cell');
   assert.equal(cells.find(cell => cell.dataset.key === 'cycle-2/toi-5633-01').getAttribute('aria-pressed'), 'true');
-  assert.equal(cells.find(cell => cell.dataset.key === 'cycle-1/toi-5633-01').getAttribute('aria-pressed'), 'false');
+  assert.equal(cells.some(cell => cell.dataset.key === 'cycle-1/toi-5633-01'), false);
   assert.equal(byClass('cl-batch-button').find(button => button.title === 'cycle-2').getAttribute('aria-pressed'), 'true');
 });
 
@@ -2392,7 +2603,7 @@ test('Tabula Stellarum keeps interleaved Cloud and Colab columns in place during
   const completed = cycles.slice(0, 6).map((cycle, index) => ({
     ...batch(cycle), finished_utc: utc(NOW + index * 1000), counts: { T2: 2 },
   }));
-  const targets = cycles.slice(0, -1).map(cycle => target(cycle));
+  const targets = cycles.slice(0, -1).map(cycle => target(cycle, `toi-${cycle}`));
   await send(1, {
     current_cycle: cycles.at(-1), workers: [worker()], recent_batches: completed.reverse(),
   });
