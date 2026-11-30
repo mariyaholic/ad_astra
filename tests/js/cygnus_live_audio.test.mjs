@@ -792,13 +792,13 @@ test('rejects cross-origin manifest, audio and score links and refuses fetch red
   await settle();
   assert.equal(redirectReads, 0);
   assert.deepEqual(audio.getCatalog().tracks.map(track => track.id), [sirius]);
-  for (const id of [sirius, 'foreign-midi', 'unsafe-xml', 'credentials', 'missing']) {
+  for (const id of [nocturnus, 'foreign-midi', 'unsafe-xml', 'credentials', 'missing']) {
     assert.equal(await audio.selectTrack(id), false);
   }
   assert.deepEqual(fetched.map(({ url }) => new URL(url).pathname), [
     '/catalogues/published/manifest.json',
-    '/catalogues/published/cygnus-nocturne.ogg',
-    '/catalogues/published/cygnus-nocturne.m4a',
+    '/catalogues/published/sirius-light-of-heaven.ogg',
+    '/catalogues/published/sirius-light-of-heaven.m4a',
   ]);
   for (const { init } of fetched) {
     assert.equal(init.credentials, 'same-origin');
