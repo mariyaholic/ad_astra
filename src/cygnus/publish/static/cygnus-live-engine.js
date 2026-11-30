@@ -382,8 +382,7 @@ function tierFlowsFor(targets, rawTargets, batches, batchTimes, snapshot, elapse
       if (bucket === newer && inSnapshot.has(lane)) countOutcome(superseded, lane, inSnapshot.get(lane));
     }
   }
-  const namedCounts = {};
-  for (const [key, count] of Object.entries(baseline.counts)) addCount(namedCounts, key, count);
+  const namedCounts = { ...baseline.counts };
   for (const [key, count] of Object.entries(newer.counts)) addCount(namedCounts, key, count);
   for (const { cycle, counts: totals } of batches) {
     const byTier = FLOW_BY_TIER[batchLaneKind(cycle)];
@@ -426,14 +425,10 @@ function historyTierTotals(batches, flows) {
   };
   for (const [lane, outcomes] of Object.entries(FLOW_BY_TIER)) {
     const source = batchOriginTier(lane);
-    for (const [tier, flow] of Object.entries(outcomes)) {
-      if (tier === source) continue;
-      apply(source, tier, Math.min(flows[flow] ?? 0, named[flow] ?? 0));
-    }
-    for (const [tier, flow] of Object.entries(outcomes)) {
-      if (tier === source) continue;
-      apply(source, tier, (flows[flow] ?? 0) - Math.min(flows[flow] ?? 0, named[flow] ?? 0));
-    }
+    const transfers = Object.entries(outcomes).filter(([tier]) => tier !== source);
+    // Apply identified targets first when outcomes compete for the same source tier.
+    for (const [tier, flow] of transfers) apply(source, tier, Math.min(flows[flow] ?? 0, named[flow] ?? 0));
+    for (const [tier, flow] of transfers) apply(source, tier, Math.max(0, (flows[flow] ?? 0) - (named[flow] ?? 0)));
   }
   return totals;
 }
@@ -1043,15 +1038,19 @@ export function createLiveEngine({
     if (activeTarget && !findTarget(activeRun, activeTarget, activeTargetBatch, recorded)) pinTarget(null);
   }
 
+  function useTimeline(run, nextFrames, index, recorded = false) {
+    activeRun = run;
+    usingHistory = recorded;
+    frames = nextFrames;
+    seek(index);
+  }
+
   function followHead() {
     hold('LIVE');
-    const head = liveRing.at(-1);
-    const run = head?.run ?? null;
+    const run = liveRing.at(-1)?.run ?? null;
     if (activeRun !== run) pinTarget(null);
-    activeRun = run;
-    usingHistory = false;
-    frames = framesForRun(run);
-    seek(frames.length - 1);
+    const nextFrames = framesForRun(run);
+    useTimeline(run, nextFrames, nextFrames.length - 1);
   }
 
   function refreshTimeline() {
@@ -1286,9 +1285,7 @@ export function createLiveEngine({
     }
     armStaleTimer(age);
     if (direct) void refreshTargetCatalog(body);
-    if (body.kind === 'heartbeat' && sameTelemetryState(liveRing.at(-1), body)) {
-      return;
-    }
+    if (body.kind === 'heartbeat' && sameTelemetryState(liveRing.at(-1), body)) return;
     mergeLiveCatalog(body.run, body.recent_batches, body.targets);
     noteActiveCycles(body);
     liveRing.push(body);
@@ -1414,10 +1411,7 @@ export function createLiveEngine({
     if (!recorded && !nextFrames.length) return false;
     hold();
     if (activeRun !== run) pinTarget(null);
-    activeRun = run;
-    usingHistory = Boolean(recorded);
-    frames = nextFrames;
-    seek(0);
+    useTimeline(run, nextFrames, 0, Boolean(recorded));
     return true;
   }
 
@@ -1493,17 +1487,11 @@ export function createLiveEngine({
       if (batchIndex < 0 && !pinned && !hasLiveBatch(run, cycle)) return false;
       const targetIndex = pinned ? candidates.findIndex((frame) => frame.targets.some(
         (entry) => entry.batch === pinned.batch && entry.slug === pinned.slug)) : -1;
-      let index = candidates.length - 1;
-      if (!live) {
-        if (targetIndex >= 0) index = targetIndex;
-        else if (!pinned && batchIndex >= 0) index = batchIndex;
-      }
+      const replayIndex = targetIndex >= 0 ? targetIndex : pinned ? -1 : batchIndex;
+      const index = live || replayIndex < 0 ? candidates.length - 1 : replayIndex;
       hold(live && candidates[index] === liveRing.at(-1) ? 'LIVE' : 'PAUSED');
       if (activeRun !== run || pinned) pinTarget(pinned);
-      activeRun = run;
-      usingHistory = false;
-      frames = candidates;
-      seek(index);
+      useTimeline(run, candidates, index);
       if (cycle) activeBatch = cycle;
       notify();
       return true;
@@ -1548,9 +1536,8 @@ export function createLiveEngine({
       if (destroyed || cursorMode === 'REPLAY') return;
       autoHistory = false;
       refreshTimeline();
-      if (frames.length < 2) {
-        hold();
-      } else {
+      if (frames.length < 2) hold();
+      else {
         if (frameIndex >= frames.length - 1) seek(0);
         cursorMode = 'REPLAY';
         scheduleReplay();
