@@ -428,7 +428,8 @@ const expectedTracks = [
 
 test('shipped catalogue lists eleven celestial and ten frontier scores', () => {
   assert.equal(shippedCatalog.schema, 'cygnus.live_audio/1');
-  assert.equal(shippedCatalog.default_track, nocturnus);
+  assert.equal(shippedCatalog.default_track, sirius);
+  assert.deepEqual(shippedCatalog.opening_sequence, [sirius, 'neon-endless-dreamer', nocturnus]);
   assert.deepEqual(shippedCatalog.tracks.map(({ id, group }) => [id, group]),
     expectedTracks.map(([id, group]) => [id, group]));
 });
@@ -565,7 +566,7 @@ test('loads the sibling catalogue while suspended and fetches soundtrack bytes o
     { group_id: 'frontier_deities', label: 'Frontier Deities' },
   ]);
   assert.equal(catalogue.tracks.length, expectedTracks.length);
-  assert.equal(catalogue.activeTrackId, nocturnus);
+  assert.equal(catalogue.activeTrackId, sirius);
   assert.equal(catalogue.tracks[0].midi, new URL('static/audio/cygnus-nocturne.mid', originBase).href);
   assert.equal(catalogue.tracks[0].musicxml, new URL('static/audio/cygnus-nocturne.musicxml', originBase).href);
   assert.deepEqual(fetched.map(({ url }) => url), [new URL(manifestUrl, originBase).href]);
@@ -576,7 +577,7 @@ test('loads the sibling catalogue while suspended and fetches soundtrack bytes o
   win.dispatch('pointerdown');
   await settle();
   assert.equal(fetched.length, 2);
-  assert.match(fetched[1].url, /cygnus-nocturne\.(ogg|m4a)$/);
+  assert.match(fetched[1].url, /sirius-light-of-heaven\.(ogg|m4a)$/);
   assert.equal(audio.getState().loaded, true);
   assert.equal(instances[0].sources.length, 1);
 });
@@ -588,14 +589,14 @@ test('crossfades in 350 ms, releases the retiring source, and queues the latest 
 
   const ctx = instances[0];
   const first = ctx.sources[0];
-  assert.equal(await audio.selectTrack(sirius), true);
+  assert.equal(await audio.selectTrack(nocturnus), true);
   const second = ctx.sources[1];
   const end = ctx.currentTime + 0.35;
   assert.equal(first.stopTime, end);
   assert.deepEqual(first.connections[0].gain.calls.at(-1), ['lin', 0, end]);
   assert.deepEqual(second.connections[0].gain.calls.slice(-2), [['set', 0, ctx.currentTime], ['lin', 1, end]]);
   assert.equal(second.loop && second.started, true);
-  assert.equal(audio.getCatalog().activeTrackId, sirius);
+  assert.equal(audio.getCatalog().activeTrackId, nocturnus);
 
   const superseded = audio.selectTrack(pleiades);
   await settle();
@@ -627,17 +628,17 @@ test('aborts stale requests and ignores an obsolete response even if fetch resol
   let resolveStale;
   let readStale = 0;
   const { audio, instances, fetched } = catalogPlayer(t, {
-    fetchAudio: url => url.includes(sirius)
+    fetchAudio: url => url.includes('cygnus-nocturne')
       ? new Promise(resolve => { resolveStale = resolve; })
       : encodedScore(url),
   });
   audio.start();
   await settle();
 
-  const stale = audio.selectTrack(sirius);
+  const stale = audio.selectTrack(nocturnus);
   await settle();
   const staleRequest = fetched.at(-1);
-  assert.match(staleRequest.url, /sirius-light-of-heaven\./);
+  assert.match(staleRequest.url, /cygnus-nocturne\./);
   assert.equal(staleRequest.init.signal.aborted, false);
   assert.equal(await audio.selectTrack(betelgeuse), true);
   assert.equal(staleRequest.init.signal.aborted, true);
@@ -645,7 +646,7 @@ test('aborts stale requests and ignores an obsolete response even if fetch resol
   resolveStale({ ok: true, arrayBuffer: async () => { readStale++; return new ArrayBuffer(0); } });
   assert.equal(await stale, false);
   assert.equal(readStale, 0);
-  assert.equal(fetched.filter(({ url }) => url.includes(sirius)).length, 1);
+  assert.equal(fetched.filter(({ url }) => url.includes('cygnus-nocturne')).length, 1);
   assert.equal(audio.getCatalog().activeTrackId, betelgeuse);
   assert.equal(instances[0].sources.length, 2);
 });
@@ -658,7 +659,7 @@ test('serializes decoding when a newer track supersedes a decode already in prog
   const decode = ctx.decodeAudioData.bind(ctx);
   let finishDecode;
   ctx.decodeAudioData = bytes => new Promise(resolve => { finishDecode = () => resolve(decode(bytes)); });
-  const stale = audio.selectTrack(sirius);
+  const stale = audio.selectTrack(nocturnus);
   await settle();
   ctx.decodeAudioData = decode;
 
@@ -713,7 +714,7 @@ test('switching tracks while muted releases the playing loop and loads the new t
   assert.equal(previous.buffer.tag, fetched[1].url);
 
   assert.equal(audio.toggle(), false);
-  assert.equal(await audio.selectTrack(sirius), true);
+  assert.equal(await audio.selectTrack(nocturnus), true);
   assert.equal(previous.stopped, true);
   assert.equal(previous.buffer, null);
   assert.equal(previous.connections.length, 0);
@@ -723,15 +724,15 @@ test('switching tracks while muted releases the playing loop and loads the new t
   assert.equal(audio.toggle(), true);
   await settle();
   assert.equal(fetched.length, 3);
-  assert.match(fetched[2].url, /sirius-light-of-heaven\./);
+  assert.match(fetched[2].url, /cygnus-nocturne\./);
   assert.equal(context.sources.length, 2);
   const [, next] = context.sources;
   assert.equal(next.started, true);
   assert.equal(next.buffer.tag, fetched[2].url);
-  assert.equal(audio.getCatalog().activeTrackId, sirius);
+  assert.equal(audio.getCatalog().activeTrackId, nocturnus);
 
   assert.equal(audio.toggle(), false);
-  assert.equal(await audio.selectTrack(sirius), true);
+  assert.equal(await audio.selectTrack(nocturnus), true);
   assert.equal(next.stopped, false);
   assert.equal(fetched.length, 3);
 });
@@ -744,8 +745,8 @@ test('retunes stages, verification tiers, and transit cues to the active track',
   const frequencies = from => ctx.oscillators.slice(from).map(osc => osc.frequency.calls[0][1]);
   audio.playStageStep(1);
   audio.playFramePing({ tier: 'T1' });
-  const defaultPing = 587.33 * 1.25992;
-  assert.deepEqual(frequencies(0), [587.33 * 1.12246, defaultPing, defaultPing * 1.49831]);
+  const defaultPing = 659.25 * 1.25992;
+  assert.deepEqual(frequencies(0), [659.25 * 1.12246, defaultPing, defaultPing * 1.49831]);
 
   assert.equal(await audio.selectTrack(betelgeuse), true);
   ctx.currentTime += 0.4;
@@ -767,7 +768,8 @@ test('rejects cross-origin manifest, audio and score links and refuses fetch red
   assert.deepEqual(blocked.fetched, []);
   assert.equal(blocked.audio.getCatalog().activeTrackId, null);
 
-  const [defaultTrack, otherTrack] = shippedCatalog.tracks;
+  const defaultTrack = shippedCatalog.tracks.find(track => track.id === shippedCatalog.default_track);
+  const otherTrack = shippedCatalog.tracks.find(track => track.id !== shippedCatalog.default_track);
   let redirectReads = 0;
   const { audio, fetched } = catalogPlayer(t, {
     options: { manifestUrl: '/catalogues/published/manifest.json' },
@@ -789,14 +791,14 @@ test('rejects cross-origin manifest, audio and score links and refuses fetch red
   audio.start();
   await settle();
   assert.equal(redirectReads, 0);
-  assert.deepEqual(audio.getCatalog().tracks.map(track => track.id), [nocturnus]);
-  for (const id of [sirius, 'foreign-midi', 'unsafe-xml', 'credentials', 'missing']) {
+  assert.deepEqual(audio.getCatalog().tracks.map(track => track.id), [sirius]);
+  for (const id of [nocturnus, 'foreign-midi', 'unsafe-xml', 'credentials', 'missing']) {
     assert.equal(await audio.selectTrack(id), false);
   }
   assert.deepEqual(fetched.map(({ url }) => new URL(url).pathname), [
     '/catalogues/published/manifest.json',
-    '/catalogues/published/cygnus-nocturne.ogg',
-    '/catalogues/published/cygnus-nocturne.m4a',
+    '/catalogues/published/sirius-light-of-heaven.ogg',
+    '/catalogues/published/sirius-light-of-heaven.m4a',
   ]);
   for (const { init } of fetched) {
     assert.equal(init.credentials, 'same-origin');
@@ -880,3 +882,19 @@ test('EQ presets, synth parameters, clean-cut mix version, and DS4.1 alias work 
   assert.ok(instances[0].sources.length >= 2);
 });
 
+
+test('opening sequence plays Sirius -> Neon -> Nocturnus Cygni before resuming cohesive radio', () => {
+  const radio = createCohesiveRadio(shippedCatalog.tracks, {
+    random: () => 0,
+    openingSequence: shippedCatalog.opening_sequence,
+  });
+  radio.recordManualVisit(null, sirius);
+  assert.equal(radio.peekNext(sirius).track.id, 'neon-endless-dreamer');
+  const second = radio.advance(sirius);
+  assert.equal(second.track.id, 'neon-endless-dreamer');
+  assert.equal(radio.peekNext(second.track.id).track.id, nocturnus);
+  const third = radio.advance(second.track.id);
+  assert.equal(third.track.id, nocturnus);
+  const fourth = radio.advance(third.track.id);
+  assert.ok(fourth.track && ![sirius, 'neon-endless-dreamer', nocturnus].includes(fourth.track.id));
+});
