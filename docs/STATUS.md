@@ -240,6 +240,11 @@ repeat them merely because an older note lists them as open.
 
 ## Known limits
 
+- The 2026-11-30 T2 triage receipts record 139 holds and 116 closures. All 139
+  holds have inconclusive event-time prior art. The upgraded v7 notebook can
+  resume that ledger and search additional FFI sectors. Its archive controls
+  and local tests are complete. A hosted rerun and individual transit-time
+  reviews remain outstanding.
 - The reviewed T2 notebook is delivered as a local attachment. Its Drive kit
   was listed under `Cygnus/batches/higher-tiers-t2-v1-c3f37cbbb62b/`, but a
   shared rclone-client quota error (HTTP 403 `RATE_LIMIT_EXCEEDED`) blocked

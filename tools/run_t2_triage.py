@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import os
 import signal
-import sys
 from pathlib import Path
 from threading import Event, Thread
 
@@ -24,7 +23,9 @@ def main(argv=None):
     prf = parser.add_mutually_exclusive_group()
     prf.add_argument("--run-prf", dest="run_prf", action="store_true", default=True)
     prf.add_argument("--no-prf", dest="run_prf", action="store_false")
-    parser.add_argument("--exhaustive", action="store_true")
+    parser.add_argument("--exhaustive", action="store_true", help="Consider every unresolved defining dip for Stage B")
+    parser.add_argument("--no-hlsp", action="store_true",
+                        help="Restrict held-out discovery to the local 120-second SPOC index")
     parser.add_argument("--max-held-out-sectors", type=int, default=4, choices=range(5))
     parser.add_argument("--top-inconclusive", type=int, default=4)
     parser.add_argument("--exofop-max-age-hours", type=float, default=24, help="0 refreshes the CSV")
@@ -103,7 +104,7 @@ def main(argv=None):
             output_dir=output, batch_size=args.batch_size, max_batches=1 if args.once else args.max_batches,
             workers=args.workers, options=t2_triage.Options(
                 run_prf=args.run_prf, exhaustive=args.exhaustive, max_held_out_sectors=args.max_held_out_sectors,
-                top_inconclusive=args.top_inconclusive, purge_scratch=not args.keep_scratch,
+                top_inconclusive=args.top_inconclusive, purge_scratch=not args.keep_scratch, use_hlsp=not args.no_hlsp,
             ),
             stop=stop, exofop_max_age_hours=args.exofop_max_age_hours, notify=lambda text: print(text, flush=True),
         )

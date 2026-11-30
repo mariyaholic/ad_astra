@@ -269,6 +269,8 @@ def build_triage_argv(repo_dir, local, config, spoc_db, handback_paths, *, relay
     ]
     if config['TRIAGE_EXHAUSTIVE']:
         argv.append('--exhaustive')
+    if not config.get('TRIAGE_USE_HLSP', True):
+        argv.append('--no-hlsp')
     for path in handback_paths:
         argv.extend(['--drive-handbacks-dir', path])
     if relay:
@@ -372,6 +374,8 @@ def sync_triage_to_drive(local, drive_state, cygnus, *, live_ingest=False):
     for target in active.get('results', {}).values():
         register(active['cycle'], target)
     for entry in ledger.get('targets', {}).values():
+        for old in entry.get('history', []):
+            register(old['cycle'], old['target'], old['result_sha256'])
         register(entry['cycle'], entry['target'], entry['result_sha256'])
 
     # Copy older slug receipts before their bare folders can be reused.

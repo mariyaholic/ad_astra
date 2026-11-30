@@ -1,5 +1,13 @@
 # CYGNUS DATA SOURCES — Data-Gathering Reference
 
+On 2026-11-30, anonymous `Mast.Caom.Filtered` requests for 139 held TICs returned
+single-sector light curves under `mast:HLSP/qlp/` and `mast:HLSP/tess-spoc/`.
+The triage reader verified 1,064 quality-zero cadences with usable flux in QLP
+sector 7 for TIC 107782586 and 834 in TESS-SPOC sector 17 for TIC 47094691.
+Both products used barycentric TDB times and a measured cadence of about 1,800 seconds.
+The two pipelines supply different corrected-flux columns.
+[MAST QLP](https://archive.stsci.edu/hlsp/qlp) and [MAST TESS-SPOC](https://archive.stsci.edu/hlsp/tess-spoc).
+
 ## Public routing controls verified on 2026-11-26
 
 The cloud VM used anonymous access for these bounded requests. The research

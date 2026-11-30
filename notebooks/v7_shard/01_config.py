@@ -7,7 +7,8 @@ TRIAGE_BATCH_SIZE = 20
 TRIAGE_MAX_BATCHES = 0  # 0 drains the available inventory once.
 TRIAGE_WORKERS = 6
 TRIAGE_RUN_PRF = True  # Download and purge an event TPF when a calibrated fit is warranted.
-TRIAGE_EXHAUSTIVE = True  # Run all stages (Stage A gate + Stage B held-out photometry + Stage C PRF).
+TRIAGE_EXHAUSTIVE = True  # Consider every unresolved defining dip for Stage B. Stage C retains its PRF gate.
+TRIAGE_USE_HLSP = True  # Search MAST for FFI light curves when the local index has no unused sector.
 TRIAGE_MAX_HELD_OUT_SECTORS = 4
 TRIAGE_STATE_REL = "colab_runs/t2_triage_state"
 TRIAGE_HANDBACKS_RELS = ["batches", "handbacks", "colab_runs/shard1_state/handbacks"]
@@ -151,7 +152,7 @@ def validate_config(cfg):
 
     triage_keys = (
         'TRIAGE_BATCH_SIZE', 'TRIAGE_MAX_BATCHES', 'TRIAGE_WORKERS', 'TRIAGE_RUN_PRF',
-        'TRIAGE_EXHAUSTIVE', 'TRIAGE_MAX_HELD_OUT_SECTORS', 'TRIAGE_STATE_REL',
+        'TRIAGE_EXHAUSTIVE', 'TRIAGE_USE_HLSP', 'TRIAGE_MAX_HELD_OUT_SECTORS', 'TRIAGE_STATE_REL',
         'TRIAGE_HANDBACKS_RELS', 'TRIAGE_SPOC_LAST_SECTOR', 'TRIAGE_LIVE_INGEST',
     )
     for key in triage_keys:
@@ -166,7 +167,7 @@ def validate_config(cfg):
     ):
         if type(config[key]) is not int or not low <= config[key] <= high:
             raise ValueError(f'{key} must be an integer from {low} to {high}')
-    for key in ('TRIAGE_RUN_PRF', 'TRIAGE_EXHAUSTIVE', 'TRIAGE_LIVE_INGEST'):
+    for key in ('TRIAGE_RUN_PRF', 'TRIAGE_EXHAUSTIVE', 'TRIAGE_USE_HLSP', 'TRIAGE_LIVE_INGEST'):
         if type(config[key]) is not bool:
             raise ValueError(f'{key} must be a boolean')
     if not _is_relative_posix(config['TRIAGE_STATE_REL']) or not config['TRIAGE_STATE_REL'].startswith('colab_runs/'):

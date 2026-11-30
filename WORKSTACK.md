@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Colab T2 held-target triage
+
+From→To: codex.impl → codex.review
+Done: Verified 255 original receipts, categorized all 139 holds, added bounded FFI and Gaia follow-up, tightened event attribution and preserved prior attempts during automatic ledger upgrades.
+Next: A hosted Colab run using the upgraded revision can re-evaluate the holds. Event-time prior art needs individual published transit times and TTV review before promotion.
+Files: `src/cygnus/t2_triage.py`, `tools/run_t2_triage.py`, v7 notebook cells and generator, regression tests, and local `state/triage_research/FINDINGS.md`.
+Verify: The requested four suites passed 278 tests with seven optional dependency skips and all 285 with the science stack. The repository-wide offline suite passed 1,991 tests with five skipped and 37 deselected. Two live FFI controls and two GAVO mirror controls have local receipts. The copied ledger selected 139 holds and preserved all 116 closures.
+Blockers: none for the software upgrade.
+
 ## Resource-Use Hillclimb & Non-Colab Codebase Reduction
 
 From→To: gemini.tower → gemini.review   model: gemini-pro

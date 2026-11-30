@@ -922,3 +922,61 @@ def test_push_site_branch_fetches_explicit_remote_tracking_ref(tmp_path, monkeyp
     log = subprocess.run(['git', '--git-dir', str(remote), 'log', '--oneline', 'site'],
                          check=True, capture_output=True, text=True).stdout.splitlines()
     assert len(log) == 2
+
+
+def test_hlsp_flag_and_readout_across_rechecks(cells, tmp_path):
+    cfg = cells[1]['validate_config'](cells[1]['CONFIG'] | {'MODE': 't2_triage', 'TRIAGE_USE_HLSP': False})
+    argv = cells[3]['build_triage_argv'](tmp_path, tmp_path, cfg, tmp_path / 'db', [])
+    assert '--no-hlsp' in argv
+    with pytest.raises(ValueError, match='TRIAGE_USE_HLSP'):
+        cells[1]['validate_config'](cfg | {'TRIAGE_USE_HLSP': 'False'})
+    batches = []
+    for index, tier in enumerate(('T2', 'T3', 'incomplete')):
+        batches.append({'cycle': f't2-triage-v7-b0{index + 1}', 'elapsed_s': 1, 'counts': {tier: 1},
+                        'targets': [{'tic': 101, 'slug': 'old-name', 'tier': tier}]})
+    batches[-1]['diagnostics'] = {'tic:101': {'availability': 'not_tested', 'analyzed_sectors': 0}}
+    file = tmp_path / 'progress.json'
+    file.write_text(json.dumps({'batches': batches}))
+    text = cells[4]['summarize_triage'](file)
+    assert "Latest settled tier per identity {'T3': 1}" in text
+    assert "Latest batch Stage B availability {'not_tested': 1}, sectors analyzed 0" in text
+
+
+def test_mirror_checks_historical_held_receipt_digest(cells, tmp_path):
+    cygnus, local = tmp_path / 'Cygnus', tmp_path / 'local'
+    remote = cygnus / 'colab_runs/t2_triage_state'
+    remote.mkdir(parents=True)
+    local.mkdir()
+    entries = []
+    for batch, tier in (('t2-triage-v7-b01', 'T2'), ('t2-triage-v7-b02', 'T3')):
+        target = {'tic': 101, 'batch': batch, 'tier': tier}
+        rel = Path('reports', batch, 'tic-101', 'TRIAGE.json')
+        source = local / rel
+        source.parent.mkdir(parents=True)
+        source.write_bytes(json.dumps({'target': target, 'note': 'frozen'}).encode())
+        entries.append({'cycle': batch, 'target': target, 'result_sha256': hashlib.sha256(source.read_bytes()).hexdigest()})
+    entries[1]['history'] = [entries[0]]
+    ledger = {'schema': 'cygnus.t2_triage_ledger/1', 'targets': {'tic:101': entries[1]}, 'active': None}
+    (local / 't2_triage_ledger.json').write_text(json.dumps(ledger))
+    sync = cells[3]['sync_triage_to_drive']
+    sync(local, remote, cygnus)
+    rel = Path('reports/t2-triage-v7-b01/tic-101/TRIAGE.json')
+    assert (remote / rel).read_bytes() == (local / rel).read_bytes()
+    (local / rel).unlink()
+    (remote / rel).write_text(json.dumps({'target': entries[0]['target'], 'note': 'modified'}))
+    with pytest.raises(OSError, match='cannot verify'):
+        sync(local, remote, cygnus)
+
+
+def test_restore_first_drive_batch_discards_stale_uncommitted_progress(cells, tmp_path):
+    repo, cygnus = tmp_path / 'repo', tmp_path / 'Cygnus'
+    cfg = cells[1]['CONFIG']
+    remote = cygnus / cfg['TRIAGE_STATE_REL']
+    remote.mkdir(parents=True)
+    local = repo / 'state/t2_triage'
+    local.mkdir(parents=True)
+    (local / 't2_triage_progress.json').write_text('{"batches": [{"cycle": "old-vm"}]}')
+    ledger = {'schema': 'cygnus.t2_triage_ledger/1', 'targets': {}, 'active': None, 'checkpoint_progress': None}
+    (remote / 't2_triage_ledger.json').write_text(json.dumps(ledger))
+    cells[2]['restore_triage_state'](repo, cygnus, cfg)
+    assert not (local / 't2_triage_progress.json').exists()
