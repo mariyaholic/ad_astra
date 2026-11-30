@@ -68,11 +68,11 @@ def test_every_code_cell_compiles(notebook):
         compile(''.join(cell['source']), cell['id'], 'exec')
 
 
-def test_default_config_targets_gitlab_and_shard_1_of_2(cells):
+def test_default_config_targets_github_and_shard_1_of_2(cells):
     config = cells[1]['validate_config'](cells[1])
     assert config['MODE'] == 'sweep'
     assert cells[1]['validate_config']({key: value for key, value in config.items() if key != 'MODE'}) == config
-    assert config['REPO_URL'] == 'https://gitlab.com/mariyaholic-group/ad_astra.git'
+    assert config['REPO_URL'] == 'https://github.com/mariyaholic/ad_astra.git'
     assert config['SHARD'] == '1/2'
     assert config['START_BATCH'] == 101
     assert config['PREFIX'] == 'sweep-1000-v7-b'

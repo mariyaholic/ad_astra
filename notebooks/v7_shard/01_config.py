@@ -14,7 +14,7 @@ TRIAGE_HANDBACKS_RELS = ["batches", "colab_runs/shard1_state/handbacks"]
 TRIAGE_SPOC_LAST_SECTOR = 98  # Build the local index through this sector only if a reusable DB is unavailable.
 TRIAGE_LIVE_INGEST = False  # Also write peer snapshots under Cygnus/live_ingest/ when enabled.
 
-REPO_URL = 'https://gitlab.com/mariyaholic-group/ad_astra.git'
+REPO_URL = 'https://github.com/mariyaholic/ad_astra.git'
 GIT_REF = 'main'
 RECIPE = 'cloud/sweep_1000_batch.yaml'
 PREFIX = 'sweep-1000-v7-b'
