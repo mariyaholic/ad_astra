@@ -10,6 +10,7 @@ import {
   batchLaneKind, createLiveEngine, deduplicateTargets, parseDeepLink, formatDeepLink,
   TRIAGE_STAGE_COLUMN, TRIAGE_STAGE_LABEL,
 } from '../../src/cygnus/publish/static/cygnus-live-engine.js';
+import { buildTierFlows } from '../../src/cygnus/publish/static/cygnus-live-analytics.js';
 import { createXoVoice } from '../../src/cygnus/publish/static/cygnus-live-xo.js';
 
 const UTC = '2026-11-27T16:45:00Z';
@@ -860,6 +861,76 @@ test('merges catalog flows without recounting named transitions, and discards in
   assert.equal(updated.t1_to_t2, flows.t1_to_t2);
 });
 
+test('catalog accepts slug-only targets and keeps the last eight transitions', async (t) => {
+  const moves = Array.from({ length: 10 }, (_, i) =>
+    transition(`t2-triage-v7-b${i + 1}`, 'T2', 'T2', 'held_t2', utc(NOW + i * 1000)));
+  const cycle = moves.at(-1).batch;
+  const batches = [{ ...batch(cycle), counts: { T2: 1 } }];
+  const row = { ...target(cycle, 'slug-only'), tic: null, disposition: 'held_t2', source_url: null, transitions: moves };
+  assert.equal(validateFrameBody(frame(1, { targets: [row] }), verifyOptions).ok, false);
+  const { engine, connections } = harness(t, {
+    streamUrl: 'https://offline.test/events',
+    fetchFn: async () => Response.json({
+      schema: 'cygnus.live_targets/1', run: 'v7', utc: UTC, n_batches: 1, batches, targets: [row],
+    }),
+  });
+  engine.start();
+  connections[0].sendDirect(1, { current_cycle: cycle, recent_batches: batches, targets: [] });
+  await until(() => engine.getState().targets.length === 1);
+  const [retained] = engine.getState().targets;
+  assert.equal(retained.tic, null);
+  assert.equal(retained.slug, row.slug);
+  assert.deepEqual(retained.transitions, moves.slice(-8));
+});
+
+test('Sankey replaces a named hold with its later closure within and after a catalog snapshot', async (t) => {
+  const sweep = { ...batch('sweep-1000-v7-b01'), counts: { T2: 2 } };
+  const hold = { ...batch('t2-triage-v7-b01'), finished_utc: utc(NOW + 1000), counts: { T2: 1 } };
+  const close = { ...batch('t2-triage-v7-b02'), finished_utc: utc(NOW + 2000), counts: { closed: 1 } };
+  const held = { ...target(hold.cycle), disposition: 'held_t2' };
+  const closed = { ...held, batch: close.cycle, tier: 'closed', disposition: 'closed_ephemeris_drift' };
+  let refreshed = false;
+  const { engine, connections } = harness(t, {
+    streamUrl: 'https://offline.test/events',
+    fetchFn: async () => {
+      const batches = refreshed ? [sweep, hold, close] : [sweep, hold];
+      return Response.json({
+        schema: 'cygnus.live_targets/1', run: 'v7', utc: refreshed ? close.finished_utc : hold.finished_utc,
+        n_batches: batches.length, batches,
+        targets: refreshed ? [{ ...closed, transitions: [transition(hold.cycle, 'T2', 'T2', held.disposition)] }] : [held],
+        flows: refreshed
+          ? { t2_to_closed: 1, t2_held: 0, dispositions: { [closed.disposition]: 1 } }
+          : { t2_held: 1, dispositions: { [held.disposition]: 1 } },
+      });
+    },
+  });
+  const assertClosure = () => {
+    const state = engine.getState();
+    assert.equal(state.tierFlows.t2_held, 0);
+    assert.equal(state.tierFlows.t2_to_closed, 1);
+    assert.deepEqual(state.tierFlows.dispositions, { [closed.disposition]: 1 });
+    const { nodes } = buildTierFlows(state);
+    assert.deepEqual(nodes.filter(node => node.stage === 3 && node.count).map(node => [node.id, node.count]),
+      [['final_T2', 1], ['final_closed', 1]]);
+  };
+  engine.start();
+  const source = connections[0];
+  source.sendDirect(1, { current_cycle: hold.cycle, n_batches: 2, processed_targets: 2,
+    recent_batches: [hold], tier_totals: { T2: 2 }, targets: [] });
+  await until(() => engine.getState().rawTargets.length === 1);
+  assert.equal(engine.getState().tierFlows.t2_held, 1);
+  source.sendDirect(2, { utc: close.finished_utc, current_cycle: close.cycle, n_batches: 3, processed_targets: 2,
+    recent_batches: [close], tier_totals: { T2: 1, closed: 1 }, targets: [closed] });
+  await until(() => engine.getState().stats.accepted === 2);
+  assertClosure();
+
+  refreshed = true;
+  source.sendDirect(3, { utc: utc(NOW + 3000), current_cycle: close.cycle, n_batches: 3, processed_targets: 3,
+    recent_batches: [close], tier_totals: { T2: 1, closed: 1 }, targets: [closed] });
+  await until(() => engine.getState().rawTargets.some(row => row.transitions?.length));
+  assertClosure();
+});
+
 test('uses the observatory data-stream-url when no streamUrl option is passed', (t) => {
   const streamUrl = 'https://live.example.test/events';
   Object.defineProperty(globalThis, 'document', {
@@ -1272,7 +1343,7 @@ async function mountConsole(t, {
   const globals = {
     window,
     document: Object.assign(new EventTarget(), {
-      baseURI: location.href, location, hidden: false, defaultView: window, createElement: tag => new Element(tag),
+      baseURI: location.href, location, hidden: false, defaultView: window, body: root, createElement: tag => new Element(tag),
       createElementNS: (_namespace, tag) => new Element(tag), querySelectorAll: () => [],
     }),
     EventSource: fakeEventSource(connections),
@@ -1644,6 +1715,64 @@ test('unique punch cards debit superseded sweep and recovery cells and preserve 
   }
 });
 
+test('an incomplete retry stays in ALL without replacing a completed T2 or creating a transition', async (t) => {
+  const { byClass, draw, send } = await mountConsole(t, { reduced: true, direct: true });
+  const now = Date.now();
+  const sweep = { ...batch('sweep-1000-v7-b01'), finished_utc: utc(now - 20_000), counts: { T2: 1 } };
+  const retry = { ...batch('t2-triage-v7-b01'), finished_utc: utc(now - 10_000), counts: { incomplete: 1 } };
+  const completed = { ...target(sweep.cycle), disposition: null };
+  const incomplete = { ...completed, batch: retry.cycle, tier: 'incomplete', disposition: 'incomplete' };
+  await send(1, { current_cycle: retry.cycle, n_batches: 2, tier_totals: { T2: 1 },
+    recent_batches: [sweep, retry], targets: [completed, incomplete] });
+  const [winner] = deduplicateTargets([completed, incomplete]);
+  assert.equal(winner.batch, sweep.cycle);
+  assert.deepEqual(winner.transitions, []);
+  assert.deepEqual(winner.seen_batches, [sweep.cycle, retry.cycle]);
+  assert.deepEqual(byClass('cl-punch-cell').map(cell => cell.dataset.outcome), ['T2']);
+  assert.equal(byClass('cl-punch-summary').length, 0);
+
+  byClass('cl-punch-mode')[0].children[1].dispatchEvent(new Event('click'));
+  draw();
+  const cells = byClass('cl-punch-cell');
+  assert.deepEqual(cells.map(cell => cell.dataset.outcome), ['T2', 'incomplete']);
+  assert.doesNotMatch(cells[1].getAttribute('aria-label'), /T2 → incomplete/);
+});
+
+test('catalog history restores the named sweep cell in ALL and debits it in UNIQUE', async (t) => {
+  const now = Date.now();
+  const sweep = { ...batch('sweep-1000-v7-b01'), finished_utc: utc(now - 20_000), counts: { T0: 1, T1: 1 } };
+  const triage = { ...batch('t2-triage-v7-b01'), finished_utc: utc(now - 10_000), counts: { T3: 1 } };
+  const winner = { ...target(triage.cycle), tier: 'T3', disposition: 'promoted_t3', history: [
+    { batch: sweep.cycle, tier: 'T1', disposition: null },
+    { batch: triage.cycle, tier: 'T3', disposition: 'promoted_t3' },
+  ] };
+  const { byClass, draw, send, window } = await mountConsole(t, {
+    reduced: true, direct: true,
+    fetchFn: async url => new URL(url).pathname === '/targets' ? Response.json({
+      schema: 'cygnus.live_targets/1', run: 'v7', utc: utc(now), n_batches: 2,
+      batches: [sweep, triage], targets: [winner],
+    }) : new Response(null, { status: 404 }),
+  });
+  await send(1, { current_cycle: triage.cycle, n_batches: 2, tier_totals: { T0: 1, T3: 1 },
+    recent_batches: [triage], targets: [] });
+  await until(() => { draw(); return byClass('cl-punch-cell').length === 1; });
+  assert.deepEqual(byClass('cl-punch-summary').map(cell => cell.dataset.outcome), ['T0']);
+
+  byClass('cl-punch-mode')[0].children[1].dispatchEvent(new Event('click'));
+  draw();
+  const [historical, current] = byClass('cl-punch-cell');
+  assert.equal(historical.dataset.outcome, 'T1');
+  assert.match(historical.getAttribute('aria-label'), /TOI-5633\.01 · TIC 119131709 · T1/);
+  historical.dispatchEvent(new Event('click'));
+  draw();
+  assert.equal(historical.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(parseDeepLink(window.location.hash), {
+    run: 'v7', batch: sweep.cycle, target: winner.slug, mode: 'live',
+  });
+  assert.equal(current.dataset.outcome, 'T3');
+  assert.deepEqual(byClass('cl-punch-summary').map(cell => cell.dataset.outcome), ['T0']);
+});
+
 test('full console opens its field guide and routes analytics selections back to both instruments', async (t) => {
   const { byClass, draw, send, window, destroy } = await mountConsole(t, { reduced: true });
   const click = control => {
@@ -1651,6 +1780,7 @@ test('full console opens its field guide and routes analytics selections back to
     draw();
   };
   const [wikiButton] = byClass('cl-wiki-toggle');
+  click(byClass('cl-xo-begin')[0]);
   assert.equal(wikiButton.getAttribute('aria-label'), 'Open Observatory Wiki & Field Guide');
   assert.strictEqual(wikiButton.parentNode.children.at(-2), byClass('cl-xo-toggle')[0]);
   for (const tag of ['input', 'textarea', 'select']) {
@@ -1706,6 +1836,47 @@ test('full console opens its field guide and routes analytics selections back to
   destroy();
   assert.equal(byClass('cl-wiki').length, 0);
   assert.equal(byClass('cl-analytics').length, 0);
+});
+
+test('the briefing, Wiki, Analytics, and pending or mounted Cupola share one overlay guard', async (t) => {
+  const { byClass, window } = await mountConsole(t, { reduced: true, direct: true });
+  const click = control => control.dispatchEvent(new Event('click'));
+  const [welcome] = byClass('cl-xo-welcome');
+  const [wikiButton] = byClass('cl-wiki-toggle');
+  const [analyticsButton] = byClass('cl-analytics-open');
+  const [cupolaButton] = byClass('cl-cupola-toggle');
+  const shortcut = () => dispatchTargetedEvent(window, document.activeElement, 'keydown', { key: 'w' });
+
+  assert.equal(welcome.hidden, false);
+  assert.equal(shortcut().defaultPrevented, false);
+  for (const button of [wikiButton, analyticsButton, cupolaButton]) click(button);
+  assert.equal(byClass('cl-wiki').length + byClass('cl-analytics').length, 0);
+  assert.equal(cupolaButton.getAttribute('aria-pressed'), 'false');
+
+  click(byClass('cl-xo-begin')[0]);
+  click(cupolaButton);
+  assert.equal(cupolaButton.getAttribute('aria-pressed'), 'true');
+  assert.equal(byClass('cl-cupola').length, 0);
+  for (const button of [wikiButton, analyticsButton, byClass('cl-xo-toggle')[0]]) click(button);
+  await until(() => byClass('cl-cupola').length === 1);
+  assert.equal(welcome.hidden, true);
+  assert.equal(byClass('cl-wiki').length + byClass('cl-analytics').length, 0);
+  click(wikiButton);
+  assert.equal(byClass('cl-wiki').length, 0);
+  click(cupolaButton);
+  assert.equal(byClass('cl-cupola').length, 0);
+
+  click(cupolaButton);
+  click(cupolaButton);
+  assert.equal(shortcut().defaultPrevented, true);
+  await nextTurn();
+  assert.equal(byClass('cl-wiki')[0].hidden, false);
+  assert.equal(byClass('cl-cupola').length, 0);
+  click(analyticsButton);
+  assert.equal(byClass('cl-analytics').length, 0);
+  click(byClass('cl-wiki-close')[0]);
+  click(analyticsButton);
+  assert.equal(byClass('cl-analytics')[0].hidden, false);
 });
 
 test('batch history snaps pointer and keyboard highlights to shard points and shows progress marks', async (t) => {

@@ -10,6 +10,8 @@ const SSE_SCHEMA = 'cygnus.live_frame/3';
 const TARGETS_SCHEMA = 'cygnus.live_targets/1';
 const MAX_TARGETS_BYTES = 2 * 1024 * 1024;
 const MAX_RAW_TARGETS = 4096;
+const MAX_TARGET_TRANSITIONS = 8;
+const MAX_CATALOG_HISTORY = 40;
 const HISTORY_SCHEMA = 'cygnus.live_history/1';
 const CHUNK_SCHEMA = 'cygnus.live_history_chunk/1';
 const RUN = /^[a-zA-Z0-9_-]{1,32}$/;
@@ -156,13 +158,15 @@ function publicTargetSource(value) {
     !SENSITIVE_LABEL.test(value.split('/reports/')[1]?.replaceAll('/', ' ') ?? '');
 }
 
-function sanitizeTarget(value) {
+function sanitizeTarget(value, { catalog = false } = {}) {
   if (!isRecord(value)) return null;
   const {
-    slug, name, tic, batch, ra_deg, dec_deg, frame, epoch, tier, disposition,
+    slug, name, batch, ra_deg, dec_deg, frame, epoch, tier, disposition,
     depth_ppm, depth_err_ppm, event_bjd, time_scale, tmag, period_days, loc, source_url,
   } = value;
-  if (!matches(slug, TARGET_SLUG) || SENSITIVE_LABEL.test(slug) || !label(name, 80) || !integer(tic, 1) ||
+  const tic = catalog ? value.tic ?? null : value.tic;
+  if (!matches(slug, TARGET_SLUG) || SENSITIVE_LABEL.test(slug) || !label(name, 80) ||
+      !(integer(tic, 1) || (catalog && tic === null)) ||
       !validCycle(batch) || !ra(ra_deg) || !dec(dec_deg) ||
       frame !== 'ICRS' || epoch !== 'J2015.5' || time_scale !== 'BJD_TDB' ||
       !TIERS.has(tier) || !nullable(disposition, (item) => label(item, 64)) ||
@@ -179,8 +183,15 @@ function sanitizeTarget(value) {
     target.prior_tier = value.prior_tier;
   }
   if (Object.hasOwn(value, 'transitions')) {
-    target.transitions = sanitizeList(value.transitions, 8, sanitizeTransition);
+    const transitions = catalog && Array.isArray(value.transitions)
+      ? value.transitions.slice(-MAX_TARGET_TRANSITIONS) : value.transitions;
+    target.transitions = sanitizeList(transitions, MAX_TARGET_TRANSITIONS, sanitizeTransition);
     if (!target.transitions) return null;
+  }
+  if (catalog && Array.isArray(value.history)) {
+    target.history = value.history.slice(-MAX_CATALOG_HISTORY).filter(row => isRecord(row) &&
+      validCycle(row.batch) && TIERS.has(row.tier) && nullable(row.disposition, item => label(item, 64)))
+      .map(({ batch, tier, disposition }) => ({ batch, tier, disposition }));
   }
   return target;
 }
@@ -188,6 +199,28 @@ function sanitizeTarget(value) {
 export const targetIdentity = (target) => integer(target.tic, 1) ? `tic:${target.tic}` : `slug:${target.slug}`;
 const batchIndex = (batch) => /-b(\d+)$/.exec(batch)?.[1] ?? '';
 const batchOriginTier = (kind) => kind === 't2_triage' ? 'T2' : kind === 't1_recovery' ? 'T1' : null;
+
+function catalogTargetRows(catalog) {
+  const targets = [...(catalog?.values() ?? [])];
+  if (!targets.some(target => target.history?.length)) return targets;
+  const historical = [];
+  const key = (batch, target) => `${batch}/${targetIdentity(target)}`;
+  const known = new Set(targets.map(target => key(target.batch, target)));
+  for (const target of [...targets].reverse()) {
+    for (const row of [...(target.history ?? [])].reverse()) {
+      const id = key(row.batch, target);
+      if (known.has(id)) continue;
+      known.add(id);
+      // History supplies batch outcomes. The current row supplies target identity and position.
+      historical.push({
+        slug: target.slug, name: target.name, tic: target.tic,
+        ra_deg: target.ra_deg, dec_deg: target.dec_deg, frame: target.frame, epoch: target.epoch,
+        time_scale: target.time_scale, ...row,
+      });
+    }
+  }
+  return historical.reverse().concat(targets);
+}
 
 function compareBatchRank(a, b) {
   return LANE_PRIORITY[batchLaneKind(a)] - LANE_PRIORITY[batchLaneKind(b)] ||
@@ -212,24 +245,28 @@ export function deduplicateTargets(targets, batchTimes = new Map()) {
   }
   return Array.from(groups.values(), (entries) => {
     entries.sort((a, b) => compareBatchRank(a.target.batch, b.target.batch) || a.index - b.index);
-    const winner = entries.at(-1).target;
+    const winner = (entries.findLast(({ target }) => target.tier !== 'incomplete') ?? entries.at(-1)).target;
     const events = new Map();
     const batches = new Set();
     let previousTier = null;
     const addEvent = (event) => {
       const key = JSON.stringify([event.batch, event.from_tier, event.to_tier, event.disposition, event.utc]);
       if (!events.has(key)) events.set(key, event);
-      batches.add(event.batch);
     };
     for (const { target } of entries) {
       for (const batch of target.seen_batches ?? []) batches.add(batch);
       const explicit = target.transitions ?? [];
-      for (const event of explicit) addEvent(event);
+      for (const event of explicit) {
+        batches.add(event.batch);
+        if (event.from_tier !== 'incomplete' && event.to_tier !== 'incomplete') addEvent(event);
+      }
       if (target.batch) batches.add(target.batch);
+      if (target.tier === 'incomplete') continue;
       const lane = batchLaneKind(target.batch);
-      const from = previousTier ?? target.prior_tier ?? batchOriginTier(lane);
-      const alreadyRecorded = explicit.some(event => event.batch === target.batch && event.to_tier === target.tier);
-      if (target.batch && TIERS.has(from) && TIERS.has(target.tier) && !alreadyRecorded &&
+      const from = batchOriginTier(lane) ?? previousTier ?? target.prior_tier;
+      const alreadyRecorded = explicit.some(event =>
+        event.batch === target.batch && event.to_tier === target.tier && event.from_tier !== 'incomplete');
+      if (target.batch && TIERS.has(from) && from !== 'incomplete' && TIERS.has(target.tier) && !alreadyRecorded &&
           (from !== target.tier || (lane === 't2_triage' && from === 'T2'))) {
         addEvent({
           batch: target.batch, from_tier: from, to_tier: target.tier,
@@ -247,14 +284,14 @@ export function deduplicateTargets(targets, batchTimes = new Map()) {
         (event.disposition !== other.disposition || event.utc !== other.utc))),
       event => event.batch, event => event.utc ?? batchTimes.get(event.batch),
     );
-    const first = entries[0].target;
+    const first = (entries.find(({ target }) => target.tier !== 'incomplete') ?? entries[0]).target;
     const initialTier = first.prior_tier ?? (first.transitions?.length ? null :
       batchOriginTier(batchLaneKind(first.batch)) ?? first.tier);
     const tierHistory = [
       initialTier, ...transitions.flatMap(event => [event.from_tier, event.to_tier]),
       ...entries.map(({ target }) => target.tier),
     ];
-    const prior_tier = tierHistory.find(tier => TIERS.has(tier) && tier !== winner.tier) ?? null;
+    const prior_tier = tierHistory.find(tier => TIERS.has(tier) && tier !== 'incomplete' && tier !== winner.tier) ?? null;
     const seen_batches = orderTargetHistory([...batches], batch => batch, batch => batchTimes.get(batch));
     return { ...winner, prior_tier, transitions, seen_batches, lane_kind: batchLaneKind(winner.batch) };
   });
@@ -266,42 +303,66 @@ const addCount = (counts, key, value) => {
   counts[key] = Math.min(Number.MAX_SAFE_INTEGER, (counts[key] ?? 0) + value);
 };
 
-const targetProvenance = (row) => Object.fromEntries(['prior_tier', 'transitions']
+const targetProvenance = (row) => Object.fromEntries(['prior_tier', 'transitions', 'history']
   .filter(key => Object.hasOwn(row, key)).map(key => [key, row[key]]));
 
-function tierFlowsFor(targets, rawTargets, batches, snapshot) {
+function tierFlowsFor(targets, rawTargets, batches, batchTimes, snapshot) {
   const baseline = { counts: {}, dispositions: new Map() };
   const newer = { counts: {}, dispositions: new Map() };
+  const superseded = { counts: {}, dispositions: new Map() };
   const scope = batch => snapshot?.cycles.has(batch) ? baseline : newer;
   const covered = new Map();
+  const named = new Map();
   const cover = (batch, tier, id) => {
     const key = `${batch}/${tier}`;
     if (!covered.has(key)) covered.set(key, new Set());
     covered.get(key).add(id);
   };
-  for (const target of rawTargets) cover(target.batch, target.tier, targetIdentity(target));
+  const recordOutcome = (id, row) => {
+    if (!named.has(id)) named.set(id, new Map());
+    const outcomes = named.get(id);
+    const previous = outcomes.get(row.batch);
+    outcomes.set(row.batch, previous?.tier === row.tier
+      ? { ...row, disposition: row.disposition ?? previous.disposition, utc: row.utc ?? previous.utc } : row);
+  };
   for (const target of targets) {
     const id = targetIdentity(target);
-    const counted = new Set();
-    const labeled = new Set();
-    for (const { batch, from_tier, to_tier, disposition } of target.transitions) {
+    for (const { batch, from_tier, to_tier, disposition, utc } of target.transitions) {
       cover(batch, to_tier, id);
-      const byTier = from_tier === 'T1' ? FLOW_BY_TIER.t1_recovery :
-        from_tier === 'T2' ? FLOW_BY_TIER.t2_triage : null;
-      const flow = byTier?.[to_tier];
-      if (flow === 't2_held' && batchLaneKind(batch) !== 't2_triage') continue;
-      if (!flow) continue;
-      const { counts, dispositions } = scope(batch);
-      const key = `${batch}/${flow}`;
-      if (!counted.has(key)) {
-        addCount(counts, flow, 1);
-        counted.add(key);
+      if (from_tier === batchOriginTier(batchLaneKind(batch))) {
+        recordOutcome(id, { batch, tier: to_tier, disposition, utc });
       }
-      const labelKey = `${key}/${disposition}`;
-      if (disposition !== null && !labeled.has(labelKey)) {
-        dispositions.set(disposition, (dispositions.get(disposition) ?? 0) + 1);
-        labeled.add(labelKey);
-      }
+    }
+  }
+  for (const target of rawTargets) {
+    const { batch, tier, disposition } = target;
+    const id = targetIdentity(target);
+    cover(batch, tier, id);
+    if (tier !== 'incomplete' && batchOriginTier(batchLaneKind(batch))) {
+      recordOutcome(id, { batch, tier, disposition });
+    }
+  }
+  const countOutcome = ({ counts, dispositions }, lane, { tier, disposition }) => {
+    const flow = FLOW_BY_TIER[lane][tier];
+    if (!flow) return;
+    addCount(counts, flow, 1);
+    if (disposition != null) dispositions.set(disposition, (dispositions.get(disposition) ?? 0) + 1);
+  };
+  const outcomeTime = row => row.utc ?? batchTimes.get(row.batch) ?? '';
+  for (const outcomes of named.values()) {
+    const latest = new Map();
+    const inSnapshot = new Map();
+    const ordered = [...outcomes.values()].sort((a, b) =>
+      compareBatchRank(a.batch, b.batch) || outcomeTime(a).localeCompare(outcomeTime(b)));
+    for (const row of ordered) {
+      const lane = batchLaneKind(row.batch);
+      latest.set(lane, row);
+      if (scope(row.batch) === baseline) inSnapshot.set(lane, row);
+    }
+    for (const [lane, row] of latest) {
+      const bucket = scope(row.batch);
+      countOutcome(bucket, lane, row);
+      if (bucket === newer && inSnapshot.has(lane)) countOutcome(superseded, lane, inSnapshot.get(lane));
     }
   }
   for (const { cycle, counts: totals } of batches) {
@@ -311,13 +372,14 @@ function tierFlowsFor(targets, rawTargets, batches, snapshot) {
       addCount(scope(cycle).counts, flow, Math.max(0, anonymous));
     }
   }
-  // Count evidence shared with the catalog once, then add results from batches outside its snapshot.
+  // Remove known outcomes replaced after the snapshot before adding later results.
   const counts = Object.fromEntries(Array.from(FLOW_KEYS, key =>
-    [key, Math.max(baseline.counts[key] ?? 0, snapshot?.flows[key] ?? 0)]));
+    [key, Math.max(baseline.counts[key] ?? 0, (snapshot?.flows[key] ?? 0) - (superseded.counts[key] ?? 0))]));
   for (const [key, count] of Object.entries(newer.counts)) addCount(counts, key, count);
   const dispositions = baseline.dispositions;
   for (const [key, count] of Object.entries(snapshot?.flows.dispositions ?? {})) {
-    dispositions.set(key, Math.max(count, dispositions.get(key) ?? 0));
+    const remaining = count - (superseded.dispositions.get(key) ?? 0);
+    if (remaining > (dispositions.get(key) ?? 0)) dispositions.set(key, remaining);
   }
   for (const [key, count] of newer.dispositions) {
     dispositions.set(key, Math.min(Number.MAX_SAFE_INTEGER, (dispositions.get(key) ?? 0) + count));
@@ -765,14 +827,14 @@ export function createLiveEngine({
       a.finished_utc.localeCompare(b.finished_utc) || CYCLE_ORDER.compare(a.cycle, b.cycle) ||
       a.cycle.localeCompare(b.cycle, 'en'));
     const batchTimes = new Map(batches.map(batch => [batch.cycle, batch.finished_utc]));
-    const targetRows = recorded?.targets ?? Array.from(catalog?.liveTargetCatalog.values() ?? []);
+    const targetRows = recorded?.targets ?? catalogTargetRows(catalog?.liveTargetCatalog);
     const targets = deduplicateTargets(targetRows, batchTimes);
     const rawTargets = orderTargetHistory([...targetRows], target => target.batch, target => batchTimes.get(target.batch))
       .slice(-MAX_RAW_TARGETS);
     const elapsedCycles = completedBatches && new Set(completedBatches.map(batch => batch.cycle));
     const flowRows = elapsedCycles ? targetRows.filter(target => elapsedCycles.has(target.batch)) : targetRows;
     const tierFlows = tierFlowsFor(elapsedCycles ? deduplicateTargets(flowRows, batchTimes) : targets,
-      flowRows, completedBatches ?? batches, recorded ? null : catalog?.flowSnapshot);
+      flowRows, completedBatches ?? batches, batchTimes, recorded ? null : catalog?.flowSnapshot);
     const activeCycles = recorded || !catalog ? [] : Array.from(catalog.activeCycles.values())
       .filter(cycle => !catalog.liveBatchCatalog.has(cycle)).sort(CYCLE_ORDER.compare);
     return structuredClone({
@@ -812,13 +874,13 @@ export function createLiveEngine({
   }
 
   function findTarget(run, slug, batch, recorded = null) {
-    const targets = liveCatalogs.get(run)?.liveTargetCatalog;
+    const catalog = liveCatalogs.get(run)?.liveTargetCatalog;
     if (batch != null) {
-      return recorded
-        ? recorded.targets.find((entry) => entry.slug === slug && entry.batch === batch)
-        : targets?.get(`${batch}/${slug}`);
+      const matchesTarget = entry => entry.slug === slug && entry.batch === batch;
+      if (recorded) return recorded.targets.find(matchesTarget);
+      return catalog?.get(`${batch}/${slug}`) ?? catalogTargetRows(catalog).find(matchesTarget);
     }
-    const rows = recorded?.targets ?? [...(targets?.values() ?? [])];
+    const rows = recorded?.targets ?? catalogTargetRows(catalog);
     const match = rows.findLast((entry) => entry.slug === slug);
     if (!match) return;
     const id = targetIdentity(match);
@@ -829,7 +891,8 @@ export function createLiveEngine({
     const catalog = liveCatalogs.get(run);
     return Boolean(catalog && (catalog.liveBatchCatalog.has(cycle) ||
       Array.from(catalog.activeCycles.values()).includes(cycle) ||
-      Array.from(catalog.liveTargetCatalog.values()).some((target) => target.batch === cycle)));
+      [...catalog.liveTargetCatalog.values()].some(target =>
+        target.batch === cycle || target.history?.some(row => row.batch === cycle))));
   }
 
   function pinTarget(target) {
@@ -956,9 +1019,12 @@ export function createLiveEngine({
       const prior = versions.get(key);
       const sameTic = existing?.tic === target.tic;
       if (version && prior === null) {
-        if (sameTic) {
+        const provenanceKey = `provenance/${key}`;
+        if (sameTic && newerThan(versions.get(provenanceKey))) {
+          versions.set(provenanceKey, version);
           // Signed telemetry owns the row. The catalog can supply omitted provenance.
-          const enriched = { ...existing, ...targetProvenance(target), ...targetProvenance(existing) };
+          const enriched = { ...existing, ...targetProvenance(target), ...targetProvenance(existing),
+            ...(target.history ? { history: target.history } : {}) };
           if (JSON.stringify(enriched) !== JSON.stringify(existing)) {
             liveTargetCatalog.set(key, enriched);
             changed = true;
@@ -1037,7 +1103,7 @@ export function createLiveEngine({
       const batches = data.batches.map(sanitizeBatch).filter(Boolean);
       const batchCycles = new Set(batches.map(batch => batch.cycle));
       const existingBatches = liveCatalogs.get(body.run)?.liveBatchCatalog;
-      const targets = data.targets.map(sanitizeTarget).filter(target =>
+      const targets = data.targets.map(row => sanitizeTarget(row, { catalog: true })).filter(target =>
         target && (batchCycles.has(target.batch) || existingBatches?.has(target.batch)));
       const flows = Object.hasOwn(data, 'flows') ? sanitizeFlows(data.flows) : undefined;
       success = batchCycles.size >= body.n_batches && flows !== null;

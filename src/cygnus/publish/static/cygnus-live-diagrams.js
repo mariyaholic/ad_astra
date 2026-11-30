@@ -195,7 +195,7 @@ function targetLabel(target, includeDisposition = true) {
 
 function targetTransitions(target) {
   if (target.transitions?.length) return target.transitions;
-  return target.prior_tier && target.prior_tier !== target.tier
+  return target.tier !== 'incomplete' && target.prior_tier && target.prior_tier !== target.tier
     ? [{from_tier: target.prior_tier, to_tier: target.tier, disposition: target.disposition}] : [];
 }
 
@@ -2002,7 +2002,7 @@ function modelFor(state, cardMode = 'deduped') {
     const seen = record?.seen_batches ?? [];
     const through = seen.indexOf(target.batch);
     const transitions = record?.transitions?.filter(step => seen.indexOf(step.batch) <= through);
-    return transitions?.length ? {...target, transitions} : target;
+    return transitions ? {...target, transitions} : target;
   }) : targets;
   const pending = new Set([...cardTargets.map(target => target.batch), ...list(state.activeCycles)]);
   const pendingOrder = [...pending].filter(Boolean).sort((a, b) => CYCLE_ORDER.compare(a, b) || a.localeCompare(b, 'en'));
@@ -2018,10 +2018,9 @@ function modelFor(state, cardMode = 'deduped') {
     const historicalTiers = new Map(rawTargets.map(target => [
       `${target.batch}/${targetIdentity(target)}`, target.tier,
     ]));
-    // A follow-up can replace records in both the original sweep and an intervening recovery.
+    // Remove superseded attempts before filling the remaining cells from batch counts.
     for (const target of targets) {
       const lane = batchLaneKind(target.batch);
-      if (lane === 'sweep') continue;
       const seen = target.seen_batches ?? [];
       const transitions = targetTransitions(target);
       const id = targetIdentity(target);
@@ -2030,7 +2029,8 @@ function modelFor(state, cardMode = 'deduped') {
         const into = transitions.findLast(step => step.batch === cycle);
         const next = transitions.find(step => seen.indexOf(step.batch) > index);
         const tier = historicalTiers.get(`${cycle}/${id}`) ?? into?.to_tier ?? next?.from_tier ??
-          target.prior_tier ?? (lane === 't2_triage' ? 'T2' : 'T1');
+          target.prior_tier ?? (lane === 't2_triage' ? 'T2' : lane === 't1_recovery' ? 'T1' : null);
+        if (!tier) continue;
         if (!supersededByBatch.has(cycle)) supersededByBatch.set(cycle, new Map());
         const byTier = supersededByBatch.get(cycle);
         byTier.set(tier, (byTier.get(tier) ?? 0) + 1);
@@ -2151,7 +2151,7 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
     isCardTierVisible(target) {
       return tierFilter.has(outcome(target));
     },
-    openXo() { welcome?.open(); },
+    openXo() { if (canOpenOverlay()) welcome?.open(); },
     get audio() { return audio; },
     get model() { return model; },
     get pinned() { return pinned; },
@@ -2254,13 +2254,19 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
     }
   }
 
+  function canOpenOverlay() {
+    return !compact && !events.signal.aborted && !cupolaOpening && !cupola &&
+      !welcome?.isOpen() && !wiki?.isOpen() && !analytics?.isOpen();
+  }
+
   function openWiki() {
-    if (analytics?.isOpen()) return;
+    if (!canOpenOverlay()) return false;
     wiki ??= createObservatoryWiki(consoleEl, {
       methodsUrl: new URL('../methods/', document.baseURI).href,
       candidatesUrl: new URL('../candidates/', document.baseURI).href,
     });
     wiki.open();
+    return true;
   }
 
   function analyticsSnapshot(state) {
@@ -2276,6 +2282,7 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
   }
 
   function openAnalytics() {
+    if (!canOpenOverlay()) return;
     analytics ??= createAnalyticsModal(consoleEl, {
       onSelectBatch(cycle) {
         analytics.close();
@@ -2351,12 +2358,17 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
       closeCupola();
       return;
     }
+    if (!canOpenOverlay()) return;
     cupolaOpening = true;
     const token = ++cupolaToken;
     toolbar?.updateCupola(true);
     import('./cygnus-live-cupola.js').then(mod => {
-      if (token !== cupolaToken || events.signal.aborted) return;
+      if (token !== cupolaToken) return;
       cupolaOpening = false;
+      if (!canOpenOverlay()) {
+        closeCupola();
+        return;
+      }
       cupola = mod.mountSpaceCupola(document.body, {
         catalogue: skyCatalogue,
         ...cupolaData(),
@@ -2712,10 +2724,8 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
       const target = event.target;
       if ((target?.matches?.('input, select, textarea')) || target?.isContentEditable) return;
       const key = event.key?.toLowerCase();
-      if (key === 'w' && !event.shiftKey && !event.repeat && !cupola && !cupolaOpening &&
-          !wiki?.isOpen() && !analytics?.isOpen()) {
-        event.preventDefault();
-        openWiki();
+      if (key === 'w' && !event.shiftKey && !event.repeat) {
+        if (openWiki()) event.preventDefault();
       } else if (key === 'm') {
         audio?.toggle();
       }
