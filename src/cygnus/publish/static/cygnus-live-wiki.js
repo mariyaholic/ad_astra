@@ -1,8 +1,8 @@
+import { addElement, setAttributes } from './cygnus-live-xo.js';
+
 const SVG = 'http://www.w3.org/2000/svg';
 
-function entry(id, title, description, keywords = '') {
-  return { id, title, description, keywords };
-}
+function entry(id, title, description, keywords = '') { return { id, title, description, keywords }; }
 
 export const WIKI_SECTIONS = [
   {
@@ -76,12 +76,11 @@ export function filterWikiEntries(query, tabId) {
     }).map(item => ({ ...item, sectionId: section.id, sectionTitle: section.title })));
 }
 
-export function add(parent, tag, className, text) {
-  const el = parent.ownerDocument.createElement(tag);
-  if (className) el.className = className;
-  if (text) el.textContent = text;
-  parent.append(el);
-  return el;
+export function add(parent, tag, className, text, attrs) {
+  const properties = {};
+  if (className) properties.className = className;
+  if (text) properties.textContent = text;
+  return addElement(parent, tag, properties, null, attrs);
 }
 
 export function style(el, properties) {
@@ -90,10 +89,23 @@ export function style(el, properties) {
 
 export function svgAdd(parent, name, attrs, text, doc = parent.ownerDocument) {
   const el = doc.createElementNS?.(SVG, name) ?? doc.createElement(name);
-  for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
+  setAttributes(el, attrs);
   if (text) el.textContent = text;
   parent?.append(el);
   return el;
+}
+
+export function dialogHeader(container, className, id, title, closeLabel, closeClass) {
+  const el = add(container, 'dialog', `cl-panel ${className}`, '', {
+    role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': `${id}-title`,
+  });
+  el.hidden = true;
+  const head = add(el, 'header', 'cl-panel-head');
+  const heading = add(head, 'h2', '', title);
+  heading.id = `${id}-title`;
+  const closeButton = add(head, 'button', closeClass, '×', { 'aria-label': closeLabel });
+  closeButton.type = 'button';
+  return { el, closeButton };
 }
 
 export function createDialog(el, focus, { focusSelector, onClose, layout }) {
@@ -212,32 +224,21 @@ export function createObservatoryWiki(container, {
 } = {}) {
   const doc = container.ownerDocument;
   const id = `cl-wiki-${++wikiId}`;
-  const el = add(container, 'dialog', 'cl-panel cl-wiki');
-  el.hidden = true;
-  el.setAttribute('role', 'dialog');
-  el.setAttribute('aria-modal', 'true');
-  el.setAttribute('aria-labelledby', `${id}-title`);
-  const head = add(el, 'header', 'cl-panel-head');
-  const title = add(head, 'h2', '', 'Observatory Field Guide');
-  title.id = `${id}-title`;
-  const closeButton = add(head, 'button', 'cl-wiki-close', '×');
-  closeButton.type = 'button';
-  closeButton.setAttribute('aria-label', 'Close observatory field guide');
+  const { el, closeButton } = dialogHeader(container, 'cl-wiki', id,
+    'Observatory Field Guide', 'Close observatory field guide', 'cl-wiki-close');
   const label = add(el, 'label', '', 'Search the field guide');
   label.htmlFor = `${id}-search`;
   const search = add(el, 'input', 'cl-wiki-search');
   search.type = 'search';
   search.id = label.htmlFor;
   style(search, { display: 'block', width: '100%', 'box-sizing': 'border-box', 'margin-bottom': '.75rem' });
-  const tabs = add(el, 'div', 'cl-controls cl-mode-switch cl-wiki-tabs');
+  const tabs = add(el, 'div', 'cl-controls cl-mode-switch cl-wiki-tabs', '', {
+    role: 'tablist', 'aria-label': 'Field guide sections',
+  });
   style(tabs, { display: 'flex', 'flex-wrap': 'wrap', gap: '.3rem' });
-  tabs.setAttribute('role', 'tablist');
-  tabs.setAttribute('aria-label', 'Field guide sections');
-  const status = add(el, 'p', 'cl-wiki-status');
-  status.setAttribute('role', 'status');
-  const panel = add(el, 'section', 'cl-wiki-entries');
+  const status = add(el, 'p', 'cl-wiki-status', '', { role: 'status' });
+  const panel = add(el, 'section', 'cl-wiki-entries', '', { role: 'tabpanel' });
   panel.id = `${id}-panel`;
-  panel.setAttribute('role', 'tabpanel');
   panel.tabIndex = 0;
 
   const sections = [{ id: 'all', title: 'All results' }, ...WIKI_SECTIONS];
@@ -248,11 +249,9 @@ export function createObservatoryWiki(container, {
   let destroyed = false;
 
   for (const section of sections) {
-    const tab = add(tabs, 'button');
+    const tab = add(tabs, 'button', '', '', { role: 'tab', 'aria-controls': panel.id });
     tab.type = 'button';
     tab.id = `${id}-tab-${section.id}`;
-    tab.setAttribute('role', 'tab');
-    tab.setAttribute('aria-controls', panel.id);
     tab.addEventListener('click', () => selectTab(section.id));
     tabButtons.set(section.id, tab);
   }

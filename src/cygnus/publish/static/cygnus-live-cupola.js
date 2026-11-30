@@ -1,4 +1,4 @@
-import { addElement, attachXoHelp } from './cygnus-live-xo.js';
+import { addElement, attachXoHelp, setAttributes as setDomAttributes } from './cygnus-live-xo.js';
 import { companionCertaintyFor, paintModeledCompanion } from './cygnus-live-anim.js';
 import { batchLaneKind, deduplicateTargets, loadSkyCatalogue, targetIdentity } from './cygnus-live-engine.js';
 export { loadSkyCatalogue, parseSkyCatalogue } from './cygnus-live-engine.js';
@@ -65,10 +65,9 @@ function hashSeed(value) {
 }
 
 function seededRandom(seed) {
-  let state = seed;
   return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 4294967296;
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
   };
 }
 
@@ -758,8 +757,7 @@ function makeHud(root, listen, close, slew, toggle, toggleTier) {
   const tierGroup = addElement(top, 'div', { className: 'cl-cupola-tiers' }, {
     display: 'flex', gap: '4px', flexWrap: 'wrap',
   });
-  tierGroup.setAttribute('role', 'group');
-  tierGroup.setAttribute('aria-label', 'Recorded marker tiers');
+  setDomAttributes(tierGroup, { role: 'group', 'aria-label': 'Recorded marker tiers' });
   const tierButtons = new Map();
   for (const tier of FILTER_TIERS) {
     const control = button(tierGroup, tier === 'closed' ? 'Closed' : tier, () => toggleTier(tier), {
@@ -769,8 +767,7 @@ function makeHud(root, listen, close, slew, toggle, toggleTier) {
     tierButtons.set(tier, control);
   }
   const bottom = addElement(root, 'div', {}, { ...panel, bottom: 'clamp(12px, 6vh, 62px)', left: '5%' });
-  bottom.setAttribute('role', 'group');
-  bottom.setAttribute('aria-label', 'Sky coordinates and landmarks');
+  setDomAttributes(bottom, { role: 'group', 'aria-label': 'Sky coordinates and landmarks' });
   const toggles = {};
   for (const [key, text] of [['equatorial', 'ICRS GRID'], ['galacticEquator', 'GALACTIC EQUATOR']]) {
     toggles[key] = button(bottom, text, () => toggle(key));
@@ -1052,15 +1049,12 @@ function makeBrieferVisuals(panel) {
 }
 
 function makeBriefer(root, listen, actions) {
-  const panel = addElement(root, 'aside', { className: 'cl-cupola-briefer', hidden: true });
-  panel.setAttribute('role', 'region');
-  panel.setAttribute('aria-label', 'Target briefer');
+  const panel = addElement(root, 'aside', { className: 'cl-cupola-briefer', hidden: true },
+    null, { role: 'region', 'aria-label': 'Target briefer' });
   const head = addElement(panel, 'div', { className: 'cl-cupola-briefer-head' });
   const title = addElement(head, 'h2', { className: 'cl-cupola-briefer-title' });
-  const close = addElement(head, 'button', {
-    className: 'cl-cupola-briefer-close', type: 'button', textContent: '×',
-  });
-  close.setAttribute('aria-label', 'Close target briefer');
+  const close = addElement(head, 'button', { className: 'cl-cupola-briefer-close', type: 'button', textContent: '×' },
+    null, { 'aria-label': 'Close target briefer' });
   listen(close, 'click', actions.close);
 
   const meta = addElement(panel, 'div', { className: 'cl-cupola-briefer-meta' });
@@ -1179,9 +1173,7 @@ export function mountSpaceCupola(container, options = {}) {
     position: 'fixed', inset: '0', zIndex: '1000', isolation: 'isolate', overflow: 'hidden',
     background: '#04080d', color: '#d5e6ea', font: '12px ui-monospace, monospace',
   });
-  root.setAttribute('role', 'dialog');
-  root.setAttribute('aria-modal', 'true');
-  root.setAttribute('aria-label', 'Cygnus space observatory');
+  setDomAttributes(root, { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Cygnus space observatory' });
   const canvas = addElement(root, 'canvas', { className: 'cl-cupola-canvas', tabIndex: -1 }, {
     position: 'absolute', inset: '0', width: '100%', height: '100%',
     display: 'block', touchAction: 'none', cursor: 'grab',
@@ -1264,15 +1256,12 @@ export function mountSpaceCupola(container, options = {}) {
   for (const type of ['wheel', 'pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
     listen(help.popover, type, event => event.stopPropagation());
   }
-  listen(help.popover, 'pointerenter', () => {
+  function clearHover() {
     previousCursor = null;
     hud.tooltip.hidden = true;
-  });
+  }
   help.el.style.pointerEvents = 'auto';
-  listen(briefer.panel, 'pointerenter', () => {
-    previousCursor = null;
-    hud.tooltip.hidden = true;
-  });
+  for (const control of [help.popover, briefer.panel]) listen(control, 'pointerenter', clearHover);
 
   function canFocus(control) {
     return control && root.contains(control) && !control.closest('[hidden], [inert]') &&
@@ -1636,10 +1625,7 @@ export function mountSpaceCupola(container, options = {}) {
   }
   for (const type of ['pointerup', 'pointercancel']) listen(window, type, endPointer, { capture: true });
   listen(canvas, 'lostpointercapture', endPointer);
-  listen(canvas, 'pointerleave', () => {
-    previousCursor = null;
-    hud.tooltip.hidden = true;
-  });
+  listen(canvas, 'pointerleave', clearHover);
   listen(canvas, 'wheel', event => {
     event.preventDefault();
     const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1;

@@ -12,7 +12,7 @@ import {
   createTelemetryFSM,
 } from './cygnus-live-anim.js';
 import {createObservatoryAudio, EQ_PRESETS} from './cygnus-live-audio.js';
-import {createXoVoice, createXoWelcome, attachXoHelp, isXoHelpOpen} from './cygnus-live-xo.js';
+import {createXoVoice, createXoWelcome, attachXoHelp, isXoHelpOpen, setAttributes} from './cygnus-live-xo.js';
 import {createObservatoryWiki, svgAdd} from './cygnus-live-wiki.js';
 import {createAnalyticsModal} from './cygnus-live-analytics.js';
 
@@ -69,22 +69,14 @@ function formatBatchHeader(cycle, index = 0) {
   }
   if (num >= 100) {
     const colabNum = num - 100;
-    return {
-      text: `C${colabNum}`,
-      shard: 'colab',
-      aria: `Colab shard 1/2 batch ${colabNum} · ${cycle}`,
-    };
+    return { text: `C${colabNum}`, shard: 'colab', aria: `Colab shard 1/2 batch ${colabNum} · ${cycle}` };
   }
-  return {
-    text: String(num).padStart(2, '0'),
-    shard: 'cloud',
-    aria: `Batch ${num} · ${cycle}`,
-  };
+  return { text: String(num).padStart(2, '0'), shard: 'cloud', aria: `Batch ${num} · ${cycle}` };
 }
 
 function node(tag, attrs = {}, label) {
   const el = document.createElement(tag);
-  for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value);
+  setAttributes(el, attrs);
   if (label != null) el.textContent = label;
   return el;
 }
@@ -95,11 +87,35 @@ function button(label, click, attrs = {}) {
   return el;
 }
 
+function append(parent, tag, attrs, label) {
+  const el = node(tag, attrs, label);
+  parent.append(el);
+  return el;
+}
+
+const group = (className, label, attrs) => node('div', {
+  class: className, role: 'group', 'aria-label': label, ...attrs,
+});
+
+function buttons(parent, keys, action, {label = String, attrs = () => ({})} = {}) {
+  return keys.map(key => {
+    const control = button(label(key), () => action(key), attrs(key));
+    parent.append(control);
+    return [key, control];
+  });
+}
+
+function pressed(el, value) { el.setAttribute('aria-pressed', String(value)); }
+
+function localRect(el, {left, top}) {
+  const r = el.getBoundingClientRect();
+  return {x: r.left - left, y: r.top - top, width: r.width, height: r.height};
+}
+
 function panel(title, english, className = '') {
   const el = node('section', {class: `cl-panel ${className}`, 'aria-label': `${title} — ${english}`});
-  const heading = node('div', {class: 'cl-panel-head'});
-  heading.append(node('h2', {}, title));
-  el.append(heading);
+  const heading = append(el, 'div', {class: 'cl-panel-head'});
+  append(heading, 'h2', {}, title);
   return [el, heading];
 }
 
@@ -204,9 +220,7 @@ function transitionLabel({from_tier, to_tier, disposition}) {
   return `${from_tier} → ${to_tier}${disposition ? ` · ${disposition}` : ''}`;
 }
 
-function outcomeLabel(key) {
-  return {closed: 'Closed', incomplete: 'Incomplete'}[key] ?? `Tier ${key}`;
-}
+function outcomeLabel(key) { return {closed: 'Closed', incomplete: 'Incomplete'}[key] ?? `Tier ${key}`; }
 
 function formatPpm(value) {
   if (!Number.isFinite(value)) return null;
@@ -300,8 +314,7 @@ function bindCanvasPointer(plate, well, fsm, view, {hover, select} = {}) {
     fsm.pointerUp();
     view.requestPaint();
   }
-  window.addEventListener('pointerup', release, options);
-  window.addEventListener('pointercancel', release, options);
+  for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, release, options);
   plate.addEventListener('lostpointercapture', release, options);
   plate.addEventListener('pointerleave', () => hover?.(), options);
   if (select) plate.addEventListener('click', event => {
@@ -318,7 +331,7 @@ function createPunchCard(view, fullUrl) {
   const well = node('div', {class: 'cl-surface cl-card'});
   const layer = canvas(true);
   const scroll = node('div', {class: 'cl-card-scroll'});
-  const grid = node('div', {class: 'cl-punch-grid', role: 'group', 'aria-label': 'Recorded batch targets'});
+  const grid = group('cl-punch-grid', 'Recorded batch targets');
   const preview = node('p', {class: 'cl-preview'});
   const legend = node('div', {class: 'cl-legend', 'aria-label': 'Outcome legend'});
   for (const [key, [glyph]] of Object.entries(OUTCOMES)) {
@@ -471,7 +484,7 @@ function createPunchCard(view, fullUrl) {
       });
       cell.href = url.href;
     } else {
-      cell.setAttribute('aria-pressed', String(cellKey(view.pinned) === cellKey(target)));
+      pressed(cell, cellKey(view.pinned) === cellKey(target));
     }
   }
 
@@ -513,7 +526,7 @@ function createPunchCard(view, fullUrl) {
         header.title = fmt.shard === 'triage' ? fmt.aria : entry.cycle;
         header.dataset.shard = fmt.shard;
         header.setAttribute('aria-label', fmt.aria);
-        header.setAttribute('aria-pressed', String(entry.cycle === selectedBatch));
+        pressed(header, entry.cycle === selectedBatch);
         header.dataset.current = String(entry.cycle === activeCycle);
         const targets = allTiers ? entry.targets : entry.targets.filter(view.isCardTierVisible);
         keyed(cells, targets, cellKey, makeCell, (cell, target) => {
@@ -546,10 +559,7 @@ function createPunchCard(view, fullUrl) {
     const bounds = viewport();
     const clip = {left: bounds.left - left, top: bounds.top - top,
       right: bounds.right - left, bottom: bounds.bottom - top};
-    const local = el => {
-      const r = el.getBoundingClientRect();
-      return {x: r.left - left, y: r.top - top, width: r.width, height: r.height};
-    };
+    const local = el => localRect(el, p.bounds);
     const headers = compact ? [] : Array.from(grid.children, (col, colIndex) => ({
       ...local(col.firstElementChild),
       active: col.dataset.key === cycle,
@@ -721,7 +731,7 @@ function createBus(view) {
       row.dataset.laneKind = laneKind;
       row.setAttribute('aria-label', [`Lane ${worker.lane}`, badge, label, detail].filter(Boolean).join(' · '));
       row.title = [badge, label, detail, stageDesc === detail ? null : stageDesc].filter(Boolean).join(' · ');
-      row.setAttribute('aria-pressed', String(selectedLane === worker.lane));
+      pressed(row, selectedLane === worker.lane);
       const [title, ...registers] = row.children;
       const laneTitle = `L${String(worker.lane).padStart(2, '0')} · ${label}`;
       if (badge) title.firstElementChild.replaceChildren(
@@ -744,11 +754,8 @@ function createBus(view) {
     if (!well.hasAttribute('data-drawn')) well.setAttribute('data-drawn', '');
     const {ctx, width, height} = p;
     if (!geometry) {
-      const {left, top} = layer.getBoundingClientRect();
-      const rect = el => {
-        const r = el.getBoundingClientRect();
-        return {x: r.left - left, y: r.top - top, width: r.width, height: r.height};
-      };
+      const origin = layer.getBoundingClientRect();
+      const rect = el => localRect(el, origin);
       geometry = Array.from(lanes.children, row => ({
         ...rect(row), pressed: row.getAttribute('aria-pressed') === 'true',
         registers: Array.from(row.children).slice(1).map(el => ({...rect(el), lit: el.dataset.lit === 'true'})),
@@ -766,12 +773,7 @@ function createBus(view) {
 function createAstrolabe(view) {
   const fsm = createAstrolabeFSM();
   const [el, head] = panel('Sphaera Caelestis', 'Celestial Astrolabe');
-  const modeSwitch = node('div', {
-    class: 'cl-mode-switch cl-sky-mode-switch',
-    role: 'group',
-    'aria-label': 'Sky projection',
-    'data-view': 'polar',
-  });
+  const modeSwitch = group('cl-mode-switch cl-sky-mode-switch', 'Sky projection', {'data-view': 'polar'});
   const setProjection = next => {
     fsm.setViewMode(next);
     updateMode();
@@ -789,30 +791,24 @@ function createAstrolabe(view) {
   });
   modeSwitch.append(radarMode, globeMode);
 
-  const zoomGroup = node('div', {class: 'cl-sky-zoom', role: 'group', 'aria-label': 'Astrolabe zoom and reset'});
-  const zoomOutBtn = button('−', () => {
-    fsm.zoomBy(1 / 1.25);
+  const zoomGroup = group('cl-sky-zoom', 'Astrolabe zoom and reset');
+  const zoom = factor => {
+    if (factor) fsm.zoomBy(factor);
+    else fsm.resetView();
     updateZoomControls();
     view.requestPaint();
-  }, {'aria-label': 'Zoom out astrolabe', title: 'Zoom out'});
-  const zoomInBtn = button('+', () => {
-    fsm.zoomBy(1.25);
-    updateZoomControls();
-    view.requestPaint();
-  }, {'aria-label': 'Zoom in astrolabe', title: 'Zoom in'});
-  const resetBtn = button('RESET', () => {
-    fsm.resetView();
-    updateZoomControls();
-    view.requestPaint();
-  }, {class: 'cl-sky-reset', 'aria-label': 'Reset astrolabe view', title: 'Reset zoom and orientation'});
+  };
+  const zoomOutBtn = button('−', () => zoom(1 / 1.25), {'aria-label': 'Zoom out astrolabe', title: 'Zoom out'});
+  const zoomInBtn = button('+', () => zoom(1.25), {'aria-label': 'Zoom in astrolabe', title: 'Zoom in'});
+  const resetBtn = button('RESET', () => zoom(), {
+    class: 'cl-sky-reset', 'aria-label': 'Reset astrolabe view', title: 'Reset zoom and orientation',
+  });
   zoomGroup.append(zoomOutBtn, zoomInBtn, resetBtn);
 
   const tools = node('div', {class: 'cl-panel-tools cl-sky-tools'});
-  const filters = node('div', {class: 'cl-tier-filters', role: 'group', 'aria-label': 'Plotted target tiers'});
-  const tierButtons = ['ALL', ...SKY_TIERS].map(tier => {
-    const control = button(tier.toUpperCase(), () => view.toggleTier(tier), {'data-tier': tier});
-    filters.append(control);
-    return [tier, control];
+  const filters = group('cl-tier-filters', 'Plotted target tiers');
+  const tierButtons = buttons(filters, ['ALL', ...SKY_TIERS], view.toggleTier, {
+    label: tier => tier.toUpperCase(), attrs: tier => ({'data-tier': tier}),
   });
   const well = node('div', {class: 'cl-surface cl-sky'});
   const plate = canvas();
@@ -835,8 +831,8 @@ function createAstrolabe(view) {
   function updateMode() {
     const globe = fsm.getState().viewMode === 'globe';
     modeSwitch.dataset.view = globe ? 'globe' : 'polar';
-    radarMode.setAttribute('aria-pressed', String(!globe));
-    globeMode.setAttribute('aria-pressed', String(globe));
+    pressed(radarMode, !globe);
+    pressed(globeMode, globe);
     updateZoomControls();
   }
 
@@ -871,9 +867,7 @@ function createAstrolabe(view) {
     const delta = Number.isFinite(event.deltaY) ? event.deltaY : 0;
     if (!delta) return;
     const clamped = Math.max(-120, Math.min(120, delta));
-    fsm.zoomBy(Math.exp(-clamped * 0.0024));
-    updateZoomControls();
-    view.requestPaint();
+    zoom(Math.exp(-clamped * 0.0024));
   }, {passive: false, signal: view.events.signal});
   picker.addEventListener('change', () => view.pin(targets.find(target => cellKey(target) === picker.value)));
   updateMode();
@@ -881,7 +875,7 @@ function createAstrolabe(view) {
   function update(model) {
     for (const [tier, control] of tierButtons) {
       const enabled = tier === 'ALL' ? view.allTiersVisible() : view.tierFilter.has(tier);
-      control.setAttribute('aria-pressed', String(enabled));
+      pressed(control, enabled);
     }
     targets = model.visible.filter(target => view.isTierVisible(target) &&
       Number.isFinite(target.ra_deg) && Number.isFinite(target.dec_deg));
@@ -928,11 +922,9 @@ function createAstrolabe(view) {
 
 function readouts(parent, className, labels) {
   return labels.map(label => {
-    const cell = node('div', {class: className});
-    const value = node('dd');
-    cell.append(node('dt', {}, label), value);
-    parent.append(cell);
-    return value;
+    const cell = append(parent, 'div', {class: className});
+    append(cell, 'dt', {}, label);
+    return append(cell, 'dd');
   });
 }
 
@@ -941,7 +933,7 @@ function createInspector(view) {
   const [el, head] = panel('Transitus Lucis', 'Transit Simulator', 'cl-inspector');
   el.setAttribute('tabindex', '-1');
   const tools = node('div', {class: 'cl-panel-tools'});
-  const steps = node('div', {class: 'cl-step', role: 'group', 'aria-label': 'Step through targets'});
+  const steps = group('cl-step', 'Step through targets');
   const prev = button('←', () => view.stepTarget(-1), {'aria-label': 'Previous target'});
   const next = button('→', () => view.stepTarget(1), {'aria-label': 'Next target'});
   const modes = {hybrid: 'HYBRID', ascii: 'ASCII 3D', stipple: 'STIPPLE'};
@@ -1065,9 +1057,9 @@ function createInspector(view) {
 }
 
 function createToolbar(view) {
-  const el = node('div', {class: 'cl-toolbar', role: 'group', 'aria-label': 'Observatory playback'});
+  const el = group('cl-toolbar', 'Observatory playback');
   const controls = node('div', {class: 'cl-controls'});
-  const rocker = node('div', {class: 'cl-badge cl-mode-switch', role: 'group', 'aria-label': 'Telemetry channel'});
+  const rocker = group('cl-badge cl-mode-switch', 'Telemetry channel');
   const liveTab = button('LIVE', () => {
     view.audio?.playSwitchClick(true);
     view.navigate(() => view.engine.goLive());
@@ -1085,15 +1077,11 @@ function createToolbar(view) {
     view.audio?.playSwitchClick(!playing(view.state));
     view.navigate(() => playing(view.state) ? view.engine.pause() : view.engine.playReplay());
   }, {class: 'cl-play'});
-  const speed = node('div', {class: 'cl-speed', role: 'group', 'aria-label': 'Replay speed'});
-  const rates = [1, 5, 20, 60].map(mult => {
-    const control = button(`${mult}x`, () => {
-      view.audio?.playSwitchClick(true);
-      view.navigate(() => view.engine.setSpeed(mult));
-    });
-    speed.append(control);
-    return [mult, control];
-  });
+  const speed = group('cl-speed', 'Replay speed');
+  const rates = buttons(speed, [1, 5, 20, 60], mult => {
+    view.audio?.playSwitchClick(true);
+    view.navigate(() => view.engine.setSpeed(mult));
+  }, {label: mult => `${mult}x`});
   const run = node('label', {class: 'cl-run'}, 'Run');
   const select = node('select');
   const scrub = node('div', {class: 'cl-scrub'});
@@ -1187,8 +1175,7 @@ function createToolbar(view) {
   });
   slider.addEventListener('change', () => { if (!pointer) end(); });
   slider.addEventListener('blur', end);
-  window.addEventListener('pointerup', end, {signal: view.events.signal});
-  window.addEventListener('pointercancel', end, {signal: view.events.signal});
+  for (const event of ['pointerup', 'pointercancel']) window.addEventListener(event, end, {signal: view.events.signal});
   slider.addEventListener('keydown', event => {
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault();
@@ -1204,14 +1191,14 @@ function createToolbar(view) {
     }
     const live = isLive(state);
     rocker.dataset.mode = live ? 'live' : 'replay';
-    liveTab.setAttribute('aria-pressed', String(live));
-    replayTab.setAttribute('aria-pressed', String(!live));
+    pressed(liveTab, live);
+    pressed(replayTab, !live);
     const running = playing(state);
     play.textContent = running ? '❚❚' : '▶';
     play.setAttribute('aria-label', running ? 'Pause replay' : 'Play replay');
     play.disabled = !running && state.frameCount < 2;
     for (const [mult, control] of rates) {
-      control.setAttribute('aria-pressed', String(mult === state.replaySpeed));
+      pressed(control, mult === state.replaySpeed);
     }
     const runs = new Map(list(state.runs).map(entry => [runId(entry), entry]));
     const currentRun = runId(state.activeRun);
@@ -1251,7 +1238,7 @@ function createToolbar(view) {
   }
 
   function updateCupola(open) {
-    cupolaBtn.setAttribute('aria-pressed', String(Boolean(open)));
+    pressed(cupolaBtn, Boolean(open));
     cupolaBtn.textContent = open ? '2D DECK' : '3D CUPOLA';
     cupolaBtn.setAttribute('aria-label', open ? 'Return to 2D instrument deck' : 'Open 3D space observatory');
   }
@@ -1282,23 +1269,16 @@ function createAudioSynth(view) {
   tools.append(audioBtn, radioBtn, nextBtn);
   head.append(tools);
 
-  const deckRow = node('div', {class: 'cl-synth-deck'});
-  const deckInfo = node('div', {class: 'cl-synth-info'});
-  const selectRow = node('div', {class: 'cl-synth-selects'});
-  const trackSelect = node('select', {class: 'cl-track-select', 'aria-label': 'Soundtrack theme', hidden: ''});
-  const eqSelect = node('select', {class: 'cl-eq-select', 'aria-label': 'Equalizer preset'});
-  for (const preset of EQ_PRESETS) {
-    eqSelect.append(node('option', {value: preset.id}, `EQ · ${preset.label}`));
-  }
-  selectRow.append(trackSelect, eqSelect);
-  const queueMeta = node('p', {class: 'cl-radio-queue'}, 'COHESIVE RADIO · STANDBY');
-  deckInfo.append(selectRow, queueMeta);
-
-  const vizWell = node('div', {class: 'cl-surface cl-synth-viz'});
+  const deckRow = append(el, 'div', {class: 'cl-synth-deck'});
+  const deckInfo = append(deckRow, 'div', {class: 'cl-synth-info'});
+  const selectRow = append(deckInfo, 'div', {class: 'cl-synth-selects'});
+  const trackSelect = append(selectRow, 'select', {class: 'cl-track-select', 'aria-label': 'Soundtrack theme', hidden: ''});
+  const eqSelect = append(selectRow, 'select', {class: 'cl-eq-select', 'aria-label': 'Equalizer preset'});
+  for (const {id, label} of EQ_PRESETS) append(eqSelect, 'option', {value: id}, `EQ · ${label}`);
+  const queueMeta = append(deckInfo, 'p', {class: 'cl-radio-queue'}, 'COHESIVE RADIO · STANDBY');
+  const vizWell = append(deckRow, 'div', {class: 'cl-surface cl-synth-viz'});
   const vizCanvas = canvas();
   vizWell.append(vizCanvas);
-  deckRow.append(deckInfo, vizWell);
-  el.append(deckRow);
 
   let trackCatalogKey = '';
 
@@ -1313,13 +1293,13 @@ function createAudioSynth(view) {
     const on = view.audio.getState().enabled;
     const { eqPreset, radioMode, nextTrackTitle, nextCohesion } = view.audio.getSynthState();
     audioBtn.textContent = on ? 'AUDIO ON' : 'AUDIO OFF';
-    audioBtn.setAttribute('aria-pressed', String(on));
+    pressed(audioBtn, on);
     audioBtn.dataset.audio = on ? 'on' : 'off';
     audioBtn.setAttribute('aria-label', on ? 'Audio on (press M to mute)' : 'Audio off (press M to unmute)');
     audioBtn.title = on ? 'Mute audio (M)' : 'Enable audio (M)';
 
     radioBtn.textContent = radioMode ? 'RADIO ON' : 'LOOP 1';
-    radioBtn.setAttribute('aria-pressed', String(radioMode));
+    pressed(radioBtn, radioMode);
     if (EQ_PRESETS.some(p => p.id === eqPreset)) eqSelect.value = eqPreset;
     const { groups, tracks, activeTrackId } = view.audio.getCatalog();
     if (tracks.length > 1) {
@@ -1330,11 +1310,8 @@ function createAudioSynth(view) {
         for (const { group_id, label } of groups.length ? groups : [{group_id: 'default', label: 'Soundtrack'}]) {
           const groupTracks = tracks.filter(track => track.group === group_id);
           if (!groupTracks.length) continue;
-          const optgroup = node('optgroup', {label});
-          for (const track of groupTracks) {
-            optgroup.append(node('option', {value: track.id}, track.title));
-          }
-          trackSelect.append(optgroup);
+          const optgroup = append(trackSelect, 'optgroup', {label});
+          for (const {id, title} of groupTracks) append(optgroup, 'option', {value: id}, title);
         }
       }
       if (activeTrackId && trackSelect.value !== activeTrackId) trackSelect.value = activeTrackId;
@@ -1367,9 +1344,10 @@ function createAudioSynth(view) {
     ctx.strokeStyle = colors.grid || '#293e44';
     ctx.lineWidth = 1;
     ctx.globalAlpha = 0.45;
+    const midline = Math.round(height * 0.5) + 0.5;
     ctx.beginPath();
-    ctx.moveTo(0, Math.round(height * 0.5) + 0.5);
-    ctx.lineTo(width, Math.round(height * 0.5) + 0.5);
+    ctx.moveTo(0, midline);
+    ctx.lineTo(width, midline);
     ctx.stroke();
 
     // Live FFT spectrum bars.
@@ -1554,21 +1532,18 @@ function createHistory(view) {
   const headingTools = node('div', {class: 'cl-panel-tools'});
   headingTools.append(analyticsButton(view));
   heading.append(node('h3', {}, 'Batch history'), headingTools, close);
-  const metrics = node('div', {class: 'cl-history-controls', role: 'group', 'aria-label': 'History metric'});
-  const ranges = node('div', {class: 'cl-history-controls', role: 'group', 'aria-label': 'History range'});
+  const metrics = group('cl-history-controls', 'History metric');
+  const ranges = group('cl-history-controls', 'History range');
   const description = node('p', {class: 'cl-caption'});
   const summary = node('p', {class: 'cl-history-summary'});
   const stage = node('div', {class: 'cl-history-stage'});
   const plot = historyPlot(true);
   const chart = node('div', {class: 'cl-history-chart'});
-  const markers = node('div', {class: 'cl-history-markers', role: 'group', 'aria-label': 'Completed batches'});
+  const markers = group('cl-history-markers', 'Completed batches');
   const goalLabel = node('span', {class: 'cl-history-goal-label', 'aria-hidden': 'true'});
   const tooltip = node('div', {class: 'cl-history-tooltip', 'aria-hidden': 'true', hidden: ''});
-  const tooltipTime = node('time');
-  const tooltipTag = node('strong');
-  const tooltipValue = node('span');
-  const tooltipProgress = node('span');
-  tooltip.append(tooltipTag, tooltipTime, tooltipValue, tooltipProgress);
+  const [tooltipTag, tooltipTime, tooltipValue, tooltipProgress] =
+    ['strong', 'time', 'span', 'span'].map(tag => append(tooltip, tag));
   chart.append(plot.el, markers, goalLabel, tooltip);
   const xAxis = node('div', {class: 'cl-history-axis cl-history-x-ticks', 'aria-hidden': 'true'});
   const yAxis = node('div', {class: 'cl-history-y-ticks', 'aria-hidden': 'true'});
@@ -1589,20 +1564,15 @@ function createHistory(view) {
   let trigger;
   let points = [];
   let zoomWindows = [];
-  const metricButtons = Object.keys(HISTORY_METRICS).map(key => {
-    const tab = button(key, () => { metric = key; render(); }, {class: 'cl-history-metric'});
-    metrics.append(tab);
-    return [key, tab];
-  });
-  const rangeButtons = ['ALL', '7D', '24H', 'LAST 10'].map(key => {
-    const control = button(key, () => {
-      range = key;
-      zoomWindows = [];
-      render();
-    }, {class: 'cl-history-range'});
-    ranges.append(control);
-    return [key, control];
-  });
+  const metricButtons = buttons(metrics, Object.keys(HISTORY_METRICS), key => {
+    metric = key;
+    render();
+  }, {attrs: () => ({class: 'cl-history-metric'})});
+  const rangeButtons = buttons(ranges, ['ALL', '7D', '24H', 'LAST 10'], key => {
+    range = key;
+    zoomWindows = [];
+    render();
+  }, {attrs: () => ({class: 'cl-history-range'})});
   const zoomIn = button('+', () => {
     const span = points.at(-1).row.finishedMs - points[0].row.finishedMs;
     const center = points.find(point => point.key === selected).row.finishedMs;
@@ -1624,8 +1594,7 @@ function createHistory(view) {
     const nearest = points.reduce((best, point) => Math.abs(point.x - x) < Math.abs(best.x - x) ? point : best);
     if (hovered !== nearest.key) highlight(nearest.key);
   });
-  plot.el.addEventListener('pointerleave', () => highlight());
-  chart.addEventListener('pointerleave', () => highlight());
+  for (const el of [plot.el, chart]) el.addEventListener('pointerleave', () => highlight());
   window.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !event.defaultPrevented && !zoom.hidden && zoom.contains(document.activeElement)) {
       event.preventDefault();
@@ -1670,10 +1639,8 @@ function createHistory(view) {
     }
     if (!point) return;
     const {x, y} = point;
-    plot.crosshair.setAttribute('x1', x);
-    plot.crosshair.setAttribute('x2', x);
-    plot.ring.setAttribute('cx', x);
-    plot.ring.setAttribute('cy', y);
+    setAttributes(plot.crosshair, {x1: x, x2: x});
+    setAttributes(plot.ring, {cx: x, cy: y});
     const {width, height} = plot.el.getBoundingClientRect();
     plot.ring.setAttribute('r', height ? 800 / height : 5);
     plot.ring.style.setProperty('--cl-history-ring-scale', width && height ? height / width : 1);
@@ -1707,8 +1674,8 @@ function createHistory(view) {
     points = plotted.points;
     const point = points.find(entry => entry.key === selected) ?? points.at(-1);
     selected = point?.key;
-    for (const [key, tab] of metricButtons) tab.setAttribute('aria-pressed', String(key === metric));
-    for (const [key, control] of rangeButtons) control.setAttribute('aria-pressed', String(key === range));
+    for (const [key, tab] of metricButtons) pressed(tab, key === metric);
+    for (const [key, control] of rangeButtons) pressed(control, key === range);
     zoomIn.disabled = points.length < 2 || points.at(-1).row.finishedMs === points[0].row.finishedMs;
     zoomOut.disabled = !zoomWindows.length;
     description.textContent = HISTORY_METRICS[metric];
@@ -1718,8 +1685,7 @@ function createHistory(view) {
     plot.goalLine.setAttribute('visibility', showGoal ? 'visible' : 'hidden');
     if (showGoal) {
       const y = 100 - goal / plotted.max * 100;
-      plot.goalLine.setAttribute('y1', y);
-      plot.goalLine.setAttribute('y2', y);
+      setAttributes(plot.goalLine, {y1: y, y2: y});
       goalLabel.style.top = `${y}%`;
       goalLabel.textContent = `GOAL · ${COUNT_FORMAT.format(goal)} tgt`;
     }
@@ -1762,7 +1728,7 @@ function createHistory(view) {
       const labels = pointLabels(entry);
       control.setAttribute('aria-label',
         `${labels.tag} ${row.cycle} · ${labels.time} · ${labels.measurement} · ${labels.progress}`);
-      control.setAttribute('aria-pressed', String(key === selected));
+      pressed(control, key === selected);
     });
     if (focusedControl?.matches('.cl-history-point') && !focusedControl.isConnected) {
       focused = null;
@@ -1826,12 +1792,11 @@ function createCounters(view) {
   const pair = node('span', {'aria-hidden': 'true'});
   const verification = node('span', {class: 'cl-sr-only'});
   values[5].append(pair, verification);
-  const cadence = node('div', {class: 'cl-cadence', role: 'group', 'aria-label': 'Findings rate and period totals'});
+  const cadence = group('cl-cadence', 'Findings rate and period totals');
   const cadenceItems = ['FINDINGS/HR', '24H', '7D', 'PROJECT'].map(title => {
     const item = button('', () => history.open(title, item), {class: 'cl-cadence-item', 'aria-expanded': 'false'});
-    const labelEl = node('span', {class: 'cl-cadence-label'}, title);
-    const valEl = node('strong', {class: 'cl-cadence-value'}, '—');
-    item.append(labelEl, valEl);
+    append(item, 'span', {class: 'cl-cadence-label'}, title);
+    const valEl = append(item, 'strong', {class: 'cl-cadence-value'}, '—');
     cadence.append(item);
     return {item, valEl};
   });
@@ -1903,14 +1868,11 @@ function createCounters(view) {
 
 function createSummary(view, fullUrl) {
   const el = node('div', {class: 'cl-summary'});
-  const totals = node('span');
-  const environment = node('span');
-  const compactHealth = node('div', {class: 'cl-health'});
-  const badge = node('span', {class: 'cl-badge'});
-  const counters = node('span');
-  compactHealth.append(badge, counters);
-  el.append(totals, environment);
-  el.append(compactHealth);
+  const totals = append(el, 'span');
+  const environment = append(el, 'span');
+  const compactHealth = append(el, 'div', {class: 'cl-health'});
+  const badge = append(compactHealth, 'span', {class: 'cl-badge'});
+  const counters = append(compactHealth, 'span');
   if (fullUrl) el.append(node('a', {href: fullUrl.href}, 'Open observatory'));
   function update(model) {
     const state = view.state;
@@ -2164,12 +2126,12 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
       requestPaint();
     },
     bindPreview(el, target) {
-      el.addEventListener('pointerenter', () => view.preview(el, target()));
-      el.addEventListener('pointerleave', () => {
-        if (document.activeElement !== el) view.preview(el, null);
-      });
-      el.addEventListener('focus', () => view.preview(el, target()));
-      el.addEventListener('blur', () => view.preview(el, null));
+      const show = () => view.preview(el, target());
+      const clear = () => view.preview(el, null);
+      el.addEventListener('pointerenter', show);
+      el.addEventListener('pointerleave', () => { if (document.activeElement !== el) clear(); });
+      el.addEventListener('focus', show);
+      el.addEventListener('blur', clear);
     },
     navigate(action) {
       clearPendingLink();
@@ -2193,9 +2155,7 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
       const current = selectable.findIndex(target => cellKey(target) === pinnedKey);
       return current === -1 ? (delta < 0 ? selectable.at(-1) : selectable[0]) : selectable[current + delta];
     },
-    stepTarget(delta) {
-      pin(view.adjacentTarget(delta));
-    },
+    stepTarget(delta) { pin(view.adjacentTarget(delta)); },
   };
   let roster = buildCardRoster(view.state, false);
   let model = modelFor(view.state, roster, false);

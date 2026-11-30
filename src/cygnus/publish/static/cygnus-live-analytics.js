@@ -1,4 +1,4 @@
-import { add, createDialog, style, svgAdd } from './cygnus-live-wiki.js';
+import { add, createDialog, dialogHeader, style, svgAdd } from './cygnus-live-wiki.js';
 import { batchLaneKind, FLOW_BY_TIER as OUTCOMES } from './cygnus-live-engine.js';
 const TIERS = ['T0', 'T1', 'T2', 'T3', 'closed', 'incomplete'];
 const FINDINGS = ['T1', 'T2', 'T3'];
@@ -166,6 +166,13 @@ function snapshotCounts(snapshot) {
   return null;
 }
 
+function limitTransfers(outcomes, budget) {
+  for (const tier of Object.keys(outcomes)) {
+    outcomes[tier] = Math.min(budget, outcomes[tier]);
+    budget -= outcomes[tier];
+  }
+}
+
 function flowBalances(snapshot) {
   const batches = normalizeBatches(snapshot.batches);
   const evidence = namedEvidence(snapshot.rawTargets?.length ? snapshot.rawTargets : snapshot.targets, batches);
@@ -210,16 +217,8 @@ function flowBalances(snapshot) {
       initial.T1 = Math.max(initial.T1, sum(Object.values(recovery)));
       initial.T2 = Math.max(initial.T2, sum(Object.values(triage)) - recovery.T2);
     }
-    let budget = initial.T1;
-    for (const tier of Object.keys(recovery)) {
-      recovery[tier] = Math.min(budget, recovery[tier]);
-      budget -= recovery[tier];
-    }
-    budget = initial.T2 + recovery.T2;
-    for (const tier of Object.keys(triage)) {
-      triage[tier] = Math.min(budget, triage[tier]);
-      budget -= triage[tier];
-    }
+    limitTransfers(recovery, initial.T1);
+    limitTransfers(triage, initial.T2 + recovery.T2);
   }
   return { initial, recovery, triage, recoveredThenTriaged: evidence.recoveredThenTriaged };
 }
@@ -637,6 +636,13 @@ function drawFlow(parent, graph, onSelectTier, status, requestPaint, previousGeo
     requestPaint();
   }
 
+  function bindHighlight(control, choice, description) {
+    const enter = () => highlight(choice, description);
+    const leave = () => highlight(null);
+    for (const event of ['pointerenter', 'focus']) control.addEventListener(event, enter);
+    for (const event of ['pointerleave', 'blur']) control.addEventListener(event, leave);
+  }
+
   const paths = ribbons.map(({ link, geometry, tier }) => {
     const key = JSON.stringify([link.source, link.target]);
     const color = tier ? tierColor(tier) : ink;
@@ -646,8 +652,7 @@ function drawFlow(parent, graph, onSelectTier, status, requestPaint, previousGeo
       'aria-label': description, 'data-flow-key': key,
     });
     const dot = svgAdd(svg, 'circle', { r: 2, fill: ink, visibility: 'hidden', 'pointer-events': 'none' });
-    for (const event of ['pointerenter', 'focus']) path.addEventListener(event, () => highlight({ key }, description));
-    for (const event of ['pointerleave', 'blur']) path.addEventListener(event, () => highlight(null));
+    bindHighlight(path, { key }, description);
     return { key, link, path, dot, geometry, from: previousGeometry?.get(key) ?? [...geometry.slice(0, 4), 0],
       drawn: geometry, opacity: .42, fromOpacity: .42 };
   });
@@ -663,8 +668,7 @@ function drawFlow(parent, graph, onSelectTier, status, requestPaint, previousGeo
       stroke: 'var(--cl-deck, #0c0f13)', 'stroke-width': 3, 'paint-order': 'stroke' },
     `${node.label} · ${countFormat.format(node.count)}`);
     if (node.tier) label.setAttribute('data-tier', node.tier);
-    for (const event of ['pointerenter', 'focus']) group.addEventListener(event, () => highlight({ node: node.id }, description));
-    for (const event of ['pointerleave', 'blur']) group.addEventListener(event, () => highlight(null));
+    bindHighlight(group, { node: node.id }, description);
     if (selectable) {
       group.addEventListener('click', () => onSelectTier(node.tier));
       group.addEventListener('keydown', event => {
@@ -766,16 +770,9 @@ export function createAnalyticsModal(container, {
   const win = doc.defaultView ?? globalThis;
   const motion = win.matchMedia?.('(prefers-reduced-motion: reduce)');
   const id = `cl-analytics-${++analyticsId}`;
-  const el = add(container, 'dialog', 'cl-panel cl-analytics');
-  el.hidden = true;
-  el.setAttribute('role', 'dialog');
-  el.setAttribute('aria-modal', 'true');
-  el.setAttribute('aria-labelledby', `${id}-title`);
-  const heading = add(el, 'header', 'cl-panel-head');
-  const title = add(heading, 'h2', '', 'Observatory Analytics & Tier History');
-  title.id = `${id}-title`;
-  const closeButton = button(heading, '×', () => close());
-  closeButton.setAttribute('aria-label', 'Close observatory analytics');
+  const { el, closeButton } = dialogHeader(container, 'cl-analytics', id,
+    'Observatory Analytics & Tier History', 'Close observatory analytics');
+  closeButton.addEventListener('click', () => close());
   const views = { overview: 'Overview', timeline: 'Timeline Zoom', flow: 'Tier Flow', breakdowns: 'Breakdowns' };
   const markView = choices(el, 'Analytics views', views, setView);
 
@@ -784,9 +781,9 @@ export function createAnalyticsModal(container, {
   add(timelineHead, 'h2', '', 'Batch Timeline');
   const reset = button(timelineHead, 'RESET ZOOM', resetZoom);
   const controls = add(timeline, 'div', 'cl-controls');
-  const legend = add(timeline, 'div', 'cl-controls cl-analytics-legend');
-  legend.setAttribute('role', 'group');
-  legend.setAttribute('aria-label', 'Visible tiers');
+  const legend = add(timeline, 'div', 'cl-controls cl-analytics-legend', '', {
+    role: 'group', 'aria-label': 'Visible tiers',
+  });
   style(legend, { 'margin-block': '.7rem .35rem' });
   const hints = add(timeline, 'p', 'cl-caption',
     'Wheel or +/− to zoom. Drag to select a range. When zoomed, drag to pan or Shift-drag to select. Use ←/→ and Enter to inspect a batch.');
@@ -808,13 +805,11 @@ export function createAnalyticsModal(container, {
   mini.tabIndex = 0;
   mini.setAttribute('aria-label', 'Timeline overview and zoom handles. Use Shift or Alt with an arrow to adjust a handle.');
   style(mini, { display: 'block', width: '100%', height: '2.15rem', 'touch-action': 'none', background: 'var(--cl-well, #090c10)' });
-  const zoomStatus = add(timeline, 'p', 'cl-caption cl-analytics-zoom-status');
-  zoomStatus.setAttribute('role', 'status');
+  const zoomStatus = add(timeline, 'p', 'cl-caption cl-analytics-zoom-status', '', { role: 'status' });
 
   const flow = add(el, 'section', 'cl-panel cl-analytics-flow');
   add(flow, 'h2', '', 'Where the Tiered Targets Went');
-  const flowStatus = add(flow, 'p', 'cl-caption');
-  flowStatus.setAttribute('role', 'status');
+  const flowStatus = add(flow, 'p', 'cl-caption', '', { role: 'status' });
   const flowPlot = add(flow, 'div', 'cl-analytics-flow-plot');
   style(flowPlot, { 'overflow-x': 'auto' });
   const breakdowns = add(el, 'div', 'cl-analytics-breakdowns');
@@ -1075,9 +1070,7 @@ export function createAnalyticsModal(container, {
   function setZoom(startFrac, endFrac) {
     applyZoom(computeZoomRange(points.length, startFrac, endFrac));
   }
-  function resetZoom() {
-    setZoom(0, 1);
-  }
+  function resetZoom() { setZoom(0, 1); }
 
   function setHover(index) {
     hovered = index;
@@ -1203,8 +1196,8 @@ export function createAnalyticsModal(container, {
     canvas.addEventListener('pointerdown', event => beginDrag(event, canvas));
     canvas.addEventListener('pointermove', event => moveDrag(event, canvas));
     canvas.addEventListener('pointerup', event => endDrag(event, canvas));
-    canvas.addEventListener('pointercancel', event => endDrag(event, canvas, true));
-    canvas.addEventListener('lostpointercapture', event => endDrag(event, canvas, true));
+    const cancel = event => endDrag(event, canvas, true);
+    for (const type of ['pointercancel', 'lostpointercapture']) canvas.addEventListener(type, cancel);
     canvas.addEventListener('keydown', event => keyboardChart(event, canvas === mini));
   }
   chart.addEventListener('pointerleave', () => {

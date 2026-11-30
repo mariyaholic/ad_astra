@@ -40,6 +40,16 @@ const EQ_PRESET_MAP = new Map(EQ_PRESETS.map(preset => [preset.id, preset]));
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 
+function ramp(param, value, now, timeConstant) {
+  if (!param) return;
+  try {
+    if (param.setTargetAtTime) param.setTargetAtTime(value, now, timeConstant);
+    else param.value = value;
+  } catch {
+    param.value = value;
+  }
+}
+
 function readStorage(storage, key) {
   try {
     return storage?.getItem?.(key);
@@ -168,9 +178,7 @@ export function createCohesiveRadio(tracks = [], { random = Math.random, opening
     }
   }
 
-  function totalEdges() {
-    return list.length > 1 ? list.length * (list.length - 1) : 0;
-  }
+  function totalEdges() { return list.length > 1 ? list.length * (list.length - 1) : 0; }
 
   function rankedCandidates(currentId, { commit = false } = {}) {
     if (list.length <= 1) return { track: list[0] || null, cohesion: 1 };
@@ -392,9 +400,7 @@ export function createObservatoryAudio({
   let lastStageAt = -Infinity;
   let lastTelemetry = { targetsPerSec: 0, activeWorkers: 0, live: false, playing: false, health: 'CONNECTING' };
 
-  function notify() {
-    onChange?.(getState());
-  }
+  function notify() { onChange?.(getState()); }
 
   function effectiveCutoffHz() {
     return Math.round(clamp(computeFilterCutoff(lastTelemetry) + cutoffOffset, 280, 14000));
@@ -452,9 +458,7 @@ export function createObservatoryAudio({
     }
   }
 
-  function targetBgmLevel() {
-    return BGM_LEVEL * (voiceDucking ? VOICE_DUCK_FACTOR : 1);
-  }
+  function targetBgmLevel() { return BGM_LEVEL * (voiceDucking ? VOICE_DUCK_FACTOR : 1); }
 
   function setVoiceDucking(active) {
     const duck = Boolean(active);
@@ -478,45 +482,21 @@ export function createObservatoryAudio({
     if (!ctx || !bgmFilter) return;
     const cutoff = effectiveCutoffHz();
     const now = ctx.currentTime;
-    try {
-      bgmFilter.frequency.setTargetAtTime(cutoff, now, Math.max(0.05, rampS));
-    } catch {
-      bgmFilter.frequency.value = cutoff;
-    }
-    try {
-      if (bgmFilter.Q?.setTargetAtTime) bgmFilter.Q.setTargetAtTime(resonance, now, 0.08);
-      else if (bgmFilter.Q) bgmFilter.Q.value = resonance;
-    } catch {
-      if (bgmFilter.Q) bgmFilter.Q.value = resonance;
-    }
+    ramp(bgmFilter.frequency, cutoff, now, Math.max(0.05, rampS));
+    ramp(bgmFilter.Q, resonance, now, 0.08);
   }
 
   function applyEq(rampS = 0.12) {
     if (!ctx) return;
     const now = ctx.currentTime;
-    for (const [node, db] of [[eqLow, eqBands.low], [eqMid, eqBands.mid], [eqHigh, eqBands.high]]) {
-      if (!node?.gain) continue;
-      try {
-        if (node.gain.setTargetAtTime) node.gain.setTargetAtTime(db, now, Math.max(0.02, rampS));
-        else node.gain.value = db;
-      } catch {
-        node.gain.value = db;
-      }
-    }
+    const timeConstant = Math.max(0.02, rampS);
+    ramp(eqLow?.gain, eqBands.low, now, timeConstant);
+    ramp(eqMid?.gain, eqBands.mid, now, timeConstant);
+    ramp(eqHigh?.gain, eqBands.high, now, timeConstant);
   }
 
   function applyPlaybackRate() {
-    if (!ctx || !loop?.source?.playbackRate) return;
-    const now = ctx.currentTime;
-    try {
-      if (loop.source.playbackRate.setTargetAtTime) {
-        loop.source.playbackRate.setTargetAtTime(playbackRate, now, 0.08);
-      } else {
-        loop.source.playbackRate.value = playbackRate;
-      }
-    } catch {
-      loop.source.playbackRate.value = playbackRate;
-    }
+    if (ctx) ramp(loop?.source?.playbackRate, playbackRate, ctx.currentTime, 0.08);
   }
 
   function clearRadioTimer() {
@@ -548,11 +528,9 @@ export function createObservatoryAudio({
     }
     const compressor = ctx.createDynamicsCompressor?.();
     if (compressor) {
-      if (compressor.threshold) compressor.threshold.value = -14;
-      if (compressor.knee) compressor.knee.value = 18;
-      if (compressor.ratio) compressor.ratio.value = 4;
-      if (compressor.attack) compressor.attack.value = 0.006;
-      if (compressor.release) compressor.release.value = 0.18;
+      for (const [name, value] of Object.entries({ threshold: -14, knee: 18, ratio: 4, attack: 0.006, release: 0.18 })) {
+        if (compressor[name]) compressor[name].value = value;
+      }
     }
     // Preserve gain creation order: masterGain (0), bgmGain (1), sfxGain (2).
     masterGain = ctx.createGain();
@@ -569,21 +547,17 @@ export function createObservatoryAudio({
     bgmFilter.frequency.value = effectiveCutoffHz();
     bgmFilter.Q.value = resonance;
 
-    eqLow = ctx.createBiquadFilter();
-    eqLow.type = 'lowshelf';
-    eqLow.frequency.value = 110;
-    if (eqLow.gain) eqLow.gain.value = eqBands.low;
-
-    eqMid = ctx.createBiquadFilter();
-    eqMid.type = 'peaking';
-    eqMid.frequency.value = 950;
-    if (eqMid.Q) eqMid.Q.value = 0.9;
-    if (eqMid.gain) eqMid.gain.value = eqBands.mid;
-
-    eqHigh = ctx.createBiquadFilter();
-    eqHigh.type = 'highshelf';
-    eqHigh.frequency.value = 5200;
-    if (eqHigh.gain) eqHigh.gain.value = eqBands.high;
+    const createEq = (type, hz, db, q) => {
+      const node = ctx.createBiquadFilter();
+      node.type = type;
+      node.frequency.value = hz;
+      if (q !== undefined && node.Q) node.Q.value = q;
+      if (node.gain) node.gain.value = db;
+      return node;
+    };
+    eqLow = createEq('lowshelf', 110, eqBands.low);
+    eqMid = createEq('peaking', 950, eqBands.mid, 0.9);
+    eqHigh = createEq('highshelf', 5200, eqBands.high);
 
     analyser = ctx.createAnalyser?.() || null;
     if (analyser) {
@@ -592,24 +566,11 @@ export function createObservatoryAudio({
       analyserBuf = new Uint8Array(analyser.frequencyBinCount || 64);
     }
 
-    bgmGain.connect(eqLow);
-    eqLow.connect(eqMid);
-    eqMid.connect(eqHigh);
-    eqHigh.connect(bgmFilter);
-    bgmFilter.connect(masterGain);
+    const chain = [bgmGain, eqLow, eqMid, eqHigh, bgmFilter, masterGain];
+    for (let i = 1; i < chain.length; i++) chain[i - 1].connect(chain[i]);
     sfxGain.connect(masterGain);
-
-    let tail = masterGain;
-    if (analyser) {
-      tail.connect(analyser);
-      tail = analyser;
-    }
-    if (compressor) {
-      tail.connect(compressor);
-      compressor.connect(ctx.destination);
-    } else {
-      tail.connect(ctx.destination);
-    }
+    const output = [masterGain, analyser, compressor, ctx.destination].filter(Boolean);
+    for (let i = 1; i < output.length; i++) output[i - 1].connect(output[i]);
     ctx.addEventListener?.('statechange', () => {
       if (destroyed) return;
       if (ctx.state === 'running') handleRunning();
