@@ -4,6 +4,24 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### Live startup and the empty run selector fixture
+
+- **Area:** state-machines
+- **Problem cluster:** The full Node suite timed out in the fuzz test for the run selector with an empty live buffer.
+- **Root cause:** The fixture waited for `usingHistory` to become true while the stream was still connecting. The live-first behavior publishes the archive options while the cursor stays live.
+- **Rationale:** The selector can be tested as soon as `historyLoaded` becomes true. The engine suite exercises the selector in this state and checks that the subsequent live frame preserves the archive selection.
+- **Predicted vs observed:** The fixture expected history to open first. The focused fuzz run stayed live and timed out waiting for `usingHistory`.
+- **Provenance:** 2026-11-30, `tests/js/cygnus_live_fuzz.test.mjs`, test `History run selector remains usable when LIVE has no frames`.
+
+### Uika checks from a Linux checkout
+
+- **Area:** cli
+- **Problem cluster:** The shell returned exit 127 for `uika` during discovery and wrap checks.
+- **Root cause:** The estate checkout provides a PowerShell launcher and this shell has neither the launcher on PATH nor PowerShell.
+- **Rationale:** Invoke the launcher's Node entry point directly from the repository so the checks use the current workspace.
+- **Predicted vs observed:** The shell could not launch `uika`. Direct invocation of `tool/src/uika.mjs` from the Uika checkout ran both checks successfully against this repository.
+- **Provenance:** 2026-11-30, `tool/uika.ps1`, `tool/src/uika.mjs`, `session check`, and `encore lint`.
+
 ### T1 Recovery Lane state-machine audit and re-verifier catches (nested spool guard, sparse claims, 24H/7D chart rollup)
 
 - **Area:** state-machines

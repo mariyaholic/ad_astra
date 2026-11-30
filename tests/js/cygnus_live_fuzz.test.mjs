@@ -706,6 +706,7 @@ async function runScenario(t, seed, overflow) {
     assert.ok(exercised.has('focus-radar'));
   });
   await step('Cupola open-close-open before import resolves', async () => {
+    click(h.ui('cl-xo-begin')[0]);
     const toggle = h.ui('cl-cupola-toggle')[0];
     click(toggle); click(toggle); click(toggle);
     await waitFor(() => h.ui('cl-cupola').length === 1, 'Cupola overlay');
@@ -998,7 +999,7 @@ test('Interleaved Cloud and Colab punch-card clicks preserve columns and scroll 
 test('History run selector remains usable when LIVE has no frames', async t => {
   const h = await mount(t);
   h.releaseHistory();
-  await waitFor(() => h.engine.getState().usingHistory, 'recorded history');
+  await waitFor(() => h.engine.getState().historyLoaded, 'recorded history');
   h.draw();
   dispatch(view(h).mode.firstElementChild, 'click');
   h.draw();

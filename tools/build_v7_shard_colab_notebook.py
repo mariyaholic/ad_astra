@@ -14,27 +14,29 @@ OUTPUT = ROOT / 'notebooks/cygnus_v7_shard_colab.ipynb'
 def build(output: Path = OUTPUT, *, cygnus_folder_id: str = '') -> Path:
     sections = [
         ('Configuration', '01_config.py',
-         'Configure repository ref, shard assignment (`1/2`), starting batch (`101`), and Drive state path.'),
+         'Select sweep or T2 triage and configure the repository ref, workers, batches, and Drive paths.'),
         ('Drive mount and setup', '02_setup.py',
          ('Mount Google Drive, link `MyDrive/Cygnus` when needed, check out `ad_astra`, prepare `.venv`, '
-          'and restore saved `PLAN.json` files and progress JSON from `Cygnus/colab_runs/shard1_state/`.')),
-        ('Continuous shard sweep', '03_run.py',
+          'and restore the selected mode’s state. Triage reuses a SPOC index or builds one from MAST manifests.')),
+        ('Run batches', '03_run.py',
          ('Run shard `1/2` batches continuously via `tools/run_sweep_1000.py`, delivering verified capsules '
-          'to `Cygnus/colab_runs/` and syncing progress and `PLAN.json` files to Drive after every batch.')),
-        ('Shard readout', '04_readout.py',
-         'Print cumulative shard totals, tier counts, and the latest delivered Drive handback locations.'),
+          'to `Cygnus/colab_runs/`. Triage streams archive follow-up and mirrors compact receipts at each checkpoint.')),
+        ('Batch readout', '04_readout.py',
+         'Print sweep totals and handback locations, or triage buckets, promotions, and dispositions.'),
     ]
     payloads = [(PARTS / filename).read_bytes().replace(b'\r\n', b'\n').replace(b'\r', b'\n')
                 for _, filename, _ in sections]
     revision = 'v7-shard-v1-' + hashlib.sha256(b''.join(payloads)).hexdigest()[:12]
     cells = [{'cell_type': 'markdown', 'id': 'intro', 'metadata': {}, 'source': (
-        '# Cygnus v7 Shard 1/2 Booster on Colab\n\n'
+        '# Cygnus v7 sweep and T2 triage on Colab\n\n'
         'Select a **CPU** runtime and click **Runtime → Run all**. '
         'This notebook runs deterministic shard `1/2` starting at batch `101` (`sweep-1000-v7-b101` onward), '
         'disjoint from the cloud container (`--shard 0/2`, batch `01` onward).\n\n'
         'Completed `PLAN.json` files and `sweep_1000_progress_colab.json` sync to '
         '`Cygnus/colab_runs/shard1_state/` after every batch so restarting after a Colab disconnect resumes '
         'without repeating completed targets.\n\n'
+        'Set `MODE = "t2_triage"` to follow up completed T2 handbacks with held-out SPOC sectors and optional PRF fits. '
+        'Triage journals and compact reports sync to `Cygnus/colab_runs/t2_triage_state/` by default.\n\n'
         f'Notebook build `{revision}`.\n'
     ).splitlines(keepends=True)}]
     for number, ((title, filename, description), raw) in enumerate(zip(sections, payloads, strict=True), 1):

@@ -15,7 +15,7 @@ import { Raycaster, Vector2, Vector3 } from '../../src/cygnus/publish/static/ven
 test('Cupola preserves batch identities and treats active scans as separate markers', () => {
   const target = { slug: 'toi-427-01', name: 'TOI-427.01', ra_deg: 64, dec_deg: -17 };
   const cloud = { ...target, batch: 'sweep-1000-v7-b14' };
-  const colab = { ...target, batch: 'sweep-1000-v7-b102' };
+  const colab = { ...target, slug: 'toi-503-01', name: 'TOI-503.01', batch: 'sweep-1000-v7-b102' };
   const worker = { lane: 1, stage: 'screen', target: 'TOI-427.01', ra_deg: 64, dec_deg: -17 };
   const idle = { ...worker, lane: 2, stage: 'idle' };
   const unlocated = { ...worker, lane: 3, dec_deg: null };
@@ -503,7 +503,7 @@ function visibleStats(grid) {
 }
 
 test('Cupola tier pills filter recorded geometry and keep active worker beacons', async t => {
-  const rejected = { ...cloud, slug: 'rejected', ra_deg: 180, tier: 'T2', disposition: 'rejected_artifact' };
+  const rejected = { ...cloud, tic: cloud.tic + 1, slug: 'rejected', ra_deg: 180, tier: 'T2', disposition: 'rejected_artifact' };
   const closed = { ...colab, slug: 'closed', ra_deg: 0, disposition: 'closed' };
   const onToggleTier = t.mock.fn();
   const { control, root, canvas } = await mountFixture(t, {
@@ -743,6 +743,55 @@ test('Cupola shows mint recovery batch badges in the briefer', async t => {
 
   const css = await readFile(new URL('./cygnus-live.css', cupolaUrl), 'utf8');
   assert.match(css, /\.cl-cupola-briefer-badge\[data-shard="recovery"\]\s*\{\s*color:\s*var\(--cl-cupola-mint\);/);
+});
+
+test('Cupola steps through canonical TICs and shows the triage trail for the latest row', async t => {
+  const sweep = { ...cloud, tier: 'T1', disposition: null };
+  const recovery = { ...cloud, batch: 't1-recovery-v7-b02', tier: 'T2', disposition: 'recovered_t2' };
+  const triage = {
+    ...cloud, slug: 'tic-triaged', batch: 't2-triage-v7-b01', tier: 'T3', disposition: 'promoted_t3',
+  };
+  const workerAlias = { ...cloud, batch: 't2-triage-v7-b99', workerOnly: true, tier: undefined };
+  const closeout = {
+    ...colab, batch: 't2-triage-v7-b01', tier: 'closed', prior_tier: 'T2', disposition: 'closed_ephemeris_drift',
+  };
+  const rows = [sweep, colab, workerAlias, triage, recovery];
+  assert.deepEqual(cupolaMarkers(rows, []).map(row => row.target.batch), [triage.batch, colab.batch]);
+  assert.deepEqual(cupolaMarkers(rows, [], new Set(['T2'])), []);
+
+  const selected = [];
+  const { briefer, button, control, picker } = await mountFixture(t, {
+    targets: [sweep, recovery, colab], onSelectTarget: row => selected.push(row),
+  });
+  control.focusTarget(sweep);
+  const trail = briefer('trail');
+  const trailSteps = () => Array.from(trail.children, child => child.textContent);
+  assert.deepEqual(trailSteps(), ['T1 → T2 · recovered_t2']);
+  assert.equal(briefer('badge').textContent, '[R2]');
+  control.update({ targets: rows, pinned: sweep });
+  assert.equal(picker.children.length, 3);
+  assert.match(picker.children[1].textContent, /\[T2→T3\]/);
+  assert.equal(briefer('badge').textContent, '[T2→T3]');
+  assert.equal(briefer('badge').dataset.shard, 'triage');
+  assert.equal(trail.hidden, false);
+  assert.deepEqual(trailSteps(), ['T1 → T2 · recovered_t2', 'T2 → T3 · promoted_t3']);
+  assert.equal(button('Prev').disabled, true);
+  button('Next').fire('click');
+  assert.equal(briefer('title').textContent, colab.name);
+  assert.equal(trail.hidden, true);
+  assert.equal(button('Next').disabled, true);
+  button('Prev').fire('click');
+  assert.deepEqual(selected.map(row => row.slug), [colab.slug, triage.slug]);
+  control.setTargets([...rows, {
+    ...closeout,
+    transitions: [{
+      batch: closeout.batch, from_tier: 'T2', to_tier: 'closed', disposition: closeout.disposition, utc: null,
+    }],
+  }]);
+  button('Next').fire('click');
+  assert.deepEqual(trailSteps(), ['T2 → closed · closed_ephemeris_drift']);
+  control.setTargets([closeout]);
+  assert.deepEqual(trailSteps(), ['T2 → closed · closed_ephemeris_drift']);
 });
 
 test('the briefer draws both diagrams at device resolution and updates them for each target', async t => {
