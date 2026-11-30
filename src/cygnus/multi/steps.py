@@ -343,11 +343,7 @@ def _fetch_product(ctx, p: dict, dirs: list[Path], max_bytes=None) -> tuple[str,
         else:
             raise RuntimeError(f"{pid}: no URL and no adapter for archive {archive!r}")
         fetched = True
-    if digest is None:
-        digest, size = _sha256(path), path.stat().st_size
-    if ((expected_sha256 and digest != expected_sha256.lower()) or
-            (expected_bytes not in (None, "") and size != int(expected_bytes))):
-        raise RuntimeError(f"{pid}: checksum/size mismatch (sha256 {digest}, {size} bytes); refusing to analyse")
+    digest, size = native._verified_product(path, pid, expected_sha256, expected_bytes, digest, size, _sha256)
     if fetched and cache is not None and not p.get("truncated"):
         try:
             cache.store(path, archive, pid, url=url, expected_sha256=expected_sha256)
@@ -382,13 +378,7 @@ def step_fetch_products(ctx, params: dict) -> dict:
         p.setdefault("archive", "MAST")
         p.setdefault("format", "spoc_lc")
         p.setdefault("kind", _base.kind_for_format(p["format"]))
-    q = params.get("from_queue")
-    pool = []
-    if q:
-        pool += [(t, q) for t in ctx.result("target_queue")["queue"][: int(q.get("top", 5))]]
-    ft = params.get("from_targets")
-    if ft:
-        pool += [(t, ft) for t in ctx.spec.get("targets", []) if t.get("tic") or ft.get("archives")]
+    pool = native._target_pool(ctx, params, multi=True)
     for t, opts in pool:
         # explicit archive selection goes through adapters; otherwise keep the MAST SPOC path
         if opts.get("archives"):
@@ -406,11 +396,7 @@ def step_fetch_products(ctx, params: dict) -> dict:
                 p["format"] = "spoc_lc"
                 p["kind"] = "lightcurve"
                 wanted.append(p)
-    from cygnus.config import scratch_dir
-
-    # "scratch:<subdir>" keeps machine-specific paths out of committed specs
-    dirs = [ctx.scratch] + [scratch_dir(d[8:]) if str(d).startswith("scratch:") else Path(d)
-                            for d in params.get("search_dirs", [])]
+    dirs = native._search_dirs(ctx, params)
     out = {}
     n_notes_before_fetch = len(ctx.notes)
     max_bytes = params.get("max_product_bytes")      # optional pre-download size gate (archives that state sizes)

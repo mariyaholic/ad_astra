@@ -23,13 +23,8 @@ import math
 from pathlib import Path
 from typing import Any
 
+from ..coordinates import sep_arcsec as _sep_arcsec
 from .archives.base import SourceCheck
-
-
-def _sep_arcsec(ra1, dec1, ra2, dec2) -> float:
-    r1, d1, r2, d2 = map(math.radians, (ra1, dec1, ra2, dec2))
-    c = math.sin(d1) * math.sin(d2) + math.cos(d1) * math.cos(d2) * math.cos(r1 - r2)
-    return math.degrees(math.acos(max(-1.0, min(1.0, c)))) * 3600
 
 
 def _f(v: Any) -> float | None:

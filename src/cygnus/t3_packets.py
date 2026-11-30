@@ -20,6 +20,7 @@ RV_COLUMNS = ("time_bjd_tdb", "rv_kms", "sigma_kms")
 RV_CONVENTIONS = {"time_standard": "BJD_TDB", "velocity_unit": "km/s", "rv_frame": "barycentric"}
 PROVENANCE_KEYS = ("archive", "product_id", "url", "retrieved_utc", "method")
 MAX_PRF_BYTES = 64 * 1024**2
+_PACKET_ERRORS = (TypeError, ValueError, KeyError, OverflowError)
 
 
 def _unbuilt(reason, checks=()):
@@ -163,7 +164,7 @@ def build_prf_packet(root, out_dir, *, target, event_label, event_bjd, differenc
                      positions=coordinates, shifts=shifts, floors=floors)
         _check(checks, "Source positions and model sensitivity grids", source)
         data, receipt = _packet_paths(root, out_dir, entry, "prf", ".npz")
-    except (TypeError, ValueError, KeyError, OverflowError) as exc:
+    except _PACKET_ERRORS as exc:
         return _unbuilt(exc, checks)
 
     import os
@@ -213,7 +214,7 @@ def build_rv_packet(root, out_dir, *, target, event_label, event_bjd, rows, peri
                f"{source}, {len({row[0] for row in clean})} distinct epochs")
         _check(checks, "Period and jitter trial grids", source)
         data, receipt = _packet_paths(root, out_dir, entry, "rv", ".csv")
-    except (TypeError, ValueError, KeyError, OverflowError) as exc:
+    except _PACKET_ERRORS as exc:
         return _unbuilt(exc, checks)
     stream = io.StringIO()
     writer = csv.writer(stream, lineterminator="\n")
@@ -377,7 +378,7 @@ def discover_archival_rvs(target, *, fetcher=None):
             try:
                 rows = _rv_rows(dataset["rows"])
                 provenance = _provenance(dataset["provenance"])
-            except (KeyError, TypeError, ValueError, OverflowError):
+            except _PACKET_ERRORS:
                 continue
             accepted.append({**RV_CONVENTIONS, "rows": rows, "provenance": provenance})
         return accepted
@@ -705,10 +706,10 @@ def _mast_lightcurves(target, products, sectors, max_products, errors):
     query_target = Target.from_mapping(target)
     tess_options = {"radius_arcsec": 3} if query_target.tic is None else {}
     with TemporaryDirectory(prefix="cygnus-t3-sky-") as directory:
-        for mission, options in (("TESS", tess_options), ("Kepler", {"radius_arcsec": 3, "provenance": "", "subgroup": "LLC"}),
-                                 ("K2", {"radius_arcsec": 3, "provenance": "", "subgroup": "LLC"})):
-            if mission == "TESS" and not sectors:
-                continue
+        dest = Path(directory) / "lightcurve.fits"
+        missions = ("TESS", "Kepler", "K2") if sectors else ("Kepler", "K2")
+        for mission in missions:
+            options = tess_options if mission == "TESS" else {"radius_arcsec": 3, "provenance": "", "subgroup": "LLC"}
             try:
                 refs = archive.discover(query_target, limit=80, collection=mission, **options)
             except (AdapterError, OSError, ValueError, RuntimeError) as exc:
@@ -726,8 +727,7 @@ def _mast_lightcurves(target, products, sectors, max_products, errors):
                     return
                 max_products -= 1
                 try:
-                    path = archive.fetch(ref, Path(directory) / "lightcurve.fits", timeout_s=25,
-                                         max_bytes=MAX_PRF_BYTES)
+                    path = archive.fetch(ref, dest, timeout_s=25, max_bytes=MAX_PRF_BYTES)
                     lc = archive.read(path, ref)
                     if mission == "TESS" and _sectors(lc.primary["SECTOR"]) != _sectors(item["sector"]):
                         continue
@@ -745,7 +745,7 @@ def _mast_lightcurves(target, products, sectors, max_products, errors):
                 except (AdapterError, OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
                     errors.append(f"{ref.product_id}: {type(exc).__name__}")
                 finally:
-                    (Path(directory) / "lightcurve.fits").unlink(missing_ok=True)
+                    dest.unlink(missing_ok=True)
 
 
 def _event_values(target, defining_events):

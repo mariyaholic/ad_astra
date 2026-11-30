@@ -273,9 +273,7 @@ def bulk_fetcher(rows: list[dict]) -> Callable[[str], list[dict]]:
 
 def _mirror_fetcher(fetch, fallback_exofop, exofop_fetch):
     # Callers that inject a TAP fetch can inject a mirror fetch as well.
-    if fallback_exofop:
-        return exofop_fetch or (fetch_exofop_tois if fetch is None else None)
-    return None
+    return (exofop_fetch or (fetch_exofop_tois if fetch is None else None)) if fallback_exofop else None
 
 
 def bulk_refresh_rows(rows: list[dict], *, fetch=None, chunk_size: int = 100,

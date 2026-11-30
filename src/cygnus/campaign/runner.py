@@ -1,16 +1,4 @@
-"""Execute a campaign spec as ledgered, resumable steps and emit its sky record.
-
-Contract (docs/CAMPAIGNS.md):
-
-* the spec (``schema: cygnus.campaign/1``) is the single source of the run's parameters; steps read
-  nothing that is hard-coded per campaign;
-* every step runs inside ``Ledger.recorded_run`` (script ``cygnus.campaign:<id>:<step>``) and so is
-  always closed completed / failed / aborted; measurements go to the ledger;
-* a step whose config hash (its params, the spec's shared blocks, upstream outputs, code version)
-  matches a completed run with a saved output is reused, not recomputed (``--force`` overrides);
-* the sky record is regenerated from the spec's ``record`` block plus the checks and notes the
-  steps produced, so it cannot drift from what ran.
-"""
+"""Execute a campaign spec as ledgered, resumable steps and emit its sky record. See docs/CAMPAIGNS.md."""
 
 from __future__ import annotations
 
@@ -350,19 +338,16 @@ def write_record(ctx: Context, complete: bool) -> str | None:
     rec_spec = ctx.spec.get("record")
     if not rec_spec:
         return None
-    checks = []
-    for c in rec_spec.get("checks", []):
-        c = dict(c)
-        got = ctx.checks.get(c["name"])
-        if got:
-            c["state"], c["note"] = got["state"], got["note"]
-            c["source"] = f"campaign runner, step {got['step']}"
-        c.setdefault("state", "not_tested")
-        checks.append(c)
+    measured = {
+        name: {"state": result["state"], "note": result["note"],
+               "source": f"campaign runner, step {result['step']}"}
+        for name, result in ctx.checks.items()
+    }
+    checks = [{**c, **measured.get(c["name"], {})} for c in rec_spec.get("checks", [])]
+    for check in checks:
+        check.setdefault("state", "not_tested")
     declared = {c["name"] for c in checks}
-    for name, got in ctx.checks.items():
-        if name not in declared:
-            checks.append({"name": name, "state": got["state"], "note": got["note"], "source": f"campaign runner, step {got['step']}"})
+    checks.extend({"name": name, **result} for name, result in measured.items() if name not in declared)
     status = rec_spec.get("status") or ("completed" if complete else "draft")
     targets = []
     for t in ctx.spec.get("targets", []):

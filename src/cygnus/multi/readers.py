@@ -141,6 +141,18 @@ def read_lightcurve(path: str | Path, *, fmt: str = "fits_table") -> LightCurve:
     return _read_fits_lightcurve(path)
 
 
+def _channels(columns, names, read, error_suffix):
+    """Read each channel from its first available column."""
+    fluxes, errors = {}, {}
+    for column, channel in columns:
+        if column in names and channel not in fluxes:
+            fluxes[channel] = read(column)
+            error = column + error_suffix
+            if error in names:
+                errors[channel] = read(error)
+    return fluxes, errors
+
+
 def _read_votable_lightcurve(path: Path) -> LightCurve:
     """ZTF/IRSA-style VOTable light curve: first time column, first magnitude/flux column."""
     from astropy.io.votable import parse as votable_parse
@@ -158,16 +170,9 @@ def _read_votable_lightcurve(path: Path) -> LightCurve:
     time_scale = {"bjd": "BJD as supplied", "hjd": "HJD (UTC) exposure midpoint; within ~1-2 min of BJD_TDB",
                   "jd": "JD as supplied (not barycentric)", "mjd": "MJD (UTC) exposure start; not barycentric",
                   }.get(tname, "time column as supplied; standard not established")
-    fluxes: dict[str, np.ndarray] = {}
-    errs: dict[str, np.ndarray] = {}
-    order: list[str] = []
-    for name, chan in (("mag", "MAG"), ("magpsf", "MAG"), ("mag_auto", "MAG"),
-                       ("flux", "FLUX"), ("flux_corr", "FLUX_CORR")):
-        if name in names and chan not in fluxes:
-            fluxes[chan] = np.asarray(tab[names[name]], float)
-            order.append(chan)
-            if f"{name}err" in names:
-                errs[chan] = np.asarray(tab[names[f"{name}err"]], float)
+    columns = (("mag", "MAG"), ("magpsf", "MAG"), ("mag_auto", "MAG"),
+               ("flux", "FLUX"), ("flux_corr", "FLUX_CORR"))
+    fluxes, errs = _channels(columns, names, lambda column: np.asarray(tab[names[column]], float), "err")
     if not fluxes:
         raise ReaderError(f"{path.name}: no recognised magnitude/flux column in VOTable")
     qcol = next((names[c] for c in ("catflags", "quality", "flags") if c in names), None)
@@ -175,7 +180,7 @@ def _read_votable_lightcurve(path: Path) -> LightCurve:
     return LightCurve(path=path, time=time, fluxes=fluxes, quality=quality, flux_errs=errs,
                       bjdref=bjdref, cadence_s=0.0, time_scale=time_scale, time_unit="d",
                       primary={"OBJECT": "ZTF/IRSA VOTable", "TIMECOL": str(tcol)},
-                      table_header={"TIMESYS": time_scale}, channels_order=tuple(order))
+                      table_header={"TIMESYS": time_scale}, channels_order=tuple(fluxes))
 
 
 def _read_fits_lightcurve(path: Path) -> LightCurve:
@@ -190,15 +195,7 @@ def _read_fits_lightcurve(path: Path) -> LightCurve:
             raise ReaderError(f"{path.name}: no TIME column (columns: {', '.join(names[:12])})")
         time = _as_float(tab["TIME"])
         quality = np.asarray(tab["QUALITY"], int) if "QUALITY" in names else np.zeros(time.size, int)
-        fluxes: dict[str, np.ndarray] = {}
-        errs: dict[str, np.ndarray] = {}
-        order: list[str] = []
-        for col, chan in _FLUX_COLUMNS:
-            if col in names and chan not in fluxes:
-                fluxes[chan] = _as_float(tab[col])
-                order.append(chan)
-                if f"{col}_ERR" in names:
-                    errs[chan] = _as_float(tab[f"{col}_ERR"])
+        fluxes, errs = _channels(_FLUX_COLUMNS, names, lambda column: _as_float(tab[column]), "_ERR")
         if not fluxes:
             raise ReaderError(f"{path.name}: no recognised flux column (looked for {', '.join(c for c, _ in _FLUX_COLUMNS)})")
         engineering = {c: _as_float(tab[c]) for c in ENGINEERING_COLUMNS if c in names}
@@ -210,7 +207,7 @@ def _read_fits_lightcurve(path: Path) -> LightCurve:
         table_header = {k: hdr1.get(k) for k in ("BJDREFI", "BJDREFF", "TIMEZERO", "TIMESYS", "TIMEUNIT", "TIMEDEL")}
         return LightCurve(path=path, time=time, fluxes=fluxes, quality=quality, flux_errs=errs,
                           bjdref=bjdref, cadence_s=cadence, time_scale=hdr1.get("TIMESYS"), time_unit=hdr1.get("TIMEUNIT"),
-                          primary=primary, table_header=table_header, channels_order=tuple(order),
+                          primary=primary, table_header=table_header, channels_order=tuple(fluxes),
                           engineering=engineering)
 
 
@@ -237,25 +234,17 @@ def _read_csv_lightcurve(path: Path) -> LightCurve:
     quality_col = pick("quality", "flags", "flag")
     time = np.array([_to_f(r.get(tcol)) for r in rows], float)
     quality = np.array([int(_to_f(r.get(quality_col)) or 0) for r in rows], int) if quality_col else np.zeros(time.size, int)
-    fluxes: dict[str, np.ndarray] = {}
-    errs: dict[str, np.ndarray] = {}
-    order: list[str] = []
-    for name, chan in (("pdcsap_flux", "PDCSAP"), ("sap_flux", "SAP"), ("kspsap_flux", "KSPSAP"),
-                       ("flux_corr", "FLUX_CORR"), ("flux", "FLUX"),
-                       ("mag", "MAG"), ("mag_aper", "MAG")):
-        col = pick(name)
-        if col and chan not in fluxes:
-            fluxes[chan] = np.array([_to_f(r.get(col)) for r in rows], float)
-            order.append(chan)
-            ecol = pick(name + "_err")
-            if ecol:
-                errs[chan] = np.array([_to_f(r.get(ecol)) for r in rows], float)
+    columns = (("pdcsap_flux", "PDCSAP"), ("sap_flux", "SAP"), ("kspsap_flux", "KSPSAP"),
+               ("flux_corr", "FLUX_CORR"), ("flux", "FLUX"), ("mag", "MAG"), ("mag_aper", "MAG"))
+    fluxes, errs = _channels(columns, lower,
+                             lambda column: np.array([_to_f(row.get(lower[column])) for row in rows], float),
+                             "_err")
     if not fluxes:
         raise ReaderError(f"{path.name}: no recognised flux column")
     # a CSV carries no cadence or time-standard metadata: cadence is measured by the caller
     return LightCurve(path=path, time=time, fluxes=fluxes, quality=quality, flux_errs=errs,
                       bjdref=0.0, cadence_s=0.0, primary={"TIMECOL": str(tcol)}, table_header={},
-                      channels_order=tuple(order))
+                      channels_order=tuple(fluxes))
 
 
 def _to_f(v) -> float:

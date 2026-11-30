@@ -165,26 +165,24 @@ class PackBuilder:
             except Exception:  # noqa: BLE001 - damaged manifest metadata is ignored
                 ex = {}
             if ex.get("state") == "drive_only":
-                mrow = self._row(
+                mrow = self.record_row(
                     service, product_id, dest_rel=dest_rel or (ex.get("dest_rel") or ""),
                     state="drive_only", url=url or prior["url"] or "",
                     endpoint=endpoint, query=query, license_=license_ or prior["license"] or "",
                     extra=ex, sha256=prior["checksum"], retrieved=prior["retrieved_utc"],
                     note="uploaded+verified previously; local copy removed (Drive hosts it)",
                 )
-                self._rows.setdefault(service, []).append(mrow)
                 self.log(service, f"SKIP (drive_only): {product_id}")
                 return mrow
 
         # Budget guard on the expected size before starting.
         left = self.budget_left(service)
         if left is not None and size_hint is not None and size_hint > left:
-            mrow = self._row(
+            mrow = self.record_row(
                 service, product_id, dest_rel=dest_rel, state="excluded", url=url,
                 endpoint=endpoint, query=query, license_=license_, extra=extra,
                 note=f"would exceed service budget ({size_hint} > {left} bytes free); not fetched",
             )
-            self._rows.setdefault(service, []).append(mrow)
             self.log(service, f"EXCLUDE (budget): {product_id} size_hint={size_hint}")
             return mrow
 
@@ -196,33 +194,28 @@ class PackBuilder:
                 **fetch_kwargs,
             )
         except Exception as exc:  # noqa: BLE001 - record every failure per AGENTS.md
-            mrow = self._row(
+            mrow = self.record_row(
                 service, product_id, dest_rel=dest_rel, state="failed", url=url,
                 endpoint=endpoint, query=query, license_=license_, extra=extra,
                 note=f"fetch error: {type(exc).__name__}: {_short(exc, 500)}",
             )
-            self._rows.setdefault(service, []).append(mrow)
             self.log(service, f"FAIL: {product_id}: {type(exc).__name__}")
             return mrow
 
         path = Path(res["path"])
         if res["truncated"]:
             sha256, md5 = _checksums(path)
-            mrow = self._row(
+            mrow = self.record_row(
                 service, product_id, dest_rel=dest_rel, state="failed", url=url,
                 endpoint=endpoint, query=query, license_=license_, extra=extra,
                 path=path, sha256=sha256, md5=md5, bytes_=res["bytes"],
                 note=res["note"],
             )
-            self._rows.setdefault(service, []).append(mrow)
             self.log(service, f"TRUNCATED (cap): {product_id} at {res['bytes']} bytes")
             return mrow
 
-        mrow = self.register(
-            service, product_id, path=path, url=url, endpoint=endpoint, query=query,
-            license_=license_, extra=extra, note=res.get("note", ""),
-        )
-        return mrow
+        return self.register(service, product_id, path=path, url=url, endpoint=endpoint,
+                             query=query, license_=license_, extra=extra, note=res.get("note", ""))
 
     def register(
         self,
@@ -241,12 +234,11 @@ class PackBuilder:
         dest_rel = path.relative_to(self.pack_dir(service)).as_posix()
         bytes_ = path.stat().st_size
         sha256, md5 = _checksums(path)
-        mrow = self._row(
+        mrow = self.record_row(
             service, product_id, dest_rel=dest_rel, state="local",
             url=url, endpoint=endpoint, query=query, license_=license_,
             extra=extra, path=path, sha256=sha256, md5=md5, bytes_=bytes_, note=note,
         )
-        self._rows.setdefault(service, []).append(mrow)
         self._svc_bytes[service] = self.bytes_used(service) + bytes_
         if self.ledger is not None:
             ex = dict(extra or {})
@@ -281,17 +273,23 @@ class PackBuilder:
         )
 
     # ------------------------------------------------------------- manifests
+    def record_row(self, service: str, product_id: str, **fields: Any) -> dict[str, Any]:
+        """Record a manifest row without registering it as a ledger product."""
+        row = self._row(service, product_id, **fields)
+        self._rows.setdefault(service, []).append(row)
+        return row
+
     def _row(
         self,
         service: str,
         product_id: str,
         *,
-        dest_rel: str,
         state: str,
-        url: str,
         endpoint: str,
-        query: str,
-        license_: str,
+        dest_rel: str = "",
+        url: str | None = None,
+        query: str = "",
+        license_: str = "",
         extra: dict[str, Any] | None = None,
         path: Path | None = None,
         bytes_: int | None = None,
@@ -314,7 +312,7 @@ class PackBuilder:
             "sha256": sha256 or "",
             "md5": md5 or "",
             "retrieved_utc": retrieved or now_iso(),
-            "url": _short(url, 900),
+            "url": _short(endpoint if url is None else url, 900),
             "endpoint": _short(endpoint, 900),
             "query": _short(query, 4800),
             "license": license_ or "",

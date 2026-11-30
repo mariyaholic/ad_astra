@@ -19,6 +19,7 @@ import os
 from urllib.parse import urlencode
 
 from .candidate_record import CandidateRecord
+from .coordinates import sep_arcsec as _sep_arcsec
 from .ledger import Ledger, now_utc
 
 # Domain -> services whose catalog results must be pinned (incl. versions).
@@ -255,14 +256,6 @@ def _tap_csv(url: str, adql: str, columns: tuple[str, ...], timeout: float | tup
     if any(None in row or any(row[c] is None for c in columns) for row in rows):
         raise _InvalidCatalogueResponse("TAP returned an incomplete CSV row")
     return rows
-
-
-def _sep_arcsec(ra1, dec1, ra2, dec2) -> float:
-    import math
-
-    r1, d1, r2, d2 = map(math.radians, (ra1, dec1, ra2, dec2))
-    c = math.sin(d1) * math.sin(d2) + math.cos(d1) * math.cos(d2) * math.cos(r1 - r2)
-    return math.degrees(math.acos(max(-1.0, min(1.0, c)))) * 3600
 
 
 def _cone(ra, dec, r_deg, racol, deccol, frame="ICRS"):
