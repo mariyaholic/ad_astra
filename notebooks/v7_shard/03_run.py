@@ -322,6 +322,13 @@ def sync_triage_to_drive(local, drive_state, cygnus, *, live_ingest=False):
         if data is not None:
             publish(dst, hashlib.sha256(data).hexdigest(), lambda temp: temp.write_bytes(data))
 
+    def receipt_digest(path, target, expected):
+        data = read(path)
+        if data is None or json.loads(data).get('target') != target:
+            return None
+        digest = hashlib.sha256(data).hexdigest()
+        return digest if expected is None or digest == expected else None
+
     ledger_name = 't2_triage_ledger.json'
     progress_name = 't2_triage_progress.json'
     ledger_path = local / ledger_name
@@ -338,11 +345,22 @@ def sync_triage_to_drive(local, drive_state, cygnus, *, live_ingest=False):
 
     def register(cycle, target, digest=None):
         tic = target.get('tic')
-        key = f'tic-{tic}' if tic else target['slug']
+        key = target['slug'] if tic is None else str(tic)
+        key_pattern = r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}' if tic is None else r'[1-9][0-9]{0,59}'
         if (not re.fullmatch(r't2-triage-[A-Za-z0-9_-]+-b[0-9]+', cycle)
-                or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}', key)):
+                or not re.fullmatch(key_pattern, key)):
             raise ValueError('Invalid triage receipt path in frozen checkpoint')
-        receipts[Path('reports', cycle, key, 'TRIAGE.json')] = target, digest
+        folder = f'slug-{key}' if tic is None else f'tic-{key}'
+        rel = Path('reports', cycle, folder, 'TRIAGE.json')
+        previous = receipts.get(rel)
+        if previous is not None:
+            registered_target, registered_digest = previous
+            if registered_target != target or (
+                    registered_digest is not None and digest is not None and registered_digest != digest):
+                raise ValueError(f'Conflicting triage receipt registrations for {rel.as_posix()}')
+            if digest is None:
+                digest = registered_digest
+        receipts[rel] = target, digest
 
     for batch in (progress or {}).get('batches', []):
         for target in batch.get('targets', []):
@@ -353,9 +371,26 @@ def sync_triage_to_drive(local, drive_state, cygnus, *, live_ingest=False):
     for entry in ledger.get('targets', {}).values():
         register(entry['cycle'], entry['target'], entry['result_sha256'])
 
-    for rel, (target, expected) in receipts.items():
+    # Copy older slug receipts before their bare folders can be reused.
+    for rel in sorted(receipts, key=lambda path: len(path.parent.name), reverse=True):
+        target, expected = receipts[rel]
         src, dst = local / rel, drive_state / rel
         inside_cygnus(dst)
+        source_on_drive = False
+        if target.get('tic') is None:
+            if receipt_digest(dst, target, expected) is not None:
+                continue
+            legacy_rel = rel.parent.with_name(target['slug']) / rel.name
+            legacy_drive = drive_state / legacy_rel
+            inside_cygnus(legacy_drive)
+            for candidate in (src, local / legacy_rel, legacy_drive):
+                digest = receipt_digest(candidate, target, expected)
+                if digest is not None:
+                    src, expected = candidate, digest
+                    source_on_drive = candidate == legacy_drive
+                    break
+            else:
+                raise OSError(f'Drive mirror cannot verify the checkpointed receipt {rel.as_posix()}')
         has_source = src.is_file()
         if expected is None:
             data = read(src if has_source else dst)
@@ -368,6 +403,8 @@ def sync_triage_to_drive(local, drive_state, cygnus, *, live_ingest=False):
             raise OSError(f'Drive mirror cannot verify the checkpointed receipt {rel.as_posix()}')
         for artifact in sorted(src.parent.rglob('*')):
             if artifact != src and artifact.suffix in {'.json', '.md', '.npz', '.csv'}:
+                if source_on_drive:
+                    inside_cygnus(artifact)
                 copy(artifact, dst.parent / artifact.relative_to(src.parent))
         copy(src, dst, expected)
 

@@ -531,8 +531,6 @@ def _tpf_inputs(root, path, target, event, source):
 
 
 def _mast_prf(detector):
-    import numpy as np
-    from astropy.io import fits
     from .ingest.netio import fetch_to_file
 
     sector, camera, ccd = (int(detector[key]) for key in ("sector", "camera", "ccd"))
@@ -548,16 +546,24 @@ def _mast_prf(detector):
             path = Path(directory) / name
             response = fetch_to_file(url, path, timeout_s=20, max_bytes=1024**2)
             if not response or response.get("truncated"):
-                raise ValueError("A TESS calibration response exceeded its size limit.")
+                raise OSError("A TESS calibration response exceeded its size limit.")
             return path
 
-        listing = download(base, "index.html").read_text(encoding="utf-8")
+        listing = download(base, "index.html").read_text(encoding="utf-8", errors="replace")
+        links = re.findall(r"""<a\b[^>]*?\shref\s*=\s*["']([^"']+)["']""", listing, re.IGNORECASE)
+        entries = [link.rsplit("/", 1)[-1] for link in links]
         files = {}
-        for filename, r, c in pattern.findall(listing):
+        for entry in entries + listing.splitlines():
+            match = pattern.fullmatch(entry.strip())
+            if match is None:
+                continue
+            filename, r, c = match.groups()
             key = int(r), int(c)
             if key in files and files[key] != filename:
                 return None
             files[key] = filename
+        if not files:
+            raise OSError("The TESS PRF directory response did not list calibration FITS files.")
         weights = []
         for axis, coordinate in enumerate((row, col)):
             values = {point[axis] for point in files}
@@ -567,6 +573,10 @@ def _mast_prf(detector):
                 return None
             fraction = (coordinate - low) / (high - low) if high != low else 0.
             weights.append([(low, 1 - fraction), (high, fraction)] if low != high else [(low, 1.)])
+
+        import numpy as np
+        from astropy.io import fits
+
         calibration = np.zeros((117, 117))
         sources = []
         for r, r_weight in weights[0]:

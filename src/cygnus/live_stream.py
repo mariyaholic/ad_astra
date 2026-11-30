@@ -1137,8 +1137,8 @@ def _lane_results(batches: list[dict], targets: list[dict], lane: int):
     return [target for target in latest.values() if target["tier"] in tiers], anonymous
 
 
-def _catalog_targets(batches: list[dict], targets: list[dict]) -> tuple[list[dict], dict]:
-    finished = {batch["cycle"]: batch["finished_utc"] for batch in batches}
+def _catalog_progress_targets(path: Path, batches: list[dict], cycles: dict) -> list[dict]:
+    targets = _public_progress_targets(batches, cycles, handback_root=path.parent.parent.resolve(), catalog=True)
     identified_slugs = defaultdict(set)
     for target in targets:
         if target["tic"]:
@@ -1147,7 +1147,11 @@ def _catalog_targets(batches: list[dict], targets: list[dict]) -> tuple[list[dic
         tics = identified_slugs[target["slug"]]
         if target["tic"] is None and len(tics) == 1:
             target["tic"] = next(iter(tics))
+    return targets
 
+
+def _catalog_targets(batches: list[dict], targets: list[dict]) -> tuple[list[dict], dict]:
+    finished = {batch["cycle"]: batch["finished_utc"] for batch in batches}
     latest = {}
     histories = defaultdict(list)
     batch_history = defaultdict(dict)
@@ -1192,17 +1196,22 @@ def _catalog_targets(batches: list[dict], targets: list[dict]) -> tuple[list[dic
             target["transitions"] = history
         rows = batch_history[key]
         if len(rows) > 1:
-            target["history"] = sorted(rows.values(), key=_target_order)[-_MAX_TARGET_HISTORY:]
+            ordered = sorted(rows.values(), key=_target_order)
+            target["history"] = ordered[-_MAX_TARGET_HISTORY:]
+            if len(ordered) > _MAX_TARGET_HISTORY and not _lane(ordered[0]["batch"]):
+                # The sweep batch links its original count to the target's latest outcome.
+                target["history"][0] = ordered[0]
     return list(latest.values()), dict(flows, dispositions=dict(sorted(dispositions.items())))
 
 
 def _progress_catalog(path: Path, run: str, extra_progress_paths: Sequence[Path], ingest_dir: Path | None,
-                      *, merged_progress: tuple | None = None) -> dict:
+                      *, merged_progress: tuple | None = None, progress_targets: list[dict] | None = None) -> dict:
     if merged_progress is None:
         merged_progress = _merged_progress(path, run, extra_progress_paths, ingest_dir)
     _, batches, cycles = merged_progress
-    targets = _public_progress_targets(batches, cycles, handback_root=path.parent.parent.resolve(), catalog=True)
-    targets, flows = _catalog_targets(batches, targets)
+    if progress_targets is None:
+        progress_targets = _catalog_progress_targets(path, batches, cycles)
+    targets, flows = _catalog_targets(batches, progress_targets)
     return {
         "schema": _TARGETS_SCHEMA, "run": run, "utc": _utc_text(datetime.now(timezone.utc)),
         "n_batches": len(batches), "batches": batches,
@@ -1214,7 +1223,8 @@ def _progress_snapshot(path: Path, run: str, workers_path: Path | None = None, h
                        *, include_events: bool = False,
                        extra_progress_paths: Sequence[Path] = (),
                        extra_workers_paths: Sequence[Path] = (),
-                       ingest_dir: Path | None = None, merged_progress: tuple | None = None) -> dict:
+                       ingest_dir: Path | None = None, merged_progress: tuple | None = None,
+                       progress_targets: list[dict] | None = None) -> dict:
     snapshot = _empty_snapshot(host)
     if merged_progress is None:
         merged_progress = _merged_progress(path, run, extra_progress_paths, ingest_dir)
@@ -1228,12 +1238,11 @@ def _progress_snapshot(path: Path, run: str, workers_path: Path | None = None, h
         else:
             totals.update(batch["counts"])
     processed_targets = sum(v for k, v in totals.items() if k != "incomplete")
-    for lane in (1, 2):
-        lane_batches = upgrades[lane]
-        if not lane_batches:
-            continue
+    if upgrades and progress_targets is None:
+        progress_targets = _catalog_progress_targets(path, batches, cycles)
+    for lane, lane_batches in sorted(upgrades.items()):
         source = f"T{lane}"
-        lane_targets = _public_progress_targets(lane_batches, cycles, catalog=True)
+        lane_targets = [target for target in progress_targets if _lane(target["batch"]) == lane]
         named, anonymous = _lane_results(lane_batches, lane_targets, lane)
         counts = Counter(target["tier"] for target in named)
         remaining = totals.get(source, 0)
@@ -1506,13 +1515,16 @@ def _serve(args, seed: bytes) -> int:
     def sample():
         with sample_lock:
             progress = _merged_progress(args.progress_file, args.run, args.extra_progress_file, ingest_dir)
+            _, batches, cycles = progress
+            targets = _catalog_progress_targets(args.progress_file, batches, cycles)
             snapshot = _progress_snapshot(
                 args.progress_file, args.run, args.live_workers_file, host,
                 include_events=True, extra_workers_paths=args.extra_workers_file,
-                ingest_dir=ingest_dir, merged_progress=progress,
+                ingest_dir=ingest_dir, merged_progress=progress, progress_targets=targets,
             )
             catalog = _progress_catalog(
                 args.progress_file, args.run, args.extra_progress_file, ingest_dir, merged_progress=progress,
+                progress_targets=targets,
             )
             server.cached_targets_json = _json(catalog).encode("utf-8")
             producer.poll(snapshot, datetime.now(timezone.utc), time.monotonic())

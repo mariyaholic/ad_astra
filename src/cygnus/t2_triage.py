@@ -982,7 +982,7 @@ def _key(target):
 
 
 def _artifact_key(target):
-    return f"tic-{target['tic']}" if target["tic"] else target["slug"]
+    return f"slug-{target['slug']}" if target["tic"] is None else f"tic-{target['tic']}"
 
 
 def _summarize_batch(cycle, started, rows, inventory_counts):
@@ -1052,6 +1052,8 @@ def _run_jobs(root, batch, state_dir, output_dir, workers, status, stop, finish)
         try:
             receipt = out / "TRIAGE.json"
             result = _read(receipt)
+            if result is not None and _key(result["target"]) != _key(target):
+                raise ValueError(f"Triage receipt identity differs from the target in {receipt}")
             if result is None:
                 result = _triage_target(root, target, cycle, out, scratch, options, stop, emit, batch["exofop"])
                 emit("deliver")

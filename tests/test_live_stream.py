@@ -1174,6 +1174,30 @@ def test_signed_totals_include_anonymous_closures_in_a_partially_named_batch(tmp
     assert signed["tier_totals"] == {"closed": catalog["flows"]["t2_to_closed"]} == {"closed": 2}
 
 
+@_requires_crypto
+@pytest.mark.parametrize("known_slug_in_sweep", [False, True])
+def test_signed_transfers_resolve_slug_only_closures_like_targets_catalog(tmp_path, known_slug_in_sweep):
+    path = tmp_path / "progress.json"
+    sweep = _target()
+    first, second = "t2-triage-v7-b01", "t2-triage-v7-b02"
+    closed = dict(sweep, batch=first, tier="closed", disposition="closed_prf_blend")
+    slug_only = dict(closed, tic=None, source_url=None)
+    known_tic = dict(closed, batch=second, slug="toi-5633-02" if known_slug_in_sweep else closed["slug"])
+    path.write_text(json.dumps({"batches": [
+        dict(_batch(), counts={"T2": 2}, targets=[sweep] if known_slug_in_sweep else []),
+        dict(_batch(first), counts={"closed": 1}, targets=[slug_only]),
+        dict(_batch(second), counts={"closed": 1}, targets=[known_tic]),
+    ]}))
+
+    snapshot = live._progress_snapshot(path, "v7")
+    envelope = live.sign_frame(_body(**snapshot), _SEED, schema=live._SSE_SCHEMA)
+    signed = live.verify_frame(envelope, _PUBKEY, now_utc=_NOW)
+    catalog = json.loads(_get_targets(path)[0])
+    assert catalog["flows"]["t2_to_closed"] == 1
+    assert signed["processed_targets"] == 2
+    assert signed["tier_totals"] == {"T2": 1, "closed": 1}
+
+
 def _history_cells(*rows):
     return [{key: row[key] for key in ("batch", "tier", "disposition")} for row in rows]
 
@@ -1262,6 +1286,39 @@ def test_catalog_bounds_per_target_batch_history(tmp_path):
     ]}))
     target, = live._progress_catalog(path, "v7", (), None)["targets"]
     assert target["history"] == _history_cells(*attempts[-live._MAX_TARGET_HISTORY:])
+
+
+@_requires_crypto
+@pytest.mark.parametrize("repeat_sweep", [False, True])
+def test_catalog_pins_originating_sweep_batch_after_retries_fill_history(tmp_path, repeat_sweep):
+    path = tmp_path / "progress.json"
+    sweep = _target()
+    sweeps = [sweep]
+    if repeat_sweep:
+        sweeps.append(dict(sweep, batch="sweep-1000-v7-b02"))
+    attempts = [dict(sweep, batch=f"t2-triage-v7-b{i:02}", tier="incomplete", disposition="incomplete_archive")
+                for i in range(1, 40)]
+    closure = dict(sweep, batch="t2-triage-v7-b40", tier="closed", disposition="closed_prf_blend")
+    path.write_text(json.dumps({"batches": [
+        dict(_batch(row["batch"]), counts={row["tier"]: 1}, targets=[row])
+        for row in (*sweeps, *attempts, closure)
+    ]}))
+
+    catalog = json.loads(_get_targets(path)[0])
+    target, = catalog["targets"]
+    assert target["batch"] == closure["batch"] and target["tier"] == "closed"
+    assert len(target["history"]) == live._MAX_TARGET_HISTORY
+    assert target["history"] == _history_cells(sweep, *attempts[1:], closure)
+
+    snapshot = live._progress_snapshot(path, "v7", include_events=True)
+    ring = live._SSERing()
+    producer = live._SSEProducer(_SEED, "v7", 5, ring)
+    assert producer.poll(snapshot, _NOW, 0) == "heartbeat"
+    _, frame = ring.next_after(None, timeout=0)
+    assert len(frame) <= live.MAX_ENVELOPE_BYTES
+    envelope = next(line.removeprefix(b"data: ") for line in frame.splitlines() if line.startswith(b"data: "))
+    body = live.verify_frame(envelope, _PUBKEY, now_utc=_NOW)
+    assert body["targets"][-1] == closure
 
 
 def test_extra_workers_file_merges_recovery_events_with_primary_and_peer_workers(tmp_path, monkeypatch):

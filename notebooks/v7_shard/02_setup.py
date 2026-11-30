@@ -354,7 +354,7 @@ def restore_triage_state(repo_dir, cygnus, config):
     ledger = local / 't2_triage_ledger.json'
     progress = local / 't2_triage_progress.json'
     source_ledger = _triage_drive_path(cygnus, drive_state / ledger.name)
-    checkpoint = json.loads(source_ledger.read_bytes()) if source_ledger.is_file() else {}
+    checkpoint = json.loads(source_ledger.read_bytes()) if source_ledger.is_file() else None
 
     def restore_journal(src, dst, payload=None):
         temporary = dst.with_suffix('.restore')
@@ -365,13 +365,13 @@ def restore_triage_state(repo_dir, cygnus, config):
             shutil.copystat(src, temporary)
         temporary.replace(dst)
 
-    if 'checkpoint_progress' in checkpoint:
+    if checkpoint is not None and 'checkpoint_progress' in checkpoint:
         if not ledger.is_file() or source_ledger.stat().st_mtime > ledger.stat().st_mtime:
             committed_progress = checkpoint.pop('checkpoint_progress')
             if committed_progress is not None:
                 restore_journal(source_ledger, progress, committed_progress)
             restore_journal(source_ledger, ledger, checkpoint)
-    else:
+    elif checkpoint is not None:
         source_progress = _triage_drive_path(cygnus, drive_state / progress.name)
         for src, dst in ((source_progress, progress), (source_ledger, ledger)):
             if src.is_file() and (not dst.is_file() or src.stat().st_mtime > dst.stat().st_mtime):

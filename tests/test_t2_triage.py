@@ -13,6 +13,7 @@ import pytest
 
 from cygnus import live_stream
 from cygnus import t2_triage as triage
+from cygnus.ingest import netio
 from tools import run_t2_triage
 
 MID = 2459000.0
@@ -263,6 +264,24 @@ def _prf_result(name, winner):
             "planar_background": {floor: dict(fit, background_only_chi2=40) for floor in ("0.01", "0.05")}}
 
 
+def test_run_batches_keeps_tic_and_lookalike_slug_receipts_distinct(archive):
+    capsule = archive["handbacks_dirs"][0] / "cloud-slug"
+    slug, _ = _stage(capsule, None, slug="tic-101")
+    _handback(capsule, [(slug, "completed", "T2")])
+    options = triage.Options(max_held_out_sectors=0, run_prf=False)
+
+    assert triage.run_batches(**archive, workers=1, options=options) == 1
+    batch, = _read(archive["progress_file"])["batches"]
+    rows = {row["tic"]: row for row in batch["targets"]}
+    dossier = archive["output_dir"] / batch["cycle"]
+    assert rows[101]["slug"] != rows[None]["slug"] == slug
+    assert _read(dossier / "tic-101/TRIAGE.json")["target"] == rows[101]
+    assert _read(dossier / "slug-tic-101/TRIAGE.json")["target"] == rows[None]
+    ledger = _read(archive["state_dir"] / "t2_triage_ledger.json")
+    assert ledger["targets"]["tic:101"]["target"] == rows[101]
+    assert ledger["targets"]["slug:tic-101"]["target"] == rows[None]
+
+
 def test_run_batches_triages_held_out_sectors_and_prf_then_skips_completed_tics(archive, monkeypatch):
     downloads = []
     prf_tics = []
@@ -437,7 +456,12 @@ def test_retryable_held_out_error_is_cleaned_and_retried_on_restart(archive, mon
     assert len(downloads) == 2 and downloads[0] != downloads[1]
 
 
-def test_prf_calibration_download_failure_leaves_tic_eligible(archive, monkeypatch):
+@pytest.mark.parametrize(("first_listing", "error"), [
+    (OSError("calibration download interrupted"), "OSError: calibration download interrupted"),
+    ("<html><h1>Maintenance</h1><p>Example: tess20200101-prf-1-1-row0200-col0200.fits</p></html>",
+     "OSError: The TESS PRF directory response did not list calibration FITS files."),
+])
+def test_prf_calibration_listing_failure_leaves_tic_eligible(archive, monkeypatch, first_listing, error):
     monkeypatch.setitem(sys.modules, "numpy", SimpleNamespace())
     monkeypatch.setitem(sys.modules, "cygnus.analysis.prf", SimpleNamespace(fit_deficit=Mock(), source_model=Mock()))
     monkeypatch.setitem(sys.modules, "cygnus.cloud_diagnostics", SimpleNamespace(_prf=Mock()))
@@ -453,8 +477,15 @@ def test_prf_calibration_download_failure_leaves_tic_eligible(archive, monkeypat
     monkeypatch.setattr(triage, "_fetch_product", lambda *args: {"url": "https://example.test/pixels"})
     detector = {"sector": 1, "camera": 1, "ccd": 1, "row": 100, "column": 100}
     monkeypatch.setattr(triage.t3_packets, "_tpf_inputs", lambda *args: {"detector": detector, "provenance": {}})
-    calibration = Mock(side_effect=[OSError("calibration download interrupted"), None])
-    monkeypatch.setattr(triage.t3_packets, "_mast_prf", calibration)
+    valid_listing = '<a href="tess20200101-prf-1-1-row0200-col0200.fits">Calibration</a>'
+    listings = Mock(side_effect=[first_listing, valid_listing])
+
+    def fetch_index(url, path, **kwargs):
+        assert url.endswith("/start_s0001/cam1_ccd1/") and path.name == "index.html"
+        path.write_text(listings(), encoding="utf-8")
+        return {"http_status": 200, "truncated": False}
+
+    monkeypatch.setattr(netio, "fetch_to_file", fetch_index)
     options = triage.Options(max_held_out_sectors=0)
 
     ledger = archive["state_dir"] / "t2_triage_ledger.json"
@@ -464,13 +495,13 @@ def test_prf_calibration_download_failure_leaves_tic_eligible(archive, monkeypat
     assert "tic:102" not in _read(ledger)["targets"]
     receipt = _read(archive["output_dir"] / first["cycle"] / "tic-102/TRIAGE.json")
     assert receipt["prf"]["retryable"] is True
-    assert receipt["errors"] == ["OSError: calibration download interrupted"]
+    assert receipt["errors"] == [error]
 
     assert triage.run_batches(**archive, batch_size=1, max_batches=1, workers=1, options=options) == 1
     _, second = _read(archive["progress_file"])["batches"]
     assert [(row["tic"], row["tier"]) for row in second["targets"]] == [(102, "T2")]
     assert _read(ledger)["targets"]["tic:102"]["cycle"] == second["cycle"]
-    assert calibration.call_count == 2
+    assert listings.call_count == 2
 
 
 def _cli_args(archive):
