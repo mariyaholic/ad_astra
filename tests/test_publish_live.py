@@ -80,7 +80,7 @@ def test_live_page_build(built_live):
         "/static/cygnus-live-font.css",
         "/static/cygnus-live.css",
     ]
-    for name in ("Oxanium-Medium.woff2", "Oxanium-SemiBold.woff2", "ShareTechMono-Regular.woff2"):
+    for name in ("Strait-Regular.woff2", "Dosis-ExtraLight.woff2", "MeasureSymbols-Regular.woff2"):
         font = "static/fonts/" + name
         assert ("link", {
             "rel": "preload", "href": "/" + font, "as": "font", "type": "font/woff2", "crossorigin": None,
@@ -164,7 +164,7 @@ def test_live_css_keeps_the_grid_shrinkable_and_styles_forced_colors(built_live)
     assert re.search(r"\.cl-console\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\);", css)
     assert re.search(r"\.cl-console > \*\s*\{[^}]*min-width: 0;", css)
     assert "@font-face" not in css
-    for name in ("Oxanium-SemiBold.woff2", "ShareTechMono-Regular.woff2", "DepartureMono-Regular.woff2"):
+    for name in ("Strait-Regular.woff2", "Dosis-ExtraLight.woff2", "MeasureSymbols-Regular.woff2"):
         assert re.search(r"@font-face\s*\{[^}]*fonts/" + re.escape(name), font_css)
     backdrop = re.search(r"\.cl-backdrop\s*\{([^}]+)\}", css)
     assert backdrop is not None

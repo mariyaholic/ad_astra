@@ -548,6 +548,22 @@ def test_sky_theme_defines_one_palette_per_theme_and_rescopes_aliases(built):
         assert "--shadow" in tokens
 
 
+def test_site_serves_self_hosted_strait_and_dosis_fonts(built):
+    _, out, _ = built
+    font_css = (out / "static" / "cygnus-fonts.css").read_text(encoding="utf-8")
+    theme_css = (out / "static" / "sky-theme.css").read_text(encoding="utf-8")
+    page = (out / "about" / "index.html").read_text(encoding="utf-8")
+    for name in ("Strait-Regular.woff2", "Dosis-ExtraLight.woff2", "MeasureSymbols-Regular.woff2"):
+        assert re.search(r"@font-face\s*\{[^}]*fonts/" + re.escape(name), font_css)
+        assert (out / "static" / "fonts" / name).read_bytes().startswith(b"wOF2")
+    assert '--serif: "Strait",' in theme_css
+    assert '--sans: "Strait",' in theme_css
+    assert '--mono: "Dosis",' in theme_css
+    assert "static/cygnus-fonts.css" in page
+    assert "static/fonts/Strait-Regular.woff2" in page
+    assert "static/fonts/Dosis-ExtraLight.woff2" in page
+
+
 def test_build_never_leaks_private_values(built):
     wt, out, _ = built
     assert scan_for_leaks(out) == []
