@@ -706,6 +706,7 @@ async function runScenario(t, seed, overflow) {
     assert.ok(exercised.has('focus-radar'));
   });
   await step('Cupola open-close-open before import resolves', async () => {
+    click(h.ui('cl-xo-begin')[0]);
     const toggle = h.ui('cl-cupola-toggle')[0];
     click(toggle); click(toggle); click(toggle);
     await waitFor(() => h.ui('cl-cupola').length === 1, 'Cupola overlay');
