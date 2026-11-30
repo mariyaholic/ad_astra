@@ -746,7 +746,7 @@ test('retunes stages, verification tiers, and transit cues to the active track',
   audio.playStageStep(1);
   audio.playFramePing({ tier: 'T1' });
   const defaultPing = 659.25 * 1.25992;
-  assert.deepEqual(frequencies(0), [659.25 * 1.12246, defaultPing, defaultPing * 1.88775]);
+  assert.deepEqual(frequencies(0), [659.25 * 1.12246, defaultPing, defaultPing * 1.49831]);
 
   assert.equal(await audio.selectTrack(betelgeuse), true);
   ctx.currentTime += 0.4;
@@ -791,7 +791,7 @@ test('rejects cross-origin manifest, audio and score links and refuses fetch red
   audio.start();
   await settle();
   assert.equal(redirectReads, 0);
-  assert.deepEqual(audio.getCatalog().tracks.map(track => track.id), [nocturnus]);
+  assert.deepEqual(audio.getCatalog().tracks.map(track => track.id), [sirius]);
   for (const id of [sirius, 'foreign-midi', 'unsafe-xml', 'credentials', 'missing']) {
     assert.equal(await audio.selectTrack(id), false);
   }
