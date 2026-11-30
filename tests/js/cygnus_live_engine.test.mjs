@@ -883,6 +883,33 @@ test('catalog accepts slug-only targets and keeps the last eight transitions', a
   assert.deepEqual(retained.transitions, moves.slice(-8));
 });
 
+test('catalog reconstruction keeps eight display transitions and accounts for all forty batches', async (t) => {
+  const history = Array.from({ length: 40 }, (_, i) => ({
+    batch: `t2-triage-v7-b${i + 1}`, tier: 'T2', disposition: 'held_t2',
+  }));
+  const last = history.at(-1);
+  Object.assign(last, { tier: 'closed', disposition: 'closed_ephemeris_drift' });
+  const batches = history.map(({ batch: cycle, tier }, i) => ({
+    ...batch(cycle), finished_utc: utc(NOW + i * 1000), counts: { [tier]: 1 },
+  }));
+  const row = { ...target(last.batch), tier: last.tier, disposition: last.disposition, history };
+  const { engine, connections } = harness(t, {
+    streamUrl: 'https://offline.test/events',
+    fetchFn: async () => Response.json({
+      schema: 'cygnus.live_targets/1', run: 'v7', utc: UTC, n_batches: batches.length, batches, targets: [row],
+    }),
+  });
+  engine.start();
+  connections[0].sendDirect(1, { current_cycle: last.batch, n_batches: batches.length,
+    recent_batches: batches.slice(-1), targets: [] });
+  await until(() => engine.getState().rawTargets.length === history.length);
+  const { targets: [retained], tierFlows } = engine.getState();
+  assert.deepEqual(retained.transitions.map(move => move.batch), history.slice(-8).map(row => row.batch));
+  assert.deepEqual(retained.seen_batches, history.map(row => row.batch));
+  assert.equal(tierFlows.t2_held, 0);
+  assert.equal(tierFlows.t2_to_closed, 1);
+});
+
 test('Sankey replaces a named hold with its later closure within and after a catalog snapshot', async (t) => {
   const sweep = { ...batch('sweep-1000-v7-b01'), counts: { T2: 2 } };
   const hold = { ...batch('t2-triage-v7-b01'), finished_utc: utc(NOW + 1000), counts: { T2: 1 } };
@@ -931,6 +958,43 @@ test('Sankey replaces a named hold with its later closure within and after a cat
   assertClosure();
 });
 
+test('a catalog refresh resolves a cached slug-only hold into the closing TIC', async (t) => {
+  const sweep = { ...batch('sweep-1000-v7-b01'), counts: { T2: 2 } };
+  const hold = { ...batch('t2-triage-v7-b01'), finished_utc: utc(NOW + 1000), counts: { T2: 1 } };
+  const close = { ...batch('t2-triage-v7-b02'), finished_utc: utc(NOW + 2000), counts: { closed: 1 } };
+  const held = { ...target(hold.cycle), tic: null, disposition: 'held_t2' };
+  const closed = { ...target(close.cycle), tier: 'closed', disposition: 'closed_ephemeris_drift' };
+  const history = [{ batch: hold.cycle, tier: held.tier, disposition: held.disposition }];
+  let refreshed = false;
+  const { engine, connections } = harness(t, {
+    streamUrl: 'https://offline.test/events',
+    fetchFn: async () => Response.json({
+      schema: 'cygnus.live_targets/1', run: 'v7', utc: refreshed ? close.finished_utc : hold.finished_utc,
+      n_batches: refreshed ? 3 : 2, batches: refreshed ? [sweep, hold, close] : [sweep, hold],
+      targets: refreshed ? [{ ...closed, history }] : [held],
+      flows: refreshed ? { t2_to_closed: 1, dispositions: { [closed.disposition]: 1 } }
+        : { t2_held: 1, dispositions: { [held.disposition]: 1 } },
+    }),
+  });
+  engine.start();
+  const source = connections[0];
+  source.sendDirect(1, { current_cycle: hold.cycle, n_batches: 2, processed_targets: 2,
+    recent_batches: [hold], tier_totals: { T2: 2 }, targets: [] });
+  await until(() => engine.getState().tierFlows.dispositions.held_t2 === 1);
+  assert.equal(engine.getState().targets[0].tic, null);
+
+  refreshed = true;
+  source.sendDirect(2, { utc: close.finished_utc, current_cycle: close.cycle, n_batches: 3, processed_targets: 2,
+    recent_batches: [close], tier_totals: { T2: 1, closed: 1 }, targets: [] });
+  await until(() => engine.getState().targets.some(row => row.tier === 'closed'));
+  const state = engine.getState();
+  assert.deepEqual(state.rawTargets.map(row => [row.batch, row.tic]), [[hold.cycle, closed.tic], [close.cycle, closed.tic]]);
+  assert.deepEqual(state.targets.map(row => [row.tic, row.tier]), [[closed.tic, 'closed']]);
+  assert.equal(state.tierFlows.t2_held, 0);
+  assert.deepEqual(state.tierFlows.dispositions, { [closed.disposition]: 1 });
+  assert.equal(buildTierFlows(state).nodes.find(node => node.id === 't2_triage').count, 1);
+});
+
 test('uses the observatory data-stream-url when no streamUrl option is passed', (t) => {
   const streamUrl = 'https://live.example.test/events';
   Object.defineProperty(globalThis, 'document', {
@@ -942,24 +1006,27 @@ test('uses the observatory data-stream-url when no streamUrl option is passed', 
   assert.equal(connections[0].url, streamUrl);
 });
 
+function addHistoryChunk(files, url, run, id, batches, targets) {
+  const path = `${id}.json`;
+  const raw = JSON.stringify({ schema: 'cygnus.live_history_chunk/1', run, batches, targets }) + '\n';
+  files.set(new URL(path, url).href, raw);
+  return {
+    id, path, sha256: createHash('sha256').update(raw).digest('hex'),
+    n_targets: targets.length, n_batches: batches.length,
+  };
+}
+
 function historyFixture() {
   const files = new Map();
   const url = 'https://offline.test/history/manifest.json';
   const buildRun = (run, groups) => {
     let index = 0;
     const chunks = groups.map((cycles, chunkIndex) => {
-      const id = `${run}-00${chunkIndex + 1}`;
-      const path = `${id}.json`;
       const targets = cycles.map((cycle) => ({ ...target(cycle, `toi-${cycle}`), action: 'ignored' }));
       const batches = cycles.map((cycle, i) => ({
         ...batch(cycle), index: ++index, finished_utc: utc(NOW + index * 1000), target_indices: [i],
       }));
-      const raw = JSON.stringify({ schema: 'cygnus.live_history_chunk/1', run, batches, targets }) + '\n';
-      files.set(new URL(path, url).href, raw);
-      return {
-        id, path, sha256: createHash('sha256').update(raw).digest('hex'),
-        n_targets: targets.length, n_batches: batches.length,
-      };
+      return addHistoryChunk(files, url, run, `${run}-00${chunkIndex + 1}`, batches, targets);
     });
     return {
       run, title: `Recorded ${run}`, total_targets: index, recorded_targets: index, n_batches: index,
@@ -1163,6 +1230,50 @@ test('verifies history SHA-256 and replays multiple chunks without any SSE conne
   await assert.rejects(fresh.loadHistory(), /SHA-256 mismatch/);
   assert.equal(fresh.getState().historyLoaded, false);
   assert.deepEqual(fresh.getState().runs, []);
+});
+
+test('replay applies only the latest named outcome per lane and keeps anonymous outcomes', async (t) => {
+  const { url, files, fetchFn } = historyFixture();
+  const run = 'v6';
+  const sweep = 'sweep-1000-v6-b01';
+  const close1 = 't2-triage-v6-b01';
+  const close2 = 't2-triage-v6-b02';
+  const hold = 't2-triage-v6-b03';
+  const targets = [
+    { ...target(sweep), disposition: null },
+    { ...target(close1), tier: 'closed', disposition: 'closed_ephemeris_drift' },
+    { ...target(close2), tier: 'closed', disposition: 'closed_ephemeris_drift' },
+    { ...target(hold), disposition: 'held_t2' },
+  ];
+  const counts = [{ T2: 4 }, { closed: 1 }, { closed: 2 }, { T2: 1 }];
+  const batches = targets.map((row, index) => ({ ...batch(row.batch), index, target_indices: [index],
+    finished_utc: utc(NOW + index * 1000), counts: counts[index] }));
+  const manifest = JSON.parse(files.get(url));
+  Object.assign(manifest.runs[0], { total_targets: 4, recorded_targets: targets.length, n_batches: batches.length,
+    chunks: [addHistoryChunk(files, url, run, 'retry', batches, targets)] });
+  files.set(url, JSON.stringify(manifest));
+  const { engine } = harness(t, { fetchFn, historyUrl: url });
+  await engine.loadHistory();
+  engine.selectRun(run);
+  assert.deepEqual(engine.getState().tierTotals, { T2: 4 });
+  assert.equal(engine.getState().tierFlows.t2_to_closed, 0);
+
+  engine.selectBatch(close1);
+  assert.deepEqual(engine.getState().tierTotals, { T2: 3, closed: 1 });
+  engine.selectBatch(close2);
+  const retry = engine.getState();
+  assert.deepEqual(retry.tierTotals, { T2: 2, closed: 2 });
+  assert.equal(retry.tierFlows.t2_to_closed, 2);
+  assert.equal(retry.processed, 4);
+
+  engine.selectBatch(hold);
+  const held = engine.getState();
+  assert.deepEqual(held.tierTotals, { T2: 3, closed: 1 });
+  assert.equal(held.tierFlows.t2_to_closed, 1);
+  assert.equal(held.tierFlows.t2_held, 1);
+  assert.equal(held.rollups.project.findings, 4);
+  engine.selectBatch(close1);
+  assert.deepEqual(engine.getState().tierTotals, { T2: 3, closed: 1 });
 });
 
 test('history series merges archived and live batches by run and cycle', async (t) => {
@@ -1881,6 +1992,33 @@ test('an incomplete retry stays in ALL without replacing a completed T2 or creat
   assert.doesNotMatch(cells[1].getAttribute('aria-label'), /T2 → incomplete/);
 });
 
+test('signed updates retain a completed T2 and a failed retry of the same batch and slug', async (t) => {
+  const { byClass, draw, send } = await mountConsole(t, { reduced: true });
+  const sweep = { ...batch('sweep-1000-v7-b01'), counts: { T2: 1 } };
+  const completed = { ...target(sweep.cycle), disposition: null };
+  const incomplete = { ...completed, tier: 'incomplete', disposition: 'incomplete' };
+  const common = { current_cycle: sweep.cycle, n_batches: 1, tier_totals: { T2: 1 } };
+  await send(1, { ...common, recent_batches: [sweep], targets: [completed] });
+  await send(2, { ...common, recent_batches: [{ ...sweep, counts: { T2: 1, incomplete: 1 } }], targets: [incomplete] });
+  const cells = () => byClass('cl-punch-cell');
+  assert.deepEqual(cells().map(cell => cell.dataset.outcome), ['T2']);
+  assert.equal(byClass('cl-punch-summary').length, 0);
+
+  const [unique, all] = byClass('cl-punch-mode')[0].children;
+  all.dispatchEvent(new Event('click'));
+  draw();
+  const [completeCell, failedCell] = cells();
+  assert.deepEqual(cells().map(cell => cell.dataset.outcome), ['T2', 'incomplete']);
+  assert.notEqual(completeCell.dataset.key, failedCell.dataset.key);
+  failedCell.dispatchEvent(new Event('click'));
+  draw();
+  assert.equal(failedCell.getAttribute('aria-pressed'), 'true');
+  assert.equal(completeCell.getAttribute('aria-pressed'), 'false');
+  unique.dispatchEvent(new Event('click'));
+  draw();
+  assert.deepEqual(cells().map(cell => cell.dataset.outcome), ['T2']);
+});
+
 test('catalog history restores the named sweep cell in ALL and debits it in UNIQUE', async (t) => {
   const now = Date.now();
   const sweep = { ...batch('sweep-1000-v7-b01'), finished_utc: utc(now - 20_000), counts: { T0: 1, T1: 1 } };
@@ -1914,6 +2052,32 @@ test('catalog history restores the named sweep cell in ALL and debits it in UNIQ
   });
   assert.equal(current.dataset.outcome, 'T3');
   assert.deepEqual(byClass('cl-punch-summary').map(cell => cell.dataset.outcome), ['T0']);
+});
+
+test('UNIQUE debits the originating sweep T2 from catalog history despite an incomplete sweep retry', async (t) => {
+  const now = Date.now();
+  const sweep = { ...batch('sweep-1000-v7-b01'), finished_utc: utc(now - 20_000),
+    counts: { T0: 1, T2: 2, incomplete: 1 } };
+  const triage = { ...batch('t2-triage-v7-b01'), finished_utc: utc(now - 10_000), counts: { closed: 1 } };
+  const retry = { ...target(sweep.cycle), tier: 'incomplete', disposition: 'incomplete' };
+  const closed = { ...retry, slug: 'toi-triage-alias', batch: triage.cycle, tier: 'closed',
+    disposition: 'closed_ephemeris_drift', history: [{ batch: sweep.cycle, tier: 'T2', disposition: null }] };
+  const { byClass, draw, send } = await mountConsole(t, {
+    reduced: true, direct: true,
+    fetchFn: async url => new URL(url).pathname === '/targets' ? Response.json({
+      schema: 'cygnus.live_targets/1', run: 'v7', utc: utc(now), n_batches: 2,
+      batches: [sweep, triage], targets: [closed],
+    }) : new Response(null, { status: 404 }),
+  });
+  await send(1, { current_cycle: triage.cycle, n_batches: 2, recent_batches: [sweep, triage], targets: [retry] });
+  await until(() => { draw(); return byClass('cl-punch-cell').some(cell => cell.dataset.outcome === 'closed'); });
+  assert.deepEqual(byClass('cl-punch-cell').map(cell => cell.dataset.outcome), ['closed']);
+  assert.deepEqual(byClass('cl-punch-summary').map(cell => cell.dataset.outcome), ['T2', 'T0']);
+
+  byClass('cl-punch-mode')[0].children[1].dispatchEvent(new Event('click'));
+  draw();
+  assert.deepEqual(byClass('cl-punch-cell').map(cell => cell.dataset.outcome), ['T2', 'incomplete', 'closed']);
+  assert.deepEqual(byClass('cl-punch-summary').map(cell => cell.dataset.outcome), ['T2', 'T0']);
 });
 
 test('full console opens its field guide and routes analytics selections back to both instruments', async (t) => {
@@ -2020,6 +2184,32 @@ test('the briefing, Wiki, Analytics, and pending or mounted Cupola share one ove
   click(byClass('cl-wiki-close')[0]);
   click(analyticsButton);
   assert.equal(byClass('cl-analytics')[0].hidden, false);
+});
+
+test('contextual XO help blocks the Wiki shortcut and the Analytics and Cupola controls', async (t) => {
+  const { byClass, window } = await mountConsole(t, { reduced: true });
+  const click = control => control.dispatchEvent(new Event('click'));
+  const shortcut = () => dispatchTargetedEvent(window, document.activeElement, 'keydown', { key: 'w' });
+  click(byClass('cl-xo-begin')[0]);
+  const [help] = byClass('cl-xo-help-btn');
+  const [popover] = byClass('cl-xo-popover');
+  const [cupola] = byClass('cl-cupola-toggle');
+  click(help);
+  assert.equal(popover.hidden, false);
+  assert.equal(shortcut().defaultPrevented, false);
+  click(byClass('cl-analytics-open')[0]);
+  click(cupola);
+  assert.equal(byClass('cl-wiki').length, 0);
+  assert.equal(byClass('cl-analytics').length, 0);
+  assert.equal(cupola.getAttribute('aria-pressed'), 'false');
+
+  const [dismiss] = byClass('cl-xo-popover-close');
+  dismiss.focus();
+  click(dismiss);
+  assert.equal(popover.hidden, true);
+  assert.ok(document.activeElement === help, 'closing help restores its trigger focus');
+  assert.equal(shortcut().defaultPrevented, true);
+  assert.equal(byClass('cl-wiki')[0].hidden, false);
 });
 
 test('batch history snaps pointer and keyboard highlights to shard points and shows progress marks', async (t) => {
@@ -2596,6 +2786,38 @@ test('a batch-only hash selects its archive while connecting and survives the fi
   assert.equal(byClass('cl-badge')[0].dataset.mode, 'replay');
   assert.equal(byClass('cl-run')[0].firstElementChild.value, 'v6');
   assert.equal(batchButton().getAttribute('aria-pressed'), 'true');
+});
+
+test('a batch-only hash selects its archive after a verified live frame wins the loading race', async (t) => {
+  const { url, fetchFn } = historyFixture();
+  const manifest = Promise.withResolvers();
+  const { byClass, draw, send } = await mountConsole(t, {
+    hash: '#batch=cycle-b', fetchFn: path => path === url ? manifest.promise : fetchFn(path),
+  });
+  const mode = () => byClass('cl-badge')[0].dataset.mode;
+  const run = () => byClass('cl-run')[0].firstElementChild.value;
+  await send(1);
+  assert.equal(mode(), 'live');
+  assert.equal(run(), 'v7');
+  manifest.resolve(await fetchFn(url));
+  await waitForArchiveOption(byClass, draw);
+  await send(2);
+  assert.equal(mode(), 'replay');
+  assert.equal(run(), 'v6');
+  assert.equal(byClass('cl-batch-button').find(button => button.title === 'cycle-b').getAttribute('aria-pressed'), 'true');
+});
+
+test('a mode-only replay hash pauses the default archive on its first batch', async (t) => {
+  const { url, files, fetchFn } = historyFixture();
+  const manifest = JSON.parse(files.get(url));
+  manifest.default_run = 'pre-v6';
+  files.set(url, JSON.stringify(manifest));
+  const { byClass, draw, send } = await mountConsole(t, { hash: '#mode=replay', fetchFn });
+  await waitForArchiveOption(byClass, draw);
+  await send(1);
+  assert.equal(byClass('cl-badge')[0].dataset.mode, 'replay');
+  assert.equal(byClass('cl-run')[0].firstElementChild.value, 'pre-v6');
+  assert.equal(byClass('cl-batch-button').find(button => button.title === 'cycle-h').getAttribute('aria-pressed'), 'true');
 });
 
 test('a batch hash opened after fallback holds the selected archive when the stream returns', async (t) => {
