@@ -16,6 +16,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from ...coordinates import sep_arcsec as _sep_arcsec
 from ...fileio import sha256_file
 from ...ledger import now_utc
 from .base import (
@@ -31,12 +32,6 @@ from .base import (
 )
 
 # --------------------------------------------------------------------------- helpers
-
-
-def _sep_arcsec(ra1, dec1, ra2, dec2) -> float:
-    r1, d1, r2, d2 = map(math.radians, (ra1, dec1, ra2, dec2))
-    c = math.sin(d1) * math.sin(d2) + math.cos(d1) * math.cos(d2) * math.cos(r1 - r2)
-    return math.degrees(math.acos(max(-1.0, min(1.0, c)))) * 3600
 
 
 # --------------------------------------------------------------------------- MAST
@@ -332,16 +327,33 @@ _GAIA_COLS = ("source_id", "ra", "dec", "parallax", "parallax_error", "pmra", "p
 _GAVO_COLS = tuple(col for col in _GAIA_COLS if col not in {"bp_rp", "non_single_star"})
 
 
+class _InlineCatalogue(ArchiveAdapter):
+    formats = ("csv", "table")
+    verified = "[V]"
+    row_limited = True
+
+    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 120.0, max_bytes: int | None = None) -> Path:
+        if ref.extra.get("inline"):
+            return _write_inline_csv(self, ref, dest, max_bytes)
+        return super().fetch(ref, dest, timeout_s=timeout_s, max_bytes=max_bytes)
+
+    def _catalogue(self, endpoint, query, label, product_id, description, *, row_suffix=" rows"):
+        try:
+            rows = self.tap_csv(endpoint, query)
+        except Exception as exc:
+            raise AdapterUnavailable(f"{label} TAP failed: {type(exc).__name__}: {exc}") from exc
+        return as_products([{"product_id": product_id, "format": "csv",
+                             "description": f"{description} ({len(rows)}{row_suffix})",
+                             "rows": rows, "inline": True}], self.name, "csv")
+
+
 @register
-class GaiaAdapter(ArchiveAdapter):
+class GaiaAdapter(_InlineCatalogue):
     """Gaia DR3 astrometry and photometry from ESA, GAVO or MAST."""
-    row_limited = True   # ``limit`` is the ADQL TOP row cap, not a product count
 
     name = "gaia"
     description = "Gaia DR3 astrometry, photometry, RV and NSS tables (cone search + source rows)"
-    formats = ("csv", "table")
     capabilities = ("astrometry", "catalog")
-    verified = "[V]"
 
     def source_checks(self, target, ref, path, product=None):
         """Gaia-specific astrometric fidelity: RUWE, non-single-star flags, parallax."""
@@ -411,11 +423,6 @@ class GaiaAdapter(ArchiveAdapter):
                 "catalogue_retrieved_utc": attempt["retrieved_utc"], "catalogue_attempts": attempts,
                 "row_limit_reached": len(raw) >= limit}]
         return as_products(out, self.name, "csv")
-
-    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 120.0, max_bytes: int | None = None) -> Path:
-        if ref.extra.get("inline"):
-            return _write_inline_csv(self, ref, dest, max_bytes)
-        return super().fetch(ref, dest, timeout_s=timeout_s, max_bytes=max_bytes)
 
 
 def _write_inline_csv(adapter: ArchiveAdapter, ref: ProductRef, dest: Path, max_bytes: int | None) -> Path:
@@ -503,14 +510,11 @@ SIMBAD_TAP = "https://simbad.cds.unistra.fr/simbad/sim-tap/sync"
 
 
 @register
-class VizierAdapter(ArchiveAdapter):
+class VizierAdapter(_InlineCatalogue):
     """CDS VizieR: tens of thousands of catalogues via anonymous TAP. Default table VSX."""
-    row_limited = True   # ``limit`` is the ADQL TOP row cap, not a product count
 
     name = "vizier"
     description = "CDS VizieR TAP catalogue cone searches (default table: B/vsx/vsx variables)"
-    formats = ("csv", "table")
-    verified = "[V]"
 
     def discover(self, target: Target, *, limit: int = 500, radius_arcsec: float = 30.0,
                  table: str = "B/vsx/vsx", **opts) -> list[ProductRef]:
@@ -518,45 +522,24 @@ class VizierAdapter(ArchiveAdapter):
         racol, deccol = "RAJ2000", "DEJ2000"
         adql = (f'SELECT TOP {int(limit)} * FROM "{table}" WHERE '
                 f'1=CONTAINS(POINT(\'ICRS\', {racol}, {deccol}), CIRCLE(\'ICRS\', {target.ra_deg:.7f}, {target.dec_deg:.7f}, {r:.7f}))')
-        try:
-            rows = self.tap_csv(VIZIER_TAP, adql)
-        except Exception as exc:
-            raise AdapterUnavailable(f"VizieR TAP failed: {type(exc).__name__}: {exc}") from exc
-        return as_products([{"product_id": f"vizier_{table.replace('/', '_')}_{target.name.replace(' ', '_')}.csv",
-                             "format": "csv", "description": f"VizieR {table} cone r={radius_arcsec:g}\" ({len(rows)} rows)",
-                             "rows": rows, "inline": True}], self.name, "csv")
-
-    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 120.0, max_bytes: int | None = None) -> Path:
-        if ref.extra.get("inline"):
-            return _write_inline_csv(self, ref, dest, max_bytes)
-        return super().fetch(ref, dest, timeout_s=timeout_s, max_bytes=max_bytes)
+        return self._catalogue(VIZIER_TAP, adql, "VizieR",
+                               f"vizier_{table.replace('/', '_')}_{target.name.replace(' ', '_')}.csv", f"VizieR {table} cone r={radius_arcsec:g}\"")
 
 
 @register
-class SimbadAdapter(ArchiveAdapter):
+class SimbadAdapter(_InlineCatalogue):
     """CDS SIMBAD: object cross-IDs and types via anonymous TAP."""
-    row_limited = True   # ``limit`` is the ADQL TOP row cap, not a product count
 
     name = "simbad"
     description = "CDS SIMBAD TAP object identifications around a position"
-    formats = ("csv", "table")
-    verified = "[V]"
 
     def discover(self, target: Target, *, limit: int = 200, radius_arcsec: float = 30.0, **opts) -> list[ProductRef]:
         r = radius_arcsec / 3600
         adql = (f"SELECT TOP {int(limit)} main_id, otype, ra, dec, pmra, pmdec, {_nearest('ICRS', target)} AS sep_deg FROM basic WHERE "
                 f"1=CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', {target.ra_deg:.7f}, {target.dec_deg:.7f}, {r:.7f})) "
                 f"ORDER BY sep_deg, main_id")
-        try:
-            rows = self.tap_csv(SIMBAD_TAP, adql)
-        except Exception as exc:
-            raise AdapterUnavailable(f"SIMBAD TAP failed: {type(exc).__name__}: {exc}") from exc
-        return as_products([{"product_id": f"simbad_{target.name.replace(' ', '_')}.csv", "format": "csv",
-                             "description": f"SIMBAD cone r={radius_arcsec:g}\" ({len(rows)} rows)",
-                             "rows": rows, "inline": True}], self.name, "csv")
-
-    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 120.0, max_bytes: int | None = None) -> Path:
-        return VizierAdapter.fetch(self, ref, dest, timeout_s=timeout_s, max_bytes=max_bytes)
+        return self._catalogue(SIMBAD_TAP, adql, "SIMBAD",
+                               f"simbad_{target.name.replace(' ', '_')}.csv", f"SIMBAD cone r={radius_arcsec:g}\"")
 
 
 # --------------------------------------------------------------------------- NED
@@ -564,30 +547,19 @@ NED_TAP = "https://ned.ipac.caltech.edu/tap/sync"   # lowercase path; /TAP/sync 
 
 
 @register
-class NedAdapter(ArchiveAdapter):
+class NedAdapter(_InlineCatalogue):
     """NED (NASA/IPAC): extragalactic identifications and references via TAP."""
-    row_limited = True   # ``limit`` is the ADQL TOP row cap, not a product count
 
     name = "ned"
     description = "NASA/IPAC NED extragalactic object search (cone via TAP)"
-    formats = ("csv", "table")
-    verified = "[V]"
 
     def discover(self, target: Target, *, limit: int = 200, radius_arcsec: float = 60.0, **opts) -> list[ProductRef]:
         r = radius_arcsec / 3600
         adql = (f"SELECT TOP {int(limit)} prefname, ra, dec, prefphytype, {_nearest('ICRS', target)} AS sep_deg FROM objdir WHERE "
                 f"1=CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', {target.ra_deg:.7f}, {target.dec_deg:.7f}, {r:.7f})) "
                 f"ORDER BY sep_deg, prefname")
-        try:
-            rows = self.tap_csv(NED_TAP, adql)
-        except Exception as exc:
-            raise AdapterUnavailable(f"NED TAP failed: {type(exc).__name__}: {exc}") from exc
-        return as_products([{"product_id": f"ned_{target.name.replace(' ', '_')}.csv", "format": "csv",
-                             "description": f"NED cone r={radius_arcsec:g}\" ({len(rows)} rows)",
-                             "rows": rows, "inline": True}], self.name, "csv")
-
-    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 120.0, max_bytes: int | None = None) -> Path:
-        return VizierAdapter.fetch(self, ref, dest, timeout_s=timeout_s, max_bytes=max_bytes)
+        return self._catalogue(NED_TAP, adql, "NED",
+                               f"ned_{target.name.replace(' ', '_')}.csv", f"NED cone r={radius_arcsec:g}\"")
 
 
 # --------------------------------------------------------------------------- ESO
@@ -635,17 +607,15 @@ IRSA_ZTF = "https://irsa.ipac.caltech.edu/cgi-bin/ZTF/nph_light_curves"
 
 
 @register
-class IrsaAdapter(ArchiveAdapter):
+class IrsaAdapter(_InlineCatalogue):
     """IRSA (NASA/IPAC): AllWISE/2MASS catalogues via TAP and ZTF light curves via CGI.
 
     ZTF CGI accepts only ``POS=CIRCLE ra dec radius`` and ``FORMAT`` (MERGE/BAD_DATA 400).
     """
-    row_limited = True   # ``limit`` is the ADQL TOP row cap, not a product count
 
     name = "irsa"
     description = "IRSA: AllWISE/2MASS catalogues (TAP) and ZTF light curves (CGI)"
     formats = ("csv", "table", "ztf_lc")
-    verified = "[V]"
 
     def discover(self, target: Target, *, limit: int = 5, radius_arcsec: float = 10.0,
                  mode: str = "wise", **opts) -> list[ProductRef]:
@@ -661,20 +631,15 @@ class IrsaAdapter(ArchiveAdapter):
                 f"FROM allwise_p3as_psd "
                 f"WHERE 1=CONTAINS(POINT('J2000', ra, dec), CIRCLE('J2000', {target.ra_deg:.7f}, {target.dec_deg:.7f}, {r:.7f})) "
                 f"ORDER BY sep_arcsec, designation")
-        try:
-            rows = self.tap_csv(IRSA_TAP, adql)
-        except Exception as exc:
-            raise AdapterUnavailable(f"IRSA TAP failed: {type(exc).__name__}: {exc}") from exc
-        return as_products([{"product_id": f"irsa_allwise_{target.name.replace(' ', '_')}.csv", "format": "csv",
-                             "description": f"AllWISE cone r={radius_arcsec:g}\" ({len(rows)} rows)",
-                             "rows": rows, "inline": True}], self.name, "csv")
+        return self._catalogue(IRSA_TAP, adql, "IRSA",
+                               f"irsa_allwise_{target.name.replace(' ', '_')}.csv", f"AllWISE cone r={radius_arcsec:g}\"")
 
     def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 120.0, max_bytes: int | None = None) -> Path:
         if ref.format == "ztf_lc":
             params = {"POS": f"CIRCLE {ref.extra['ra']} {ref.extra['dec']} {ref.extra['radius'] / 3600}"}
             return _fetch_bounded(self, IRSA_ZTF, dest, params=params, timeout_s=timeout_s, max_bytes=max_bytes,
                                   product_id=ref.product_id)
-        return VizierAdapter.fetch(self, ref, dest, timeout_s=timeout_s, max_bytes=max_bytes)
+        return super().fetch(ref, dest, timeout_s=timeout_s, max_bytes=max_bytes)
 
 
 # --------------------------------------------------------------------------- Legacy Survey
@@ -718,14 +683,11 @@ EXO_TAP = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync"
 
 
 @register
-class ExoArchiveAdapter(ArchiveAdapter):
+class ExoArchiveAdapter(_InlineCatalogue):
     """NASA Exoplanet Archive: TOI table and confirmed-planet composite parameters."""
-    row_limited = True   # ``limit`` is the ADQL TOP row cap, not a product count
 
     name = "exoarchive"
     description = "NASA Exoplanet Archive TAP: TOI table, pscomppars confirmed planets"
-    formats = ("csv", "table")
-    verified = "[V]"
 
     def discover(self, target: Target, *, limit: int = 10, mode: str = "toi", **opts) -> list[ProductRef]:
         if mode == "toi" and target.tic:
@@ -741,13 +703,6 @@ class ExoArchiveAdapter(ArchiveAdapter):
             adql = (f"SELECT top {int(limit)} toi, tid, tfopwg_disp, ra, dec FROM toi WHERE "
                     f"ra BETWEEN {target.ra_deg - dra:.7f} AND {target.ra_deg + dra:.7f} AND "
                     f"dec BETWEEN {target.dec_deg - r:.7f} AND {target.dec_deg + r:.7f}")
-        try:
-            rows = self.tap_csv(EXO_TAP, adql)
-        except Exception as exc:
-            raise AdapterUnavailable(f"Exoplanet Archive TAP failed: {type(exc).__name__}: {exc}") from exc
-        return as_products([{"product_id": f"exoarchive_{mode}_{target.name.replace(' ', '_')}.csv", "format": "csv",
-                             "description": f"Exoplanet Archive {mode} rows ({len(rows)})",
-                             "rows": rows, "inline": True}], self.name, "csv")
-
-    def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 120.0, max_bytes: int | None = None) -> Path:
-        return VizierAdapter.fetch(self, ref, dest, timeout_s=timeout_s, max_bytes=max_bytes)
+        return self._catalogue(EXO_TAP, adql, "Exoplanet Archive",
+                               f"exoarchive_{mode}_{target.name.replace(' ', '_')}.csv",
+                               f"Exoplanet Archive {mode} rows", row_suffix="")

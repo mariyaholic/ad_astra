@@ -4,6 +4,24 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### Exact output comparison for audio and catalogue refactors
+
+- **Area:** data
+- **Problem cluster:** The score-generation smoke run hit recursion, and a mocked TAP comparison found a changed Exoplanet Archive description.
+- **Root cause:** The pulse-loop rewrite matched its own helper body. The shared catalogue formatter appended a row unit to a legacy description that uses a bare count.
+- **Rationale:** Keep the pulse loop inside its helper, and allow the Exoplanet Archive product to retain its existing count format.
+- **Predicted vs observed:** Generation was expected to match the baseline. After the corrections, byte comparisons matched all 43 score files and manifest outputs, and the recorded TAP requests and CSV products matched across five mocked adapters.
+- **Provenance:** 2026-11-30, `squad/cut-py`, score-only CLI against `c62023b5` and injected TAP smoke checks.
+
+### Local Python test inventory and scratch access
+
+- **Area:** cli
+- **Problem cluster:** The requested pytest command exited at an absent test file. The full suite encountered optional dependency errors and denied scratch and socket operations.
+- **Root cause:** Five named files are absent from the checkout. The test interpreter lacks the optional science stack, and the worktree sandbox limits writes and loopback sockets.
+- **Rationale:** Use the checkout's full collected suite and compare test IDs against a clean baseline. Use a writable CYGNUS_SCRATCH for targeted checks of the two scratch-dependent tests.
+- **Predicted vs observed:** The named command ran zero tests. The baseline and comparison had the same 92 failures and 30 collection errors, with 1,163 passes each. Both scratch-dependent tests passed against a writable scratch directory.
+- **Provenance:** 2026-11-30, `squad/cut-py`, baseline `c62023b5`, pipx pytest with the requested PYTHONPATH.
+
 ### Live startup and the empty run selector fixture
 
 - **Area:** state-machines

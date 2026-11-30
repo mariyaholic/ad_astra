@@ -324,14 +324,11 @@ def _snapshot_location(route: storage.Route, path: str, run: storage.Runner) -> 
     if not isinstance(loc, dict):
         loc = {}
     value = loc.get("created_utc")
-    if isinstance(value, str):
-        try:
-            created = datetime.fromisoformat(value.replace("Z", "+00:00"))
-            if created.tzinfo is not None:
-                return created.timestamp(), loc
-        except ValueError:
-            pass
-    return float("-inf"), loc
+    try:
+        created = datetime.fromisoformat(value.replace("Z", "+00:00")) if isinstance(value, str) else None
+    except ValueError:
+        created = None
+    return (created.timestamp() if created and created.tzinfo is not None else float("-inf")), loc
 
 
 def hydrate_from_drive(logical_path: str, *, route: storage.Route | None = None, root: Path | None = None,

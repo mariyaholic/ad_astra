@@ -85,6 +85,34 @@ def _discover_spoc_lcs(tic: int, max_products: int, t0_bjd: float | None = None)
     return discover(tic, max_products, t0_bjd)
 
 
+def _target_pool(ctx, params, *, multi=False):
+    q = params.get("from_queue")
+    pool = []
+    if q:
+        pool += [(t, q) for t in ctx.result("target_queue")["queue"][: int(q.get("top", 5))]]
+    ft = params.get("from_targets")
+    if ft:
+        pool += [(t, ft) for t in ctx.spec.get("targets", []) if t.get("tic") or (multi and ft.get("archives"))]
+    return pool
+
+
+def _search_dirs(ctx, params):
+    from ..config import scratch_dir
+
+    # Scratch-relative paths keep machine-specific paths out of campaign specs.
+    return [ctx.scratch, *(scratch_dir(d[8:]) if str(d).startswith("scratch:") else Path(d)
+                           for d in params.get("search_dirs", []))]
+
+
+def _verified_product(path, pid, expected_sha256, expected_bytes, digest, size, checksum):
+    if digest is None:
+        digest, size = checksum(path), path.stat().st_size
+    if ((expected_sha256 and digest != expected_sha256.lower()) or
+            (expected_bytes not in (None, "") and size != int(expected_bytes))):
+        raise RuntimeError(f"{pid}: checksum/size mismatch (sha256 {digest}, {size} bytes); refusing to analyse")
+    return digest, size
+
+
 def step_fetch_products(ctx, params: dict) -> dict:
     """Locate or download each product, verify it, and register it in the ledger.
 
@@ -94,13 +122,7 @@ def step_fetch_products(ctx, params: dict) -> dict:
     from ..ingest.netio import fetch_to_file
 
     wanted = [dict(p) for p in ctx.spec.get("input", {}).get("products", [])]
-    q = params.get("from_queue")
-    pool = []
-    if q:
-        pool += [(t, q) for t in ctx.result("target_queue")["queue"][: int(q.get("top", 5))]]
-    ft = params.get("from_targets")
-    if ft:
-        pool += [(t, ft) for t in ctx.spec.get("targets", []) if t.get("tic")]
+    pool = _target_pool(ctx, params)
     for t, opts in pool:
         found = _discover_spoc_lcs(int(t["tic"]), int(opts.get("max_products_per_target", 2)), t.get("t0_bjd"))
         if not found:
@@ -108,11 +130,7 @@ def step_fetch_products(ctx, params: dict) -> dict:
         for p in found:
             p["target"] = t["name"]
             wanted.append(p)
-    from ..config import scratch_dir
-
-    # "scratch:<subdir>" keeps machine-specific paths out of committed specs
-    dirs = [ctx.scratch] + [scratch_dir(d[8:]) if str(d).startswith("scratch:") else Path(d)
-                            for d in params.get("search_dirs", [])]
+    dirs = _search_dirs(ctx, params)
     cache = _cache() if os.environ.get("CYGNUS_CACHE_DISABLE") != "1" else None
     max_bytes = params.get("max_product_bytes")
     max_bytes = int(max_bytes) if max_bytes else None
@@ -151,11 +169,7 @@ def step_fetch_products(ctx, params: dict) -> dict:
                     path.unlink(missing_ok=True)
                     raise RuntimeError(f"{pid} exceeded the {max_bytes}-byte download cap. The partial product was removed.")
                 fetched = True
-        if digest is None:
-            digest, size = _sha256(path), path.stat().st_size
-        if ((expected_sha256 and digest != expected_sha256.lower()) or
-                (expected_bytes not in (None, "") and size != int(expected_bytes))):
-            raise RuntimeError(f"{pid}: checksum/size mismatch (sha256 {digest}, {size} bytes); refusing to analyse")
+        digest, size = _verified_product(path, pid, expected_sha256, expected_bytes, digest, size, _sha256)
         if fetched and cache is not None and not (p.get("inline") or p.get("truncated")):
             try:
                 cache.store(path, "MAST", pid, url=url, expected_sha256=expected_sha256)

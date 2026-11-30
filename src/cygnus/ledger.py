@@ -128,7 +128,7 @@ class Ledger:
         if path is None:
             path = _default_ledger_path()
         self._path = str(path)
-        self.db = sqlite3.connect(self._path if self._path != ":memory:" else ":memory:", timeout=60)
+        self.db = sqlite3.connect(self._path, timeout=60)
         self.db.row_factory = sqlite3.Row
         self.code_version = code_version or _pkg_version()
         if self._path != ":memory:":
@@ -163,13 +163,13 @@ class Ledger:
             rows = self.db.execute("SELECT * FROM runs ORDER BY id")
         else:
             rows = self.db.execute("SELECT * FROM runs WHERE script=? ORDER BY id", (script,))
-        return [dict(r) for r in rows.fetchall()]
+        return [dict(row) for row in rows]
 
     def measurements_for_run(self, run_id: int) -> list[dict[str, Any]]:
         rows = self.db.execute(
             "SELECT * FROM measurements WHERE run_id=? ORDER BY id", (int(run_id),)
         )
-        return [dict(r) for r in rows.fetchall()]
+        return [dict(row) for row in rows]
 
     def close(self) -> None:
         self.db.close()
@@ -368,7 +368,7 @@ class Ledger:
             " WHERE m.candidate_id=? ORDER BY m.id",
             (candidate_id,),
         )
-        return [dict(r) for r in rows.fetchall()]
+        return [dict(row) for row in rows]
 
     # --------------------------------------------------------------- candidates
     def add_candidate(
@@ -452,7 +452,7 @@ class Ledger:
 
     def candidates(self) -> list[dict[str, Any]]:
         rows = self.db.execute("SELECT * FROM candidates ORDER BY candidate_id")
-        return [dict(r) for r in rows.fetchall()]
+        return [dict(row) for row in rows]
 
     # ---------------------------------------------------------------- prior art
     def add_prior_art(
@@ -492,7 +492,7 @@ class Ledger:
             "SELECT * FROM prior_art WHERE candidate_id=? ORDER BY service",
             (candidate_id or "",),
         )
-        return [dict(r) for r in rows.fetchall()]
+        return [dict(row) for row in rows]
 
     # ------------------------------------------------------------- retention
     def mark_product_drive_only(self, archive: str, product_id: str, *,

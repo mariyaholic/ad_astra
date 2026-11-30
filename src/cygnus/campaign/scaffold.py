@@ -109,14 +109,7 @@ def spec_for(t: dict, *, parent: str | None, origin: str, seed: int) -> str:
 
 def _spec_for(t: dict, *, parent: str | None, origin: str, seed: int,
               multi: bool = False, archives: str | None = None) -> str:
-    """YAML text of a transit campaign for one normalised target. Periodic targets get an
-    ephemeris veto (every predicted transit in the data is a positive control); single transits a
-    ±12 h veto about the catalogued epoch.
-
-    ``archives`` is an optional comma-separated adapter list. When given, the
-    generated ``fetch_products`` step discovers from those archives; when absent
-    it keeps the original MAST SPOC path so existing specs are unchanged.
-    """
+    """Render a transit campaign with the target epoch, veto, and archive options."""
     slug = slug_for(t["name"])
     out = f"campaigns/{slug}/"
     runner = "cygnus.multi" if multi else "cygnus.campaign"
@@ -215,6 +208,19 @@ def _spec_for(t: dict, *, parent: str | None, origin: str, seed: int,
     summary = ("    Calibrated search for transit-like dips across the usable light curve."
                if blind else f"""    Known-object test on {t['name']}: positive control on the catalogued transit(s), calibrated
     screen for further dips, catalogue cross-match.""")
+    checks = (
+        "Product integrity (SHA-256)",
+        CHECK_KNOWN,
+        "Calibrated false-alarm threshold (sign-flip null)",
+        "Synthetic signal injection–recovery",
+        "Catalogue cross-match",
+        "Period aliases (repeat events)",
+        "Alternative detrending",
+        "Difference-image centroids / blend audit",
+        "Pointing / jitter correlation",
+        "Literature (ADS) audit",
+    )
+    check_rows = "\n".join(f'    - {{name: "{name}", state: not_tested}}' for name in checks)
     return _yaml_nulls(f"""# CYGNUS {kind} for {t['name']}, generated {now_utc()[:10]} by `python -m {runner} new`.
 {arch_comment}# Target values are copied from: {origin}. Run with
 #   python -m {runner} run {out.rstrip('/')}.yaml
@@ -264,16 +270,7 @@ record:
   summary: >
 {summary}
   checks:
-    - {{name: "Product integrity (SHA-256)", state: not_tested}}
-    - {{name: "{CHECK_KNOWN}", state: not_tested}}
-    - {{name: "Calibrated false-alarm threshold (sign-flip null)", state: not_tested}}
-    - {{name: "Synthetic signal injection–recovery", state: not_tested}}
-    - {{name: "Catalogue cross-match", state: not_tested}}
-    - {{name: "Period aliases (repeat events)", state: not_tested}}
-    - {{name: "Alternative detrending", state: not_tested}}
-    - {{name: "Difference-image centroids / blend audit", state: not_tested}}
-    - {{name: "Pointing / jitter correlation", state: not_tested}}
-    - {{name: "Literature (ADS) audit", state: not_tested}}
+{check_rows}
 """)
 
 
@@ -362,10 +359,8 @@ def pick_from_queue(root: Path, queue_csv: Path, target: str | None) -> dict:
 
 # ------------------------------------------------------------------ report drafts
 def _load_outputs(outdir: Path) -> dict:
-    out = {}
-    for f in sorted((outdir / "runner").glob("*.json")):
-        out[f.stem] = json.loads(f.read_text(encoding="utf-8"))
-    return out
+    return {path.stem: json.loads(path.read_text(encoding="utf-8"))
+            for path in sorted((outdir / "runner").glob("*.json"))}
 
 
 def _fmt(v, nd=0):
@@ -455,12 +450,14 @@ def _draft_report(spec: dict, root: Path, *, multi: bool = False) -> list[Path]:
     rec_path = root / spec["record"]["path"]
     rec = json.loads(rec_path.read_text(encoding="utf-8")) if rec_path.is_file() else {}
     checks = rec.get("checks", [])
-    prods = (o.get("fetch_products") or {}).get("result", {}).get("products", {})
-    cal = (o.get("calibrate_screen") or {}).get("result", {}).get("per_product", {})
-    known = (o.get("known_signal_recovery") or {}).get("result", {}).get("per_product", {})
-    screen = (o.get("residual_screen") or {}).get("result", {}).get("per_product", {})
-    prior = (o.get("prior_art") or {}).get("result", {}).get("targets", {})
-    repeats = (o.get("period_aliases") or {}).get("result", {}).get("candidates", [])
+    def result(step):
+        return (o.get(step) or {}).get("result", {})
+
+    prods = result("fetch_products").get("products", {})
+    cal, known, screen = (result(step).get("per_product", {})
+                          for step in ("calibrate_screen", "known_signal_recovery", "residual_screen"))
+    prior = result("prior_art").get("targets", {})
+    repeats = result("period_aliases").get("candidates", [])
     runs = {k: v.get("run_id") for k, v in o.items() if k != "RUN_SUMMARY"}
     tgt = (spec.get("targets") or [{}])[0]
     kstate = next((c for c in checks if c["name"] == CHECK_KNOWN), {})
@@ -471,7 +468,7 @@ def _draft_report(spec: dict, root: Path, *, multi: bool = False) -> list[Path]:
     runner = "cygnus.multi" if multi else "cygnus.campaign"
     screened = not multi or "residual_screen" in o
     blind = multi and spec.get("domain") == "worlds.planetary.blind_transit"
-    nss_out = (o.get("astrometric_vetting") or {}).get("result", {}).get("targets", {}) if multi else {}
+    nss_out = result("astrometric_vetting").get("targets", {}) if multi else {}
 
     L = [DRAFT_MARKER, f"# {rec.get('title', cid)}", "",
          f"> **Generated draft** (`python -m {runner} report`). Numbers are copied from the runner's saved",

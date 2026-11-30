@@ -1,20 +1,7 @@
-"""Archive adapter framework for the multi-archive campaign runner (``cygnus.multi``).
+"""Archive discovery, retrieval and reader contracts for cygnus.multi.
 
-Design goals
-------------
-
-* One uniform contract every archive implements: discover products for a target,
-  download one product to a local path, and read it into an in-memory object.
-* No import-time network or heavy dependency: adapters import ``requests`` /
-  ``astroquery`` / ``astropy`` inside methods, so the module imports on a bare
-  interpreter and unit tests run offline with injected fetchers.
-* Provenance is carried by the caller (runner/ledger), never invented here: an
-  unavailable service raises :class:`AdapterUnavailable` or returns ``[]`` with a
-  recorded reason; it never fabricates rows.
-
-The registry is populated by :func:`register` and queried by :func:`get` /
-:func:`available` / :func:`all_adapters`. ``cygnus.multi.archives`` imports each
-adapter module so importing the package registers them.
+The registry instantiates adapters on demand. Services can be probed with
+injected HTTP handlers. Unavailable archives raise AdapterUnavailable.
 """
 
 from __future__ import annotations
@@ -50,14 +37,7 @@ class AdapterUnavailable(AdapterError):
 
 @dataclass(frozen=True)
 class ProductRef:
-    """A single addressable archive product, before download.
-
-    ``format`` selects the reader (see ``cygnus.multi.readers``); ``kind`` says
-    whether the product is an analysable time series, an image, a table or free
-    text. ``url`` may be ``None`` when an adapter resolves the real URL lazily in
-    :meth:`fetch`. ``extra`` carries adapter-specific metadata (TIC, sector, band,
-    brick, ...) that the runner copies into the ledger and the sky record.
-    """
+    """A named archive product with reader format, optional URL and provenance metadata."""
 
     archive: str
     product_id: str
@@ -263,26 +243,24 @@ class ArchiveAdapter(ABC):
         return timeout
 
     def http_post(self, url: str, data: dict, *, timeout: float = 120.0, headers: dict | None = None):
-        if self._http is not None:
-            return self._http(url, data=data, timeout=timeout, headers=headers)
-        _throttle(url)
-        return self._session_or_new().post(url, data=data, timeout=self._live_timeout(timeout), headers=headers)
+        return self._request("post", url, timeout=timeout, data=data, headers=headers)
 
     def http_get(self, url: str, *, params: dict | None = None, timeout: float = 120.0, headers: dict | None = None):
-        if self._http is not None:
-            return self._http(url, params=params, timeout=timeout, headers=headers)
-        _throttle(url)
-        return self._session_or_new().get(url, params=params, timeout=self._live_timeout(timeout), headers=headers)
+        return self._request("get", url, timeout=timeout, params=params, headers=headers)
 
     def http_get_body(self, url: str, body: Mapping[str, Any], *, timeout: float = 120.0):
         """GET with a JSON body (MPC's data API requires this method/body combination)."""
         import json
 
         headers = {"Content-Type": "application/json"}
+        return self._request("get", url, timeout=timeout, data=json.dumps(body), headers=headers)
+
+    def _request(self, method, url, *, timeout, **options):
         if self._http is not None:
-            return self._http(url, data=json.dumps(body), headers=headers, timeout=timeout)
+            return self._http(url, timeout=timeout, **options)
         _throttle(url)
-        return self._session_or_new().get(url, data=json.dumps(body), headers=headers, timeout=self._live_timeout(timeout))
+        send = getattr(self._session_or_new(), method)
+        return send(url, timeout=self._live_timeout(timeout), **options)
 
     def tap_csv(self, url: str, adql: str, *, timeout: float = 120.0) -> list[dict]:
         """Run an ADQL query against a TAP ``/sync`` CSV endpoint and return rows as dicts.
@@ -350,8 +328,7 @@ def get(name: str, **kwargs: Any) -> ArchiveAdapter:
 
 
 def all_adapters() -> dict[str, ArchiveAdapter]:
-    names = sorted(set(_REGISTRY) | set(_FACTORIES))
-    return {n: get(n) for n in names}
+    return {name: get(name) for name in available()}
 
 
 def available() -> list[str]:

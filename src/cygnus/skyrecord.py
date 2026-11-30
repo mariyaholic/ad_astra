@@ -1,38 +1,13 @@
-"""Sky records: the machine-readable summary every analysis leaves for the sky explorer and the site.
+"""Validate and index campaign and report records for the sky explorer.
 
-A sky record is a small JSON file named ``sky_record.json`` placed in an analysis output directory
-(``campaigns/<id>/`` or ``reports/<id>/``). It says *what was looked at, where, with which products,
-what came out, and which checks were run* — nothing that is not already in the report it points to.
-
-The explorer build (``design-system/mockups/build_explorer.py``) and, later, the public site collect
-every record found by :func:`find_records`; no code change is needed to show a new analysis.
-:func:`coverage_gaps` is what keeps this true: the test suite fails when a campaign spec or report
-exists without a record that references it.
-
-Schema ``cygnus.sky_record/1`` (see docs/SKY_RECORDS.md for the prose version)::
-
-    id            slug, unique across records
-    title         short human title
-    kind          free text, e.g. "known-planet recovery", "residual screen", "monotransit search"
-    status        draft | running | completed | abandoned
-    outcome       not_run | pipeline_check | bounded_null | lead | candidate
-    evidence      null or one AGENTS.md evidence level (only with outcome lead/candidate)
-    date          YYYY-MM-DD of the run (null for drafts)
-    summary       one or two sentences, copied or condensed from the report's bottom line
-    spec, report, search_log     repository-relative paths (null where not applicable)
-    targets       [{name, ra_deg?, dec_deg?, frame?, epoch?, position_source}]
-    products      [{id, archive, sha256?}]
-    footprints    optional [{shape: circle|box, ra, dec, r | w,h (deg), what}]
-    checks        [{name, state: passed|failed|inconclusive|not_tested, reported_as?, note?}]
-    plots         optional [{type: timeseries|fold, file, time_col, flux_col, quality_col?,
-                             time_offset_bjd?, period_days?, t0_bjd?, window_hours?, veto_phase?,
-                             depth_window_hours?, label}]
+See docs/SKY_RECORDS.md for the cygnus.sky_record/1 schema and coverage rules.
 """
 
 from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from pathlib import Path
 
 from .ledger import now_utc
@@ -132,14 +107,10 @@ def validate(rec: dict, root: Path, known_positions: dict[str, tuple[float, floa
     for p in rec.get("products", []):
         if not p.get("id") or not p.get("archive"):
             e.append(f"{where}: products need id and archive")
+    dimensions = {"circle": ("r",), "box": ("w", "h")}
     for f in rec.get("footprints", []) or []:
-        if f.get("shape") == "circle":
-            ok = all(_is_num(f.get(k)) for k in ("ra", "dec", "r"))
-        elif f.get("shape") == "box":
-            ok = all(_is_num(f.get(k)) for k in ("ra", "dec", "w", "h"))
-        else:
-            ok = False
-        if not ok:
+        axes = dimensions.get(f.get("shape")) if isinstance(f.get("shape"), str) else None
+        if not axes or not all(_is_num(f.get(k)) for k in ("ra", "dec", *axes)):
             e.append(f"{where}: footprint needs shape circle(ra,dec,r) or box(ra,dec,w,h)")
     checks = rec.get("checks", [])
     if status == "completed" and not checks:
@@ -222,8 +193,8 @@ def coverage_gaps(root: Path, recs: list[dict]) -> list[str]:
             d = rep.parent.relative_to(root).as_posix()
             if d not in ref_dirs:
                 gaps.append(f"report without a sky record: {d}/REPORT.md")
-    ids = [r.get("id") for r in recs]
-    gaps += [f"duplicate sky record id: {i}" for i in sorted({i for i in ids if ids.count(i) > 1})]
+    duplicates = sorted(key for key, count in Counter(r.get("id") for r in recs).items() if count > 1)
+    gaps.extend(f"duplicate sky record id: {key}" for key in duplicates)
     return gaps
 
 

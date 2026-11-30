@@ -21,6 +21,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from ..coordinates import sep_arcsec as _sep_arcsec
+
 GAIA_TAP = "https://gea.esac.esa.int/tap-server/tap"
 NSS_COLUMNS = ("source_id, nss_solution_type, ra, dec, parallax, period, period_error, eccentricity, "
                "eccentricity_error, semi_amplitude_primary, semi_amplitude_primary_error, mass_ratio, "
@@ -43,12 +45,6 @@ def mass_function_msun(period_days: float, k1_kms: float, eccentricity: float) -
         return None
     return (period_days * SECONDS_PER_DAY * k1_kms ** 3 * (1 - eccentricity ** 2) ** 1.5
             / (2 * math.pi * G_KM3_PER_MSUN_S2))
-
-
-def _sep_arcsec(ra1, dec1, ra2, dec2) -> float:
-    r1, d1, r2, d2 = map(math.radians, (ra1, dec1, ra2, dec2))
-    c = math.sin(d1) * math.sin(d2) + math.cos(d1) * math.cos(d2) * math.cos(r1 - r2)
-    return math.degrees(math.acos(max(-1.0, min(1.0, c)))) * 3600
 
 
 def nearest_gaia_source(adapter, target, radius_arcsec: float) -> dict | None:

@@ -74,10 +74,11 @@ def _persistent_events(ctx) -> list[dict]:
     return out
 
 
-def _write(ctx, name: str, payload: Any) -> str:
+def _save(ctx, name: str, payload: Any, *, field: str | None = None) -> dict:
+    payload = _clean_json(payload)
     path = ctx.outdir / name
     path.write_text(json.dumps(payload, indent=2, default=str, allow_nan=False), encoding="utf-8")
-    return ctx.rel(path)
+    return {**({field: payload} if field else payload), "file": ctx.rel(path)}
 
 
 def _clean_json(x):
@@ -113,11 +114,12 @@ def step_stellar_context(ctx, params: dict) -> dict:
             for k in st:
                 st[k].append(("not_tested", f"{name}: {why}"))
             continue
+        digest = _rows_digest(rows)
         ctx.measure("gaia_cone_rows", len(rows), unit="count", method=f"Gaia DR3 gaia_source cone r={radius:g}\"",
-                    notes=f"rows sha256 {_rows_digest(rows)}")
+                    notes=f"rows sha256 {digest}")
         pos_epoch = M.julian_year(t.get("epoch"))
         match = M.identify(rows, float(t["ra_deg"]), float(t["dec_deg"]), position_epoch=pos_epoch)
-        entry: dict[str, Any] = {"cone_radius_arcsec": radius, "n_rows": len(rows), "rows_sha256": _rows_digest(rows),
+        entry: dict[str, Any] = {"cone_radius_arcsec": radius, "n_rows": len(rows), "rows_sha256": digest,
                                  "position_epoch": t.get("epoch"), "match": None}
         if match is None or match["sep_arcsec"] > match_max:
             entry["match"] = None if match is None else {k: v for k, v in match.items() if k != "row"}
@@ -182,7 +184,7 @@ def step_stellar_context(ctx, params: dict) -> dict:
     for check, key in ((CHECK_IDENT_PM, "ident"), (CHECK_PRIORS, "priors"), (CHECK_BLEND, "blend")):
         if st[key]:
             ctx.check(check, _aggregate_state([s for s, _ in st[key]]), "; ".join(n for _, n in st[key])[:900])
-    return {"targets": _clean_json(out), "file": _write(ctx, "stellar_context.json", _clean_json(out))}
+    return _save(ctx, "stellar_context.json", out, field="targets")
 
 
 def duration_likelihood_for(ctx, target: dict, periods: list[float], params: dict) -> dict | None:
@@ -274,7 +276,7 @@ def step_event_census(ctx, params: dict) -> dict:
         if not flagged:
             parts.append(f"no artifact quality bit within ±{pad:g} d and no centroid, pointing or background shift beyond {zmax:g}σ")
         ctx.check(CHECK_CENSUS, _aggregate_state(states), "; ".join(parts)[:900])
-    return {"events": _clean_json(out), "file": _write(ctx, "event_census.json", _clean_json(out))}
+    return _save(ctx, "event_census.json", out, field="events")
 
 
 # ------------------------------------------------------------------ 3: moving objects at event epochs
@@ -302,7 +304,7 @@ def step_moving_objects(ctx, params: dict) -> dict:
     targets = _positioned_targets(ctx)
     if not events or not targets:
         ctx.check(CHECK_MOVING, "not_tested", "no persistent screen event outside the veto" if targets else "no target position")
-        return {"events": [], "file": _write(ctx, "moving_objects.json", [])}
+        return _save(ctx, "moving_objects.json", [], field="events")
     t = targets[0]
     tmag = M._f(t.get("tmag"))
     out, states = [], []
@@ -336,7 +338,7 @@ def step_moving_objects(ctx, params: dict) -> dict:
     state = ("failed" if "failed" in states else "not_tested" if set(states) == {"not_tested"} else
              "inconclusive" if {"not_tested", "inconclusive"} & set(states) else "passed")
     ctx.check(CHECK_MOVING, state, note)
-    return {"events": _clean_json(out), "file": _write(ctx, "moving_objects.json", _clean_json(out))}
+    return _save(ctx, "moving_objects.json", out, field="events")
 
 
 # ------------------------------------------------------------------ 9: variable-catalogue and object-class guards
@@ -395,7 +397,7 @@ def step_variability_guard(ctx, params: dict) -> dict:
         ctx.check(CHECK_VSX, _aggregate_state([s for s, _ in vs]), "; ".join(n for _, n in vs)[:900])
     if sb:
         ctx.check(CHECK_SIMBAD, _aggregate_state([s for s, _ in sb]), "; ".join(n for _, n in sb)[:900])
-    return {"targets": _clean_json(out), "file": _write(ctx, "variability_guard.json", _clean_json(out))}
+    return _save(ctx, "variability_guard.json", out, field="targets")
 
 
 # ------------------------------------------------------------------ 5, 6: independent instruments at alias epochs
@@ -470,8 +472,7 @@ def step_fetch_independent(ctx, params: dict) -> dict:
                             "n_found": len(refs), "products": got,
                             **({"fetch_errors": errors} if errors else {}),
                             **({"not_fetched": skipped} if skipped else {})})
-    payload = _clean_json({"queries": queries, "products": products})
-    return {**payload, "file": _write(ctx, "independent_lightcurves.json", payload)}
+    return _save(ctx, "independent_lightcurves.json", {"queries": queries, "products": products})
 
 
 def ztf_series(path: Path, ra_deg: float, dec_deg: float, *, min_points: int = 20,
@@ -651,7 +652,7 @@ def step_alias_cross_instrument(ctx, params: dict) -> dict:
         ctx.check(check, state, f"{len(mine)} light curve × candidate pair(s); aliases supported: "
                   f"{', '.join(f'{p:g}' for p in sup[:8]) or 'none'}; excluded: {', '.join(f'{p:g}' for p in exc_[:8]) or 'none'}; "
                   f"{verdicts.count('untested')} alias test(s) without in-transit data")
-    return {"results": _clean_json(results), "file": _write(ctx, "alias_cross_instrument.json", _clean_json(results))}
+    return _save(ctx, "alias_cross_instrument.json", results, field="results")
 
 
 # ------------------------------------------------------------------ 12: RV bounds from archival spectra
@@ -691,7 +692,7 @@ def step_rv_bounds(ctx, params: dict) -> dict:
         why = (f"{len(t_all)} RV point(s) < {min_n}" if len(t_all) < min_n else "no allowed alias or catalogued period"
                if not periods else "no primary mass (no usable stellar priors and none declared)")
         ctx.check(CHECK_RV, "not_tested", why)
-        return {**res, "file": _write(ctx, "rv_bounds.json", res)}
+        return _save(ctx, "rv_bounds.json", res)
     bounds = M.rv_companion_bounds(np.array(t_all), np.array(rv_all), np.array(e_all), periods, m1_msun=float(m1),
                                    jitter_ms=float(params.get("jitter_ms", 0.0)), z=float(params.get("z", 3.0)))
     res["bounds"] = bounds
@@ -702,7 +703,7 @@ def step_rv_bounds(ctx, params: dict) -> dict:
               f"below {lim:g} M☉ for {n_ex} of {len(bounds)} period(s); tightest {min(b['m2_upper_mjup'] for b in bounds):.1f} MJup")
     for b in bounds:
         ctx.measure("rv_m2_upper", b["m2_upper_msun"], unit="Msun", method=f"circular fit at P={b['period_days']:g} d, K+zσ")
-    return {**_clean_json(res), "file": _write(ctx, "rv_bounds.json", _clean_json(res))}
+    return _save(ctx, "rv_bounds.json", res)
 
 
 MEASURE_STEPS = {
