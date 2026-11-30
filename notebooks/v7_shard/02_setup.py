@@ -373,9 +373,12 @@ def restore_triage_state(repo_dir, cygnus, config):
             restore_journal(source_ledger, ledger, checkpoint)
     elif checkpoint is not None:
         source_progress = _triage_drive_path(cygnus, drive_state / progress.name)
-        for src, dst in ((source_progress, progress), (source_ledger, ledger)):
-            if src.is_file() and (not dst.is_file() or src.stat().st_mtime > dst.stat().st_mtime):
-                restore_journal(src, dst)
+        ledger_mtime = source_ledger.stat().st_mtime
+        if (source_progress.is_file() and source_progress.stat().st_mtime <= ledger_mtime
+                and (not progress.is_file() or source_progress.stat().st_mtime > progress.stat().st_mtime)):
+            restore_journal(source_progress, progress)
+        if not ledger.is_file() or ledger_mtime > ledger.stat().st_mtime:
+            restore_journal(source_ledger, ledger)
     active = (json.loads(ledger.read_text(encoding='utf-8')).get('active') or {}) if ledger.is_file() else {}
     cycle = active.get('cycle', '')
     if re.fullmatch(r't2-triage-[A-Za-z0-9_-]+-b[0-9]+', cycle):

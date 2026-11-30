@@ -272,15 +272,19 @@ def _signed_envelope(payload: str, key, kid: str, schema: str = _FRAME_SCHEMA) -
 
 def _fit_envelope(body: dict, key, schema: str = _FRAME_SCHEMA) -> bytes:
     compact = dict(body)
+    run = compact.get("run")
+    seq = compact.get("seq")
+    overhead = len(f"id: {run}:{seq}\ndata: \n\n".encode("ascii")) if isinstance(run, str) and isinstance(seq, int) else 0
+    limit = MAX_ENVELOPE_BYTES - overhead
     trim = ("recent_events", "targets", "recent_batches", "workers")
     for field in trim:
         while compact.get(field):
             envelope = _signed_envelope(_json(compact), key, KEY_ID, schema)
-            if len(envelope) <= MAX_ENVELOPE_BYTES:
+            if len(envelope) <= limit:
                 return envelope
             compact[field] = compact[field][1:] if field in {"recent_batches", "recent_events", "targets"} else compact[field][:-1]
     envelope = _signed_envelope(_json(compact), key, KEY_ID, schema)
-    if len(envelope) > MAX_ENVELOPE_BYTES:
+    if len(envelope) > limit:
         raise ValueError("live telemetry cannot fit in 3500 bytes")
     return envelope
 
@@ -1111,8 +1115,14 @@ def _public_progress_targets(batches: list[dict], cycles: dict, *, handback_root
                 except ValueError:
                     continue
                 if target["batch"] == cycle:
-                    key = _target_identity(target) if catalog else target["slug"]
-                    targets[cycle, key] = target if catalog else {key: target[key] for key in _TARGET_FIELDS}
+                    if catalog:
+                        slot = (cycle, target["slug"], target["tier"] == "incomplete")
+                        targets[slot] = target
+                    else:
+                        slot = (cycle, target["slug"])
+                        previous = targets.get(slot)
+                        if previous is None or previous["tier"] == "incomplete" or target["tier"] != "incomplete":
+                            targets[slot] = {field: target[field] for field in _TARGET_FIELDS}
     return list(targets.values())
 
 
@@ -1198,9 +1208,13 @@ def _catalog_targets(batches: list[dict], targets: list[dict]) -> tuple[list[dic
         if len(rows) > 1:
             ordered = sorted(rows.values(), key=_target_order)
             target["history"] = ordered[-_MAX_TARGET_HISTORY:]
-            if len(ordered) > _MAX_TARGET_HISTORY and not _lane(ordered[0]["batch"]):
-                # The sweep batch links its original count to the target's latest outcome.
-                target["history"][0] = ordered[0]
+            if len(ordered) > _MAX_TARGET_HISTORY:
+                origin = next((row for row in ordered if not _lane(row["batch"]) and row["tier"] != "incomplete"), None)
+                if origin is None and not _lane(ordered[0]["batch"]):
+                    origin = ordered[0]
+                if origin is not None and not any(row["batch"] == origin["batch"] for row in target["history"]):
+                    # The sweep batch links its original count to the target's latest outcome.
+                    target["history"][0] = origin
     return list(latest.values()), dict(flows, dispositions=dict(sorted(dispositions.items())))
 
 

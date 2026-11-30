@@ -2,14 +2,14 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
-## Live observatory startup and replay fallback
+## T2→T3 Colab Triage Automation, Deduplicated `/live/` Console, Observatory Wiki & Animated Analytics
 
-From→To: codex.impl → codex.review
-Done: Kept the live cursor active during startup, added replay fallback for a failed or silent stream, and preserved explicit archive navigation during recovery.
-Next: Update the fuzz fixture for live-first startup if the operator approves the additional test file.
-Files: `src/cygnus/publish/static/cygnus-live-engine.js`, `src/cygnus/publish/static/cygnus-live-diagrams.js`, `tests/js/cygnus_live_engine.test.mjs`, `WORKSTACK.md`, `LEARNINGS.md`.
-Verify: `node --test tests/js/*.test.mjs`, `PYTHONPATH=src:.:/usr/lib/python3/dist-packages:/opt/pipx/venvs/conan/lib/python3.12/site-packages /opt/pipx/bin/pytest -q tests/test_publish_live.py`, and `git diff --check`.
-Blockers: The full Node suite's fuzz test for the empty live run selector still waits for history to auto-select while connecting.
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Automated T2→T3 triage in the shared v7 Colab notebook (`MODE = "sweep" | "t2_triage"`) with `src/cygnus/t2_triage.py`, `tools/run_t2_triage.py`, and `src/cygnus/live_stream.py`; updated `/live/` with triage bus-lane stages, TIC-deduplicated `UNIQUE`/`ALL` punchcards, Cupola transition trails, live-first startup (`cygnus-live-first`), the searchable Observatory Field Guide (`cygnus-live-wiki.js`), and the zoomable animated Analytics Explorer (`cygnus-live-analytics.js`); completed Codex `gpt-6.2-sol` (`xhigh`) implementation/fix passes and `gpt-6.2-astra` (`high`) state-machine audit + post-fix re-verification passes; verified visually in headless Chrome; no new SIM incident beyond the two logged in `LEARNINGS.md`.
+Next: Review and merge the PR after GitHub Actions CI passes, then rebuild and push `origin/site` via `tools/build_pages_bundle.py` + `tools/push_site_branch.py` to publish to Cloudflare Pages and sync the vendored mirror in `mariyaholic.github.io`.
+Files: `src/cygnus/{t2_triage,t3_packets,live_stream}.py`, `tools/{run_t2_triage,build_v7_shard_colab_notebook}.py`, `notebooks/v7_shard/{01_config,02_setup,03_run,04_readout}.py`, `notebooks/cygnus_v7_shard_colab.ipynb`, `src/cygnus/publish/static/{cygnus-live-engine,cygnus-live-anim,cygnus-live-cupola,cygnus-live-diagrams,cygnus-live-wiki,cygnus-live-analytics,cygnus-live-xo}.js`, `src/cygnus/publish/static/cygnus-live.css`, `tests/`, `WORKSTACK.md`, `LEARNINGS.md`.
+Verify: `pytest -q tests/test_t2_triage.py tests/test_v7_shard_colab_notebook.py tests/test_live_stream.py tests/test_t1_recovery.py tests/test_run_t1_recovery.py tests/test_publish.py tests/test_publish_live.py` (404 passed), `node --test tests/js/*.test.mjs` (260 passed), `python3 -m cygnus.publish check && python3 -m cygnus.publish build` (575 pages, 0 leaks), headless Chrome QA (`1440×900`), `git diff --check`.
+Blockers: none.
 
 ## Self-Hosted Strait + Dosis ExtraLight Site Typography
 

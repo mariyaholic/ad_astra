@@ -381,6 +381,9 @@ function tierFlowsFor(targets, rawTargets, batches, batchTimes, snapshot, elapse
       if (bucket === newer && inSnapshot.has(lane)) countOutcome(superseded, lane, inSnapshot.get(lane));
     }
   }
+  const namedCounts = {};
+  for (const [key, count] of Object.entries(baseline.counts)) addCount(namedCounts, key, count);
+  for (const [key, count] of Object.entries(newer.counts)) addCount(namedCounts, key, count);
   for (const { cycle, counts: totals } of batches) {
     const byTier = FLOW_BY_TIER[batchLaneKind(cycle)];
     for (const [tier, flow] of Object.entries(byTier ?? {})) {
@@ -400,7 +403,9 @@ function tierFlowsFor(targets, rawTargets, batches, batchTimes, snapshot, elapse
   for (const [key, count] of newer.dispositions) {
     dispositions.set(key, Math.min(Number.MAX_SAFE_INTEGER, (dispositions.get(key) ?? 0) + count));
   }
-  return { ...counts, dispositions: Object.fromEntries(dispositions) };
+  const flows = { ...counts, dispositions: Object.fromEntries(dispositions) };
+  Object.defineProperty(flows, '_named', { value: namedCounts, enumerable: false });
+  return flows;
 }
 
 function historyTierTotals(batches, flows) {
@@ -410,15 +415,23 @@ function historyTierTotals(batches, flows) {
       for (const [tier, count] of Object.entries(counts)) addCount(totals, tier, count);
     }
   }
+  const named = flows?._named ?? {};
+  const apply = (source, tier, amount) => {
+    const moved = Math.min(totals[source] ?? 0, Math.max(0, amount));
+    if (moved > 0) {
+      totals[source] -= moved;
+      addCount(totals, tier, moved);
+    }
+  };
   for (const [lane, outcomes] of Object.entries(FLOW_BY_TIER)) {
     const source = batchOriginTier(lane);
     for (const [tier, flow] of Object.entries(outcomes)) {
       if (tier === source) continue;
-      const moved = Math.min(totals[source] ?? 0, flows[flow] ?? 0);
-      if (moved > 0) {
-        totals[source] -= moved;
-        addCount(totals, tier, moved);
-      }
+      apply(source, tier, Math.min(flows[flow] ?? 0, named[flow] ?? 0));
+    }
+    for (const [tier, flow] of Object.entries(outcomes)) {
+      if (tier === source) continue;
+      apply(source, tier, (flows[flow] ?? 0) - Math.min(flows[flow] ?? 0, named[flow] ?? 0));
     }
   }
   return totals;
@@ -1033,8 +1046,10 @@ export function createLiveEngine({
         changed = true;
       }
     }
+    const refreshedKeys = version && flowSnapshot ? new Set() : null;
     for (const target of targets) {
       const key = attemptKey(target.batch, target.slug, target.tier);
+      refreshedKeys?.add(key);
       const existing = liveTargetCatalog.get(key);
       const prior = versions.get(key);
       const sameTic = existing?.tic === target.tic;
@@ -1054,6 +1069,15 @@ export function createLiveEngine({
       }
       merge(liveTargetCatalog, key, sameTic ? { ...target, ...targetProvenance(existing), ...targetProvenance(target) } :
         target);
+    }
+    if (refreshedKeys && newerThan(state.flowVersion)) {
+      for (const [key, row] of liveTargetCatalog) {
+        if (row.tic === null && flowSnapshot.cycles.has(row.batch) && !refreshedKeys.has(key)) {
+          liveTargetCatalog.delete(key);
+          versions.delete(key);
+          changed = true;
+        }
+      }
     }
     if (flowSnapshot && newerThan(state.flowVersion)) {
       state.flowVersion = version;

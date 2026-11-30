@@ -176,7 +176,7 @@ function snapshotCounts(snapshot) {
 
 function flowBalances(snapshot) {
   const batches = normalizeBatches(snapshot.batches);
-  const evidence = namedEvidence(snapshot.targets, batches);
+  const evidence = namedEvidence(snapshot.rawTargets?.length ? snapshot.rawTargets : snapshot.targets, batches);
   const initial = countsFor();
   const moves = { ...evidence.moves };
   for (const { cycle, counts, laneKind } of batches) {

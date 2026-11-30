@@ -2547,7 +2547,7 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
       if (entry && (activeRun !== requestedRun || (entry.history && (!view.state.usingHistory || view.state.autoHistory)))) {
         engine.selectRun(requestedRun);
       }
-      if (view.state.cursorMode === 'SCRUB' || (mode === 'replay' && isLive(view.state))) engine.pause();
+      if (view.state.cursorMode === 'SCRUB' || (mode === 'replay' && playing(view.state))) engine.pause();
       if (batch) engine.selectBatch(batch);
       setPin(findLinkedTarget(target, batch) ?? null);
     } finally {
