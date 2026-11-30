@@ -1,33 +1,20 @@
-"""Fetch the public catalogue data behind the sky explorer.
-
-Everything the explorer draws comes from one of these recorded sources; each
-fetch writes its own provenance (endpoint, query verbatim, UTC time, row count,
-SHA-256) into data/PROVENANCE.json.
-
-* Background stars   Yale Bright Star Catalogue, 5th ed. (VizieR V/50), V <= 6.5
-* Milky Way glow     Gaia DR3 source counts, G < 11, per HEALPix level-5 cell (ESA Gaia TAP)
-* Zoomed star fields Gaia DR3 cones around each Sesame-resolved position (ESA Gaia TAP)
-* Planet systems     NASA Exoplanet Archive pscomppars for the project's planet hosts
-* Atmospheres       NASA Exoplanet Archive spectra / transitspec / emissionspec for those planets
-* Field imagery      CDS hips2fits colour cutouts: Pan-STARRS DR1 (Dec > -29) else 2MASS
-
-The fetches use target positions from docs/tier1_pack/NAME_RESOLUTIONS.json.
-
-Run:  python design-system/mockups/fetch_sky_data.py [--only NAME ...] [--missing]
-"""
+"""Fetch the catalogues and survey images listed in the Sky Explorer README."""
 
 from __future__ import annotations
 
 import argparse
 import hashlib
-import io
 import json
-import re
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 WT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(WT / "src"))
+from cygnus import skyrecord  # noqa: E402
+from cygnus.publish.atlas import slug  # noqa: E402
+
 OUT = Path(__file__).resolve().parent / "data"
 IMG = OUT / "fields"
 PROV = OUT / "PROVENANCE.json"
@@ -43,6 +30,9 @@ FIELD_RADIUS = {"Pleiades": 1.0, "M44": 1.0, "NGC 5139": 0.5, "NGC 6819": 0.25}
 DEFAULT_RADIUS = 0.2
 FIELD_GMAX = {"Pleiades": 14.0, "M44": 15.0, "NGC 5139": 16.0}
 DEFAULT_GMAX = 17.0
+GAIA_SOURCE = "Gaia DR3 gaia_source (ESA/Gaia/DPAC)"
+GAIA_TERMS = "ESA Gaia data: CC BY-SA 3.0 IGO; acknowledge ESA/Gaia/DPAC"
+EXO_TERMS = "NASA Exoplanet Archive: public; acknowledge per archive policy"
 
 # Exoplanet Archive host names for the project's target names.
 EXO_HOSTS = {
@@ -52,14 +42,11 @@ EXO_HOSTS = {
     "Iota Horologii": "iot Hor",  # absent from pscomppars on 2026-09-24
     "Proxima Centauri": "Proxima Cen",
 }
+HOST_LIST = ", ".join(f"'{host}'" for host in EXO_HOSTS.values())
 
 
 def now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def sha(b: bytes) -> str:
-    return hashlib.sha256(b).hexdigest()
 
 
 def tap(url: str, adql: str, timeout: int = 300) -> bytes:
@@ -71,42 +58,60 @@ def tap(url: str, adql: str, timeout: int = 300) -> bytes:
     return r.content
 
 
-def record(prov: dict, key: str, **kw) -> None:
-    prov[key] = {"retrieved_utc": now(), **kw}
+def write_provenance(prov: dict) -> None:
     PROV.write_text(json.dumps(prov, indent=1, ensure_ascii=False), encoding="utf-8")
 
 
-def fetch_bsc(prov: dict) -> None:
-    q = ('SELECT HR, Name, RAJ2000, DEJ2000, Vmag, "B-V" FROM "V/50/catalog" '
-         "WHERE Vmag <= 6.5 AND RAJ2000 IS NOT NULL")
-    b = tap(VIZIER_TAP, q)
-    (OUT / "bsc5.csv").write_bytes(b)
-    record(prov, "bsc5.csv", source="Yale Bright Star Catalogue 5th rev. ed. (Hoffleit & Warren 1991), VizieR V/50",
-           endpoint=VIZIER_TAP, query=q, rows=b.count(b"\n") - 1, sha256=sha(b),
-           terms="VizieR/CDS: free use with acknowledgement of CDS and the catalogue authors")
+def record_failure(prov: dict, key: str, error: Exception) -> None:
+    prov[key] = {"when": now(), "error": repr(error)[:500]}
+    write_provenance(prov)
 
 
-def fetch_density(prov: dict) -> None:
-    q = ("SELECT hpx, COUNT(*) AS n, AVG(x) AS x, AVG(y) AS y, AVG(z) AS z FROM ("
+def record(prov: dict, key: str, **kw) -> None:
+    prov[key] = {"retrieved_utc": now(), **kw}
+    write_provenance(prov)
+
+
+def save_csv(prov: dict, name: str, content: bytes, *, source: str, endpoint: str, query: str,
+             failure_key: str | None = None, **extra) -> int:
+    (OUT / name).write_bytes(content)
+    if failure_key:
+        prov.pop(failure_key, None)
+    rows = content.count(b"\n") - 1
+    record(prov, name, source=source, endpoint=endpoint, query=query, rows=rows, sha256=hashlib.sha256(content).hexdigest(), **extra)
+    return rows
+
+
+CATALOGUES = {
+    "bsc": ("bsc5.csv", VIZIER_TAP, ('SELECT HR, Name, RAJ2000, DEJ2000, Vmag, "B-V" FROM "V/50/catalog" '
+         "WHERE Vmag <= 6.5 AND RAJ2000 IS NOT NULL"),
+        dict(source="Yale Bright Star Catalogue 5th rev. ed. (Hoffleit & Warren 1991), VizieR V/50", terms="VizieR/CDS: free use with acknowledgement of CDS and the catalogue authors")),
+    "density": ("gaia_density_hpx5_g11.csv", GAIA_TAP, ("SELECT hpx, COUNT(*) AS n, AVG(x) AS x, AVG(y) AS y, AVG(z) AS z FROM ("
          "SELECT GAIA_HEALPIX_INDEX(5, source_id) AS hpx, COS(RADIANS(dec))*COS(RADIANS(ra)) AS x, "
          "COS(RADIANS(dec))*SIN(RADIANS(ra)) AS y, SIN(RADIANS(dec)) AS z FROM gaiadr3.gaia_source "
-         "WHERE phot_g_mean_mag < 11) AS t GROUP BY hpx")
-    b = tap(GAIA_TAP, q, timeout=900)
-    (OUT / "gaia_density_hpx5_g11.csv").write_bytes(b)
-    record(prov, "gaia_density_hpx5_g11.csv", source="Gaia DR3 gaia_source (ESA/Gaia/DPAC)",
-           endpoint=GAIA_TAP, query=q, rows=b.count(b"\n") - 1, sha256=sha(b),
-           note="cell centre = mean unit vector of member sources",
-           terms="ESA Gaia data: CC BY-SA 3.0 IGO; acknowledge ESA/Gaia/DPAC")
+         "WHERE phot_g_mean_mag < 11) AS t GROUP BY hpx"),
+        dict(source=GAIA_SOURCE, note="cell centre = mean unit vector of member sources",
+             terms=GAIA_TERMS), 900),
+    "planets": ("planets_pscomppars.csv", EXO_TAP, ("SELECT hostname, pl_name, pl_letter, pl_orbper, pl_orbsmax, pl_rade, pl_radj, pl_bmasse, pl_orbeccen, "
+         "pl_eqt, pl_orbper_reflink, pl_rade_reflink, st_teff, st_rad, st_mass, st_spectype, sy_dist, disc_year, discoverymethod, tran_flag, "
+         "pl_dens, pl_insol, pl_ratror, pl_imppar, pl_trandur, pl_orbincl, pl_bmassprov, st_met, st_metratio, st_logg, st_age, st_lum, st_rotp, st_vsin "
+         f"FROM pscomppars WHERE hostname IN ({HOST_LIST}) ORDER BY hostname, pl_orbper"),
+        dict(source="NASA Exoplanet Archive, Planetary Systems Composite Parameters", note="pscomppars mixes values from several references per planet; pl_orbper_reflink and pl_rade_reflink name the period and radius references",
+             terms=EXO_TERMS)),
+}
 
 
-def slug(name: str) -> str:
-    return re.sub(r"-+", "-", "".join(c.lower() if c.isalnum() else "-" for c in name)).strip("-")
+def fetch_catalogue(prov: dict, key: str) -> None:
+    filename, endpoint, query, metadata, *timeout = CATALOGUES[key]
+    save_csv(prov, filename, tap(endpoint, query, *timeout), endpoint=endpoint, query=query, **metadata)
+
+
+def selected_targets(targets: dict, only: set[str]):
+    return ((name, target) for name, target in targets.items() if not only or name in only)
 
 
 def fetch_fields(prov: dict, targets: dict, only: set[str]) -> None:
-    for name, t in targets.items():
-        if only and name not in only:
-            continue
+    for name, t in selected_targets(targets, only):
         fn = f"field_{slug(name)}.csv"
         fail_key = f"FAILED:field:{name}"
         try:
@@ -122,37 +127,19 @@ def fetch_fields(prov: dict, targets: dict, only: set[str]) -> None:
                 time.sleep(15)  # Gaia TAP sync intermittently answers 408/reset under load; retry once
                 b = tap(GAIA_TAP, q)
         except Exception as e:  # one flaky cone must not abort a 1,000-target pass
-            prov[fail_key] = {"when": now(), "error": repr(e)[:500]}
-            PROV.write_text(json.dumps(prov, indent=1, ensure_ascii=False), encoding="utf-8")
+            record_failure(prov, fail_key, e)
             print("FAILED field", name, repr(e)[:200])
             continue
-        (OUT / fn).write_bytes(b)
-        prov.pop(fail_key, None)  # a successful re-fetch supersedes an earlier per-target failure
-        record(prov, fn, source="Gaia DR3 gaia_source (ESA/Gaia/DPAC)", endpoint=GAIA_TAP, query=q,
-               rows=b.count(b"\n") - 1, sha256=sha(b), radius_deg=r, g_max=g,
-               terms="ESA Gaia data: CC BY-SA 3.0 IGO; acknowledge ESA/Gaia/DPAC")
-        print("field", name, b.count(b"\n") - 1)
+        rows = save_csv(prov, fn, b, source=GAIA_SOURCE, endpoint=GAIA_TAP, query=q,
+                        failure_key=fail_key, radius_deg=r, g_max=g,
+                        terms=GAIA_TERMS)
+        print("field", name, rows)
         time.sleep(1)
-
-
-def fetch_planets(prov: dict) -> None:
-    hosts = ", ".join("'" + h + "'" for h in EXO_HOSTS.values())
-    q = ("SELECT hostname, pl_name, pl_letter, pl_orbper, pl_orbsmax, pl_rade, pl_radj, pl_bmasse, pl_orbeccen, "
-         "pl_eqt, pl_orbper_reflink, pl_rade_reflink, st_teff, st_rad, st_mass, st_spectype, sy_dist, disc_year, discoverymethod, tran_flag, "
-         "pl_dens, pl_insol, pl_ratror, pl_imppar, pl_trandur, pl_orbincl, pl_bmassprov, st_met, st_metratio, st_logg, st_age, st_lum, st_rotp, st_vsin "
-         f"FROM pscomppars WHERE hostname IN ({hosts}) ORDER BY hostname, pl_orbper")
-    b = tap(EXO_TAP, q)
-    (OUT / "planets_pscomppars.csv").write_bytes(b)
-    record(prov, "planets_pscomppars.csv", source="NASA Exoplanet Archive, Planetary Systems Composite Parameters",
-           endpoint=EXO_TAP, query=q, rows=b.count(b"\n") - 1, sha256=sha(b),
-           note="pscomppars mixes values from several references per planet; pl_orbper_reflink and pl_rade_reflink name the period and radius references",
-           terms="NASA Exoplanet Archive: public; acknowledge per archive policy")
 
 
 def fetch_spectra(prov: dict) -> None:
     """Published atmospheric spectra of the project's planets: the catalogue of spectra and the data points."""
-    hosts = ", ".join("'" + h + "'" for h in EXO_HOSTS.values())
-    names = [r.split(",")[0].strip('"') for r in tap(EXO_TAP, f"SELECT pl_name FROM pscomppars WHERE hostname IN ({hosts})").decode().splitlines()[1:]]
+    names = [r.split(",")[0].strip('"') for r in tap(EXO_TAP, f"SELECT pl_name FROM pscomppars WHERE hostname IN ({HOST_LIST})").decode().splitlines()[1:]]
     inlist = ", ".join("'" + n + "'" for n in names)
     queries = {
         "spectra_catalogue.csv": ("NASA Exoplanet Archive, Atmospheric Spectroscopy (spectra)",
@@ -168,20 +155,17 @@ def fetch_spectra(prov: dict) -> None:
     }
     for fn, (src, q) in queries.items():
         b = tap(EXO_TAP, q)
-        (OUT / fn).write_bytes(b)
-        record(prov, fn, source=src, endpoint=EXO_TAP, query=q, rows=b.count(b"\n") - 1, sha256=sha(b),
-               note="Published measurements with their references; species identifications are not part of these tables",
-               terms="NASA Exoplanet Archive: public; acknowledge per archive policy and cite the listed references")
-        print(fn, b.count(b"\n") - 1)
+        rows = save_csv(prov, fn, b, source=src, endpoint=EXO_TAP, query=q,
+                        note="Published measurements with their references; species identifications are not part of these tables",
+                        terms=EXO_TERMS + " and cite the listed references")
+        print(fn, rows)
 
 
 def fetch_images(prov: dict, targets: dict, only: set[str]) -> None:
     import requests
 
     IMG.mkdir(parents=True, exist_ok=True)
-    for name, t in targets.items():
-        if only and name not in only:
-            continue
+    for name, t in selected_targets(targets, only):
         fn = f"fields/{slug(name)}.jpg"
         if (OUT / fn).exists():
             continue  # already fetched (possibly by a previous pass); record() entry already in PROVENANCE
@@ -193,11 +177,10 @@ def fetch_images(prov: dict, targets: dict, only: set[str]) -> None:
         r.raise_for_status()
         if not r.headers.get("content-type", "").startswith("image/"):
             raise RuntimeError(f"{name}: unexpected content type {r.headers.get('content-type')}")
-        fn = f"fields/{slug(name)}.jpg"
         (OUT / fn).write_bytes(r.content)
         survey = "Pan-STARRS1 DR1 (g, zg, z colour composite)" if "PanSTARRS" in hips else "2MASS (J, H, Ks colour composite)"
         record(prov, fn, source=f"{survey} via CDS hips2fits, HiPS {hips}", endpoint=HIPS2FITS, query=params,
-               sha256=sha(r.content), bytes=len(r.content), fov_deg=fov, orientation="north up, east left (TAN)",
+               sha256=hashlib.sha256(r.content).hexdigest(), bytes=len(r.content), fov_deg=fov, orientation="north up, east left (TAN)",
                terms=("Pan-STARRS1: public (acknowledge PS1 and STScI/MAST)" if "PanSTARRS" in hips
                       else "2MASS: public (acknowledge UMass and IPAC/Caltech, NASA and NSF)")
                + "; HiPS rendering by CDS")
@@ -216,9 +199,6 @@ def main() -> None:
     res = json.loads((WT / "docs" / "tier1_pack" / "NAME_RESOLUTIONS.json").read_text(encoding="utf-8"))
     targets = {k: v for k, v in res.items() if v.get("ok")}
     # targets that analyses declare with explicit positions (sky records) get fields and images too
-    import sys
-    sys.path.insert(0, str(WT / "src"))
-    from cygnus import skyrecord
     for rec in skyrecord.load_records(WT):
         for t in rec.get("targets", []):
             if t["name"] not in targets and "ra_deg" in t:
@@ -227,19 +207,18 @@ def main() -> None:
     if a.missing:
         only = {n for n in targets if not (OUT / f"field_{slug(n)}.csv").exists()} or {"<none>"}
         a.skip = list(set(a.skip) | {"bsc", "density", "planets", "spectra"})
-    steps = {"bsc": lambda: fetch_bsc(prov), "density": lambda: fetch_density(prov),
-             "fields": lambda: fetch_fields(prov, targets, only), "planets": lambda: fetch_planets(prov),
-             "spectra": lambda: fetch_spectra(prov),
-             "images": lambda: fetch_images(prov, targets, only)}
-    for k, fn in steps.items():
+    whole_sky, selected = (prov,), (prov, targets, only)
+    steps = {"fields": (fetch_fields, selected), "spectra": (fetch_spectra, whole_sky),
+             "images": (fetch_images, selected)}
+    for k in ("bsc", "density", "fields", "planets", "spectra", "images"):
         if k in a.skip:
             continue
         try:
-            fn()
+            fn, args = steps.get(k, (fetch_catalogue, (prov, k)))
+            fn(*args)
             print("ok", k)
         except Exception as e:  # record the failure; never fabricate a substitute
-            prov[f"FAILED:{k}"] = {"when": now(), "error": repr(e)[:500]}
-            PROV.write_text(json.dumps(prov, indent=1, ensure_ascii=False), encoding="utf-8")
+            record_failure(prov, f"FAILED:{k}", e)
             print("FAILED", k, repr(e)[:300])
 
 

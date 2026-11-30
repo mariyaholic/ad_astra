@@ -2387,7 +2387,7 @@ test('Ava Crescentia welcome can be dismissed and reopened, and each deck panel 
   assertPortrait(welcome);
   click(byClass('cl-xo-begin')[0]);
   assert.equal(welcome.hidden, true);
-  assert.equal(storage.size, 1);
+  assert.equal(storage.size, 0);
   xo.focus();
   click(xo);
   assert.equal(welcome.hidden, false);

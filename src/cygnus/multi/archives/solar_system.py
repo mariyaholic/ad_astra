@@ -11,7 +11,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .base import AdapterUnavailable, ArchiveAdapter, ProductRef, Target, as_products, register
+from .base import (
+    AdapterUnavailable,
+    ArchiveAdapter,
+    ProductRef,
+    Target,
+    as_products,
+    register,
+)
 
 HORIZONS_API = "https://ssd.jpl.nasa.gov/api/horizons.api"
 SBDB_API = "https://ssd-api.jpl.nasa.gov/sbdb.api"
@@ -44,6 +51,27 @@ class _ContextAdapter(ArchiveAdapter):
                 return dest
             dest.write_text(str(ref.extra.get("text", "")), encoding="utf-8")
             return dest
+        return super().fetch(ref, dest, timeout_s=timeout_s)
+
+
+class _StatusAdapter(_ContextAdapter):
+    """Probe a service and record the reply as context for a campaign."""
+
+    formats = ("text",)
+    verified = "[V]"
+    fetch_error: str | None = None
+
+    def discover(self, target: Target, *, limit: int = 1, **opts) -> list[ProductRef]:
+        try:
+            self.http_get(self.status_url, timeout=30.0).raise_for_status()
+        except Exception as exc:  # noqa: BLE001 - a failed probe is an unavailable service
+            raise AdapterUnavailable(f"{self.status_label} unreachable: {type(exc).__name__}: {exc}") from exc
+        product = _text_product(self.status_product, self.status_text, self.status_description)
+        return as_products([product], self.name, "text")
+
+    def fetch(self, ref: ProductRef, dest, *, timeout_s: float = 120.0):
+        if self.fetch_error:
+            raise AdapterUnavailable(self.fetch_error)
         return super().fetch(ref, dest, timeout_s=timeout_s)
 
 
@@ -198,10 +226,10 @@ class SkybotAdapter(_ContextAdapter):
         if epoch_iso is None:
             raise AdapterUnavailable("SkyBoT needs epoch_iso (encoded trails are epoch-dependent)")
         try:
-            from astroquery.imcce import Skybot  # type: ignore
             import astropy.units as u
             from astropy.coordinates import SkyCoord
             from astropy.time import Time
+            from astroquery.imcce import Skybot  # type: ignore
 
             coord = SkyCoord(target.ra_deg * u.deg, target.dec_deg * u.deg, frame="icrs")
             from .base import _throttle

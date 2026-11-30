@@ -9,11 +9,27 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import numpy as np
+
+class _ArrayAnnotations:
+    @property
+    def ndarray(self):
+        from numpy import ndarray
+
+        return ndarray
+
+
+if TYPE_CHECKING:
+    import numpy as np
+else:
+    # Resolve the array type when a caller inspects the annotations.
+    np = _ArrayAnnotations()
 
 
 def robust_sigma(x) -> float:
+    import numpy as np
+
     x = np.asarray(x, float)
     med = np.nanmedian(x)
     return float(1.4826 * np.nanmedian(np.abs(x - med)))
@@ -21,6 +37,7 @@ def robust_sigma(x) -> float:
 
 def local_resid(y, valid, seconds: float, window_days: float):
     """Fractional residual from a centred running median; NaNs interpolated only for the baseline."""
+    import numpy as np
     from scipy.ndimage import median_filter
 
     idx = np.arange(y.size)
@@ -36,6 +53,8 @@ def local_resid(y, valid, seconds: float, window_days: float):
 
 
 def contiguous_runs(mask, min_len: int = 2) -> list[np.ndarray]:
+    import numpy as np
+
     ii = np.flatnonzero(mask)
     if not len(ii):
         return []
@@ -63,6 +82,8 @@ class SpocLightCurve:
     @property
     def usable(self) -> np.ndarray:
         """QUALITY == 0 with finite, nonzero TIME, SAP and PDCSAP (the residual screen's rule)."""
+        import numpy as np
+
         base = np.isfinite(self.time) & (self.quality == 0)
         return base & np.isfinite(self.sap) & np.isfinite(self.pdc) & (self.sap != 0) & (self.pdc != 0)
 
@@ -73,6 +94,7 @@ TABLE_KEYS = ("BJDREFI", "BJDREFF", "TIMEZERO", "TIMESYS", "TIMEUNIT", "TUNIT1",
 
 
 def read_spoc(path: str | Path) -> SpocLightCurve:
+    import numpy as np
     from astropy.io import fits
 
     path = Path(path)
@@ -102,6 +124,8 @@ def screen_events(lc: SpocLightCurve, *, sap=None, pdc=None, windows_days=(1.0, 
     stored fluxes (used for injection–recovery). ``channels`` — ``(label, flux)`` pairs — replaces
     the SAP/PDCSAP pair, so a single-channel product (``cygnus.multi``) is screened once, not
     twice against itself."""
+    import numpy as np
+
     sap = lc.sap if sap is None else sap
     pdc = lc.pdc if pdc is None else pdc
     pairs = channels if channels is not None else (("SAP", sap), ("PDCSAP", pdc))
@@ -121,6 +145,8 @@ def screen_events(lc: SpocLightCurve, *, sap=None, pdc=None, windows_days=(1.0, 
 
 def phase_of(t_bjd, period_days: float, t0_bjd: float):
     """Orbital phase in [0, 1) with the transit at 0."""
+    import numpy as np
+
     return ((np.asarray(t_bjd, float) - t0_bjd) / period_days) % 1
 
 

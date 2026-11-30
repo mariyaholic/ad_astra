@@ -1,29 +1,4 @@
-"""Batch driver: queue, claim, run and triage many known-object campaigns unattended.
-
-One agent (or a cron job) can work a whole queue with four commands::
-
-    python -m cygnus.batch queue tess-mono-02 --where "pl_orbper IS NULL AND tfopwg_disp IN ('PC','APC')" --top 500
-    python -m cygnus.batch claim --queue campaigns/tess-mono-02/target_queue.csv --n 100 --batch b01
-    python -m cygnus.batch run --batch b01 [--jobs 3]
-    python -m cygnus.batch status --batch b01          # also rewritten after every campaign
-
-It only drives the existing CLIs (``cygnus.multi new/run/report``, ``cygnus.campaign run``), so a batch
-produces exactly what the one-target loop in ``docs/AGENT_RUNBOOK.md`` would. What it adds:
-
-* **one writer per ledger**: a lock file beside the ledger. A second batch on the same ledger refuses to
-  start, and a lock left by a dead process is taken over.
-* **crash safety**: each campaign runs in its own process with a wall-clock timeout. Runs left ``open``
-  by a killed or crashed attempt are closed as ``aborted`` (with a note) before that campaign is
-  retried. Only that campaign's own scripts are touched, and only while the lock is held.
-* **retries** with backoff for transient archive failures (MAST 5xx, timeouts, proxy errors).
-* **resume**: the journal (``state/batches/<id>/journal.jsonl``) records every attempt. A re-run
-  skips campaigns that already finished with a valid record, and the runner itself reuses completed steps.
-* **triage**: ``SUMMARY.md`` separates the campaigns a reviewer must read (escalations, as defined in
-  the runbook) from routine ones. Nothing is reviewed, published or committed automatically.
-
-Batch state lives under ``state/`` (never committed). The campaign specs and ``campaigns/<id>/``
-outputs are the committed record, as for single campaigns.
-"""
+"""Batch driver: queue, claim, run and triage many known-object campaigns unattended."""
 
 from __future__ import annotations
 
@@ -36,10 +11,10 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
 from pathlib import Path
 
 from .config import WORKTREE, ledger_path
+from .ledger import now_utc
 
 CHECK_KNOWN = "Known-signal recovery (positive control)"
 CHECK_XMATCH = "Catalogue cross-match"
@@ -49,10 +24,6 @@ TRANSIENT = ("502", "503", "504", "Bad Gateway", "Service Unavailable", "timed o
              "ConnectTimeout", "ConnectionError", "Connection reset", "RemoteDisconnected", "ProxyError",
              "Temporary failure", "Max retries exceeded", "IncompleteRead", "database is locked")
 _IO = threading.Lock()   # journal and summary writes from parallel workers
-
-
-def now_utc() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _py() -> list[str]:
@@ -130,10 +101,14 @@ def close_orphan_runs(ledger: Path, campaign_id: str, note: str) -> list[int]:
 
 # ------------------------------------------------------------------ journal
 def read_journal(bdir: Path) -> list[dict]:
-    p = bdir / "journal.jsonl"
-    if not p.is_file():
-        return []
-    return [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return list(_journal_entries(bdir))
+
+
+def _journal_entries(bdir: Path):
+    path = bdir / "journal.jsonl"
+    if path.is_file():
+        with path.open(encoding="utf-8") as journal:
+            yield from (json.loads(line) for line in journal if line.strip())
 
 
 def append_journal(bdir: Path, entry: dict) -> None:
@@ -181,7 +156,7 @@ def write_summary(root: Path, batch: str) -> Path:
     specs = batch_specs(bdir)
     last: dict[str, dict] = {}
     attempts: dict[str, int] = {}
-    for e in read_journal(bdir):
+    for e in _journal_entries(bdir):
         if e.get("event") == "attempt":
             last[e["spec"]] = e
             attempts[e["spec"]] = attempts.get(e["spec"], 0) + 1
@@ -250,8 +225,8 @@ def cmd_queue(a, root: Path) -> int:
 
 def cmd_claim(a, root: Path) -> int:
     """Claim the next N unclaimed queue rows (write their specs) and add them to the batch."""
-    from .targets import TOI_COLUMNS, _fetch, bulk_fetcher
     from .multi import scaffold
+    from .targets import TOI_COLUMNS, _fetch
 
     qpath = Path(a.queue) if Path(a.queue).is_absolute() else root / a.queue
     try:   # specs record the queue path; keep it repository-relative (no private paths in committed files)
@@ -324,8 +299,8 @@ def run_one(root: Path, ledger: Path, bdir: Path, spec: str, *, retries: int, ti
             code, err = r.returncode, None
         except subprocess.TimeoutExpired:
             code, err = -1, f"timed out after {timeout_s} s"
-        tail = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-3:]
         if code != 0 and err is None:
+            tail = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-3:]
             err = " / ".join(tail) or f"exit {code}"
         entry = {"event": "attempt", "spec": spec, "attempt": attempt, "utc": now_utc(),
                  "seconds": round(time.time() - t0, 1), "result": "ok" if code == 0 else "failed",
@@ -334,9 +309,9 @@ def run_one(root: Path, ledger: Path, bdir: Path, spec: str, *, retries: int, ti
             if report:
                 subprocess.run(_py() + ["cygnus.multi", "report", spec], cwd=root, env=env, capture_output=True)
             entry["triage"] = triage(root, spec)
-            append_journal(bdir, entry)
-            return entry
         append_journal(bdir, entry)
+        if code == 0:
+            return entry
         transient = err is not None and (err.startswith("timed out") or any(k in err for k in TRANSIENT))
         if attempt > retries or not transient:
             break
@@ -355,7 +330,7 @@ def cmd_run(a, root: Path) -> int:
     specs = batch_specs(bdir)
     if not specs:
         raise SystemExit(f"batch {a.batch} has no specs; claim targets or pass --spec")
-    done = {e["spec"] for e in read_journal(bdir) if e.get("event") == "attempt" and e["result"] == "ok"}
+    done = {e["spec"] for e in _journal_entries(bdir) if e.get("event") == "attempt" and e["result"] == "ok"}
     todo = [s for s in specs if a.redo or s not in done
             or not (root / "campaigns" / Path(s).stem / "sky_record.json").is_file()]
     ledger = Path(a.ledger or os.environ.get("CYGNUS_LEDGER") or ledger_path())

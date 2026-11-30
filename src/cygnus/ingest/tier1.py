@@ -1,26 +1,7 @@
-"""Tier-1 baseline data pack: provenance-logged retrievals from the eight
-anonymous-access deep-sky archives catalogued in ``DATA_SOURCES.md`` §1.
+"""Build the Tier-1 archive pack described in DATA_SOURCES.md and docs/tier1_pack/.
 
-Services (run order): MAST, Gaia, SkyView, CDS (VizieR TAP + SIMBAD), NED,
-ESO, IRSA, Legacy Survey.
-
-Design rules (AGENTS.md):
-
-* every endpoint, query text and fetch is recorded verbatim in manifest +
-  ledger rows — nothing is invented;
-* coordinates are resolved at runtime through the CDS Sesame name resolver;
-  unresolved names are logged as failures, never guessed;
-* byte totals are bounded per service (budgets); overflows are *recorded*
-  as ``excluded`` rows, not silently truncated;
-* failures produce manifest rows (state ``failed`` with error text), so an
-  incomplete service stays visible in the pack;
-* heavy imports (astroquery/pyvo/astropy) are inside collector bodies.
-
-CLI::
-
-    python -m cygnus.ingest.tier1 --services mast,gaia
-    python -m cygnus.ingest.tier1 --services all
-    python -m cygnus.ingest.tier1 --pp        # preview budgets/target lists
+Every archive query records its source and checked coordinates. Each collector
+observes a service byte budget and records its failed or excluded products.
 """
 
 from __future__ import annotations
@@ -32,10 +13,10 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-from .pack import PackBuilder, ledger_products_csv, now_iso
-from .netio import session as cyg_session
 from ..config import ledger_path
 from ..ledger import Ledger
+from .netio import session as cyg_session
+from .pack import PackBuilder, ledger_products_csv, now_iso
 
 # --------------------------------------------------------------------------- pack configuration
 
@@ -141,22 +122,17 @@ def resolve_name(name: str) -> tuple[float, float] | None:
         "resolver": "CDS Sesame via astropy SkyCoord.from_name",
         "resolved_utc": now_iso(),
     }
+    result = None
     try:
         from astropy.coordinates import SkyCoord
 
-        c = SkyCoord.from_name(name)
-        entry.update(
-            ok=True,
-            ra_deg=float(c.ra.deg),
-            dec_deg=float(c.dec.deg),
-            frame="ICRS (resolver epoch default J2000)",
-        )
-        _name_cache[name] = entry
-        return float(c.ra.deg), float(c.dec.deg)
+        coord = SkyCoord.from_name(name)
+        result = float(coord.ra.deg), float(coord.dec.deg)
+        entry.update(ok=True, ra_deg=result[0], dec_deg=result[1], frame="ICRS (resolver epoch default J2000)")
     except Exception as exc:  # noqa: BLE001
         entry.update(ok=False, error=f"{type(exc).__name__}: {exc}")
-        _name_cache[name] = entry
-        return None
+    _name_cache[name] = entry
+    return result
 
 
 def write_name_cache(pack_root: Path) -> Path:
@@ -226,20 +202,10 @@ def run_service(builder: PackBuilder, key: str, fn) -> None:
     except Exception as exc:  # noqa: BLE001 - record the service-level failure itself
         tb = traceback.format_exc(limit=10)
         builder.log(key, f"SERVICE-LEVEL FAILURE: {type(exc).__name__}: {exc}\n{tb}")
-        builder._rows.setdefault(key, []).append(  # noqa: SLF001 - same package
-            builder._row(  # noqa: SLF001
-                key,
-                f"SERVICE_ERROR_{key.upper()}",
-                dest_rel="",
-                state="failed",
-                url="",
-                endpoint="service collector",
-                query="",
-                license_="",
-                extra={"collector": getattr(fn, "__name__", "?"), "traceback": tb[:1900]},
-                note=f"{type(exc).__name__}: {str(exc)[:600]}",
-            )
-        )
+        builder.record_row(key, f"SERVICE_ERROR_{key.upper()}", state="failed", url="",
+                           endpoint="service collector",
+                           extra={"collector": getattr(fn, "__name__", "?"), "traceback": tb[:1900]},
+                           note=f"{type(exc).__name__}: {str(exc)[:600]}")
     finally:
         builder.log(key, f"<<< service end; bytes_used={builder.bytes_used(key)}")
 
@@ -266,10 +232,11 @@ def collect_mast(builder: PackBuilder) -> None:
                 pass
         return ex
 
-    def fetch_product_row(svc_obs: Any, prod: Any, dest_dir: str, tag: str,
-                          query_record: dict[str, Any]) -> None:
+    def fetch_product_row(svc_obs, prod, dest_dir, query_record, metadata, *, filename_fallback=False):
         uri = str(prod["dataURI"])
-        fname = str(prod["productFilename"]) or uri.rsplit("/", 1)[-1]
+        fname = str(prod["productFilename"])
+        if filename_fallback and not fname:
+            fname = uri.rsplit("/", 1)[-1]
         url = f"{MAST_API_DL}?uri={urllib.parse.quote(uri)}"
         size_hint: int | None = None
         try:
@@ -278,7 +245,10 @@ def collect_mast(builder: PackBuilder) -> None:
         except Exception:
             size_hint = None
         ex = obs_extra(svc_obs)
-        ex.update({"productFilename": fname, "dataURI": uri, "tag": tag})
+        ex["dataURI"] = uri
+        if filename_fallback:
+            ex["productFilename"] = fname
+        ex.update(metadata)
         builder.try_fetch(
             svc,
             fname,
@@ -304,7 +274,6 @@ def collect_mast(builder: PackBuilder) -> None:
     def group_nearest_by_target(obs: Any) -> tuple[str | None, list[Any]]:
         """Group CAOM rows by target_name; return the group nearest the cone
         center (minimum 'distance' of the group, when that column exists)."""
-        import numpy as np
 
         targets = [str(t) for t in obs["target_name"]]
         if "distance" in obs.colnames and len(obs) > 0:
@@ -335,11 +304,10 @@ def collect_mast(builder: PackBuilder) -> None:
         c = resolve_name(name)
         if not c:
             builder.log(svc, f"TESS: name unresolved: {name!r}")
-            builder._rows.setdefault(svc, []).append(  # noqa: SLF001
-                builder._row(svc, f"NAME_RESOLVE_FAIL_{slug(name)}", dest_rel="",
-                             state="excluded", url="CDS Sesame via astropy",
-                             endpoint="SkyCoord.from_name", query=name, license_="",
-                             note="for TESS SPOC cone search; no query issued"))
+            builder.record_row(svc, f"NAME_RESOLVE_FAIL_{slug(name)}",
+                               state="excluded", url="CDS Sesame via astropy",
+                               endpoint="SkyCoord.from_name", query=name,
+                               note="for TESS SPOC cone search; no query issued")
             continue
         coord = SkyCoord(c[0] * u.deg, c[1] * u.deg, frame="icrs")
         qrec = {
@@ -359,12 +327,11 @@ def collect_mast(builder: PackBuilder) -> None:
         )
         if len(obs) == 0:
             builder.log(svc, f"no SPOC timeseries obs within 0.05 deg of {name!r}; probe recorded")
-            builder._rows.setdefault(svc, []).append(  # noqa: SLF001
-                builder._row(svc, f"QUERY_PROBE_TESS_{slug(name)}", dest_rel="",
-                             state="excluded", url="MAST CAOM portal",
-                             endpoint="astroquery.mast Observations.query_criteria",
-                             query=json.dumps(qrec, sort_keys=True), license_="",
-                             note="zero SPOC timeseries observations matched in cone"))
+            builder.record_row(svc, f"QUERY_PROBE_TESS_{slug(name)}",
+                               state="excluded", url="MAST CAOM portal",
+                               endpoint="astroquery.mast Observations.query_criteria",
+                               query=json.dumps(qrec, sort_keys=True),
+                               note="zero SPOC timeseries observations matched in cone")
             continue
         pick_tgt, rows_g = group_nearest_by_target(obs)
         if not rows_g:
@@ -390,7 +357,8 @@ def collect_mast(builder: PackBuilder) -> None:
             if not lcrows:
                 builder.log(svc, f"no TESS LC product for obs {row['obs_id']}")
                 continue
-            fetch_product_row(row, lcrows[0], "tess_spoc_lc", f"TESS SPOC LC | {name}", qrec)
+            fetch_product_row(row, lcrows[0], "tess_spoc_lc", qrec,
+                              {"tag": f"TESS SPOC LC | {name}"}, filename_fallback=True)
 
     # -- Kepler long-cadence sample near NGC 6819 ----------------------------------------
     c6819 = resolve_name("NGC 6819")
@@ -411,12 +379,11 @@ def collect_mast(builder: PackBuilder) -> None:
         )
         if len(obs) == 0:
             builder.log(svc, "no Kepler timeseries obs within 0.1 deg of NGC 6819")
-            builder._rows.setdefault(svc, []).append(  # noqa: SLF001
-                builder._row(svc, "QUERY_PROBE_KEPLER_ngc6819", dest_rel="",
-                             state="excluded", url="MAST CAOM portal",
-                             endpoint="astroquery.mast Observations.query_criteria",
-                             query=json.dumps(qrec, sort_keys=True), license_="",
-                             note="zero Kepler timeseries observations matched in cone"))
+            builder.record_row(svc, "QUERY_PROBE_KEPLER_ngc6819",
+                               state="excluded", url="MAST CAOM portal",
+                               endpoint="astroquery.mast Observations.query_criteria",
+                               query=json.dumps(qrec, sort_keys=True),
+                               note="zero Kepler timeseries observations matched in cone")
         else:
             from collections import Counter
 
@@ -443,8 +410,8 @@ def collect_mast(builder: PackBuilder) -> None:
                     if not lcrows:
                         builder.log(svc, f"no Kepler LC product for obs {row['obs_id']}")
                         continue
-                    fetch_product_row(row, lcrows[0], "kepler_lc",
-                                      f"Kepler LC | {pick_target}", qrec)
+                    fetch_product_row(row, lcrows[0], "kepler_lc", qrec,
+                                      {"tag": f"Kepler LC | {pick_target}"}, filename_fallback=True)
 
     # -- TESS FFI cutouts for the three test fields ---------------------------------------
     known_ids = {p["product_id"] for p in (builder.ledger.products("mast") if builder.ledger else [])}
@@ -453,9 +420,6 @@ def collect_mast(builder: PackBuilder) -> None:
         if not c:
             builder.log(svc, f"Tesscut skipped; name unresolved: {fname!r}")
             continue
-        import astropy.units as u
-        from astropy.coordinates import SkyCoord
-
         coord = SkyCoord(c[0] * u.deg, c[1] * u.deg, frame="icrs")
         try:
             sectab = Tesscut.get_sectors(coordinates=coord)
@@ -519,9 +483,6 @@ def collect_mast(builder: PackBuilder) -> None:
             if not c:
                 builder.log(svc, f"{mission}: name unresolved: {name!r}")
                 continue
-            import astropy.units as u
-            from astropy.coordinates import SkyCoord
-
             coord = SkyCoord(c[0] * u.deg, c[1] * u.deg, frame="icrs")
             for dptype in ("spectrum", "image"):
                 prod_meta_this: dict[str, Any] = dict(prod_meta)
@@ -532,12 +493,11 @@ def collect_mast(builder: PackBuilder) -> None:
                     obs_collection=mission, dataproduct_type=dptype)
                 if len(obs) == 0:
                     builder.log(svc, f"{mission} {dptype}: zero obs within {radius_deg} deg of {name!r}")
-                    builder._rows.setdefault(svc, []).append(  # noqa: SLF001
-                        builder._row(svc, f"QUERY_PROBE_{mission}_{dptype}_{slug(name)}",  # noqa: SLF001
-                                     dest_rel="", state="excluded", url="MAST CAOM portal",
-                                     endpoint="astroquery.mast Observations.query_criteria",
-                                     query=json.dumps(prod_meta_this, sort_keys=True), license_="",
-                                     note="zero observations matched in cone"))
+                    builder.record_row(svc, f"QUERY_PROBE_{mission}_{dptype}_{slug(name)}",
+                                       state="excluded", url="MAST CAOM portal",
+                                       endpoint="astroquery.mast Observations.query_criteria",
+                                       query=json.dumps(prod_meta_this, sort_keys=True),
+                                       note="zero observations matched in cone")
                     continue
                 obs.sort("obs_id")
                 products = Observations.get_product_list(obs[0])
@@ -558,19 +518,9 @@ def collect_mast(builder: PackBuilder) -> None:
                     builder.log(svc, f"{mission} {dptype}: no fits products under cap; logged")
                     continue
                 keep.sort(key=lambda t: (t[0], str(t[1]["obs_id"])))
-                for _, prod, size in keep[:mount]:
-                    uri = str(prod["dataURI"])
-                    fname2 = str(prod["productFilename"])
-                    url = f"{MAST_API_DL}?uri={urllib.parse.quote(uri)}"
-                    ex = obs_extra(obs[0])
-                    ex.update({"dataURI": uri, "dataproduct_type": dptype,
-                               "pick_rule": prod_meta_this["pick"]})
-                    builder.try_fetch(
-                        svc, fname2, url=url, dest_rel=f"{dest_dir}/{fname2}",
-                        endpoint=f"MAST download API {MAST_API_DL} (dataURI: {uri})",
-                        query=json.dumps(prod_meta_this, sort_keys=True)[:2000],
-                        license_=lic, size_hint=size, extra=ex,
-                    )
+                for _, prod, _ in keep[:mount]:
+                    fetch_product_row(obs[0], prod, dest_dir, prod_meta_this,
+                                      {"dataproduct_type": dptype, "pick_rule": prod_meta_this["pick"]})
                     got += 1
                 if got >= mount:
                     builder.log(svc, f"{mission} sample complete ({dptype})")
@@ -594,6 +544,25 @@ _GAIA_SRC_COLS = (
 )
 
 
+def _register_tap_table(builder, tap, service, pid, dest, query, endpoint, license_, extra, *, detailed=False):
+    try:
+        table, status, route = tap.run(query)
+        path = table_to_csv(table, builder.pack_dir(service) / dest)
+        fields = {"nrows": len(table) if table is not None else 0}
+        if detailed:
+            fields["ncols"] = len(table.colnames) if table is not None else 0
+        fields.update(route=route, status=status)
+        if detailed:
+            fields["format"] = "TAP VOTable bytes -> astropy Table -> ascii.csv"
+        builder.register_table(service, pid, path=path, endpoint=endpoint, query=query,
+                               license_=license_, extra={**(extra or {}), **fields})
+    except Exception as exc:  # noqa: BLE001 - retain each service failure in the manifest
+        builder.log(service, f"query failed ({pid}): {type(exc).__name__}: {exc}")
+        builder.record_row(service, pid, dest_rel=dest, state="failed",
+                           endpoint=endpoint, query=query, license_=license_,
+                           note=f"query error: {type(exc).__name__}: {str(exc)[:500]}")
+
+
 def collect_gaia(builder: PackBuilder) -> None:
     """Gaia DR3 via TapDirect (byte-safe TAP; see cygnus.ingest.tap rationale).
 
@@ -607,47 +576,19 @@ def collect_gaia(builder: PackBuilder) -> None:
     lic = "ESA Gaia DR3 archive data; archive terms apply (license recorded after live verification)"
     tap = TapDirect("https://gea.esac.esa.int/tap-server/tap")
 
-    prior = {(p["product_id"], (p["checksum"] or "")): p for p in builder.ledger.products("gaia")} \
-        if builder.ledger else {}
-
-    def reuse_if_cached(pid: str, drel: str, adql: str,
-                        extra: dict[str, Any] | None = None) -> dict[str, Any] | None:
-        for (cpid, ck), prow in prior.items():
-            if cpid == pid and ck:
-                path = builder.pack_dir(svc) / drel
-                if path.exists() and path.stat().st_size > 0:
-                    from cygnus.ingest.netio import sha256_file as cyg_sha
-                    if cyg_sha(path) == ck:
-                        mrow = builder.register_table(svc, pid, path=path,
-                                                      endpoint=_GAIA_EP, query=adql,
-                                                      license_=lic,
-                                                      extra={**(extra or {}),
-                                                             "reuse": "checksum-matched prior stage"})
-                        builder.log(svc, f"REUSE (staged match): {pid}")
-                        return mrow
-        return None
+    prior = {p["product_id"]: p["checksum"] for p in builder.ledger.products(svc)} if builder.ledger else {}
 
     def run_table(pid: str, drel: str, adql: str, extra: dict[str, Any] | None = None) -> None:
-        mrow = reuse_if_cached(pid, drel, adql, extra)
-        if mrow is not None:
-            return
-        try:
-            tab, status, route = tap.run(adql)
-            p = table_to_csv(tab, builder.pack_dir(svc) / drel)
-            builder.register_table(
-                svc, pid, path=p, endpoint=_GAIA_EP, query=adql, license_=lic,
-                extra={**(extra or {}),
-                       "nrows": int(len(tab)) if tab is not None else 0,
-                       "ncols": int(len(tab.colnames)) if tab is not None else 0,
-                       "route": route, "status": status,
-                       "format": "TAP VOTable bytes -> astropy Table -> ascii.csv"},
-            )
-        except Exception as exc:  # noqa: BLE001
-            builder.log(svc, f"query failed ({pid}): {type(exc).__name__}: {exc}")
-            builder._rows.setdefault(svc, []).append(  # noqa: SLF001
-                builder._row(svc, pid, dest_rel=drel, state="failed", url=_GAIA_EP,  # noqa: SLF001
-                             endpoint=_GAIA_EP, query=adql, license_=lic,
-                             note=f"query error: {type(exc).__name__}: {str(exc)[:500]}"))
+        from .netio import sha256_file
+
+        if checksum := prior.get(pid):
+            path = builder.pack_dir(svc) / drel
+            if path.exists() and path.stat().st_size > 0 and sha256_file(path) == checksum:
+                builder.register_table(svc, pid, path=path, endpoint=_GAIA_EP, query=adql, license_=lic,
+                                       extra={**(extra or {}), "reuse": "checksum-matched prior stage"})
+                builder.log(svc, f"REUSE (staged match): {pid}")
+                return
+        _register_tap_table(builder, tap, svc, pid, drel, adql, _GAIA_EP, lic, extra, detailed=True)
 
     # tap_schema dump first: proves which tables the release exposed on the date.
     run_table(
@@ -658,31 +599,20 @@ def collect_gaia(builder: PackBuilder) -> None:
     )
 
     # Core astrometric/photometric cones over the three test fields.
-    for fname in FIELD_NAMES:
-        c = resolve_name(fname)
-        if not c:
-            builder.log(svc, f"field unresolved: {fname!r}")
-            continue
-        run_table(
-            f"gaia_source_cone_{slug(fname)}_r0d5",
-            f"gaia_source/cone_{slug(fname)}_r0d5_top100k.csv",
-            f"SELECT TOP 100000 {_GAIA_SRC_COLS} FROM gaiadr3.gaia_source "
-            f"WHERE 1 = CONTAINS(POINT('ICRS', ra, dec), "
-            f"CIRCLE('ICRS', {c[0]:.6f}, {c[1]:.6f}, 0.5))",
-        )
-
-    # Wide 1.0-degree cones (volume lever; the 0.5-degree cores stay as-is).
-    for fname in FIELD_NAMES:
-        c = resolve_name(fname)
-        if not c:
-            continue
-        run_table(
-            f"gaia_source_cone_{slug(fname)}_r1d0",
-            f"gaia_source/cone_{slug(fname)}_r1d0_top200k.csv",
-            f"SELECT TOP 200000 {_GAIA_SRC_COLS} FROM gaiadr3.gaia_source "
-            f"WHERE 1 = CONTAINS(POINT('ICRS', ra, dec), "
-            f"CIRCLE('ICRS', {c[0]:.6f}, {c[1]:.6f}, 1.0))",
-        )
+    for radius, label, row_limit, cap in ((0.5, "r0d5", 100000, "100k"), (1.0, "r1d0", 200000, "200k")):
+        for fname in FIELD_NAMES:
+            c = resolve_name(fname)
+            if not c:
+                if radius == 0.5:
+                    builder.log(svc, f"field unresolved: {fname!r}")
+                continue
+            run_table(
+                f"gaia_source_cone_{slug(fname)}_{label}",
+                f"gaia_source/cone_{slug(fname)}_{label}_top{cap}.csv",
+                f"SELECT TOP {row_limit} {_GAIA_SRC_COLS} FROM gaiadr3.gaia_source "
+                f"WHERE 1 = CONTAINS(POINT('ICRS', ra, dec), "
+                f"CIRCLE('ICRS', {c[0]:.6f}, {c[1]:.6f}, {radius}))",
+            )
 
     # Known-Object Gate prerequisites: NSS two-body orbits (dark-companion domain).
     # Table names verified against the live tap_schema dump (2026-09-23):
@@ -786,25 +716,23 @@ def collect_skyview(builder: PackBuilder) -> None:
                                               pixels=(1400, 1400))
                 except Exception as exc:  # noqa: BLE001
                     builder.log(svc, f"{band} failed for {fname!r}: {type(exc).__name__}: {exc}")
-                    builder._rows.setdefault(svc, []).append(  # noqa: SLF001
-                        builder._row(svc, f"skyview_{slug(fname)}_{band}", dest_rel="",  # noqa: SLF001
-                                     state="failed", url="astroquery.skyview get_images",
-                                     endpoint="astroquery.skyview SkyView.get_images",
-                                     query=json.dumps({"position": position, "survey": survey,
-                                                       "field": fname}, sort_keys=True),
-                                     license_="", note=f"error: {type(exc).__name__}: {str(exc)[:400]}"))
+                    builder.record_row(svc, f"skyview_{slug(fname)}_{band}",
+                                       state="failed", url="astroquery.skyview get_images",
+                                       endpoint="astroquery.skyview SkyView.get_images",
+                                       query=json.dumps({"position": position, "survey": survey,
+                                       "field": fname}, sort_keys=True),
+                                       note=f"error: {type(exc).__name__}: {str(exc)[:400]}")
                     continue
             out_dir = builder.pack_dir(svc) / "cutouts"
             out_dir.mkdir(parents=True, exist_ok=True)
             if not imgs:
                 builder.log(svc, f"{band} {fname!r}: zero images returned (coverage?)")
-                builder._rows.setdefault(svc, []).append(  # noqa: SLF001
-                    builder._row(svc, f"skyview_{slug(fname)}_{band}", dest_rel="",  # noqa: SLF001
-                                 state="excluded", url="astroquery.skyview",
-                                 endpoint="astroquery.skyview SkyView.get_images",
-                                 query=json.dumps({"position": position, "survey": survey, "field": fname},
-                                                  sort_keys=True),
-                                 license_="", note="zero images returned"))
+                builder.record_row(svc, f"skyview_{slug(fname)}_{band}",
+                                   state="excluded", url="astroquery.skyview",
+                                   endpoint="astroquery.skyview SkyView.get_images",
+                                   query=json.dumps({"position": position, "survey": survey, "field": fname},
+                                   sort_keys=True),
+                                   note="zero images returned")
                 continue
             for i, hdul in enumerate(imgs):
                 hdr = hdul[0].header
@@ -832,28 +760,33 @@ _CDS_KEYWORDS = ("vsx", "eclipsing binary", "variable star", "period", "ztf", "t
 _LICENSE_CDS = "(CDS distribution; catalog-specific terms apply)"
 
 
+def _object_rows(query_object, names, *, error_limit: int) -> tuple[list[dict], list[str]]:
+    rows, errors = [], []
+    for name in names:
+        try:
+            table = query_object(name)
+            if table is None or len(table) == 0:
+                errors.append(f"{name}: zero rows")
+                continue
+            row = {}
+            for key in table.colnames:
+                value = table[key][0]
+                row[key] = value.item() if hasattr(value, "item") else value
+            row["queried_name"] = name
+            rows.append(row)
+        except Exception as exc:  # noqa: BLE001 - record the errors beside successful queries
+            errors.append(f"{name}: {type(exc).__name__}: {str(exc)[:error_limit]}")
+    return rows, errors
+
+
 def collect_cds(builder: PackBuilder) -> None:
     from .tap import TapDirect
 
     svc = "cds"
     tap = TapDirect(_VIZIER_TAP)
 
-    def run_table(pid: str, drel: str, adql: str, extra: dict[str, Any] | None = None,
-                  license_: str = _LICENSE_CDS) -> None:
-        try:
-            tab, status, route = tap.run(adql)
-            p = table_to_csv(tab, builder.pack_dir(svc) / drel)
-            builder.register_table(
-                svc, pid, path=p, endpoint=_VIZIER_TAP, query=adql, license_=license_,
-                extra={**(extra or {}),
-                       "nrows": int(len(tab)) if tab is not None else 0,
-                       "route": route, "status": status})
-        except Exception as exc:  # noqa: BLE001
-            builder.log(svc, f"query failed ({pid}): {type(exc).__name__}: {exc}")
-            builder._rows.setdefault(svc, []).append(  # noqa: SLF001
-                builder._row(svc, pid, dest_rel=drel, state="failed", url=_VIZIER_TAP,  # noqa: SLF001
-                             endpoint=_VIZIER_TAP, query=adql, license_=license_,
-                             note=f"query error: {type(exc).__name__}: {str(exc)[:500]}"))
+    def run_table(pid: str, drel: str, adql: str, extra: dict[str, Any] | None = None) -> None:
+        _register_tap_table(builder, tap, svc, pid, drel, adql, _VIZIER_TAP, _LICENSE_CDS, extra)
 
     # (1) schema probe to identify the watchlist tables actually served today
     probe_q = (
@@ -908,20 +841,7 @@ def collect_cds(builder: PackBuilder) -> None:
     # (3) SIMBAD object table for the benchmark list
     from astroquery.simbad import Simbad
 
-    rows = []
-    fail_notes = []
-    for name in BENCH_OBJECT_NAMES:
-        q = {"interface": "astroquery.simbad Simbad.query_object", "object": name}
-        try:
-            t = Simbad.query_object(name)
-            if t is None or len(t) == 0:
-                fail_notes.append(f"{name}: zero rows")
-                continue
-            d = {c: (t[c][0].item() if hasattr(t[c][0], "item") else t[c][0]) for c in t.colnames}
-            d["queried_name"] = name
-            rows.append(d)
-        except Exception as exc:  # noqa: BLE001
-            fail_notes.append(f"{name}: {type(exc).__name__}: {str(exc)[:180]}")
+    rows, fail_notes = _object_rows(Simbad.query_object, BENCH_OBJECT_NAMES, error_limit=180)
     if rows:
         import astropy.table
 
@@ -947,19 +867,7 @@ def collect_ned(builder: PackBuilder) -> None:
     lic = "public (NED; cite NED in derived work)"
     from astroquery.ned import Ned
 
-    rows: list[dict[str, Any]] = []
-    err: list[str] = []
-    for name in BENCH_OBJECT_NAMES[:10]:
-        try:
-            t = Ned.query_object(name)
-            if t is None or len(t) == 0:
-                err.append(f"{name}: zero rows")
-                continue
-            dd = {c: (t[c][0].item() if hasattr(t[c][0], "item") else t[c][0]) for c in t.colnames}
-            dd["queried_name"] = name
-            rows.append(dd)
-        except Exception as exc:  # noqa: BLE001
-            err.append(f"{name}: {type(exc).__name__}: {str(exc)[:200]}")
+    rows, err = _object_rows(Ned.query_object, BENCH_OBJECT_NAMES[:10], error_limit=200)
     if rows:
         import astropy.table
 
@@ -975,11 +883,10 @@ def collect_ned(builder: PackBuilder) -> None:
         )
     else:
         builder.log(svc, f"NED: no object resolved (failures: {'; '.join(err[:8])})")
-        builder._rows.setdefault(svc, []).append(  # noqa: SLF001
-            builder._row(svc, "QUERY_PROBE_NED", dest_rel="", state="excluded",  # noqa: SLF001
-                         url="ned.ipac.caltech.edu", endpoint="astroquery.ned Ned.query_object",
-                         query="first 10 BENCH_OBJECT_NAMES", license_="",
-                         note=f"all probes failed/empty: {'; '.join(err[:10])}"))
+        builder.record_row(svc, "QUERY_PROBE_NED", state="excluded",
+                           url="ned.ipac.caltech.edu", endpoint="astroquery.ned Ned.query_object",
+                           query="first 10 BENCH_OBJECT_NAMES",
+                           note=f"all probes failed/empty: {'; '.join(err[:10])}")
 
 
 # --------------------------------------------------------------------------- ESO
@@ -1004,10 +911,9 @@ def collect_eso(builder: PackBuilder) -> None:
         builder.log(svc, "ObsCore metadata sync OK (no dataRights filter; column absent)")
     except Exception as exc:  # noqa: BLE001
         builder.log(svc, f"ESO TAP failed: {type(exc).__name__}: {exc}")
-        builder._rows.setdefault(svc, []).append(  # noqa: SLF001
-            builder._row(svc, "ESO_TAP_PROBE", dest_rel="", state="failed",  # noqa: SLF001
-                         url=_ESO_TAP, endpoint=_ESO_TAP, query=base_cols, license_="",
-                         note=f"TAP error: {type(exc).__name__}: {str(exc)[:400]}"))
+        builder.record_row(svc, "ESO_TAP_PROBE", state="failed",
+                           endpoint=_ESO_TAP, query=base_cols,
+                           note=f"TAP error: {type(exc).__name__}: {str(exc)[:400]}")
         return
     p = table_to_csv(res, builder.pack_dir(svc) / "eso_harps_metadata.csv")
     builder.register_table(svc, "eso_harps_metadata", path=p, endpoint=_ESO_TAP,
@@ -1039,19 +945,17 @@ def collect_eso(builder: PackBuilder) -> None:
         url = str(r["access_url"]) if r["access_url"] is not None else ""
         if not url:
             builder.log(svc, f"no access_url for {pid}; recorded excluded (metadata-only)")
-            builder._rows.setdefault(svc, []).append(  # noqa: SLF001
-                builder._row(svc, f"eso_product_{slug(pid)}", dest_rel="products",  # noqa: SLF001
-                             state="excluded", url="", endpoint=_ESO_TAP,
-                             query="access_url absent", license_="",
-                             note="ObsCore row lacks access_url; not fetched"))
+            builder.record_row(svc, f"eso_product_{slug(pid)}", dest_rel="products",
+                               state="excluded", url="", endpoint=_ESO_TAP,
+                               query="access_url absent",
+                               note="ObsCore row lacks access_url; not fetched")
             continue
         if fetched >= 2:
             builder.log(svc, f"ESO product quota reached; skipping {pid} (recorded)")
-            builder._rows.setdefault(svc, []).append(  # noqa: SLF001
-                builder._row(svc, f"eso_product_{slug(pid)}", dest_rel="products",  # noqa: SLF001
-                             state="excluded", url=url, endpoint=_ESO_TAP,
-                             query="datalink not resolved (2-product quota)", license_="",
-                             note="not fetched; datalink pointer recorded"))
+            builder.record_row(svc, f"eso_product_{slug(pid)}", dest_rel="products",
+                               state="excluded", url=url, endpoint=_ESO_TAP,
+                               query="datalink not resolved (2-product quota)",
+                               note="not fetched; datalink pointer recorded")
             continue
         try:
             from .tap import parse_votable_bytes
@@ -1081,11 +985,10 @@ def collect_eso(builder: PackBuilder) -> None:
                     cands.append((clen, durl))
             if not cands:
                 builder.log(svc, f"datalink for {pid}: no fits links")
-                builder._rows.setdefault(svc, []).append(  # noqa: SLF001
-                    builder._row(svc, f"eso_product_{slug(pid)}", dest_rel="products",  # noqa: SLF001
-                                 state="excluded", url=url, endpoint="ESO datalink",
-                                 query=json.dumps({"datalink": url}), license_="",
-                                 note="datalink response contains no .fits links"))
+                builder.record_row(svc, f"eso_product_{slug(pid)}", dest_rel="products",
+                                   state="excluded", url=url, endpoint="ESO datalink",
+                                   query=json.dumps({"datalink": url}),
+                                   note="datalink response contains no .fits links")
                 continue
             cands.sort(key=lambda t: t[0])
             fits_url = cands[0][1]
@@ -1140,7 +1043,6 @@ def collect_irsa(builder: PackBuilder) -> None:
         return default
 
     allwise_tbl = pick_table("allwise_p3as_psd", "allwise_p3as_psd")
-    twomass_tbl = pick_table("twomass", "twomass_psc")
 
     # Live-probed 2026-09-24: the 20-column request (with w1sat, pmra, pmdec,
     # pmraerr, pmdecerr) is rejected server-side (async phase=ERROR); the
@@ -1165,21 +1067,19 @@ def collect_irsa(builder: PackBuilder) -> None:
                                                   "20-column list (recorded in prior run logs)"})
         except Exception as exc:  # noqa: BLE001
             builder.log(svc, f"AllWISE cone failed {fname!r}: {type(exc).__name__}: {exc}")
-            builder._rows.setdefault(svc, []).append(  # noqa: SLF001
-                builder._row(svc, f"allwise_{slug(fname)}_r0d5", dest_rel="allwise/"
-                             f"allwise_{slug(fname)}_r0d5_top200k.csv", state="failed",
-                             url=_IRSA_TAP, endpoint=_IRSA_TAP, query=adql, license_="",
-                             note=f"query error: {type(exc).__name__}: {str(exc)[:400]}"))
+            builder.record_row(svc, f"allwise_{slug(fname)}_r0d5", dest_rel="allwise/"
+                               f"allwise_{slug(fname)}_r0d5_top200k.csv", state="failed",
+                               endpoint=_IRSA_TAP, query=adql,
+                               note=f"query error: {type(exc).__name__}: {str(exc)[:400]}")
 
     # 2MASS point-source catalog: IRSA TAP exposes image-metadata tables only
     # (twomass.*_images; verified via tap_schema probe on 2026-09-23), so the
     # 2MASS PS cone is recorded as excluded rather than guessed.
-    builder._rows.setdefault(svc, []).append(  # noqa: SLF001
-        builder._row(svc, "twomass_psc_cone", dest_rel="", state="excluded",  # noqa: SLF001
-                     url=_IRSA_TAP, endpoint=_IRSA_TAP,
-                     query="2MASS point-source cone (dropped: table not in IRSA TAP)",
-                     license_="", note="tap_schema probe lists twomass image tables only; "
-                                       "no point-source table served via TAP"))
+    builder.record_row(svc, "twomass_psc_cone", state="excluded",
+                       endpoint=_IRSA_TAP,
+                       query="2MASS point-source cone (dropped: table not in IRSA TAP)",
+                       note="tap_schema probe lists twomass image tables only; "
+                       "no point-source table served via TAP")
 
     # ZTF light-curve service (CGI) — live-probed 2026-09-23: only POS and
     # FORMAT are accepted; 'MERGE'/'BAD_DATA' raise UsageFault 400.
@@ -1188,29 +1088,18 @@ def collect_irsa(builder: PackBuilder) -> None:
         if not c:
             builder.log(svc, f"ZTF anchor unresolved: {fname!r}")
             continue
-        pos = f"CIRCLE {c[0]:.6f} {c[1]:.6f} 0.0046"
-        builder.try_fetch(
-            svc, f"ztf_lc_{slug(fname)}_16as",
-            url=_ZTF_NPH,
-            params={"POS": pos, "FORMAT": "csv"},
-            dest_rel=f"ztf_lc/{slug(fname)}_r0d0026.csv",
-            endpoint=f"IRSA ZTF CGIS {_ZTF_NPH} (POS={pos}; FORMAT=csv)",
-            query="IRSA ZTF light-curve CGI: all matched light curves within 0.0046 deg (16.6 arcsec) of the Sesame-resolved anchor",
-            license_=lic,
-            extra={"radius_deg": 0.0046, "anchor": fname},
-        )
-        # wider extraction (72 arcsec) for more matched objects per anchor
-        pos2 = f"CIRCLE {c[0]:.6f} {c[1]:.6f} 0.02"
-        builder.try_fetch(
-            svc, f"ztf_lc_{slug(fname)}_72as",
-            url=_ZTF_NPH,
-            params={"POS": pos2, "FORMAT": "csv"},
-            dest_rel=f"ztf_lc/{slug(fname)}_r0d02.csv",
-            endpoint=f"IRSA ZTF CGIS {_ZTF_NPH} (POS={pos2}; FORMAT=csv)",
-            query="IRSA ZTF light-curve CGI: all matched light curves within 0.02 deg (72 arcsec) of the Sesame-resolved anchor",
-            license_=lic,
-            extra={"radius_deg": 0.02, "anchor": fname},
-        )
+        for label, radius, arcsec, suffix in (
+            ("16as", 0.0046, "16.6", "0d0026"),
+            ("72as", 0.02, "72", "0d02"),
+        ):
+            pos = f"CIRCLE {c[0]:.6f} {c[1]:.6f} {radius}"
+            builder.try_fetch(
+                svc, f"ztf_lc_{slug(fname)}_{label}", url=_ZTF_NPH,
+                params={"POS": pos, "FORMAT": "csv"}, dest_rel=f"ztf_lc/{slug(fname)}_r{suffix}.csv",
+                endpoint=f"IRSA ZTF CGIS {_ZTF_NPH} (POS={pos}; FORMAT=csv)",
+                query=f"IRSA ZTF light-curve CGI: all matched light curves within {radius} deg ({arcsec} arcsec) of the Sesame-resolved anchor",
+                license_=lic, extra={"radius_deg": radius, "anchor": fname},
+            )
 
 
 # --------------------------------------------------------------------------- Legacy Survey
@@ -1218,7 +1107,6 @@ def collect_irsa(builder: PackBuilder) -> None:
 
 def collect_legacysurvey(builder: PackBuilder) -> None:
     svc = "legacysurvey"
-    lic = "(license per legacysurvey.org terms; recorded after live verification)"
 
     # The old /api/region/tractor service is retired (nginx 404s observed
     # 2026-09-23). Current documented access (verified live):
@@ -1226,7 +1114,6 @@ def collect_legacysurvey(builder: PackBuilder) -> None:
     #   * tractor files : https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/dr9/{north|south}/tractor/{AAA}/tractor-{brick}.fits
     #   * cutouts       : /viewer/fits-cutout, /viewer/jpeg-cutout
     bricks_url = f"{_LS_BASE}/viewer/bricks/"
-    portal = "https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/dr9"
     boxes = [
         ("M44", 0.5, "ls-dr9", "dr9"),
         ("Pleiades", 0.5, "ls-dr9", "dr9"),
@@ -1390,11 +1277,12 @@ def main(argv: list[str] | None = None) -> int:
                           pack_root=Path(args.pack_root) if args.pack_root else None)
     # recorded_run closes the run as failed/aborted if anything below raises or is interrupted,
     # so a crashed ingest can no longer leave a run stuck at 'open'
-    with ledger.recorded_run("cygnus.ingest.tier1", config_hash=builder.run_config_sha(hashable_config(payload))) as run:
+    config_hash = builder.run_config_sha(hashable_config(payload))
+    with ledger.recorded_run("cygnus.ingest.tier1", config_hash=config_hash) as run:
         run_id = run.id
         cfg_path = builder.root / "RUN_CONFIG.json"
         cfg_path.write_text(json.dumps({"run_id": run_id, **payload}, indent=1), encoding="utf-8")
-        builder.log("run", f"run_id={run_id} config_hash={builder.run_config_sha(hashable_config(payload))}")
+        builder.log("run", f"run_id={run_id} config_hash={config_hash}")
 
         for key in services:
             run_service(builder, key, COLLECTORS[key])

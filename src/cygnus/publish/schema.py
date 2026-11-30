@@ -1,21 +1,4 @@
-"""Publication manifest schema — the explicit boundary between the private
-research store and the public site.
-
-Nothing reaches the site unless an operator lists it in a collection file
-under ``publish/collections/<id>.json`` with ``"status": "published"``.
-Everything else — the full ledger, scratch, Drive, credentials — stays
-private by default. See ``docs/PUBLISHING.md``.
-
-Vocabulary:
-
-* ``status``  (collection): ``draft`` (not built) | ``published`` |
-  ``withdrawn`` (tombstone page at the same URL, no files);
-* ``access``  (item): ``public`` | ``restricted`` (listed with a reason, never
-  served);
-* ``origin``  (item): ``project`` (authored here) | ``derived`` (computed here
-  from other data) | ``third_party`` (archive products — linked, never
-  redistributed unless ``redistribution_ok`` is set after a license check).
-"""
+"""Validate collection manifests against the contract in docs/PUBLISHING.md."""
 
 from __future__ import annotations
 
@@ -106,8 +89,7 @@ _ITEM_KEYS = {
 }
 _COLL_KEYS = {
     "id", "title", "type", "status", "summary", "items", "published", "updated",
-    "description_md", "research_status", "license", "citation", "related",
-    "withdrawn",
+    "description_md", "research_status", "license", "citation", "related", "withdrawn",
 }
 
 

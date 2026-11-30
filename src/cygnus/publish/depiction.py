@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import math
+import re
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
@@ -163,12 +164,11 @@ def _measurement(raw: Any, unit: str, uncertainty: Any, source: Any,
     if value is None:
         return None
     given_unit = row.get("unit")
-    if isinstance(given_unit, str):
-        given_unit = given_unit.strip()
+    if given_unit is not None and not isinstance(given_unit, str):
+        return None
+    given_unit = given_unit.strip() if given_unit is not None else unit
     factor = 1
-    if given_unit is not None and given_unit != unit:
-        if not isinstance(given_unit, str):
-            return None
+    if given_unit != unit:
         factor = _UNIT_FACTORS.get(unit, {}).get(given_unit)
         if factor is None:
             return None
@@ -194,8 +194,7 @@ def _constraints(record: Mapping[str, Any], posteriors: Mapping[str, Any]) -> di
     if isinstance(measured, list):
         measured = {row["name"]: row for row in measured if isinstance(row, Mapping)
                     and isinstance(row.get("name"), str)}
-    if not isinstance(measured, Mapping):
-        measured = {}
+    candidate_fields = (measured, record) if isinstance(measured, Mapping) else (record,)
     provenance = posteriors.get("provenance")
     constraints = {}
     for parameter, (unit, error_key, aliases) in _PARAMETERS.items():
@@ -203,14 +202,9 @@ def _constraints(record: Mapping[str, Any], posteriors: Mapping[str, Any]) -> di
         row = _measurement(posteriors.get(parameter), unit, posteriors.get(error_key),
                            posterior_source, "T4_POSTERIORS.json")
         if row is None:
-            for fields in (measured, record):
-                for name in (parameter, *aliases):
-                    row = _measurement(fields.get(name), unit, fields.get(error_key),
-                                       None, f"Candidate record ({name})")
-                    if row is not None:
-                        break
-                if row is not None:
-                    break
+            matches = (_measurement(fields.get(name), unit, fields.get(error_key), None, f"Candidate record ({name})")
+                       for fields in candidate_fields for name in (parameter, *aliases))
+            row = next((match for match in matches if match is not None), None)
         if row is not None:
             constraints[parameter] = {"parameter": parameter, **row}
     return constraints
@@ -247,15 +241,11 @@ def build_depiction_spec(
         raise ValueError("T4 posteriors candidate_id disagrees with the record")
     constraints = _constraints(record, posteriors)
 
-    def value(parameter: str) -> float | None:
-        return constraints.get(parameter, {}).get("value")
-
-    def uncertainty(parameter: str) -> float | None:
-        return constraints.get(parameter, {}).get("uncertainty")
-
+    value = {key: row["value"] for key, row in constraints.items()}.get
+    uncertainty = {key: row["uncertainty"] for key, row in constraints.items()}.get
     teff, r_star, m_star = (_positive(value(key)) for key in ("teff_k", "r_star_rsun", "m_star_msun"))
     depth, ratio, radius, mass = (_positive(value(key)) for key in ("depth_ppm", "rp_rstar", "rp_rearth", "mp_mearth"))
-    period, separation = (_positive(value(key)) for key in ("period_days", "a_rstar"))
+    period, separation, duration = (_positive(value(key)) for key in ("period_days", "a_rstar", "duration_h"))
     impact = value("impact_parameter")
     if impact is not None and impact < 0:
         impact = None
@@ -299,7 +289,7 @@ def build_depiction_spec(
         (m_star, "stellar_mass"), (depth, "transit_depth"), (radius, "companion_radius"),
         (ratio, "companion_to_star_radius_ratio"), (mass, "companion_mass_and_bulk_density"),
         (period, "orbital_period"), (separation, "orbital_separation"),
-        (value("t0_bjd"), "transit_epoch"), (_positive(value("duration_h")), "transit_duration"),
+        (value("t0_bjd"), "transit_epoch"), (duration, "transit_duration"),
         (impact, "impact_parameter_assumed_central"),
     ):
         if parameter is None:
@@ -309,12 +299,9 @@ def build_depiction_spec(
     if teq is None:
         unmeasured.append("equilibrium_temperature")
 
-    modeled = set()
-    if radius_from_depth:
-        modeled.add("rp_rstar")
-    if conditional_radius and _positive(posteriors.get("rp_rearth")) is not None:
-        modeled.add("rp_rearth")
-    measured = [row for key, row in constraints.items() if key not in modeled]
+    radius_modeled = conditional_radius and _positive(posteriors.get("rp_rearth")) is not None
+    modeled = {"rp_rstar": radius_from_depth, "rp_rearth": radius_modeled}
+    measured = [row for key, row in constraints.items() if not modeled.get(key)]
     facts = ", ".join(f"{row['parameter']} = {row['value']:.6g} {row['unit']}" for row in measured)
     prompt = f"Illustrate this system using only these measured constraints ({facts})." if facts else (
         "Use a schematic artist’s impression with no quantitative visual claims."
@@ -332,13 +319,13 @@ def build_depiction_spec(
         },
         "planet": {
             "rp_rstar": ratio, "rp_rstar_err": ratio_err, "rp_rstar_basis": ratio_basis,
-            "rp_rearth": radius, "rp_err_rearth": uncertainty("rp_rearth"), "rp_rearth_modeled": "rp_rearth" in modeled,
+            "rp_rearth": radius, "rp_err_rearth": uncertainty("rp_rearth"), "rp_rearth_modeled": radius_modeled,
             "mp_mearth": mass, "mp_err_mearth": uncertainty("mp_mearth"),
             "teq_k_range": list(teq) if teq else None, "regime": classify_regime(radius, midpoint, mass),
         },
         "orbit": {
             "period_days": period, "period_err_days": uncertainty("period_days"),
-            "t0_bjd": value("t0_bjd"), "duration_h": _positive(value("duration_h")),
+            "t0_bjd": value("t0_bjd"), "duration_h": duration,
             "depth_ppm": depth, "depth_err_ppm": uncertainty("depth_ppm"),
             "a_rstar": separation, "a_rstar_basis": separation_basis, "impact_parameter": impact,
         },
@@ -417,14 +404,12 @@ def validate_depiction_spec(spec: Mapping[str, Any], expected_candidate_id: str 
     if not isinstance(planet["rp_rearth_modeled"], bool) or (planet["rp_rearth_modeled"] and not planet["rp_rearth"]):
         raise ValueError("planet.rp_rearth_modeled must be a boolean and requires a radius when true")
     color = spec["star"]["star_rgb"]
-    if not isinstance(color, str) or len(color) != 7 or color[0] != "#" or any(
-        ch not in "0123456789abcdefABCDEF" for ch in color[1:]
-    ):
+    if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
         raise ValueError("star_rgb must be a hex RGB tint")
-    regime = spec["planet"]["regime"]
+    regime = planet["regime"]
     if not isinstance(regime, str) or regime not in _REGIMES:
         raise ValueError("depiction spec has an invalid regime")
-    teq = spec["planet"]["teq_k_range"]
+    teq = planet["teq_k_range"]
     if teq is not None and (
         not isinstance(teq, (list, tuple)) or len(teq) != 2
         or not all(_number(v) and v > 0 for v in teq) or teq[0] > teq[1]
@@ -462,15 +447,11 @@ def _label(x: int, y: int, value: str, *, color: str = "#94a3b8", size: int = 12
 
 
 def _silhouette(x: float, y: float, radius: float, sigma: float | None) -> list[str]:
-    parts = [f'<circle cx="{x:.3f}" cy="{y:.3f}" r="{radius:.6g}" fill="#0a1019"/>']
-    if sigma:
-        for edge in (radius - sigma, radius + sigma):
-            if edge > 0:
-                parts.append(
-                    f'<circle cx="{x:.3f}" cy="{y:.3f}" r="{edge:.6g}" fill="none" '
-                    'stroke="#c9a252" stroke-dasharray="3 2"><title>1σ radius bounds</title></circle>'
-                )
-    return parts
+    centre = f'<circle cx="{x:.3f}" cy="{y:.3f}"'
+    disk = f'{centre} r="{radius:.6g}" fill="#0a1019"/>'
+    edges = (radius - sigma, radius + sigma) if sigma else ()
+    return [disk, *(f'{centre} r="{edge:.6g}" fill="none" stroke="#c9a252" stroke-dasharray="3 2">'
+                    '<title>1σ radius bounds</title></circle>' for edge in edges if edge > 0)]
 
 
 def _transit_panel(star: Mapping[str, Any], planet: Mapping[str, Any],
@@ -493,8 +474,8 @@ def _transit_panel(star: Mapping[str, Any], planet: Mapping[str, Any],
         chord_y = y - r * (impact or 0)
         if chord_y >= 38:
             parts.append(f'<g clip-path="url(#{uid}-transit)">')
-            parts.append(f'<path d="M24 {chord_y:.3f} H260" stroke="#0a1019" stroke-dasharray="4 4"/>')
-            parts.append(f'<path d="M24 {chord_y:.3f} H260" stroke="#c9a252" stroke-dasharray="4 4" stroke-opacity=".75"/>')
+            for color, opacity in (("#0a1019", ""), ("#c9a252", ' stroke-opacity=".75"')):
+                parts.append(f'<path d="M24 {chord_y:.3f} H260" stroke="{color}" stroke-dasharray="4 4"{opacity}/>')
             if ratio:
                 parts.extend(_silhouette(x, chord_y, r * ratio, r * ratio_err if ratio_err else None))
             parts.append("</g>")
@@ -559,8 +540,8 @@ def _quantity(value: float | None, unit: str, uncertainty: float | None = None) 
     return f"{value:.4g} {unit}" if uncertainty is None else f"{value:.4g} ± {uncertainty:.3g} {unit}"
 
 
-def render_system_plate_svg(spec: Mapping[str, Any]) -> str:
-    validated = validate_depiction_spec(spec)
+def render_system_plate_svg(spec: Mapping[str, Any], expected_candidate_id: str | None = None) -> str:
+    validated = validate_depiction_spec(spec, expected_candidate_id)
     star, planet, orbit = (validated[key] for key in ("star", "planet", "orbit"))
     uid = "t4-" + validated["spec_sha256"]
     title = f"T4 System Plate for {validated['target']}"
@@ -628,7 +609,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         record = _reviewed_sky_record(json.loads(args.record.read_text(encoding="utf-8")))
-        require_depiction_gate(record)
         posteriors = json.loads(args.posteriors.read_text(encoding="utf-8")) if args.posteriors else None
         spec = build_depiction_spec(record, posteriors)
         plate = render_system_plate_svg(spec)

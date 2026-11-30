@@ -18,7 +18,15 @@ from pathlib import Path
 
 from ..config import WORKTREE, ledger_path
 from ..ledger import Ledger
-from .runner import MULTI_RUNNER, SpecError, load_spec, run, spec_runner
+from .runner import (
+    MULTI_RUNNER,
+    STEPS,
+    SpecError,
+    _read_spec,
+    _run_spec,
+    _validate_spec,
+    load_spec,
+)
 
 DEFAULT_QUEUE = "campaigns/tess-mono-01/target_queue.csv"
 
@@ -75,34 +83,7 @@ def main(argv=None) -> int:
 
     root = WORKTREE
     if a.cmd == "new":
-        parent = None
-        if a.next or a.from_queue:
-            qpath = root / a.queue
-            row = scaffold.pick_from_queue(root, qpath, a.from_queue)
-            from cygnus.targets import refresh_queue_target
-            if getattr(a, "refresh_rows", None):
-                import json as _json
-                from cygnus.targets import bulk_fetcher
-
-                rfile = Path(a.refresh_rows) if Path(a.refresh_rows).is_absolute() else root / a.refresh_rows
-                row = refresh_queue_target(row, fetch=bulk_fetcher(_json.loads(rfile.read_text(encoding="utf-8"))))
-            else:
-                row = refresh_queue_target(row)
-            t = scaffold.target_from_row(row, f"NASA Exoplanet Archive TOI table ({scaffold.TOI_POSITION_NOTE})")
-            parent = Path(a.queue).parent.name
-            origin = (f"{a.queue} (rank {row.get('rank')}), NASA Exoplanet Archive TOI row refreshed "
-                      f"{row['catalogue_retrieved_utc']} (rowupdate {row['toi_rowupdate']})")
-        elif a.planet:
-            t = scaffold.lookup_planet(a.planet)
-            origin = f"NASA Exoplanet Archive pscomppars, queried {scaffold.now_utc()[:10]}"
-        else:
-            missing = [f for f in ("tic", "ra", "dec", "t0") if getattr(a, f) is None]
-            if missing:
-                ap.error("--manual needs " + ", ".join("--" + m for m in missing))
-            t = {"name": a.manual, "tic": a.tic, "ra_deg": a.ra, "dec_deg": a.dec, "t0_bjd": a.t0, "period_days": a.period,
-                 "depth_ppm": a.depth_ppm, "duration_h": a.duration_h, "tmag": None, "position_source": a.source,
-                 "disposition": ""}
-            origin = a.source
+        t, parent, origin = scaffold.claim_target(a, root, ap)
         path = scaffold.write_spec(root, t, parent=parent, origin=origin, seed=a.seed)
         load_spec(path)   # generated specs must validate
         print(path.relative_to(root).as_posix())
@@ -125,20 +106,17 @@ def main(argv=None) -> int:
         return 1 if out["findings"] else 0
     if a.cmd == "queue":
         rows = scaffold.queue_status(root, root / a.queue)
-        if a.json:
-            print(json.dumps(rows, indent=1))
-        else:
-            print(f"{'rank':>4}  {'target':<14} {'state':<10} {'known signal':<13} report")
-            for s in rows:
-                print(f"{s['rank'] or '':>4}  {s['name']:<14} {s['state'] or '':<10} {s['known_signal'] or '':<13} {s['review'] or ''}")
+        scaffold.print_queue(rows, as_json=a.json)
         return 0
-    if a.cmd in ("run", "check", "report", "vet") and spec_runner(a.spec) == MULTI_RUNNER:
+    path = Path(a.spec)
+    spec = _read_spec(path)
+    if isinstance(spec, dict) and spec.get("runner") == MULTI_RUNNER:
         # multi-archive specs (``runner: cygnus.multi``) live in campaigns/ too; hand them over whole
         from ..multi.__main__ import main as multi_main
 
         return multi_main(argv if argv is not None else sys.argv[1:])
     try:
-        spec = load_spec(a.spec)
+        spec = _validate_spec(path, spec, STEPS, SpecError)
     except SpecError as exc:
         print(f"spec error: {exc}", file=sys.stderr)
         return 2
@@ -177,7 +155,7 @@ def main(argv=None) -> int:
         return 0
     ledger = Ledger(a.ledger or ledger_path())
     try:
-        out = run(a.spec, ledger=ledger, force=a.force, until=a.until)
+        out = _run_spec(spec, ledger=ledger, force=a.force, until=a.until)
     finally:
         ledger.close()
     print(json.dumps({k: out[k] for k in ("campaign_id", "steps_run", "complete", "record")}, indent=2))

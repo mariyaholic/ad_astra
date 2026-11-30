@@ -13,10 +13,6 @@ import math
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-
-from . import measures as M
-
 CHECK_PRIORS = "Stellar priors (Gaia colour and parallax)"
 CHECK_IDENT_PM = "Target-to-Gaia identification (proper motion propagated)"
 CHECK_BLEND = "Blend and dilution census (Gaia DR3 cone)"
@@ -57,6 +53,8 @@ def _rows_digest(rows: list[dict]) -> str:
 
 def _depth_ppm(ctx, target: dict) -> tuple[float | None, str]:
     """The event depth to test against: the measured catalogued transit if recovered, else the catalogue's."""
+    from . import measures as M
+
     known = ctx.optional_result("known_signal_recovery", {}).get("per_product", {})
     for v in known.values():
         if v.get("target") in (None, target["name"]):
@@ -76,10 +74,11 @@ def _persistent_events(ctx) -> list[dict]:
     return out
 
 
-def _write(ctx, name: str, payload: Any) -> str:
+def _save(ctx, name: str, payload: Any, *, field: str | None = None) -> dict:
+    payload = _clean_json(payload)
     path = ctx.outdir / name
     path.write_text(json.dumps(payload, indent=2, default=str, allow_nan=False), encoding="utf-8")
-    return ctx.rel(path)
+    return {**({field: payload} if field else payload), "file": ctx.rel(path)}
 
 
 def _clean_json(x):
@@ -99,6 +98,8 @@ def step_stellar_context(ctx, params: dict) -> dict:
 
     The result feeds ``period_aliases`` (duration likelihood per alias) when this step runs first.
     """
+    from . import measures as M
+
     radius = float(params.get("radius_arcsec", 3 * M.TESS_PIX_ARCSEC))
     aperture = float(params.get("aperture_arcsec", 2.5 * M.TESS_PIX_ARCSEC))
     match_max = float(params.get("match_arcsec", 2.0))
@@ -113,11 +114,12 @@ def step_stellar_context(ctx, params: dict) -> dict:
             for k in st:
                 st[k].append(("not_tested", f"{name}: {why}"))
             continue
+        digest = _rows_digest(rows)
         ctx.measure("gaia_cone_rows", len(rows), unit="count", method=f"Gaia DR3 gaia_source cone r={radius:g}\"",
-                    notes=f"rows sha256 {_rows_digest(rows)}")
+                    notes=f"rows sha256 {digest}")
         pos_epoch = M.julian_year(t.get("epoch"))
         match = M.identify(rows, float(t["ra_deg"]), float(t["dec_deg"]), position_epoch=pos_epoch)
-        entry: dict[str, Any] = {"cone_radius_arcsec": radius, "n_rows": len(rows), "rows_sha256": _rows_digest(rows),
+        entry: dict[str, Any] = {"cone_radius_arcsec": radius, "n_rows": len(rows), "rows_sha256": digest,
                                  "position_epoch": t.get("epoch"), "match": None}
         if match is None or match["sep_arcsec"] > match_max:
             entry["match"] = None if match is None else {k: v for k, v in match.items() if k != "row"}
@@ -182,11 +184,13 @@ def step_stellar_context(ctx, params: dict) -> dict:
     for check, key in ((CHECK_IDENT_PM, "ident"), (CHECK_PRIORS, "priors"), (CHECK_BLEND, "blend")):
         if st[key]:
             ctx.check(check, _aggregate_state([s for s, _ in st[key]]), "; ".join(n for _, n in st[key])[:900])
-    return {"targets": _clean_json(out), "file": _write(ctx, "stellar_context.json", _clean_json(out))}
+    return _save(ctx, "stellar_context.json", out, field="targets")
 
 
 def duration_likelihood_for(ctx, target: dict, periods: list[float], params: dict) -> dict | None:
     """Per-alias duration likelihood when ``stellar_context`` produced usable priors, else None."""
+    from . import measures as M
+
     sc = ctx.optional_result("stellar_context", {}).get("targets", {}).get(target.get("name"), {})
     pri = sc.get("priors") or {}
     dur = M._f(target.get("duration_h"))
@@ -209,6 +213,8 @@ def duration_likelihood_for(ctx, target: dict, periods: list[float], params: dic
 # ------------------------------------------------------------------ 8: pointing and quality census per event
 def _engineering(path: Path, prod: dict):
     """(BJD, QUALITY, {series}) from a FITS light curve's engineering columns; (None, why) otherwise."""
+    import numpy as np
+
     fmt = prod.get("format") or "spoc_lc"
     if fmt not in ("spoc_lc", "tess_lc", "kepler_lc", "fits_table"):
         return None, f"format {fmt}: no engineering columns"
@@ -229,6 +235,7 @@ def _engineering(path: Path, prod: dict):
 def step_event_census(ctx, params: dict) -> dict:
     """For every persistent screen event: quality bits within ±pad, and in-event shifts of centroid,
     pointing and background. Writes ``event_census.json``."""
+    from . import measures as M
     from .steps import _lightcurve_products, resolve
 
     events = _persistent_events(ctx)
@@ -269,7 +276,7 @@ def step_event_census(ctx, params: dict) -> dict:
         if not flagged:
             parts.append(f"no artifact quality bit within ±{pad:g} d and no centroid, pointing or background shift beyond {zmax:g}σ")
         ctx.check(CHECK_CENSUS, _aggregate_state(states), "; ".join(parts)[:900])
-    return {"events": _clean_json(out), "file": _write(ctx, "event_census.json", _clean_json(out))}
+    return _save(ctx, "event_census.json", out, field="events")
 
 
 # ------------------------------------------------------------------ 3: moving objects at event epochs
@@ -282,6 +289,8 @@ def step_moving_objects(ctx, params: dict) -> dict:
     over ``window_h`` hours (default 1) of the target. One that counts supports an asteroid
     explanation of that event; none supports (never proves) a non-asteroid one.
     """
+    from . import measures as M
+
     radius = float(params.get("radius_arcsec", 600.0))
     frac = float(params.get("min_flux_fraction_of_depth", 0.1))
     location = str(params.get("location", "C57"))
@@ -295,7 +304,7 @@ def step_moving_objects(ctx, params: dict) -> dict:
     targets = _positioned_targets(ctx)
     if not events or not targets:
         ctx.check(CHECK_MOVING, "not_tested", "no persistent screen event outside the veto" if targets else "no target position")
-        return {"events": [], "file": _write(ctx, "moving_objects.json", [])}
+        return _save(ctx, "moving_objects.json", [], field="events")
     t = targets[0]
     tmag = M._f(t.get("tmag"))
     out, states = [], []
@@ -329,7 +338,7 @@ def step_moving_objects(ctx, params: dict) -> dict:
     state = ("failed" if "failed" in states else "not_tested" if set(states) == {"not_tested"} else
              "inconclusive" if {"not_tested", "inconclusive"} & set(states) else "passed")
     ctx.check(CHECK_MOVING, state, note)
-    return {"events": _clean_json(out), "file": _write(ctx, "moving_objects.json", _clean_json(out))}
+    return _save(ctx, "moving_objects.json", out, field="events")
 
 
 # ------------------------------------------------------------------ 9: variable-catalogue and object-class guards
@@ -351,6 +360,8 @@ def step_variability_guard(ctx, params: dict) -> dict:
     class of the nearest object fails for eclipsing binaries and galaxies and is inconclusive for
     evolved, multiple, young or accreting stars.
     """
+    from . import measures as M
+
     match = float(params.get("match_arcsec", 10.0))
     radius = float(params.get("radius_arcsec", 30.0))
     periods = _alias_periods(ctx)
@@ -386,7 +397,7 @@ def step_variability_guard(ctx, params: dict) -> dict:
         ctx.check(CHECK_VSX, _aggregate_state([s for s, _ in vs]), "; ".join(n for _, n in vs)[:900])
     if sb:
         ctx.check(CHECK_SIMBAD, _aggregate_state([s for s, _ in sb]), "; ".join(n for _, n in sb)[:900])
-    return {"targets": _clean_json(out), "file": _write(ctx, "variability_guard.json", _clean_json(out))}
+    return _save(ctx, "variability_guard.json", out, field="targets")
 
 
 # ------------------------------------------------------------------ 5, 6: independent instruments at alias epochs
@@ -461,8 +472,7 @@ def step_fetch_independent(ctx, params: dict) -> dict:
                             "n_found": len(refs), "products": got,
                             **({"fetch_errors": errors} if errors else {}),
                             **({"not_fetched": skipped} if skipped else {})})
-    payload = _clean_json({"queries": queries, "products": products})
-    return {**payload, "file": _write(ctx, "independent_lightcurves.json", payload)}
+    return _save(ctx, "independent_lightcurves.json", {"queries": queries, "products": products})
 
 
 def ztf_series(path: Path, ra_deg: float, dec_deg: float, *, min_points: int = 20,
@@ -482,6 +492,7 @@ def ztf_series(path: Path, ra_deg: float, dec_deg: float, *, min_points: int = 2
     carries no positions, which is never read as a match).
     """
     import astropy.units as u
+    import numpy as np
     from astropy.coordinates import EarthLocation, SkyCoord
     from astropy.io.votable import parse as votable_parse
     from astropy.time import Time
@@ -530,6 +541,9 @@ def step_alias_cross_instrument(ctx, params: dict) -> dict:
     """Test each allowed period alias in light curves from other instruments (Kepler/K2/HLSP via MAST,
     ZTF via IRSA), including sparse ones the residual screen does not use. Writes
     ``alias_cross_instrument.json``. TESS SPOC light curves are already used by ``period_aliases``."""
+    import numpy as np
+
+    from . import measures as M
     from .steps import _read_lc, resolve
 
     cands = ctx.optional_result("period_aliases", {}).get("candidates", [])
@@ -638,7 +652,7 @@ def step_alias_cross_instrument(ctx, params: dict) -> dict:
         ctx.check(check, state, f"{len(mine)} light curve × candidate pair(s); aliases supported: "
                   f"{', '.join(f'{p:g}' for p in sup[:8]) or 'none'}; excluded: {', '.join(f'{p:g}' for p in exc_[:8]) or 'none'}; "
                   f"{verdicts.count('untested')} alias test(s) without in-transit data")
-    return {"results": _clean_json(results), "file": _write(ctx, "alias_cross_instrument.json", _clean_json(results))}
+    return _save(ctx, "alias_cross_instrument.json", results, field="results")
 
 
 # ------------------------------------------------------------------ 12: RV bounds from archival spectra
@@ -650,6 +664,9 @@ def step_rv_bounds(ctx, params: dict) -> dict:
     excludes a stellar-mass companion (M2 < ``stellar_limit_msun``); it bounds the eclipsing-binary
     alternative, it does not detect a planet.
     """
+    import numpy as np
+
+    from . import measures as M
     from .readers import ReaderError, read_rv
     from .steps import resolve
 
@@ -675,7 +692,7 @@ def step_rv_bounds(ctx, params: dict) -> dict:
         why = (f"{len(t_all)} RV point(s) < {min_n}" if len(t_all) < min_n else "no allowed alias or catalogued period"
                if not periods else "no primary mass (no usable stellar priors and none declared)")
         ctx.check(CHECK_RV, "not_tested", why)
-        return {**res, "file": _write(ctx, "rv_bounds.json", res)}
+        return _save(ctx, "rv_bounds.json", res)
     bounds = M.rv_companion_bounds(np.array(t_all), np.array(rv_all), np.array(e_all), periods, m1_msun=float(m1),
                                    jitter_ms=float(params.get("jitter_ms", 0.0)), z=float(params.get("z", 3.0)))
     res["bounds"] = bounds
@@ -686,7 +703,7 @@ def step_rv_bounds(ctx, params: dict) -> dict:
               f"below {lim:g} M☉ for {n_ex} of {len(bounds)} period(s); tightest {min(b['m2_upper_mjup'] for b in bounds):.1f} MJup")
     for b in bounds:
         ctx.measure("rv_m2_upper", b["m2_upper_msun"], unit="Msun", method=f"circular fit at P={b['period_days']:g} d, K+zσ")
-    return {**_clean_json(res), "file": _write(ctx, "rv_bounds.json", _clean_json(res))}
+    return _save(ctx, "rv_bounds.json", res)
 
 
 MEASURE_STEPS = {

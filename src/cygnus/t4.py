@@ -81,8 +81,17 @@ def _read_bytes(path, limit=MAX_METADATA_BYTES):
     return raw
 
 
-def _metadata_digest(path):
-    return hashlib.sha256(_read_bytes(path)).hexdigest()
+def _metadata_digest(path, limit=MAX_METADATA_BYTES):
+    _check_size(path, limit)
+    checksum = hashlib.sha256()
+    size = 0
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            size += len(chunk)
+            if size > limit:
+                raise ValueError(f"{path.name} exceeds the {limit // 1024**2} MiB size limit")
+            checksum.update(chunk)
+    return checksum.hexdigest()
 
 
 def _object(raw, label):
@@ -90,6 +99,11 @@ def _object(raw, label):
     if not isinstance(data, dict):
         raise ValueError(f"{label} must contain a JSON object")
     return data
+
+
+def _source_record(target_dir):
+    raw = _read_bytes(cloud.inside(target_dir, skyrecord.FILENAME))
+    return _object(raw, skyrecord.FILENAME), hashlib.sha256(raw).hexdigest()
 
 
 def _read(path):
@@ -227,8 +241,7 @@ def record_review(root, target_dir, *, decision, reviewer, rationale, candidate_
     if decision not in DECISIONS or not _nonblank(reviewer) or not _nonblank(rationale):
         raise ValueError("a valid decision, nonblank reviewer and nonblank rationale are required")
     try:
-        raw = _read_bytes(cloud.inside(target_dir, skyrecord.FILENAME))
-        source = _object(raw, skyrecord.FILENAME)
+        source, source_digest = _source_record(target_dir)
         _validate_source(source, root)
     except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
         raise ValueError(f"invalid {skyrecord.FILENAME}: {exc}") from exc
@@ -238,7 +251,7 @@ def record_review(root, target_dir, *, decision, reviewer, rationale, candidate_
     sign_off = {
         "schema": REVIEW_SCHEMA, "utc": now_utc(), "reviewer": reviewer.strip(),
         "rationale": rationale.strip(), "decision": decision, "prior_evidence": source.get("evidence"),
-        "reviewed_evidence": reviewed.get("evidence"), "source_record_sha256": hashlib.sha256(raw).hexdigest(),
+        "reviewed_evidence": reviewed.get("evidence"), "source_record_sha256": source_digest,
         "git_commit": commit, "target_id": source["id"], "candidate_id": _candidate_id(source, candidate_id),
         "tier_decision": tier.as_dict(), "bound_artifacts": _review_artifacts(target_dir, source, root),
     }
@@ -284,9 +297,8 @@ def verify_review_sign_off(target_dir, *, root=None) -> tuple[dict, dict]:
         root = _source_root(target_dir, root)
         target_dir = confined_path(root, target_dir.absolute())
         sign_off = _read(cloud.inside(target_dir, REVIEW_FILE))
-        raw = _read_bytes(cloud.inside(target_dir, skyrecord.FILENAME))
-        source = _object(raw, skyrecord.FILENAME)
-        _verify_promotion(target_dir, source, root, hashlib.sha256(raw).hexdigest(), sign_off)
+        source, source_digest = _source_record(target_dir)
+        _verify_promotion(target_dir, source, root, source_digest, sign_off)
         reviewed = _verify_reviewed_record(target_dir, source, root, sign_off)
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         raise PermissionError(f"T4 requires a valid review sign-off: {exc}") from exc
@@ -317,7 +329,7 @@ def _calibration(root, packet):
     file = packet.get("calib_file")
     if file is not None:
         path = cloud.inside(root, file)
-        if hashlib.sha256(_read_bytes(path, MAX_SPECTRAL_BYTES)).hexdigest() != digest:
+        if _metadata_digest(path, MAX_SPECTRAL_BYTES) != digest:
             raise ValueError("calibration file checksum mismatch")
     return {**calibration, "calib_sha256": digest, "calib_bytes_verified": file is not None}
 
@@ -650,9 +662,7 @@ def build_t4_posteriors(target_dir, *, root=None, spectra_result=None) -> dict:
     target_dir = Path(target_dir)
     source_root = _source_root(target_dir, root)
     target_dir = confined_path(source_root, target_dir.absolute())
-    raw = _read_bytes(cloud.inside(target_dir, skyrecord.FILENAME))
-    source_digest = hashlib.sha256(raw).hexdigest()
-    record = _object(raw, skyrecord.FILENAME)
+    record, source_digest = _source_record(target_dir)
     try:
         review_bytes = _read_bytes(cloud.inside(target_dir, REVIEW_FILE))
         review = _object(review_bytes, REVIEW_FILE)

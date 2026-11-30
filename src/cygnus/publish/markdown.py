@@ -12,6 +12,7 @@ from __future__ import annotations
 import html
 import re
 from dataclasses import dataclass, field
+from functools import partial
 
 _INLINE_CODE = re.compile(r"`([^`]+)`")
 _LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
@@ -36,6 +37,8 @@ def _safe_href(url: str) -> str | None:
 
 def inline(text: str, unlink_relative: bool = False) -> str:
     """Render inline Markdown on escaped text; code spans are protected first."""
+    if not any(token in text for token in ("`", "](", "http", "*", "\x00")):
+        return html.escape(text, quote=False)
     stash: list[str] = []
 
     def keep(fragment: str) -> str:
@@ -50,7 +53,7 @@ def inline(text: str, unlink_relative: bool = False) -> str:
         label = m.group(1)
         if href is None:
             return label
-        if (unlink_relative or _UNLINK) and not href.startswith(("http://", "https://", "/", "#")):
+        if unlink_relative and not href.startswith(("http://", "https://", "/", "#")):
             return label  # repository-relative path: not a page on the published site
         ext = ' rel="noopener" class="ext"' if href.startswith("http") else ""
         return keep(f'<a href="{html.escape(href)}"{ext}>{label}</a>')
@@ -75,6 +78,8 @@ class Rendered:
 
 def _split_row(line: str) -> list[str]:
     line = line.strip().strip("|")
+    if "`" not in line:
+        return [cell.strip() for cell in line.split("|")]
     cells, buf, in_code = [], [], False
     for ch in line:
         if ch == "`":
@@ -91,7 +96,7 @@ def _split_row(line: str) -> list[str]:
 _LIST_RE = re.compile(r"^(\s*)([-*]|\d+\.)\s+(.*)$")
 
 
-def _render_list(lines: list[str]) -> str:
+def _render_list(lines: list[str], render_inline) -> str:
     """Render a (possibly nested) list block from raw lines."""
     out: list[str] = []
     stack: list[tuple[int, str]] = []  # (indent, tag)
@@ -99,7 +104,7 @@ def _render_list(lines: list[str]) -> str:
         m = _LIST_RE.match(raw)
         if not m:  # continuation line of the previous item
             if out:
-                out[-1] = out[-1].removesuffix("</li>") + " " + inline(raw.strip()) + "</li>"
+                out[-1] = out[-1].removesuffix("</li>") + " " + render_inline(raw.strip()) + "</li>"
             continue
         indent, marker, body = len(m.group(1)), m.group(2), m.group(3)
         tag = "ol" if marker[0].isdigit() else "ul"
@@ -110,7 +115,7 @@ def _render_list(lines: list[str]) -> str:
                 out[-1] = out[-1].removesuffix("</li>")
             stack.append((indent, tag))
             out.append(f"<{tag}>")
-        out.append(f"<li>{inline(body)}</li>")
+        out.append(f"<li>{render_inline(body)}</li>")
     while stack:
         tag = stack.pop()[1]
         out.append(f"</{tag}>" + ("</li>" if stack else ""))
@@ -118,18 +123,7 @@ def _render_list(lines: list[str]) -> str:
 
 
 def render(md: str, *, demote_h1: bool = False, unlink_relative: bool = False) -> Rendered:
-    global _UNLINK
-    _UNLINK = unlink_relative
-    try:
-        return _render(md, demote_h1=demote_h1)
-    finally:
-        _UNLINK = False
-
-
-_UNLINK = False
-
-
-def _render(md: str, *, demote_h1: bool = False) -> Rendered:
+    render_inline = partial(inline, unlink_relative=True) if unlink_relative else inline
     lines = md.replace("\r\n", "\n").split("\n")
     out: list[str] = []
     toc: list[tuple[int, str, str]] = []
@@ -140,7 +134,7 @@ def _render(md: str, *, demote_h1: bool = False) -> Rendered:
 
     def flush() -> None:
         if para:
-            out.append(f"<p>{inline(' '.join(s.strip() for s in para))}</p>")
+            out.append(f"<p>{render_inline(' '.join(s.strip() for s in para))}</p>")
             para.clear()
 
     while i < len(lines):
@@ -184,7 +178,7 @@ def _render(md: str, *, demote_h1: bool = False) -> Rendered:
             if level in (2, 3):
                 toc.append((level, anchor, re.sub(r"[`*]", "", text)))
             out.append(
-                f'<h{level} id="{anchor}">{inline(text)}'
+                f'<h{level} id="{anchor}">{render_inline(text)}'
                 f'<a class="anchor" href="#{anchor}" aria-label="Link to this section">#</a></h{level}>'
             )
             i += 1
@@ -202,12 +196,12 @@ def _render(md: str, *, demote_h1: bool = False) -> Rendered:
             while i < len(lines) and lines[i].strip().startswith("|"):
                 rows.append(_split_row(lines[i]))
                 i += 1
-            thead = "".join(f'<th scope="col">{inline(c)}</th>' for c in header)
+            thead = "".join(f'<th scope="col">{render_inline(c)}</th>' for c in header)
             labels = [re.sub(r"[`*_]", "", c).strip() or f"Column {n + 1}" for n, c in enumerate(header)]
             body = "".join(
                 "<tr>" + "".join(
                     f'<td data-label="{html.escape(labels[n] if n < len(labels) else f"Column {n + 1}", quote=True)}">'
-                    f'<span class="cell-val">{inline(c)}</span></td>'
+                    f'<span class="cell-val">{render_inline(c)}</span></td>'
                     for n, c in enumerate(r)
                 ) + "</tr>"
                 for r in rows
@@ -223,7 +217,7 @@ def _render(md: str, *, demote_h1: bool = False) -> Rendered:
             while i < len(lines) and lines[i].strip().startswith(">"):
                 buf.append(lines[i].strip()[1:].strip())
                 i += 1
-            out.append(f"<blockquote><p>{inline(' '.join(buf))}</p></blockquote>")
+            out.append(f"<blockquote><p>{render_inline(' '.join(buf))}</p></blockquote>")
             continue
         if _LIST_RE.match(line):
             flush()
@@ -233,7 +227,7 @@ def _render(md: str, *, demote_h1: bool = False) -> Rendered:
             ):
                 buf.append(lines[i])
                 i += 1
-            out.append(_render_list(buf))
+            out.append(_render_list(buf, render_inline))
             continue
         para.append(line)
         i += 1

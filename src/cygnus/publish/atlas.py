@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from functools import lru_cache
 from html import escape
 from pathlib import Path
 
@@ -88,30 +89,32 @@ def extract_target_name(raw: str | None) -> str:
 def collect_sky_index(worktree: Path, active_lead_slugs: set[str]) -> tuple[dict[str, dict], dict[str, str | None]]:
     """Collect ICRS positions and identify records that refer to a single target."""
     index: dict[str, dict] = {}
-    resolutions = worktree / "docs/tier1_pack/NAME_RESOLUTIONS.json"
-    if resolutions.is_file():
-        for name, pos in json.loads(resolutions.read_text(encoding="utf-8")).items():
-            if pos.get("ok") and _ICRS.match(pos.get("frame") or ""):
-                target = slug(name)
-                index[target] = {"name": name, "slug": target, "ra": pos["ra_deg"], "dec": pos["dec_deg"],
-                                 "frame": pos["frame"], "kind": "known"}
+    path = worktree / "docs/tier1_pack/NAME_RESOLUTIONS.json"
+    resolutions = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    positions = {name: (pos["ra_deg"], pos["dec_deg"]) for name, pos in resolutions.items() if pos.get("ok")}
+    for name, (ra, dec) in positions.items():
+        frame = resolutions[name].get("frame") or ""
+        if _ICRS.match(frame):
+            target = slug(name)
+            index[target] = dict(name=name, slug=target, ra=ra, dec=dec, frame=frame, kind="known")
+
+    records = skyrecord.load_records(worktree)
+    problems = [problem for record in records for problem in skyrecord.validate(record, worktree, positions)]
+    if problems:
+        raise ValueError("invalid sky records:\n" + "\n".join(problems))
+    extra = {t["name"]: t for r in records for t in r["targets"] if t["name"] not in positions and "ra_deg" in t}
+    for name, pos in extra.items():
+        if _ICRS.match(pos["frame"]):
+            target = slug(name)
+            index.setdefault(target, dict(name=name, slug=target, ra=pos["ra_deg"], dec=pos["dec_deg"],
+                                          frame=f"{pos['frame']} ({pos['epoch']})", kind="survey"))
 
     campaign_targets: dict[str, str | None] = {}
-    if skyrecord.find_records(worktree):
-        records = skyrecord.collect(worktree)
-        for name, pos in records["extra_positions"].items():
-            if _ICRS.match(pos["frame"]):
-                target = slug(name)
-                index.setdefault(target, {"name": name, "slug": target, "ra": pos["ra_deg"], "dec": pos["dec_deg"],
-                                          "frame": f"{pos['frame']} ({pos['epoch']})", "kind": "survey"})
-        for record in records["records"]:
-            record_id = record["id"]
-            targets = record["targets"]
-            target = slug(targets[0]["name"]) if len(targets) == 1 else None
-            if target not in index or campaign_targets.get(record_id, target) != target:
-                target = None
-            # Keep ambiguous record IDs in the mapping to prevent a fallback by name.
-            campaign_targets[record_id] = target
+    for record in records:
+        record_id, targets = record["id"], record["targets"]
+        target = slug(targets[0]["name"]) if len(targets) == 1 else None
+        # An ambiguous ID must suppress the campaign-name fallback.
+        campaign_targets[record_id] = target if target in index and campaign_targets.get(record_id, target) == target else None
 
     for target in active_lead_slugs & index.keys():
         index[target]["kind"] = "lead"
@@ -141,7 +144,8 @@ def _galactic_segments(bounds: tuple[float, float, float, float]) -> list[list[t
     return segments
 
 
-def _base_plate(bounds: tuple[float, float, float, float]) -> list[str]:
+@lru_cache(maxsize=2)
+def _base_plate(bounds: tuple[float, float, float, float]) -> tuple[str, ...]:
     cx, cy, rx, ry = bounds
     parts = [f'<ellipse class="atlas-frame" cx="{cx}" cy="{cy}" rx="{rx}" ry="{ry}"/>']
     for lon in range(-135, 136, 45):
@@ -151,7 +155,7 @@ def _base_plate(bounds: tuple[float, float, float, float]) -> list[str]:
     for segment in _galactic_segments(bounds):
         coords = " ".join(f"{x:.2f},{y:.2f}" for x, y in segment)
         parts.append(f'<polyline class="atlas-galactic" points="{coords}"/>')
-    return parts
+    return tuple(parts)
 
 
 def _circle(x: float, y: float, radius: float, cls: str) -> str:

@@ -35,7 +35,8 @@ from typing import Any
 
 from ..config import scratch_dir
 from ..ledger import Ledger
-from .netio import fetch_to_file, md5_file, sha256_file
+from .netio import fetch_to_file, sha256_file
+from .netio import md5_file as md5_file
 
 _PACK_ROOT_NAME = "tier1_pack"
 
@@ -61,6 +62,16 @@ MANIFEST_FIELDS = [
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _checksums(path: Path) -> tuple[str, str]:
+    """Compute both manifest digests from the same read of the file."""
+    sha256, md5 = hashlib.sha256(), hashlib.md5()
+    with path.open("rb") as data:
+        for chunk in iter(lambda: data.read(1 << 20), b""):
+            sha256.update(chunk)
+            md5.update(chunk)
+    return sha256.hexdigest(), md5.hexdigest()
 
 
 def _short(v: Any, n: int = 240) -> str:
@@ -135,54 +146,43 @@ class PackBuilder:
         dest = svc_dir / dest_rel
 
         # Idempotency: already-staged file with matching ledger checksum is reused.
-        prior = self.ledger.products(service) if self.ledger else []
-        for row in prior:
-            if row["product_id"] != product_id:
-                continue
-            if row["checksum"] and dest.exists() and dest.stat().st_size > 0:
+        prior = self.ledger.get_product(service, product_id) if self.ledger else None
+        if prior is not None:
+            if prior["checksum"] and dest.exists() and dest.stat().st_size > 0:
                 try:
-                    if sha256_file(dest) == row["checksum"]:
+                    if sha256_file(dest) == prior["checksum"]:
                         mrow = self.register(
-                            service, product_id, path=dest, url=url, endpoint=endpoint,
-                            query=query, license_=license_ or row["license"] or "",
-                            extra=extra, note="reused from prior staged run (checksum match)",
+                            service, product_id, path=dest, url=url, endpoint=endpoint, query=query,
+                            license_=license_ or prior["license"] or "", extra=extra,
+                            note="reused from prior staged run (checksum match)",
                         )
                         self.log(service, f"REUSE (staged match): {product_id}")
                         return mrow
                 except OSError:
                     pass
-            break
-
-        for row in prior:
-            if row["product_id"] == product_id:
+            try:
+                ex = json.loads(prior["extra_json"] or "{}")
+            except Exception:  # noqa: BLE001 - damaged manifest metadata is ignored
                 ex = {}
-                try:
-                    ex = json.loads(row["extra_json"] or "{}")
-                except Exception:
-                    ex = {}
-                if ex.get("state") == "drive_only":
-                    mrow = self._row(
-                        service, product_id, dest_rel=dest_rel or (ex.get("dest_rel") or ""),
-                        state="drive_only", url=url or row["url"] or "",
-                        endpoint=endpoint, query=query, license_=license_ or row["license"] or "",
-                        extra=ex, sha256=row["checksum"],
-                        retrieved=row["retrieved_utc"],
-                        note="uploaded+verified previously; local copy removed (Drive hosts it)",
-                    )
-                    self._rows.setdefault(service, []).append(mrow)
-                    self.log(service, f"SKIP (drive_only): {product_id}")
-                    return mrow
-                break
+            if ex.get("state") == "drive_only":
+                mrow = self.record_row(
+                    service, product_id, dest_rel=dest_rel or (ex.get("dest_rel") or ""),
+                    state="drive_only", url=url or prior["url"] or "",
+                    endpoint=endpoint, query=query, license_=license_ or prior["license"] or "",
+                    extra=ex, sha256=prior["checksum"], retrieved=prior["retrieved_utc"],
+                    note="uploaded+verified previously; local copy removed (Drive hosts it)",
+                )
+                self.log(service, f"SKIP (drive_only): {product_id}")
+                return mrow
 
         # Budget guard on the expected size before starting.
         left = self.budget_left(service)
         if left is not None and size_hint is not None and size_hint > left:
-            mrow = self._row(
+            mrow = self.record_row(
                 service, product_id, dest_rel=dest_rel, state="excluded", url=url,
                 endpoint=endpoint, query=query, license_=license_, extra=extra,
                 note=f"would exceed service budget ({size_hint} > {left} bytes free); not fetched",
             )
-            self._rows.setdefault(service, []).append(mrow)
             self.log(service, f"EXCLUDE (budget): {product_id} size_hint={size_hint}")
             return mrow
 
@@ -194,32 +194,28 @@ class PackBuilder:
                 **fetch_kwargs,
             )
         except Exception as exc:  # noqa: BLE001 - record every failure per AGENTS.md
-            mrow = self._row(
+            mrow = self.record_row(
                 service, product_id, dest_rel=dest_rel, state="failed", url=url,
                 endpoint=endpoint, query=query, license_=license_, extra=extra,
                 note=f"fetch error: {type(exc).__name__}: {_short(exc, 500)}",
             )
-            self._rows.setdefault(service, []).append(mrow)
             self.log(service, f"FAIL: {product_id}: {type(exc).__name__}")
             return mrow
 
         path = Path(res["path"])
         if res["truncated"]:
-            mrow = self._row(
+            sha256, md5 = _checksums(path)
+            mrow = self.record_row(
                 service, product_id, dest_rel=dest_rel, state="failed", url=url,
                 endpoint=endpoint, query=query, license_=license_, extra=extra,
-                path=path, sha256=sha256_file(path), md5=md5_file(path), bytes_=res["bytes"],
+                path=path, sha256=sha256, md5=md5, bytes_=res["bytes"],
                 note=res["note"],
             )
-            self._rows.setdefault(service, []).append(mrow)
             self.log(service, f"TRUNCATED (cap): {product_id} at {res['bytes']} bytes")
             return mrow
 
-        mrow = self.register(
-            service, product_id, path=path, url=url, endpoint=endpoint, query=query,
-            license_=license_, extra=extra, note=res.get("note", ""),
-        )
-        return mrow
+        return self.register(service, product_id, path=path, url=url, endpoint=endpoint,
+                             query=query, license_=license_, extra=extra, note=res.get("note", ""))
 
     def register(
         self,
@@ -237,14 +233,12 @@ class PackBuilder:
         """Register an existing local file as a product; returns manifest row."""
         dest_rel = path.relative_to(self.pack_dir(service)).as_posix()
         bytes_ = path.stat().st_size
-        sha256 = sha256_file(path)
-        md5 = md5_file(path)
-        mrow = self._row(
+        sha256, md5 = _checksums(path)
+        mrow = self.record_row(
             service, product_id, dest_rel=dest_rel, state="local",
             url=url, endpoint=endpoint, query=query, license_=license_,
             extra=extra, path=path, sha256=sha256, md5=md5, bytes_=bytes_, note=note,
         )
-        self._rows.setdefault(service, []).append(mrow)
         self._svc_bytes[service] = self.bytes_used(service) + bytes_
         if self.ledger is not None:
             ex = dict(extra or {})
@@ -279,17 +273,23 @@ class PackBuilder:
         )
 
     # ------------------------------------------------------------- manifests
+    def record_row(self, service: str, product_id: str, **fields: Any) -> dict[str, Any]:
+        """Record a manifest row without registering it as a ledger product."""
+        row = self._row(service, product_id, **fields)
+        self._rows.setdefault(service, []).append(row)
+        return row
+
     def _row(
         self,
         service: str,
         product_id: str,
         *,
-        dest_rel: str,
         state: str,
-        url: str,
         endpoint: str,
-        query: str,
-        license_: str,
+        dest_rel: str = "",
+        url: str | None = None,
+        query: str = "",
+        license_: str = "",
         extra: dict[str, Any] | None = None,
         path: Path | None = None,
         bytes_: int | None = None,
@@ -312,7 +312,7 @@ class PackBuilder:
             "sha256": sha256 or "",
             "md5": md5 or "",
             "retrieved_utc": retrieved or now_iso(),
-            "url": _short(url, 900),
+            "url": _short(endpoint if url is None else url, 900),
             "endpoint": _short(endpoint, 900),
             "query": _short(query, 4800),
             "license": license_ or "",
@@ -325,39 +325,20 @@ class PackBuilder:
         return self._rows.get(service, [])
 
     def all_rows(self) -> list[dict[str, Any]]:
-        out: list[dict[str, Any]] = []
-        for svc in sorted(self._rows):
-            out.extend(self._rows[svc])
-        return out
+        return list(self._iter_rows())
+
+    def _iter_rows(self):
+        for service in sorted(self._rows):
+            yield from self._rows[service]
 
     def write_manifest(self, service: str) -> Path:
-        svc_dir = self.pack_dir(service)
-        rows = self.rows(service)
-        json_path = svc_dir / "MANIFEST.json"
-        csv_path = svc_dir / "MANIFEST.csv"
-        json_path.write_text(
-            json.dumps(rows, indent=1, ensure_ascii=True), encoding="utf-8"
-        )
-        with open(csv_path, "w", newline="", encoding="utf-8") as fh:
-            w = csv.DictWriter(fh, fieldnames=MANIFEST_FIELDS, quoting=csv.QUOTE_MINIMAL)
-            w.writeheader()
-            for r in rows:
-                clean = dict(r)
-                clean["query"] = clean["query"].replace("\n", " ").replace("\r", " ")
-                clean["url"] = clean["url"].replace("\n", " ")
-                w.writerow({k: clean.get(k, "") for k in MANIFEST_FIELDS})
-        return json_path
+        directory = self.pack_dir(service)
+        return _write_manifest_files(self.rows(service), directory.parent, directory.name, clean_url=True)
 
     def write_master(self, dest: str | Path | None = None) -> Path:
         out = Path(dest) if dest else self.root / "MASTER_MANIFEST.csv"
         out.parent.mkdir(parents=True, exist_ok=True)
-        with open(out, "w", newline="", encoding="utf-8") as fh:
-            w = csv.DictWriter(fh, fieldnames=MANIFEST_FIELDS, quoting=csv.QUOTE_MINIMAL)
-            w.writeheader()
-            for r in self.all_rows():
-                clean = dict(r)
-                clean["query"] = clean["query"].replace("\n", " ").replace("\r", " ")
-                w.writerow({k: clean.get(k, "") for k in MANIFEST_FIELDS})
+        _write_manifest_csv(out, self._iter_rows())
         return out
 
     def run_config_sha(self, payload: dict[str, Any]) -> str:
@@ -433,25 +414,23 @@ class PackBuilder:
 
 def ledger_products_csv(ledger: Ledger, dest: str | Path) -> Path:
     """Export the ledger products table as CSV for the Drive provenance copy."""
-    import io
-    import json as _json
-
     out = Path(dest)
     out.parent.mkdir(parents=True, exist_ok=True)
-    buf = io.StringIO()
-    w = csv.writer(buf, quoting=csv.QUOTE_MINIMAL)
-    heads = [
-        "id", "archive", "product_id", "url", "local_path", "checksum_sha256",
-        "license", "retrieved_utc", "last_seen_utc", "extra_json",
-    ]
-    w.writerow(heads)
-    for row in ledger.products():
-        w.writerow([
-            row["id"], row["archive"], row["product_id"], row["url"], row["local_path"],
-            row["checksum"], row["license"], row["retrieved_utc"], row["last_seen_utc"],
-            _json.dumps(_json.loads(row["extra_json"] or "{}"), sort_keys=True)[:4000],
-        ])
-    out.write_text(buf.getvalue(), encoding="utf-8")
+    fields = ("id", "archive", "product_id", "url", "local_path", "checksum", "license",
+              "retrieved_utc", "last_seen_utc")
+    header = ["checksum_sha256" if k == "checksum" else k for k in fields] + ["extra_json"]
+    tmp = out.with_name(f".{out.name}.tmp")
+    try:
+        with tmp.open("w", encoding="utf-8") as fh:
+            writer = csv.writer(fh)
+            writer.writerow(header)
+            for row in ledger.iter_products():
+                extra = json.dumps(json.loads(row["extra_json"] or "{}"), sort_keys=True)[:4000]
+                writer.writerow([*(row[key] for key in fields), extra])
+        tmp.replace(out)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return out
 
 
@@ -463,17 +442,25 @@ def _manifest_paths(pack_root: Path, pack_dir_name: str) -> tuple[Path, Path]:
     return d / "MANIFEST.json", d / "MANIFEST.csv"
 
 
-def _write_manifest_files(rows: list[dict[str, Any]], pack_root: Path, pack_dir_name: str) -> None:
+def _write_manifest_files(rows: list[dict[str, Any]], pack_root: Path, pack_dir_name: str, *,
+                          clean_url: bool = False) -> Path:
     jpath, cpath = _manifest_paths(pack_root, pack_dir_name)
     jpath.parent.mkdir(parents=True, exist_ok=True)
     jpath.write_text(json.dumps(rows, indent=1, ensure_ascii=True), encoding="utf-8")
-    with open(cpath, "w", newline="", encoding="utf-8") as fh:
-        w = csv.DictWriter(fh, fieldnames=MANIFEST_FIELDS, quoting=csv.QUOTE_MINIMAL)
-        w.writeheader()
-        for r in rows:
-            clean = dict(r)
-            clean["query"] = clean["query"].replace("\n", " ").replace("\r", " ")
-            w.writerow({k: clean.get(k, "") for k in MANIFEST_FIELDS})
+    _write_manifest_csv(cpath, rows, clean_url=clean_url)
+    return jpath
+
+
+def _write_manifest_csv(path: Path, rows, *, clean_url: bool = False) -> None:
+    with path.open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=MANIFEST_FIELDS, quoting=csv.QUOTE_MINIMAL)
+        writer.writeheader()
+        for row in rows:
+            clean = {k: row.get(k, "") for k in MANIFEST_FIELDS}
+            clean["query"] = row["query"].replace("\n", " ").replace("\r", " ")
+            if clean_url:
+                clean["url"] = row["url"].replace("\n", " ")
+            writer.writerow(clean)
 
 
 def verify_remote_upload(

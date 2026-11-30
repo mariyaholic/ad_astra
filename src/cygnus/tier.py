@@ -458,10 +458,7 @@ def deliver_handback(root, capsule, *, env, mode="auto", partial_attempts=None, 
             if mode == "drive":
                 return {**out, "ok": False, "error": f"{exc}. {DRIVE_ROUTE_HELP}"}
             route = None
-        areas = {"rclone": ("handbacks", "handback"), "gdrive": ("cloud_runs", "cloud_run"),
-                 "path": ("colab_runs", "colab_run")}
-        area, kind = (getattr(storage, "default_area_for", areas.get)(route.kind)
-                      or (None, None)) if route else (None, None)
+        area, kind = storage.default_area_for(route.kind) if route else (None, None)
         if route is not None and storage.AREA_WRITER.get(area) == route.kind:
             log = []
             folder = capsule.name if partial_attempts is None else f"{capsule.name}-partial-a{partial_attempts}"

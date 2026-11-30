@@ -142,6 +142,12 @@ def box_fit(t, y, tguess, dur_guess, half_window, search_hours=None, yerr=None):
     return out
 
 
+def _fit_lc(lc, mid, duration, half_window, **options):
+    errors = lc.col.get("PDCSAP_FLUX_ERR")
+    return box_fit(lc.t[lc.ok], lc.col["PDCSAP_FLUX"][lc.ok], mid, duration, half_window,
+                   yerr=errors[lc.ok] if errors is not None else None, **options)
+
+
 def alt_depths(lc: LC, tmid, dur, half_window):
     """Mean in-box residual under several detrendings, the event itself masked from each baseline."""
     from scipy.ndimage import median_filter
@@ -708,17 +714,14 @@ def vet(spec: dict, root: Path, *, neighbours: bool = True, pixels: bool = True,
     report["star"] = {"radius_rsun": rstar, "logg_cgs": logg, "mass_msun_from_logg": mstar, "source": "NASA Exoplanet Archive toi table"}
 
     # reference transit
-    ref = None
-    for pid, v in known.items():
-        for ep in v.get("epochs", []):
-            if ep.get("state") in ("recovered", "partial") and ref is None:
-                ref = (pid, ep["epoch_bjd"] + (ep.get("entry_offset_hours") or 0) / 24)
+    ref = next(((pid, ep["epoch_bjd"] + (ep.get("entry_offset_hours") or 0) / 24)
+                for pid, value in known.items() for ep in value.get("epochs", [])
+                if ep.get("state") in ("recovered", "partial")), None)
     half = lambda d: max(1.5 * d, d / 2 + 0.6)
     ref_fit = None
     if ref:
         lc = lcs[ref[0]]
-        ref_fit = box_fit(lc.t[lc.ok], lc.col["PDCSAP_FLUX"][lc.ok], ref[1], dur_cat_h / 24, half(dur_cat_h / 24),
-                          yerr=lc.col["PDCSAP_FLUX_ERR"][lc.ok] if "PDCSAP_FLUX_ERR" in lc.col else None)
+        ref_fit = _fit_lc(lc, ref[1], dur_cat_h / 24, half(dur_cat_h / 24))
         report["reference"] = {"product": ref[0], "sector": lc.sector, "fit": ref_fit}
     dur_ref_d = (ref_fit["duration_h"] if ref_fit else dur_cat_h) / 24
     t_ref = ref_fit["mid_bjd"] if ref_fit else None
@@ -740,9 +743,8 @@ def vet(spec: dict, root: Path, *, neighbours: bool = True, pixels: bool = True,
         label = f"E{i + 1}"
         echo(f"[vet] {cid} {label} S{lc.sector} BJD {e['guess_bjd']:.3f} ({len(e['members'])} screen candidates)")
         hw = half(dur_ref_d)
-        fit = box_fit(lc.t[lc.ok], lc.col["PDCSAP_FLUX"][lc.ok], e["guess_bjd"], dur_ref_d, hw,
-                      search_hours=max(1.0, e["span_h"] / 2 + dur_ref_d * 12),
-                      yerr=lc.col["PDCSAP_FLUX_ERR"][lc.ok] if "PDCSAP_FLUX_ERR" in lc.col else None)
+        fit = _fit_lc(lc, e["guess_bjd"], dur_ref_d, hw,
+                      search_hours=max(1.0, e["span_h"] / 2 + dur_ref_d * 12))
         ev = {"label": label, "product": e["product"], "sector": lc.sector, "camera": lc.camera, "ccd": lc.ccd,
               "given_by_hand": bool(e.get("given_by_hand")),
               "screen_candidates": len(e["members"]), "screen_span_h": e["span_h"], "max_aliases_allowed": e["max_allowed"],
@@ -846,23 +848,23 @@ def vet(spec: dict, root: Path, *, neighbours: bool = True, pixels: bool = True,
             f"{bad or 'none'}; nearest momentum dump {qn['nearest_momentum_dump_h'] and round(qn['nearest_momentum_dump_h'], 1)} h")
         # gap-edge + SAP/PDCSAP, in-sector ephemeris drift, and sinusoidal variability guards
         if dip:
-            fg = flank_gap_and_sap_guard(lc, tm, dur, fit["depth_ppm"], alts.get("SAP poly2"))
-            ev["flank_gap_sap"] = fg
-            ev["checks"]["Gap-edge and SAP/PDCSAP consistency"] = (fg["state"], fg["note"])
-            ed = ephemeris_drift_guard(lc, sibs, tm, dur, fit["depth_ppm"])
-            ev["ephemeris_drift"] = ed
-            ev["checks"]["In-sector known-TOI ephemeris drift"] = (ed["state"], ed["note"])
-            sv = sinusoidal_variability_guard(lc, sibs)
-            ev["sinusoidal_variability"] = sv
-            ev["checks"]["Sinusoidal variability (Lomb-Scargle)"] = (sv["state"], sv["note"])
+            guards = (
+                ("flank_gap_sap", "Gap-edge and SAP/PDCSAP consistency",
+                 flank_gap_and_sap_guard(lc, tm, dur, fit["depth_ppm"], alts.get("SAP poly2"))),
+                ("ephemeris_drift", "In-sector known-TOI ephemeris drift",
+                 ephemeris_drift_guard(lc, sibs, tm, dur, fit["depth_ppm"])),
+                ("sinusoidal_variability", "Sinusoidal variability (Lomb-Scargle)",
+                 sinusoidal_variability_guard(lc, sibs)),
+            )
+            for key, name, result in guards:
+                ev[key] = result
+                ev["checks"][name] = result["state"], result["note"]
         # gaia neighbours
         gn = gaia_neighbours(root, cid, float(tgt["ra_deg"]), float(tgt["dec_deg"]), max(fit["depth_ppm"], 1.0))
         ev["gaia_neighbours"] = gn
-        if not dip:
-            pass
-        elif gn["state"] != "done":
-            ev["checks"]["Gaia neighbours able to mimic the depth"] = (gn["state"], gn["note"])
-        else:
+        if dip and gn["state"] != "done":
+            ev["checks"]["Gaia neighbours able to mimic the depth"] = gn["state"], gn["note"]
+        elif dip:
             cap = gn["capable"]
             ev["checks"]["Gaia neighbours able to mimic the depth"] = (
                 "passed" if not cap else "inconclusive",
@@ -884,18 +886,15 @@ def vet(spec: dict, root: Path, *, neighbours: bool = True, pixels: bool = True,
         if neighbours:
             try:
                 nb = neighbour_lcs(lc.ra, lc.dec, lc.sector, lc.camera, lc.ccd, tgt["tic"], scratch)
-                rows = []
                 for n in nb:
                     if "lc" not in n:
-                        rows.append(n)
                         continue
                     nlc = n.pop("lc")
                     em = empirical(nlc, {"PDCSAP": nlc.col["PDCSAP_FLUX"], "SAP": nlc.col["SAP_FLUX"]}, tm, dur, hw, [tm], n=150)
                     n.update(pdcsap_shift_ppm=(em["PDCSAP"]["event"] or 0) * 1e6 if em["PDCSAP"]["event"] is not None else None,
                              pdcsap_z=em["PDCSAP"]["z"], sap_z=em["SAP"]["z"])
-                    rows.append(n)
-                ev["neighbours"] = rows
-                zs = [r for r in rows if r.get("pdcsap_z") is not None]
+                ev["neighbours"] = nb
+                zs = [r for r in nb if r.get("pdcsap_z") is not None]
                 dips = [r for r in zs if r["pdcsap_z"] <= -4 or (r.get("sap_z") or 0) <= -4]
                 ev["checks"]["Common mode (same camera/CCD)"] = (
                     "not_tested" if not zs else "failed" if len(dips) >= 2 else "inconclusive" if dips else "passed",
@@ -940,22 +939,22 @@ def vet(spec: dict, root: Path, *, neighbours: bool = True, pixels: bool = True,
             + (f"{len(sig)} with a ≥4σ dip: " + ", ".join(f"P {r_['period_days']:.2f} d {r_['secondary_depth_ppm']:.0f}±{r_['err_ppm']:.0f} ppm" for r_ in sig[:4])
                if sig else (f"no ≥4σ dip; median 1σ limit {np.median([r_['err_ppm'] for r_ in rows]):.0f} ppm" if rows else "")))
 
-    # difference images per sector
-    for pid, (path, labs) in tpf_cache.items():
+    event_by_label = {ev["label"]: ev for ev in report["events"]}
+    for path, labs in tpf_cache.values():
         try:
             di = difference_image(path, float(tgt["ra_deg"]), float(tgt["dec_deg"]), labs)
         except Exception as exc:
             for lab, *_ in labs:
-                ev = next((x for x in report["events"] if x["label"] == lab), None)
+                ev = event_by_label.get(lab)
                 if ev:
                     ev["checks"]["Difference-image centroid"] = ("inconclusive", f"difference image failed: {repr(exc)[:150]}")
             continue
         for lab, *_ in labs:
             r = di["events"].get(lab, {})
             if lab == "REF":
-                report["reference"]["difference_image"] = {k: v for k, v in r.items()}
+                report["reference"]["difference_image"] = dict(r)
                 continue
-            ev = next(x for x in report["events"] if x["label"] == lab)
+            ev = event_by_label[lab]
             ev["difference_image"] = {**r, "target_pixel_xy": di["target_pixel_xy"], "aperture": di["aperture"]}
             if r.get("state") != "done":
                 ev["checks"]["Difference-image centroid"] = (r.get("state", "inconclusive"), r.get("note", ""))
@@ -967,7 +966,6 @@ def vet(spec: dict, root: Path, *, neighbours: bool = True, pixels: bool = True,
             # a small offset passes; a large one fails only when the bootstrap makes it significant; a large but
             # insignificant offset (a noisy stamp) is inconclusive, not passed
             state = difference_image_localization_state(off, s)
-            refd = (report.get("reference") or {}).get("difference_image") or di["events"].get("REF") or {}
             ev["checks"]["Difference-image centroid"] = (
                 state, f"difference-image centroid {off:.1f}″ from the out-of-transit centroid ({(s or 0):.1f}σ bootstrap); "
                        f"{r['offset_from_target_arcsec']:.1f}″ from the catalogue position; "

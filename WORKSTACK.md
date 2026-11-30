@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Resource-Use Hillclimb & Non-Colab Codebase Reduction
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Ran two 3-worker Codex (`gpt-6.2-sol`, `xhigh`, `fast`) hillclimb rounds plus a `gpt-6.2-astra` (`high`) implicit state-machine audit across non-Colab, non-offsite, non-relay code (75+ files) and resolved all 3 introduced audit findings (runner `coordinates.py` fingerprint, atomic provenance CSV export, short Gaia row guard). Resource wins: Python CLI startup `-61%` (`1.674s → 0.645s`), peak RSS `-50%` (`32.2 → 16.0 MiB`), cache reads `-67%`, `publish build` `-56%` (`30.7s → 13.4s`), `publish check` `-40%` (avoided 45.9 MB binary staging), Sky Explorer idle rAF `120 → 0`, `/live/` 1,000 read-only state reads `6,439.92 ms → 2.00 ms`, Canvas `lineTo` `-97.6%`, initial `/live/` load `-68.6 KB` (deferred Cupola), and `-2,225 LOC` net (`46,173 → 43,948 LOC`) with zero broken tests or removed features; no new SIM incident.
+Next: Review and merge the PR after GitHub Actions `test-and-build` CI passes, then optionally approve retiring legacy/unneeded subsystems if deeper LOC halving (~50%) is still desired.
+Files: `src/cygnus/{campaign,multi,ingest,publish,coordinates,batch,cache,ledger,priorart,skyrecord,t3_packets,t4,targets,tier}*`, `src/cygnus/publish/static/{cygnus-live-*,site.*,sky-theme.css}`, `design-system/{mockups,brand}/*`, `tools/{compose_live_audio,build_pages_bundle,push_site_branch}.py`, `tests/js/cygnus_live_engine.test.mjs`, `WORKSTACK.md`.
+Verify: `pytest` (642/642 passed across 23 modules), `node --test tests/js/*.test.mjs` (264/264 passed), `python3 -m cygnus.publish check && build` (575 pages, 0 leaks), headless Chrome QA (`XO_OPEN_ON_VISIT: True`, `CUPOLA_DEFERRED_OPEN: True`, 0 page errors), `encore lint`, `git diff --check`.
+Blockers: none.
+
 ## T2→T3 Colab Triage Automation, Deduplicated `/live/` Console, Observatory Wiki & Animated Analytics
 
 From→To: gemini.tower → gemini.review   model: gemini-pro

@@ -1,17 +1,4 @@
-"""Build the offline sky explorer bundle in design-system/mockups/explorer/.
-
-Inputs, all recorded files:
-
-* target positions      docs/tier1_pack/NAME_RESOLUTIONS.json   (project, CDS Sesame)
-* study footprints      docs/tier1_pack/MASTER_MANIFEST.csv     (project; parsed from each query as recorded)
-* target categories     docs/tier1_pack/RUN_CONFIG.json         (project)
-* analyses              every sky_record.json under campaigns/ and reports/ (cygnus.skyrecord)
-* background sky, star fields, planet parameters, survey images: data/ (see fetch_sky_data.py and
-  data/PROVENANCE.json)
-
-Queries with an unknown footprint appear in the request list.
-Run with python design-system/mockups/build_explorer.py.
-"""
+"""Build the Sky Explorer from recorded archive inputs and sky records."""
 
 from __future__ import annotations
 
@@ -20,7 +7,6 @@ import html
 import json
 import math
 import re
-import shutil
 from pathlib import Path
 
 import numpy as np
@@ -28,6 +14,7 @@ import numpy as np
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from cygnus import skyrecord  # noqa: E402
+from cygnus.publish.atlas import slug  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 WT = HERE.parents[1]
@@ -127,10 +114,6 @@ CONSTELLATION_POLYLINES = {
 }
 
 
-def slug(name: str) -> str:
-    return re.sub(r"-+", "-", "".join(c.lower() if c.isalnum() else "-" for c in name)).strip("-")
-
-
 def fnum(v):
     try:
         x = float(v)
@@ -139,7 +122,7 @@ def fnum(v):
         return None
 
 
-# ------------------------------------------------------------------ background sky
+# background sky
 def load_bsc() -> tuple[list, list, list]:
     stars, by_const = [], {}
     hr_to_idx: dict[int, int] = {}
@@ -192,7 +175,19 @@ def load_density() -> list:
     return out
 
 
-# ------------------------------------------------------------------ footprints
+# footprints
+def cone(ra, dec, radius, what):
+    return {"shape": "circle", "ra": ra, "dec": dec, "r": radius, "what": what}
+
+
+def box(ra, dec, width, height, what):
+    return {"shape": "box", "ra": ra, "dec": dec, "w": width, "h": height, "what": what}
+
+
+def cone_label(fields):
+    return f"{fields.get('obs_collection', '')} {fields.get('dataproduct_type', '')} cone".strip()
+
+
 def parse_footprint(row: dict, anchors: dict) -> dict | None:
     """Return the sky shape a manifest row's recorded query covered, or None when not position-bounded."""
     q, pid = row["query"], row["product_id"]
@@ -200,54 +195,47 @@ def parse_footprint(row: dict, anchors: dict) -> dict | None:
         qj = json.loads(q) if q.strip().startswith("{") else {}
     except json.JSONDecodeError:
         qj = {}
-    filt = qj.get("filters", {}) if isinstance(qj.get("filters"), dict) else {}
-    if "coordinates" in filt and "radius_deg" in filt:
-        (ra, dec), r = filt["coordinates"], float(filt["radius_deg"])
-        what = f"{filt.get('obs_collection', '')} {filt.get('dataproduct_type', '')} cone".strip()
-        return {"shape": "circle", "ra": ra, "dec": dec, "r": r, "what": what}
+    filt = qj.get("filters")
+    if isinstance(filt, dict) and "coordinates" in filt and "radius_deg" in filt:
+        return cone(*filt["coordinates"], float(filt["radius_deg"]), what=cone_label(filt))
     if "resolved_ra_dec" in qj and "size_px" in qj:  # TESScut: 21 arcsec pixels
-        ra, dec = qj["resolved_ra_dec"]
-        s = qj["size_px"] * 21.0 / 3600
-        return {"shape": "box", "ra": ra, "dec": dec, "w": s, "h": s, "what": f"TESS FFI cutout, sector {qj.get('sector')}, {qj['size_px']} px"}
+        size = qj["size_px"] * 21.0 / 3600
+        return box(*qj["resolved_ra_dec"], size, size, f"TESS FFI cutout, sector {qj.get('sector')}, {qj['size_px']} px")
     if isinstance(qj.get("radius_deg"), (int, float)) and "resolved_ra_dec" in qj:
-        ra, dec = qj["resolved_ra_dec"]
-        return {"shape": "circle", "ra": ra, "dec": dec, "r": float(qj["radius_deg"]),
-                "what": f"{qj.get('obs_collection', '')} {qj.get('dataproduct_type', '')} cone".strip()}
+        return cone(*qj["resolved_ra_dec"], float(qj["radius_deg"]), what=cone_label(qj))
     m = re.search(r"CIRCLE\('(?:ICRS|J2000)',\s*([-\d.]+),\s*([-\d.]+),\s*([-\d.]+)\)", q)
     if m:
         what = "Gaia DR3 source cone" if row["service"] == "gaia" else "AllWISE source cone"
-        return {"shape": "circle", "ra": float(m.group(1)), "dec": float(m.group(2)), "r": float(m.group(3)), "what": what}
+        return cone(*map(float, m.groups()), what=what)
     m = re.search(r"position=([-\d.]+) ([-\d.]+), survey='([^']+)'.*size=([\d.]+)deg", row["url"])
     if m:
         s = float(m.group(4))
-        return {"shape": "box", "ra": float(m.group(1)), "dec": float(m.group(2)), "w": s, "h": s, "what": f"SkyView {m.group(3)} cutout"}
+        return box(float(m.group(1)), float(m.group(2)), s, s, f"SkyView {m.group(3)} cutout")
     m = re.search(r"within ([\d.]+) deg", q)
     if m and row["service"] == "irsa":
         fname = re.search(r"ztf_lc_(.+?)_\d+as", pid)
         a = anchors.get(fname.group(1).replace("_", " ")) if fname else None
         if a:
-            return {"shape": "circle", "ra": a[0], "dec": a[1], "r": float(m.group(1)), "what": "ZTF light-curve cone"}
+            return cone(*a, float(m.group(1)), "ZTF light-curve cone")
     m = re.search(r"([\d.]+)x([\d.]+) deg box around Sesame-resolved (.+?) \(", q)
     if m and m.group(3) in anchors:
-        a = anchors[m.group(3)]
-        return {"shape": "box", "ra": a[0], "dec": a[1], "w": float(m.group(1)), "h": float(m.group(2)), "what": "Legacy Surveys brick search box"}
+        return box(*anchors[m.group(3)], float(m.group(1)), float(m.group(2)), "Legacy Surveys brick search box")
     m = re.search(r"tractor_dr\d+_\w+?_(\d{4})([pm])(\d{3})$", pid)
     if m:  # Legacy Surveys brick names encode the brick centre; bricks are nominally 0.25 deg square
         dec = int(m.group(3)) / 10 * (1 if m.group(2) == "p" else -1)
-        return {"shape": "box", "ra": int(m.group(1)) / 10, "dec": dec, "w": 0.25, "h": 0.25,
-                "what": "Legacy Surveys Tractor brick (centre from brick name, nominal 0.25° square)"}
+        return box(int(m.group(1)) / 10, dec, 0.25, 0.25,
+                   "Legacy Surveys Tractor brick (centre from brick name, nominal 0.25° square)")
     m = re.search(r"Sesame-resolved (.+?); pixscale ([\d.]+) as; (?:size )?(\d+) px", q)
     if m and m.group(1) in anchors:
-        a = anchors[m.group(1)]
         s = float(m.group(2)) * int(m.group(3)) / 3600
-        return {"shape": "box", "ra": a[0], "dec": a[1], "w": s, "h": s, "what": "Legacy Surveys image cutout"}
+        return box(*anchors[m.group(1)], s, s, "Legacy Surveys image cutout")
     return None
 
 
-def target_of(row: dict, names: list[str]) -> str | None:
+def target_of(row: dict, ranked_names: list[str]) -> str | None:
     ex = json.loads(row["extra_json"] or "{}")
     blob = " ".join(str(ex.get(k, "")) for k in ("tag", "field", "field_name", "target")) + " " + row["product_id"] + " " + row["query"]
-    for n in sorted(names, key=len, reverse=True):
+    for n in ranked_names:
         if re.search(r"(?<![\w-])" + re.escape(n) + r"(?![\w-])", blob) or n.replace(" ", "_") in row["product_id"]:
             return n
     return None
@@ -259,7 +247,7 @@ def sep_deg(a, b) -> float:
     return math.degrees(math.acos(max(-1, min(1, c))))
 
 
-# ------------------------------------------------------------------ renditions
+# renditions
 STAR_KEYS = ("st_teff", "st_rad", "st_mass", "sy_dist", "st_met", "st_logg", "st_age", "st_lum", "st_rotp", "st_vsin")
 
 
@@ -273,16 +261,9 @@ def ref_label(refstr: str) -> str:
     def accent(m: re.Match) -> str:
         return unicodedata.normalize("NFC", m.group(1).lower() + _ACCENT[m.group(2)])
 
-    # accented letters are glued to their word: L_OACUTE_PEZ -> Lópe z pieces joined without spaces
     t = re.sub(r"_?(?:AMP_)?([A-Z])(ACUTE|GRAVE|UML|TILDE|CIRC|CEDIL)_?", lambda m: "|" + accent(m) + "|", refstr)
-    t = t.replace("|", "\u2063")  # invisible separator marks the glue points
-    words = [w for w in re.split(r"_+", t) if w]
-    out = []
-    for w in words:
-        parts = w.split("\u2063")
-        word = "".join(parts)
-        out.append(word if word.isdigit() else word[:1].upper() + word[1:].lower())
-    text = " ".join(out)
+    words = [word.replace("|", "") for word in re.split(r"_+", t) if word]
+    text = " ".join(word[:1].upper() + word[1:].lower() for word in words)
     return re.sub(r"\bEt Al\b", "et al.", text)
 
 
@@ -396,20 +377,38 @@ def planets_by_host() -> dict:
     return out
 
 
-def field_stars(name: str) -> dict | None:
-    f = DATA / f"field_{slug(name)}.csv"
-    if not f.exists():
+FIELD_COLUMNS = ("ra", "dec", "g", "bp_rp")
+
+
+def field_stars(name: str, *, central: bool = True) -> dict | None:
+    path = DATA / f"field_{slug(name)}.csv"
+    if not path.exists():
         return None
-    ra, dec, g, c, t = [], [], [], [], []
-    rows = list(csv.DictReader(f.open(encoding="utf-8")))
-    for r in rows:
-        ra.append(round(float(r["ra"]), 6))
-        dec.append(round(float(r["dec"]), 6))
-        g.append(round(float(r["g"]), 2))
-        c.append(None if not r["bp_rp"] else round(float(r["bp_rp"]), 3))
-        t.append(None if not r["teff_gspphot"] else round(float(r["teff_gspphot"])))
-    return {"ra": ra, "dec": dec, "g": g, "bp_rp": c, "teff": t, "plx": [fnum(r["parallax"]) for r in rows],
-            "pmra": [fnum(r["pmra"]) for r in rows], "pmdec": [fnum(r["pmdec"]) for r in rows]}
+    with path.open(encoding="utf-8", newline="") as stream:
+        reader = csv.reader(stream)
+        header = next(reader, None)
+        field = {key: [] for key in FIELD_COLUMNS}
+        if central:
+            field.update(teff=[], plx=[], pmra=[], pmdec=[])
+        if header is None:
+            return field
+        ra, dec, g, color = (header.index(key) for key in FIELD_COLUMNS)
+        if central:
+            teff, plx, pmra, pmdec = map(header.index, ("teff_gspphot", "parallax", "pmra", "pmdec"))
+        for row in reader:
+            if not row:
+                continue
+            field["ra"].append(round(float(row[ra]), 6))
+            field["dec"].append(round(float(row[dec]), 6))
+            field["g"].append(round(float(row[g]), 2))
+            col = lambda idx: row[idx] if idx < len(row) else ""
+            field["bp_rp"].append(round(float(col(color)), 3) if col(color) else None)
+            if central:
+                field["teff"].append(round(float(col(teff))) if col(teff) else None)
+                field["plx"].append(fnum(col(plx)))
+                field["pmra"].append(fnum(col(pmra)))
+                field["pmdec"].append(fnum(col(pmdec)))
+    return field
 
 
 def central_star(fs: dict, pos: tuple) -> dict | None:
@@ -452,13 +451,12 @@ def plot_svg(pd: dict) -> str:
     label = html.escape(pd["label"], quote=True)
     plot_type = pd["type"]
     if plot_type == "timeseries":
-        bx, by = zip(*pd["bins"])
+        bins = pd["bins"]
+        _, by = zip(*bins)
+        series = [("pts", bins)]
         t0, t1 = pd["t_range"]
         lo, hi = min(by), max(by)
         pad = (hi - lo) * 0.08 or 0.001
-
-        def body(X, Y, ml, mt):
-            return '<path class="pts" d="' + "".join(f"M{X(a) - ml:.1f} {Y(b) - mt:.1f}h0.01" for a, b in zip(bx, by)) + '"/>'
 
         w, h = 720, 230
         xlim = (t0 - 0.3, t1 + 0.3)
@@ -474,19 +472,21 @@ def plot_svg(pd: dict) -> str:
         lo, hi = float(np.percentile(fl, 0.5)), float(np.percentile(fl, 99.5))
         pad = (hi - lo) * 0.1 or 0.001
 
-        def body(X, Y, ml, mt):
-            out = ""
-            if pd.get("veto_phase"):
-                v = pd["veto_phase"] * pd["period_days"] * 24
-                out += f'<rect class="veto" x="{X(-v) - ml:.1f}" y="0" width="{X(v) - X(-v):.1f}" height="400"/>'
-            out += '<path class="raw" d="' + "".join(f"M{X(a) - ml:.1f} {Y(b) - mt:.1f}h0.01" for a, b in raw) + '"/>'
-            out += '<path class="pts pts-bin" d="' + "".join(f"M{X(a) - ml:.1f} {Y(b) - mt:.1f}h0.01" for a, b in bins) + '"/>'
-            return out
-
+        series = [("raw", raw), ("pts pts-bin", bins)]
         w, h = 440, 250
         xlim = (-win, win)
         xt = [v for v in range(-int(win), int(win) + 1) if v % 2 == 0]
         xl, xunit = "Hours from mid-transit (declared ephemeris)", "h"
+
+    def body(X, Y, ml, mt):
+        parts = []
+        if plot_type != "timeseries" and pd.get("veto_phase"):
+            v = pd["veto_phase"] * pd["period_days"] * 24
+            parts.append(f'<rect class="veto" x="{X(-v) - ml:.1f}" y="0" width="{X(v) - X(-v):.1f}" height="400"/>')
+        for style, points in series:
+            path = "".join(f"M{X(x) - ml:.1f} {Y(y) - mt:.1f}h0.01" for x, y in points)
+            parts.append(f'<path class="{style}" d="{path}"/>')
+        return "".join(parts)
 
     ylim = (lo - pad, hi + pad)
     yt = [round(v, 3) for v in np.linspace(lo, hi, 4)]
@@ -533,7 +533,7 @@ def deduplicate_records(by_target: dict[str, list[dict]]) -> tuple[list[dict], d
     return pool, refs_by_target
 
 
-# ------------------------------------------------------------------ build
+# build
 def map_metadata(root: Path) -> tuple[dict, dict]:
     """Public active dossiers and newest dated tier audit, never a confidence rank."""
     featured, tiers = {}, {}
@@ -552,15 +552,18 @@ def map_metadata(root: Path) -> tuple[dict, dict]:
             if name:
                 featured[slug(name)] = {'evidence': record.get('evidence_level'),
                                         'url': f"candidates/{record['candidate_id']}/"}
-    audits = []
     for path in (root / 'docs/colab_runs').glob('*/TIER_MARKS.json'):
         audit = json.loads(path.read_text(encoding='utf-8'))
-        if audit.get('schema') == 'cygnus.colab_tier_audit/1':
-            audits.append(audit)
-    for audit in sorted(audits, key=lambda a: (a['source_utc'], a['run'])):
+        if audit.get('schema') != 'cygnus.colab_tier_audit/1':
+            continue
+        order = audit['source_utc'], audit['run']
         for cid, row in audit['targets'].items():
-            tiers[slug(cid)] = {'tier': row['tier'], 'run_at': row.get('run_at'),
-                                'run': audit['run'], 'source_utc': audit['source_utc'],
+            key = slug(cid)
+            previous = tiers.get(key)
+            if previous and order < (previous['source_utc'], previous['run']):
+                continue
+            tiers[key] = {'tier': row['tier'], 'run_at': row.get('run_at'),
+                                'run': order[1], 'source_utc': order[0],
                                 'blockers': row.get('blockers', [])}
     return featured, tiers
 
@@ -575,6 +578,11 @@ def map_group(target: dict, featured: dict, tiers: dict) -> str:
     if target.get('system') or target.get('cat') in ('bench', 'field', 'tess'):
         return 'known'
     return 'tested' if target.get('status') == 'analysed' else 'other'
+
+
+def write_changed(path: Path, data: bytes) -> None:
+    if not path.is_file() or path.read_bytes() != data:
+        path.write_bytes(data)
 
 
 def build() -> None:
@@ -595,25 +603,28 @@ def build() -> None:
                    else "bench" if n in cfg["bench_object_names"] else "other",
                    "patches": {}, "unshaped": [], "counts": {}} for n in names}
     unassigned = []
+    ranked_names = sorted(names, key=len, reverse=True)
     for row in rows:
         fp = parse_footprint(row, anchors)
-        t = target_of(row, names)
+        t = target_of(row, ranked_names)
         if t is None and fp:  # attach by position when the row names no target
             near = min(names, key=lambda n: sep_deg(anchors[n], (fp["ra"], fp["dec"])))
             t = near if sep_deg(anchors[near], (fp["ra"], fp["dec"])) < max(0.1, fp.get("r", fp.get("w", 0))) else None
+        service, product, state = (row[key] for key in ("service", "product_id", "state"))
+        if t is None or fp is None:
+            requests = unassigned if t is None else targets[t]["unshaped"]
+            requests.append({"svc": service, "id": product, "state": state})
         if t is None:
-            unassigned.append({"svc": row["service"], "id": row["product_id"], "state": row["state"]})
             continue
         T = targets[t]
-        T["counts"][row["state"]] = T["counts"].get(row["state"], 0) + 1
+        T["counts"][state] = T["counts"].get(state, 0) + 1
         if fp is None:
-            T["unshaped"].append({"svc": row["service"], "id": row["product_id"], "state": row["state"]})
             continue
-        key = (row["service"], fp["shape"], round(fp["ra"], 5), round(fp["dec"], 5), round(fp.get("r", fp.get("w", 0)), 6), fp["what"])
-        p = T["patches"].setdefault(key, {"svc": row["service"], **{k: (round(v, 7) if isinstance(v, float) else v) for k, v in fp.items()},
+        key = (service, fp["shape"], round(fp["ra"], 5), round(fp["dec"], 5), round(fp.get("r", fp.get("w", 0)), 6), fp["what"])
+        p = T["patches"].setdefault(key, {"svc": service, **{k: (round(v, 7) if isinstance(v, float) else v) for k, v in fp.items()},
                                           "products": [], "states": {}})
-        p["products"].append(row["product_id"])
-        p["states"][row["state"]] = p["states"].get(row["state"], 0) + 1
+        p["products"].append(product)
+        p["states"][state] = p["states"].get(state, 0) + 1
 
     # analyses: every sky_record.json in the worktree (cygnus.skyrecord), no per-target code
     col = skyrecord.collect(WT)
@@ -622,24 +633,25 @@ def build() -> None:
                       "frame": f"{pos['frame']} ({pos['epoch']})", "resolver": pos["position_source"], "cat": "analysis",
                       "patches": {}, "unshaped": [], "counts": {}}
         anchors[n] = (pos["ra_deg"], pos["dec_deg"])
-    field_prov = {k: v for k, v in prov.items() if k.startswith("field_")}
     featured, tiers = map_metadata(WT)
     records_pool, refs_by_target = deduplicate_records(col["by_target"])
+    encode = json.JSONEncoder(ensure_ascii=False, separators=(",", ":")).encode
     out_targets = []
     for n, T in targets.items():
         T["patches"] = sorted(T["patches"].values(), key=lambda p: -(p.get("r") or p.get("w") or 0))
-        fs = field_stars(n)
+        find_central = T["cat"] in ("tess", "bench") and not re.match(r"(NGC|M)\s?\d", n)
+        fs = field_stars(n, central=find_central)
         if fs:
             fn = f"data/fields/{T['id']}.json"
-            (OUT / fn).write_text(json.dumps({k: fs[k] for k in ("ra", "dec", "g", "bp_rp")}, separators=(",", ":")), encoding="utf-8")
-            fp_ = field_prov.get(f"field_{slug(n)}.csv", {})
+            write_changed(OUT / fn, encode({k: fs[k] for k in FIELD_COLUMNS}).encode())
+            fp_ = prov.get(f"field_{T['id']}.csv", {})
             T["field"] = {"file": fn, "n": len(fs["ra"]), "radius": fp_.get("radius_deg"), "gmax": fp_.get("g_max"),
                           "query": fp_.get("query"), "retrieved": fp_.get("retrieved_utc")}
-            if T["cat"] in ("tess", "bench") and not re.match(r"(NGC|M)\s?\d", n):
+            if find_central:
                 T["central"] = central_star(fs, anchors[n])
         img = DATA / "fields" / f"{T['id']}.jpg"
         if img.exists():
-            shutil.copyfile(img, OUT / "img" / img.name)
+            write_changed(OUT / "img" / img.name, img.read_bytes())
             ip = prov.get(f"fields/{img.name}", {})
             T["image"] = {"file": f"img/{img.name}", "fov": ip.get("fov_deg"), "source": ip.get("source"), "terms": ip.get("terms"),
                           "retrieved": ip.get("retrieved_utc")}
@@ -674,8 +686,9 @@ def build() -> None:
         "record_count": len(col["records"]),
         "services": SVC, "stars": stars, "consts": consts, "const_lines": const_lines, "mw": load_density(), "targets": out_targets,
     }
-    (OUT / "data" / "sky.json").write_text(json.dumps(sky, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    shutil.copyfile(WT / 'src/cygnus/publish/static/sky-theme.css', OUT / 'sky-theme.css')
+    write_changed(OUT / "data/sky.json", encode(sky).encode())
+    theme = WT / "src/cygnus/publish/static/sky-theme.css"
+    write_changed(OUT / theme.name, theme.read_bytes())
     np_ = sum(len(t["patches"]) for t in out_targets)
     print(f"targets {len(out_targets)}, patches {np_}, unshaped {sum(len(t['unshaped']) for t in out_targets)}, "
           f"unassigned {len(unassigned)}, stars {len(stars)}, mw cells {len(sky['mw'])}")

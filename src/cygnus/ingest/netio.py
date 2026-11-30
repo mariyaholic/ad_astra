@@ -34,6 +34,7 @@ import requests
 
 from ..config import scratch_dir
 from ..fileio import atomic_write_json
+from ..fileio import sha256_file as sha256_file
 from ..throttle import file_lock
 
 USER_AGENT = (
@@ -191,15 +192,6 @@ def retry_delay(attempt: int, retry_after: str | None = None) -> float:
     return min(90.0, 3.0 * attempt * attempt)
 
 
-def sha256_file(path: str | Path) -> str:
-    """Streaming SHA-256 (matches ledger.file_sha256)."""
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def md5_file(path: str | Path) -> str:
     """Streaming MD5 — used to compare uploads against the rclone/Drive mirror."""
     h = hashlib.md5()
@@ -227,14 +219,10 @@ def fetch_to_file(
     max_retries: int = 5,
     sess: requests.Session | None = None,
 ) -> dict[str, Any]:
-    """Stream ``url`` to ``dest`` via GET or POST, resumable and bounded.
+    """Stream a bounded GET or POST to a .part file and resume GET via Range.
 
-    Writes to ``dest + '.part'`` (reusing an existing partial via Range when
-    the server honours it) and atomically renames on success. Returns a dict:
-
-    ``url, path, bytes, resumed, truncated, http_status, note``.
-
-    Raises :class:`requests.RequestException` after ``max_retries`` attempts.
+    Atomically move the payload into place and return the URL, path, byte count,
+    resume/truncation flags, HTTP status and note.
     """
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -245,22 +233,19 @@ def fetch_to_file(
     wait(url)                      # parallel batch jobs share a per-host request rate
 
     headers = requests.structures.CaseInsensitiveDict(headers or {})
-    resumed = part.exists() and part.stat().st_size > 0 and method.upper() == "GET"
+    method = method.upper()
+    resumed = part.exists() and part.stat().st_size > 0 and method == "GET"
+    def finalize(total, resumed, truncated, status, note):
+        os.replace(part, dest)
+        return {"url": url, "path": str(dest), "bytes": total, "resumed": resumed,
+                "truncated": truncated, "http_status": status, "note": note}
+
     done_bytes = part.stat().st_size if resumed else 0
     if resumed and max_bytes is not None and done_bytes >= max_bytes:
         if done_bytes > max_bytes:
             with part.open("r+b") as fh:
                 fh.truncate(max_bytes)
-        os.replace(part, dest)
-        return {
-            "url": url,
-            "path": str(dest),
-            "bytes": max_bytes,
-            "resumed": False,
-            "truncated": True,
-            "http_status": 0,
-            "note": "existing .part already at byte cap; finalized",
-        }
+        return finalize(max_bytes, False, True, 0, "existing .part already at byte cap; finalized")
     if resumed:
         headers["Range"] = f"bytes={done_bytes}-"
 
@@ -273,7 +258,7 @@ def fetch_to_file(
     while attempt <= max_retries:
         try:
             with sess.request(
-                method.upper(),
+                method,
                 url,
                 params=params,
                 data=data,
@@ -313,16 +298,7 @@ def fetch_to_file(
                             total += len(chunk)
                     if total == 0 and not trunc:
                         note = "zero-byte response body (kept for the record if useful)"
-                    os.replace(part, dest)
-                    return {
-                        "url": url,
-                        "path": str(dest),
-                        "bytes": total,
-                        "resumed": resumed,
-                        "truncated": trunc,
-                        "http_status": status,
-                        "note": note,
-                    }
+                    return finalize(total, resumed, trunc, status, note)
             if attempt < max_retries:
                 time.sleep(delay)
         except ByteCapReached:  # pragma: no cover - defensive
@@ -331,7 +307,7 @@ def fetch_to_file(
             if attempt >= max_retries or (isinstance(exc, requests.HTTPError) and exc.response is not None
                                           and exc.response.status_code not in _RETRY_STATUS):
                 raise
-            if method.upper() == "GET" and part.exists() and part.stat().st_size:
+            if method == "GET" and part.exists() and part.stat().st_size:
                 total = part.stat().st_size
                 headers["Range"] = f"bytes={total}-"
                 resumed = True

@@ -66,7 +66,7 @@ def _valid_digest(value) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
 
-def _verified(root: Path, key: str) -> dict | None:
+def _metadata(root: Path, key: str) -> dict | None:
     blob, sidecar = _paths(root, key)
     try:
         if blob.is_symlink() or sidecar.is_symlink() or not blob.is_file():
@@ -81,11 +81,21 @@ def _verified(root: Path, key: str) -> dict | None:
                 (expected is not None and expected != meta["sha256"]) or
                 type(meta["bytes"]) is not int or blob.stat().st_size != meta["bytes"] or
                 not _valid_digest(meta["sha256"]) or meta["key"] != key or
-                _key(archive, product_id, url_sha256, expected) != key or sha256_file(blob) != meta["sha256"]):
+                _key(archive, product_id, url_sha256, expected) != key):
             return None
         return meta
     except (OSError, ValueError, KeyError):
         return None
+
+
+def _verified(root: Path, key: str) -> dict | None:
+    meta = _metadata(root, key)
+    try:
+        if meta is not None and sha256_file(_paths(root, key)[0]) == meta["sha256"]:
+            return meta
+    except OSError:
+        pass
+    return None
 
 
 def _discard(root: Path, key: str) -> None:
@@ -120,19 +130,25 @@ def lookup(archive: str, product_id: str, *, url: str | None = None, expected_sh
 
 
 def _copy_atomic(source: Path, dest: Path, expected: str | None = None) -> tuple[str, int]:
-    with tempfile.NamedTemporaryFile(prefix=f".cache-pid{os.getpid()}-", suffix=".part", dir=dest.parent,
-                                     delete=False) as temp:
-        part = Path(temp.name)
+    part = None
     try:
-        shutil.copyfile(source, part)
-        digest = sha256_file(part)
-        if expected is not None and digest != expected:
-            raise ValueError(f"checksum mismatch for {source.name}: expected {expected}, got {digest}")
-        size = part.stat().st_size
+        digest = hashlib.sha256()
+        with tempfile.NamedTemporaryFile(prefix=f".cache-pid{os.getpid()}-", suffix=".part",
+                                         dir=dest.parent, delete=False) as temp:
+            part = Path(temp.name)
+            with source.open("rb") as data:
+                for chunk in iter(lambda: data.read(1 << 20), b""):
+                    temp.write(chunk)
+                    digest.update(chunk)
+            size = temp.tell()
+        checksum = digest.hexdigest()
+        if expected is not None and checksum != expected:
+            raise ValueError(f"checksum mismatch for {source.name}: expected {expected}, got {checksum}")
         os.replace(part, dest)
-        return digest, size
+        return checksum, size
     finally:
-        part.unlink(missing_ok=True)
+        if part is not None:
+            part.unlink(missing_ok=True)
 
 
 def _install(staged: Path, root: Path, key: str) -> None:
@@ -172,15 +188,21 @@ def materialize(dest_path: Path, archive: str, product_id: str, *, url: str | No
     blob, _ = _paths(root, key)
     try:
         with _locked(root):
-            meta = _lookup_locked(root, key, expected_bytes, max_bytes)
-            if meta is None:
+            meta = _metadata(root, key)
+            if meta is None or (expected_bytes is not None and meta["bytes"] != expected_bytes):
+                _discard(root, key)
                 return None
-            if dest.resolve() == blob.resolve():
+            same_file = dest.resolve() == blob.resolve()
+            if same_file or (max_bytes is not None and meta["bytes"] > max_bytes):
+                if _lookup_locked(root, key, expected_bytes, max_bytes) is None:
+                    return None
                 raise ValueError("destination must be separate from the cache blob")
             dest.parent.mkdir(parents=True, exist_ok=True)
+            os.utime(blob, None)
             try:
                 _copy_atomic(blob, dest, meta["sha256"])
             except ValueError:
+                _discard(root, key)
                 return None
     except OSError:
         return None
@@ -302,14 +324,11 @@ def _snapshot_location(route: storage.Route, path: str, run: storage.Runner) -> 
     if not isinstance(loc, dict):
         loc = {}
     value = loc.get("created_utc")
-    if isinstance(value, str):
-        try:
-            created = datetime.fromisoformat(value.replace("Z", "+00:00"))
-            if created.tzinfo is not None:
-                return created.timestamp(), loc
-        except ValueError:
-            pass
-    return float("-inf"), loc
+    try:
+        created = datetime.fromisoformat(value.replace("Z", "+00:00")) if isinstance(value, str) else None
+    except ValueError:
+        created = None
+    return (created.timestamp() if created and created.tzinfo is not None else float("-inf")), loc
 
 
 def hydrate_from_drive(logical_path: str, *, route: storage.Route | None = None, root: Path | None = None,

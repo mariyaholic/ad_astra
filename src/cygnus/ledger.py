@@ -17,7 +17,6 @@ coercion; ``candidate_id`` is always a working ``CYG-*`` identifier.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sqlite3
 from contextlib import contextmanager
@@ -27,6 +26,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .config import ledger_path as _default_ledger_path
+from .fileio import sha256_file as file_sha256  # noqa: F401
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS products (
@@ -103,15 +103,6 @@ def now_utc() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def file_sha256(path: str | Path) -> str:
-    """Streaming SHA-256 of a (potentially multi-GB) file."""
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def _pkg_version() -> str:
     try:
         from importlib.metadata import version
@@ -137,7 +128,7 @@ class Ledger:
         if path is None:
             path = _default_ledger_path()
         self._path = str(path)
-        self.db = sqlite3.connect(self._path if self._path != ":memory:" else ":memory:", timeout=60)
+        self.db = sqlite3.connect(self._path, timeout=60)
         self.db.row_factory = sqlite3.Row
         self.code_version = code_version or _pkg_version()
         if self._path != ":memory:":
@@ -172,13 +163,13 @@ class Ledger:
             rows = self.db.execute("SELECT * FROM runs ORDER BY id")
         else:
             rows = self.db.execute("SELECT * FROM runs WHERE script=? ORDER BY id", (script,))
-        return [dict(r) for r in rows.fetchall()]
+        return [dict(row) for row in rows]
 
     def measurements_for_run(self, run_id: int) -> list[dict[str, Any]]:
         rows = self.db.execute(
             "SELECT * FROM measurements WHERE run_id=? ORDER BY id", (int(run_id),)
         )
-        return [dict(r) for r in rows.fetchall()]
+        return [dict(row) for row in rows]
 
     def close(self) -> None:
         self.db.close()
@@ -231,13 +222,21 @@ class Ledger:
         return int(row["id"])
 
     def products(self, archive: str | None = None) -> list[dict[str, Any]]:
+        return list(self.iter_products(archive))
+
+    def iter_products(self, archive: str | None = None):
         if archive is None:
             rows = self.db.execute("SELECT * FROM products ORDER BY archive, product_id")
         else:
             rows = self.db.execute(
                 "SELECT * FROM products WHERE archive=? ORDER BY product_id", (archive,)
             )
-        return [dict(r) for r in rows.fetchall()]
+        yield from map(dict, rows)
+
+    def get_product(self, archive: str, product_id: str) -> dict[str, Any] | None:
+        row = self.db.execute("SELECT * FROM products WHERE archive=? AND product_id=?",
+                              (archive, product_id)).fetchone()
+        return dict(row) if row is not None else None
 
     def count_products(self, archive: str | None = None) -> int:
         if archive is None:
@@ -369,7 +368,7 @@ class Ledger:
             " WHERE m.candidate_id=? ORDER BY m.id",
             (candidate_id,),
         )
-        return [dict(r) for r in rows.fetchall()]
+        return [dict(row) for row in rows]
 
     # --------------------------------------------------------------- candidates
     def add_candidate(
@@ -453,7 +452,7 @@ class Ledger:
 
     def candidates(self) -> list[dict[str, Any]]:
         rows = self.db.execute("SELECT * FROM candidates ORDER BY candidate_id")
-        return [dict(r) for r in rows.fetchall()]
+        return [dict(row) for row in rows]
 
     # ---------------------------------------------------------------- prior art
     def add_prior_art(
@@ -493,7 +492,7 @@ class Ledger:
             "SELECT * FROM prior_art WHERE candidate_id=? ORDER BY service",
             (candidate_id or "",),
         )
-        return [dict(r) for r in rows.fetchall()]
+        return [dict(row) for row in rows]
 
     # ------------------------------------------------------------- retention
     def mark_product_drive_only(self, archive: str, product_id: str, *,

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import math
 import os
@@ -13,7 +12,9 @@ import struct
 import subprocess
 import tempfile
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
+from functools import cached_property
 from itertools import pairwise
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -116,6 +117,15 @@ class TrackSpec:
         for offset, length, pitch, velocity in notes:
             self.note(start + offset, length, pitch, velocity)
 
+    def pulse(self, start: float, offsets, length: float, pitch: int, velocity: int) -> None:
+        for offset in offsets:
+            self.note(start + offset, length, pitch, velocity)
+
+    def arpeggio(self, start: float, step: float, pitches, velocities, *,
+                 lift: int = 0, staff: int = 1, gate: float = 0.94) -> None:
+        for slot, (pitch, velocity) in enumerate(zip(pitches, velocities)):
+            self.note(start + slot * step, step, pitch, velocity + lift, staff=staff, gate=gate)
+
     def control(self, number: int, start: float, *points: tuple[float, int]) -> None:
         self.controls.extend(ControlChange(start + offset, number, value) for offset, value in points)
 
@@ -206,17 +216,20 @@ class Score:
         return round(60_000_000 / self.bpm)
 
     def tempo_segments(self) -> list[tuple[int, int]]:
-        """Generate expressive rubato tempo segments (tick, tempo_us) across one loop."""
+        """Return a fresh list of tempo segments across one loop."""
+        return list(self._tempo_segments)
+
+    @cached_property
+    def _tempo_segments(self) -> tuple[tuple[int, int], ...]:
         step = PPQ // 2
         depth = max(0.0, min(0.18, self.rubato))
         if depth <= 0.0001:
-            return [(0, self.tempo_us)]
+            return ((0, self.tempo_us),)
         first_b, first_c, turnaround = self.sections
         segments: list[tuple[int, int]] = []
         tick = 0
         while tick < self.loop_ticks:
             bar_pos = tick / self.bar_ticks
-            bar_idx = int(bar_pos) + 1
             phrase_phase = (bar_pos % 4.0) / 4.0
             # Phrase-level rubato: lean slightly forward mid-phrase, breathe out at phrase ends.
             phrase_wave = math.sin(2.0 * math.pi * phrase_phase) * 0.68
@@ -238,7 +251,7 @@ class Score:
             if not segments or segments[-1][1] != tempo:
                 segments.append((tick, tempo))
             tick += step
-        return segments
+        return tuple(segments)
 
     def tick_to_seconds(self, target_tick: int) -> float:
         clamped = max(0, min(self.loop_ticks, target_tick))
@@ -381,9 +394,8 @@ def compose_sirius() -> tuple[TrackSpec, ...]:
         t = 4 * i
         climax = 16 <= i <= 21
         force = 13 if climax else 5 if 8 <= i < 16 else 0
-        for j, pitch in enumerate((root, low - 12, root + 12, middle - 12, root, high - 12, middle, low)):
-            pizz.note(t + j * 0.5, 0.5, pitch, (76, 56, 67, 55, 70, 54, 63, 53)[j] + force,
-                      gate=0.62)
+        pizz.arpeggio(t, 0.5, (root, low - 12, root + 12, middle - 12, root, high - 12, middle, low),
+                     (76, 56, 67, 55, 70, 54, 63, 53), lift=force, gate=0.62)
         arco.phrase(t, ((0, 1.5, high, 64 + force), (1.5, 0.5, middle, 57 + force),
                         (2, 0.5, low, 63 + force), (2.5, 0.5, middle, 58 + force),
                         (3, 1, high + (12 if climax else 0), 66 + force)))
@@ -532,8 +544,7 @@ def compose_andromeda() -> tuple[TrackSpec, ...]:
         lift = 13 if peak else 6 if i >= 8 else 0
         arp = (root, root + 12, low - 12, middle - 12, root + 12, high - 12,
                root, middle - 12, low - 12, root + 12)
-        for j, pitch in enumerate(arp):
-            bass.note(t + j * 0.5, 0.5, pitch, (73, 53, 60, 58, 62, 54, 71, 54, 63, 57)[j] + lift)
+        bass.arpeggio(t, 0.5, arp, (73, 53, 60, 58, 62, 54, 71, 54, 63, 57), lift=lift)
         if i % 2 == 0 or peak:
             brass.chord(t, 2.75, (root + 12, low, middle, high), 66 + lift)
             brass.glide(t, 0.5, 6290 if peak else 6870, BEND_CENTER, steps=12)
@@ -656,8 +667,8 @@ def compose_opus() -> tuple[TrackSpec, ...]:
             degree = entry[i] + interval
             pitch = scale[degree % len(scale)] + (12 if degree >= len(scale) else 0)
             organ.note(t + offset, length, pitch, (79, 67, 70, 76, 81, 73)[j] + weight)
-        for j, pitch in enumerate((tenor, alto, tenor + 2, tenor, alto - 2, tenor - 2)):
-            organ.note(t + 1 + j * 0.5, 0.5, pitch, (57, 64, 59, 65, 62, 57)[j] + weight, staff=2)
+        organ.arpeggio(t + 1, 0.5, (tenor, alto, tenor + 2, tenor, alto - 2, tenor - 2),
+                       (57, 64, 59, 65, 62, 57), lift=weight, staff=2)
         if peak:
             organ.chord(t + 2.75, 1.25, (alto, soprano), 88 + weight)
         if i >= 4:
@@ -965,11 +976,9 @@ def compose_sol() -> tuple[TrackSpec, ...]:
                                (2, 1, third + lift, 74 + level), (3.25, 0.5, fourth + lift, 62)))
             lead.glide(beat + 0.5, 0.1875, 5400, BEND_CENTER, steps=8)
         kicks = (0, 2, 2.75) if peak else (0, 2)
-        for offset in kicks:
-            drums.note(beat + offset, 0.25, 36, 91 + level)
+        drums.pulse(beat, kicks, 0.25, 36, 91 + level)
         if not breakdown:
-            for offset in (1, 3):
-                drums.note(beat + offset, 0.25, 40, 87 + level)
+            drums.pulse(beat, (1, 3), 0.25, 40, 87 + level)
             for slot in range(8):
                 drums.note(beat + slot * 0.5, 0.25, 46 if slot == 7 else 42,
                            60 + level - (slot % 2) * 13)
@@ -1037,10 +1046,8 @@ def compose_flash() -> tuple[TrackSpec, ...]:
         if 8 <= bar < 28:
             lead.phrase(beat, ((0.25, 1, color + 12, 61 + drive), (1.5, 0.5, high + 12, 55 + drive),
                                (2.5, 0.5, middle + 12, 63 + drive), (3.5, 0.5, low + 12, 54)))
-        for offset in (0, 1.5, 2.75):
-            drums.note(beat + offset, 0.25, 36, 84 + drive)
-        for offset in (1, 3):
-            drums.note(beat + offset, 0.25, 39, 73 + drive)
+        drums.pulse(beat, (0, 1.5, 2.75), 0.25, 36, 84 + drive)
+        drums.pulse(beat, (1, 3), 0.25, 39, 73 + drive)
         for slot in range(8):
             drums.note(beat + slot * 0.5 + 0.25, 0.25, 46 if slot == 7 else 42, 50 + slot % 3 * 7)
         if bar % 8 == 7:
@@ -1278,93 +1285,73 @@ def enrich_experimental(score: Score, tracks: tuple[TrackSpec, ...]) -> tuple[Tr
 
 
 CELESTIAL, FRONTIER = (group["group_id"] for group in GROUPS)
-SCORES = [
-    Score(DEFAULT_TRACK_ID, "Nocturnus Cygni", "Solo Piano", "D Lydian",
-          66, 587.33, LYDIAN, CELESTIAL, 3, compose_tracks, (3, 4), 24, (9, 17, 21),
-          reverb_room=0.64, reverb_damp=0.42, reverb_level=0.46, chorus_level=0.0,
-          gain=0.62, target_lufs=-22, rubato=0.11, energy=0.32, experiment_program=92),
-    Score("sirius-light-of-heaven", "Sirius, Light of Heaven", "Symphonic Orchestra", "E Lydian",
-          112, 659.25, LYDIAN, CELESTIAL, 5, compose_sirius, (4, 4), 24, (9, 17, 23),
-          reverb_room=0.77, reverb_damp=0.37, reverb_level=0.53, chorus_level=0.0,
-          gain=0.40, target_lufs=-20, rubato=0.06, energy=0.78, experiment_program=98),
-    Score("pleiades-seven-sisters", "Pleiades, the Seven Weeping Sisters", "Silent Suspense", "F# Dorian",
-          62, 739.99, DORIAN, CELESTIAL, 4, compose_pleiades, (7, 8), 16, (6, 11, 13),
-          reverb_room=0.49, reverb_damp=0.60, reverb_level=0.31, chorus_level=0.18,
-          gain=0.43, target_lufs=-27, rubato=0.0, energy=0.22, experiment_program=99),
-    Score("betelgeuse-dying-ember", "Betelgeuse, Ember of the Hunter", "Cosmic Horror", "C Phrygian/Locrian",
-          58, 523.25, PHRYGIAN, CELESTIAL, -4, compose_betelgeuse, (4, 4), 16, (5, 9, 13),
-          reverb_room=0.97, reverb_damp=0.48, reverb_level=0.80, chorus_level=0.50,
-          gain=0.32, target_lufs=-22, rubato=0.0, energy=0.44, experiment_program=95),
-    Score("andromeda-chained-void", "Andromeda, the Chained Princess", "Futuristic Sci-Fi", "G Dorian",
-          92, 783.99, DORIAN, CELESTIAL, -1, compose_andromeda, (5, 4), 20, (9, 13, 19),
-          reverb_room=0.84, reverb_damp=0.29, reverb_level=0.58, chorus_level=0.65,
-          gain=0.42, target_lufs=-20, rubato=0.0, energy=0.66, experiment_program=102),
-    Score("vega-northern-harp", "Vega, Harp of the Northern Summer", "Solo Harp & Piano", "A Lydian",
-          74, 440.00, LYDIAN, CELESTIAL, 4, compose_vega, (6, 8), 24, (9, 17, 21),
-          reverb_room=0.66, reverb_damp=0.44, reverb_level=0.48, chorus_level=0.0,
-          gain=0.50, target_lufs=-23, rubato=0.10, energy=0.36, experiment_program=98),
-    Score("cassiopeia-circumpolar-crown", "Cassiopeia, Queen of the Circumpolar", "Baroque Strings", "B Dorian",
-          104, 493.88, DORIAN, CELESTIAL, 3, compose_cassiopeia, (3, 4), 24, (9, 17, 21),
-          reverb_room=0.53, reverb_damp=0.49, reverb_level=0.36, chorus_level=0.0,
-          gain=0.47, target_lufs=-21, rubato=0.07, energy=0.58, experiment_program=8),
-    Score("orion-nebula-forge", "Orion, the Nebula Forge", "Cosmic Ambient", "E Lydian/Phrygian",
-          86, 659.25, (1, 1.05946, 1.25992, 1.41421, 1.49831), CELESTIAL, 0,
-          compose_orion, (4, 4), 20, (9, 16, 20),
-          reverb_room=0.93, reverb_damp=0.39, reverb_level=0.71, chorus_level=0.45,
-          gain=0.38, target_lufs=-23, rubato=0.0, energy=0.48, experiment_program=103),
-    Score("altair-aquila-crossing", "Altair, Aquila Crossing", "Polymetric Experimental", "B Lydian",
-          108, 493.88, LYDIAN, CELESTIAL, 5, compose_altair, (11, 8), 20, (5, 13, 18),
-          reverb_room=0.56, reverb_damp=0.44, reverb_level=0.40, chorus_level=0.22,
-          gain=0.44, target_lufs=-20, rubato=0.0, energy=0.68, experiment_program=108),
-    Score("lyra-celestial-pendulum", "Lyra, Celestial Pendulum", "Rubato Spectral", "E Dorian/Whole-Tone",
-          70, 659.25, WHOLE_TONE_DORIAN, CELESTIAL, 2, compose_lyra, (7, 4), 16, (5, 9, 13),
-          reverb_room=0.78, reverb_damp=0.42, reverb_level=0.56, chorus_level=0.28,
-          gain=0.46, target_lufs=-23, rubato=0.10, energy=0.34, experiment_program=99),
-    Score("draco-polar-drift", "Draco, Polar Drift", "Octatonic Nocturne", "G Phrygian",
-          80, 783.99, PHRYGIAN, CELESTIAL, -3, compose_draco, (6, 4), 16, (5, 9, 14),
-          reverb_room=0.90, reverb_damp=0.46, reverb_level=0.68, chorus_level=0.40,
-          gain=0.38, target_lufs=-22, rubato=0.0, energy=0.50, experiment_program=95),
-    Score("neon-endless-dreamer", "Neon, the Endless Dreamer", "Cyberpunk", "D Dorian/Lydian",
-          118, 587.33, LYDIAN, FRONTIER, 0, compose_neon, (4, 4), 32, (9, 17, 29),
-          reverb_room=0.24, reverb_damp=0.59, reverb_level=0.20, chorus_level=0.34,
-          gain=0.39, target_lufs=-18, rubato=0.0, energy=0.86, experiment_program=102),
-    Score("opus-vaulted-choir", "Opus, Sovereign of the Vaulted Choir", "Cathedral Organ", "A Harmonic Minor",
-          84, 440.00, HARMONIC_MINOR, FRONTIER, 0, compose_opus, (4, 4), 20, (5, 13, 19),
-          reverb_room=0.99, reverb_damp=0.28, reverb_level=0.84, chorus_level=0.35,
-          gain=0.31, target_lufs=-21, rubato=0.08, energy=0.62, experiment_program=94),
-    Score("astra-zenith-throne", "Astra, Weaver of the Zenith Throne", "Cyber Matrix", "G Lydian",
-          128, 783.99, LYDIAN, FRONTIER, 2, compose_astra, (4, 4), 32, (9, 17, 29),
-          reverb_room=0.19, reverb_damp=0.52, reverb_level=0.16, chorus_level=0.24,
-          gain=0.40, target_lufs=-18, rubato=0.0, energy=0.90, experiment_program=98),
-    Score("s1-veiled-deity", "S-1, the Veiled Recursive Deity", "Cyber Horror", "C# Phrygian Dominant",
-          76, 554.37, PHRYGIAN_DOMINANT, FRONTIER, 3, compose_s1, (4, 4), 16, (5, 11, 14),
-          reverb_room=0.87, reverb_damp=0.41, reverb_level=0.64, chorus_level=0.52,
-          gain=0.38, target_lufs=-22, rubato=0.0, energy=0.54, experiment_program=103),
-    Score("sol-solar-loom", "Sol, Solar Loom", "Solar Synthwave", "F# Lydian",
-          122, 739.99, LYDIAN, FRONTIER, 7, compose_sol, (4, 4), 32, (9, 17, 29),
-          reverb_room=0.32, reverb_damp=0.51, reverb_level=0.28, chorus_level=0.38,
-          gain=0.38, target_lufs=-18, rubato=0.0, energy=0.84, experiment_program=99),
-    Score("terra-silent-lattice", "Terra, Silent Lattice", "Glass Suspense", "C Dorian",
-          68, 523.25, DORIAN, FRONTIER, -2, compose_terra, (5, 4), 16, (5, 9, 13),
-          reverb_room=0.76, reverb_damp=0.51, reverb_level=0.55, chorus_level=0.18,
-          gain=0.45, target_lufs=-26, rubato=0.0, energy=0.28, experiment_program=94),
-    Score("ds41-glass-meridian", "DS4.1, Glass Meridian", "Kinetic Matrix", "A Lydian",
-          132, 440.00, LYDIAN, FRONTIER, 4, compose_flash, (4, 4), 32, (9, 17, 29),
-          reverb_room=0.25, reverb_damp=0.52, reverb_level=0.23, chorus_level=0.18,
-          gain=0.38, target_lufs=-18, rubato=0.0, energy=0.92, experiment_program=102),
-    Score("cygnus-event-horizon", "Cygnus, Event Horizon", "Polyrhythmic Synth", "D Phrygian Dominant",
-          98, 587.33, PHRYGIAN_DOMINANT, FRONTIER, -1, compose_cygnus_horizon, (7, 8), 24, (7, 13, 21),
-          reverb_room=0.44, reverb_damp=0.48, reverb_level=0.34, chorus_level=0.30,
-          gain=0.40, target_lufs=-19, rubato=0.0, energy=0.76, experiment_program=103),
-    Score("kepler-orbital-resonance", "Kepler, Orbital Resonance", "Phase Jazz-Synth", "C Lydian",
-          114, 523.25, LYDIAN, FRONTIER, 1, compose_kepler, (5, 4), 24, (7, 13, 21),
-          reverb_room=0.42, reverb_damp=0.46, reverb_level=0.34, chorus_level=0.26,
-          gain=0.44, target_lufs=-19, rubato=0.0, energy=0.68, experiment_program=98),
-    Score("aether-zero-kelvin", "Aether, Zero Kelvin", "Cryo Micro-Rubato", "F# Lydian",
-          64, 739.99, LYDIAN, FRONTIER, 6, compose_aether, (3, 4), 24, (9, 17, 21),
-          reverb_room=0.86, reverb_damp=0.38, reverb_level=0.66, chorus_level=0.24,
-          gain=0.46, target_lufs=-24, rubato=0.11, energy=0.26, experiment_program=99),
-]
+# After each score's sections, list room size, damping, reverb and chorus levels,
+# gain, target LUFS, rubato, energy, and experiment program.
+SCORES = [Score(*row) for row in (
+    (DEFAULT_TRACK_ID, "Nocturnus Cygni", "Solo Piano", "D Lydian",
+     66, 587.33, LYDIAN, CELESTIAL, 3, compose_tracks, (3, 4), 24, (9, 17, 21),
+     0.64, 0.42, 0.46, 0.0, 0.62, -22, 0.11, 0.32, 92),
+    ("sirius-light-of-heaven", "Sirius, Light of Heaven", "Symphonic Orchestra", "E Lydian",
+     112, 659.25, LYDIAN, CELESTIAL, 5, compose_sirius, (4, 4), 24, (9, 17, 23),
+     0.77, 0.37, 0.53, 0.0, 0.40, -20, 0.06, 0.78, 98),
+    ("pleiades-seven-sisters", "Pleiades, the Seven Weeping Sisters", "Silent Suspense", "F# Dorian",
+     62, 739.99, DORIAN, CELESTIAL, 4, compose_pleiades, (7, 8), 16, (6, 11, 13),
+     0.49, 0.60, 0.31, 0.18, 0.43, -27, 0.0, 0.22, 99),
+    ("betelgeuse-dying-ember", "Betelgeuse, Ember of the Hunter", "Cosmic Horror", "C Phrygian/Locrian",
+     58, 523.25, PHRYGIAN, CELESTIAL, -4, compose_betelgeuse, (4, 4), 16, (5, 9, 13),
+     0.97, 0.48, 0.80, 0.50, 0.32, -22, 0.0, 0.44, 95),
+    ("andromeda-chained-void", "Andromeda, the Chained Princess", "Futuristic Sci-Fi", "G Dorian",
+     92, 783.99, DORIAN, CELESTIAL, -1, compose_andromeda, (5, 4), 20, (9, 13, 19),
+     0.84, 0.29, 0.58, 0.65, 0.42, -20, 0.0, 0.66, 102),
+    ("vega-northern-harp", "Vega, Harp of the Northern Summer", "Solo Harp & Piano", "A Lydian",
+     74, 440.00, LYDIAN, CELESTIAL, 4, compose_vega, (6, 8), 24, (9, 17, 21),
+     0.66, 0.44, 0.48, 0.0, 0.50, -23, 0.10, 0.36, 98),
+    ("cassiopeia-circumpolar-crown", "Cassiopeia, Queen of the Circumpolar", "Baroque Strings", "B Dorian",
+     104, 493.88, DORIAN, CELESTIAL, 3, compose_cassiopeia, (3, 4), 24, (9, 17, 21),
+     0.53, 0.49, 0.36, 0.0, 0.47, -21, 0.07, 0.58, 8),
+    ("orion-nebula-forge", "Orion, the Nebula Forge", "Cosmic Ambient", "E Lydian/Phrygian",
+     86, 659.25, (1, 1.05946, 1.25992, 1.41421, 1.49831), CELESTIAL, 0, compose_orion, (4, 4), 20, (9, 16, 20),
+     0.93, 0.39, 0.71, 0.45, 0.38, -23, 0.0, 0.48, 103),
+    ("altair-aquila-crossing", "Altair, Aquila Crossing", "Polymetric Experimental", "B Lydian",
+     108, 493.88, LYDIAN, CELESTIAL, 5, compose_altair, (11, 8), 20, (5, 13, 18),
+     0.56, 0.44, 0.40, 0.22, 0.44, -20, 0.0, 0.68, 108),
+    ("lyra-celestial-pendulum", "Lyra, Celestial Pendulum", "Rubato Spectral", "E Dorian/Whole-Tone",
+     70, 659.25, WHOLE_TONE_DORIAN, CELESTIAL, 2, compose_lyra, (7, 4), 16, (5, 9, 13),
+     0.78, 0.42, 0.56, 0.28, 0.46, -23, 0.10, 0.34, 99),
+    ("draco-polar-drift", "Draco, Polar Drift", "Octatonic Nocturne", "G Phrygian",
+     80, 783.99, PHRYGIAN, CELESTIAL, -3, compose_draco, (6, 4), 16, (5, 9, 14),
+     0.90, 0.46, 0.68, 0.40, 0.38, -22, 0.0, 0.50, 95),
+    ("neon-endless-dreamer", "Neon, the Endless Dreamer", "Cyberpunk", "D Dorian/Lydian",
+     118, 587.33, LYDIAN, FRONTIER, 0, compose_neon, (4, 4), 32, (9, 17, 29),
+     0.24, 0.59, 0.20, 0.34, 0.39, -18, 0.0, 0.86, 102),
+    ("opus-vaulted-choir", "Opus, Sovereign of the Vaulted Choir", "Cathedral Organ", "A Harmonic Minor",
+     84, 440.00, HARMONIC_MINOR, FRONTIER, 0, compose_opus, (4, 4), 20, (5, 13, 19),
+     0.99, 0.28, 0.84, 0.35, 0.31, -21, 0.08, 0.62, 94),
+    ("astra-zenith-throne", "Astra, Weaver of the Zenith Throne", "Cyber Matrix", "G Lydian",
+     128, 783.99, LYDIAN, FRONTIER, 2, compose_astra, (4, 4), 32, (9, 17, 29),
+     0.19, 0.52, 0.16, 0.24, 0.40, -18, 0.0, 0.90, 98),
+    ("s1-veiled-deity", "S-1, the Veiled Recursive Deity", "Cyber Horror", "C# Phrygian Dominant",
+     76, 554.37, PHRYGIAN_DOMINANT, FRONTIER, 3, compose_s1, (4, 4), 16, (5, 11, 14),
+     0.87, 0.41, 0.64, 0.52, 0.38, -22, 0.0, 0.54, 103),
+    ("sol-solar-loom", "Sol, Solar Loom", "Solar Synthwave", "F# Lydian",
+     122, 739.99, LYDIAN, FRONTIER, 7, compose_sol, (4, 4), 32, (9, 17, 29),
+     0.32, 0.51, 0.28, 0.38, 0.38, -18, 0.0, 0.84, 99),
+    ("terra-silent-lattice", "Terra, Silent Lattice", "Glass Suspense", "C Dorian",
+     68, 523.25, DORIAN, FRONTIER, -2, compose_terra, (5, 4), 16, (5, 9, 13),
+     0.76, 0.51, 0.55, 0.18, 0.45, -26, 0.0, 0.28, 94),
+    ("ds41-glass-meridian", "DS4.1, Glass Meridian", "Kinetic Matrix", "A Lydian",
+     132, 440.00, LYDIAN, FRONTIER, 4, compose_flash, (4, 4), 32, (9, 17, 29),
+     0.25, 0.52, 0.23, 0.18, 0.38, -18, 0.0, 0.92, 102),
+    ("cygnus-event-horizon", "Cygnus, Event Horizon", "Polyrhythmic Synth", "D Phrygian Dominant",
+     98, 587.33, PHRYGIAN_DOMINANT, FRONTIER, -1, compose_cygnus_horizon, (7, 8), 24, (7, 13, 21),
+     0.44, 0.48, 0.34, 0.30, 0.40, -19, 0.0, 0.76, 103),
+    ("kepler-orbital-resonance", "Kepler, Orbital Resonance", "Phase Jazz-Synth", "C Lydian",
+     114, 523.25, LYDIAN, FRONTIER, 1, compose_kepler, (5, 4), 24, (7, 13, 21),
+     0.42, 0.46, 0.34, 0.26, 0.44, -19, 0.0, 0.68, 98),
+    ("aether-zero-kelvin", "Aether, Zero Kelvin", "Cryo Micro-Rubato", "F# Lydian",
+     64, 739.99, LYDIAN, FRONTIER, 6, compose_aether, (3, 4), 24, (9, 17, 21),
+     0.86, 0.38, 0.66, 0.24, 0.46, -24, 0.11, 0.26, 99),
+)]
 
 
 def note_ticks(note: Note) -> tuple[int, int]:
@@ -1467,11 +1454,9 @@ def write_midi(score: Score, tracks: tuple[TrackSpec, ...], path: Path, passes: 
         events = [
             (0, 0, _meta(0x03, spec.name.encode("utf-8"))),
             (0, 1, bytes([0xC0 | ch, spec.program])),
-            (0, 2, bytes([cc, 7, spec.volume])),
-            (0, 2, bytes([cc, 10, spec.pan])),
-            (0, 2, bytes([cc, 91, spec.reverb])),
-            (0, 2, bytes([cc, 93, spec.chorus])),
         ]
+        setup = ((7, spec.volume), (10, spec.pan), (91, spec.reverb), (93, spec.chorus))
+        events.extend((0, 2, bytes([cc, number, value])) for number, value in setup)
         if spec.bends:
             # RPN 0 sets bend sensitivity in semitones. Null RPN after setting it.
             for controller, value in ((101, 0), (100, 0), (6, spec.bend_range), (38, 0), (101, 127), (100, 127)):
@@ -1693,6 +1678,7 @@ def write_musicxml(score: Score, tracks: tuple[TrackSpec, ...], path: Path) -> N
     for number, spec in enumerate(tracks, 1):
         part_id = f"P{number}"
         staves = [xml_voices(spec.notes, staff) for staff in range(1, len(spec.clefs) + 1)]
+        offsets = [[0] * len(voices) for voices in staves]
         lines.append(f'  <part id="{part_id}">')
         for bar in range(1, score.bars + 1):
             bar_start = (bar - 1) * bar_length
@@ -1704,20 +1690,27 @@ def write_musicxml(score: Score, tracks: tuple[TrackSpec, ...], path: Path) -> N
             xml_directions(lines, score, bar, spec, bar_start, bar_length, first_part=number == 1)
 
             voices_written = 0
+            backup = f"      <backup><duration>{bar_length}</duration></backup>"
             voice_base = 1
-            for staff, voices in enumerate(staves, 1):
-                staff_written = False
-                for index, voice in enumerate(voices, voice_base):
-                    events = [(start, end, notes) for start, end, notes in voice
-                              if start < bar_end and end > bar_start]
-                    if not events:
+            for staff, (voices, staff_offsets) in enumerate(zip(staves, offsets), 1):
+                before_staff = voices_written
+                for voice_number, voice in enumerate(voices):
+                    first = staff_offsets[voice_number]
+                    while first < len(voice) and voice[first][1] <= bar_start:
+                        first += 1
+                    staff_offsets[voice_number] = first
+                    last = first
+                    while last < len(voice) and voice[last][0] < bar_end:
+                        last += 1
+                    if first == last:
                         continue
+                    index = voice_base + voice_number
                     if voices_written:
-                        lines.append(f"      <backup><duration>{bar_length}</duration></backup>")
+                        lines.append(backup)
                     voices_written += 1
-                    staff_written = True
                     cursor = bar_start
-                    for start, end, notes in events:
+                    for position in range(first, last):
+                        start, end, notes = voice[position]
                         segment_start = max(start, bar_start)
                         segment_end = min(end, bar_end)
                         xml_duration(lines, score, spec, part_id, index, staff, cursor, segment_start, [], 0, 0)
@@ -1725,9 +1718,9 @@ def write_musicxml(score: Score, tracks: tuple[TrackSpec, ...], path: Path) -> N
                                      notes, start, end)
                         cursor = segment_end
                     xml_duration(lines, score, spec, part_id, index, staff, cursor, bar_end, [], 0, 0)
-                if not staff_written:
+                if voices_written == before_staff:
                     if voices_written:
-                        lines.append(f"      <backup><duration>{bar_length}</duration></backup>")
+                        lines.append(backup)
                     staff_tag = f"<staff>{staff}</staff>" if len(spec.clefs) > 1 else ""
                     lines.append(f'      <note><rest measure="yes"/><duration>{bar_length}</duration>'
                                  f"<voice>{voice_base}</voice>{staff_tag}</note>")
@@ -1763,61 +1756,21 @@ def render_audio(score: Score, tracks: tuple[TrackSpec, ...], out_dir: Path, sou
         loop_wav = tmp_dir / "loop_mastered.wav"
         cut_wav = tmp_dir / "cut_mastered.wav"
 
-        # Render two passes so reverb tails are already present at the second downbeat.
+        # Two MIDI passes let the second downbeat begin with the reverb tail from the first.
         write_midi(score, tracks, render_mid, passes=2)
         env = {**os.environ, "SDL_AUDIODRIVER": "dummy"}
-        subprocess.run(
-            [
-                "fluidsynth",
-                "-ni",
-                "-a", "file",
-                "-T", "wav",
-                "-F", str(raw_wav),
-                "-r", "48000",
-                "-g", str(score.gain),
-                "-R", "1",
-                "-C", str(int(score.chorus_level > 0)),
-                "-o", f"synth.reverb.room-size={score.reverb_room}",
-                "-o", f"synth.reverb.damp={score.reverb_damp}",
-                "-o", "synth.reverb.width=0.95",
-                "-o", f"synth.reverb.level={score.reverb_level}",
-                "-o", f"synth.chorus.level={score.chorus_level}",
-                "-o", "synth.dynamic-sample-loading=1",
-                str(soundfont),
-                str(render_mid),
-            ],
-            check=True,
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-
-        # Render a tighter, drier bounce for cleaner cut-in / cut-out and remix drops.
-        subprocess.run(
-            [
-                "fluidsynth",
-                "-ni",
-                "-a", "file",
-                "-T", "wav",
-                "-F", str(cut_raw_wav),
-                "-r", "48000",
-                "-g", str(score.gain),
-                "-R", "1",
-                "-C", str(int(score.chorus_level > 0)),
-                "-o", f"synth.reverb.room-size={round(score.reverb_room * 0.72, 3)}",
-                "-o", f"synth.reverb.damp={min(0.85, round(score.reverb_damp + 0.14, 3))}",
-                "-o", "synth.reverb.width=0.88",
-                "-o", f"synth.reverb.level={round(score.reverb_level * 0.42, 3)}",
-                "-o", f"synth.chorus.level={round(score.chorus_level * 0.6, 3)}",
-                "-o", "synth.dynamic-sample-loading=1",
-                str(soundfont),
-                str(render_mid),
-            ],
-            check=True,
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        settings = ("reverb.room-size", "reverb.damp", "reverb.width", "reverb.level", "chorus.level")
+        full = (score.reverb_room, score.reverb_damp, 0.95, score.reverb_level, score.chorus_level)
+        dry = (round(score.reverb_room * 0.72, 3), min(0.85, round(score.reverb_damp + 0.14, 3)),
+               0.88, round(score.reverb_level * 0.42, 3), round(score.chorus_level * 0.6, 3))
+        for output, values in ((raw_wav, full), (cut_raw_wav, dry)):
+            effects = [arg for name, value in zip(settings, values) for arg in ("-o", f"synth.{name}={value}")]
+            subprocess.run(
+                ["fluidsynth", "-ni", "-a", "file", "-T", "wav", "-F", str(output), "-r", "48000",
+                 "-g", str(score.gain), "-R", "1", "-C", str(int(score.chorus_level > 0)),
+                 *effects, "-o", "synth.dynamic-sample-loading=1", str(soundfont), str(render_mid)],
+                check=True, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
 
         # Use a sample-accurate second pass with the preceding 20 ms wrapped into its tail.
         frames = round(score.loop_seconds * 48000)
@@ -1837,17 +1790,6 @@ def render_audio(score: Score, tracks: tuple[TrackSpec, ...], out_dir: Path, sou
             "[b2][head]amix=inputs=2:duration=first:normalize=0[seam];"
             "[b1][seam]concat=n=2:v=0:a=1"
         )
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-v", "error",
-                "-i", str(raw_wav),
-                "-filter_complex", filter_chain,
-                "-ar", "48000", "-ac", "2", "-c:a", "pcm_s24le",
-                str(loop_wav),
-            ],
-            check=True,
-        )
-
         # Slice the clean-cut remix window from pass 2 with crisp zero-crossing fades.
         cut_start_tick, cut_end_tick = score.cut_window_ticks()
         cut_start_s = score.tick_to_seconds(cut_start_tick)
@@ -1865,39 +1807,31 @@ def render_audio(score: Score, tracks: tuple[TrackSpec, ...], out_dir: Path, sou
             "aresample=48000,"
             f"afade=t=in:st=0:d=0.025:curve=hsin,afade=t=out:st={fade_out_st:.4f}:d=0.03:curve=hsin"
         )
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-v", "error",
-                "-i", str(cut_raw_wav),
-                "-af", cut_chain,
-                "-ar", "48000", "-ac", "2", "-c:a", "pcm_s24le",
-                str(cut_wav),
-            ],
-            check=True,
-        )
+        for source, chain_flag, chain, output in (
+            (raw_wav, "-filter_complex", filter_chain, loop_wav),
+            (cut_raw_wav, "-af", cut_chain, cut_wav),
+        ):
+            subprocess.run(
+                ["ffmpeg", "-y", "-v", "error", "-i", str(source), chain_flag, chain,
+                 "-ar", "48000", "-ac", "2", "-c:a", "pcm_s24le", str(output)],
+                check=True,
+            )
+            source.unlink(missing_ok=True)
 
-        for wav_path, stem, opus_br, aac_br in (
+        for wav_path, stem, opus_rate, aac_rate in (
             (loop_wav, score.base, "72k", "88k"),
             (cut_wav, score.cut_base, "64k", "80k"),
         ):
-            subprocess.run(
-                [
-                    "ffmpeg", "-y", "-v", "error",
-                    "-i", str(wav_path),
-                    "-c:a", "libopus", "-b:a", opus_br, "-vbr", "on", "-application", "audio",
-                    str(out_dir / f"{stem}.ogg"),
-                ],
-                check=True,
-            )
-            subprocess.run(
-                [
-                    "ffmpeg", "-y", "-v", "error",
-                    "-i", str(wav_path),
-                    "-c:a", "aac", "-b:a", aac_br, "-movflags", "+faststart",
-                    str(out_dir / f"{stem}.m4a"),
-                ],
-                check=True,
-            )
+            for extension, codec, rate, options in (
+                ("ogg", "libopus", opus_rate, ("-vbr", "on", "-application", "audio")),
+                ("m4a", "aac", aac_rate, ("-movflags", "+faststart")),
+            ):
+                subprocess.run(
+                    ["ffmpeg", "-y", "-v", "error", "-i", str(wav_path), "-c:a", codec,
+                     "-b:a", rate, *options, str(out_dir / f"{stem}.{extension}")],
+                    check=True,
+                )
+            wav_path.unlink(missing_ok=True)
 
 
 def _build_one(score: Score, out_dir: Path, soundfont: Path | None) -> str:
@@ -1907,7 +1841,9 @@ def _build_one(score: Score, out_dir: Path, soundfont: Path | None) -> str:
     write_musicxml(score, tracks, out_dir / f"{score.base}.musicxml")
     if soundfont:
         render_audio(score, tracks, out_dir, soundfont)
-    return f"  {score.id} ({score.loop_seconds:.3f} s, cut {score.manifest_entry()['cut_duration_s']:.3f} s)"
+    start, end = score.cut_window_ticks()
+    cut_seconds = score.tick_to_seconds(end) - score.tick_to_seconds(start)
+    return f"  {score.id} ({score.loop_seconds:.3f} s, cut {cut_seconds:.3f} s)"
 
 
 def main() -> None:

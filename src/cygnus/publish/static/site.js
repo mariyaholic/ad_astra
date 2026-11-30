@@ -1,19 +1,19 @@
-/* Progressive enhancement only: every page is complete without this file.
-   - Sky and Paper reading themes, remembered per browser
-   - repository filter: text + type chips, synced to ?q=&type= for shareable views
-   - copy buttons for checksums and citations */
+/* Reading themes, repository filters and accessible copy controls. */
 (function () {
   "use strict";
 
-  document.documentElement.classList.add("js");
+  const root = document.documentElement;
+  const $ = (selector, scope = document) => scope.querySelector(selector);
+  const $$ = (selector, scope = document) => scope.querySelectorAll(selector);
+  const pressed = (node, value) => node.setAttribute("aria-pressed", String(value));
+  root.classList.add("js");
 
-  // ---------------------------------------------------------------- theme
-  var root = document.documentElement;
-  var toggle = document.querySelector("[data-theme-toggle]");
+  // Theme
+  var toggle = $("[data-theme-toggle]");
   if (toggle) {
     function labelTheme(isLight) {
       toggle.textContent = isLight ? "Theme: Paper" : "Theme: Sky";
-      toggle.setAttribute("aria-pressed", String(isLight));
+      pressed(toggle, isLight);
     }
     labelTheme(root.getAttribute("data-theme") === "light");
     toggle.hidden = false;
@@ -28,39 +28,33 @@
     });
   }
 
-  // --------------------------------------------------------------- filter
-  (function () {
-    var form = document.querySelector("[data-filter]");
-    if (!form) return;
-    var rows = Array.prototype.slice.call(document.querySelectorAll("[data-filter-row]"));
-    if (rows.length === 0) return;
-    var input = form.querySelector("input[type=search]");
-    if (!input) return;
-    var chips = Array.prototype.slice.call(form.querySelectorAll("[data-type]"));
-    var count = document.querySelector("[data-result-count]");
-    var empty = document.querySelector("[data-filter-empty]");
-    var active = "all";
+  // Filter
+  function setupFilter() {
+    const form = $("[data-filter]");
+    const input = form && $("input[type=search]", form);
+    const rows = Array.from($$("[data-filter-row]"), node => {
+      const { search, type } = node.dataset;
+      return { node, search, type };
+    });
+    if (!input || !rows.length) return;
+    const chips = [...$$("[data-type]", form)];
+    const count = $("[data-result-count]"), empty = $("[data-filter-empty]");
+    const params = new URLSearchParams(window.location.search), initialType = params.get("type");
+    let active = chips.some(chip => chip.dataset.type === initialType) ? initialType : "all";
     form.hidden = false;
-
-    var params = new URLSearchParams(window.location.search);
     if (params.get("q")) input.value = params.get("q");
-    if (params.get("type") && chips.some(function (c) { return c.dataset.type === params.get("type"); })) {
-      active = params.get("type");
-    }
 
     function apply(push) {
       var q = input.value.trim().toLowerCase();
       var terms = q ? q.split(/\s+/) : [];
       var shown = 0;
-      rows.forEach(function (row) {
-        var hay = row.getAttribute("data-search");
-        var okType = active === "all" || row.getAttribute("data-type") === active;
-        var okText = terms.every(function (t) { return hay.indexOf(t) !== -1; });
-        row.hidden = !(okType && okText);
-        if (!row.hidden) shown++;
-      });
-      chips.forEach(function (c) { c.setAttribute("aria-pressed", String(c.dataset.type === active)); });
-      if (count) count.textContent = shown + " of " + rows.length + " entries shown";
+      for (const { node, search, type } of rows) {
+        const visible = (active === "all" || type === active) && terms.every(term => search.includes(term));
+        if (node.hidden === visible) node.hidden = !visible;
+        if (visible) shown++;
+      }
+      chips.forEach(chip => pressed(chip, chip.dataset.type === active));
+      if (count) count.textContent = `${shown} of ${rows.length} entries shown`;
       if (empty) empty.hidden = shown !== 0;
       if (push) {
         var p = new URLSearchParams();
@@ -70,11 +64,9 @@
         history.replaceState(null, "", window.location.pathname + (qs ? "?" + qs : ""));
       }
     }
-    input.addEventListener("input", function () { apply(true); });
-    chips.forEach(function (c) {
-      c.addEventListener("click", function () { active = c.dataset.type; apply(true); });
-    });
-    form.addEventListener("submit", function (e) { e.preventDefault(); apply(true); });
+    input.addEventListener("input", () => apply(true));
+    for (const chip of chips) chip.addEventListener("click", () => { active = chip.dataset.type; apply(true); });
+    form.addEventListener("submit", e => { e.preventDefault(); apply(true); });
     document.addEventListener("keydown", function (e) {
       if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
       var focused = document.activeElement;
@@ -84,7 +76,8 @@
       input.select();
     });
     apply(false);
-  })();
+  }
+  setupFilter();
 
   function hashTarget(hash) {
     try {
@@ -94,20 +87,17 @@
     }
   }
 
-  // ------------------------------------------------------ methods definition view
+  // Methods definition view
   var refreshToc;
-  var methodModes = document.querySelector("[data-methods-modes]");
+  var methodModes = $("[data-methods-modes]");
   if (methodModes) {
-    var modeButtons = Array.prototype.slice.call(methodModes.querySelectorAll("[data-methods-mode]"));
-    var methodPanels = Array.prototype.slice.call(document.querySelectorAll("[data-methods-panel]"));
-    var methodTocs = Array.prototype.slice.call(document.querySelectorAll("[data-methods-toc]"));
+    const modeButtons = $$("[data-methods-mode]", methodModes);
+    const methodPanels = $$("[data-methods-panel]");
+    const methodTocs = $$("[data-methods-toc]");
+    const panelFor = target => target?.closest("[data-methods-panel]");
     function setMethodsMode(mode) {
-      modeButtons.forEach(function (button) {
-        button.setAttribute("aria-pressed", String(button.dataset.methodsMode === mode));
-      });
-      methodPanels.forEach(function (panel) {
-        panel.hidden = panel.dataset.methodsPanel !== mode;
-      });
+      modeButtons.forEach(button => pressed(button, button.dataset.methodsMode === mode));
+      methodPanels.forEach(panel => { panel.hidden = panel.dataset.methodsPanel !== mode; });
       methodTocs.forEach(function (toc) {
         toc.hidden = toc.dataset.methodsToc !== mode;
       });
@@ -116,7 +106,7 @@
 
     function syncMethodsHash() {
       var target = hashTarget(window.location.hash);
-      var panel = target && target.closest("[data-methods-panel]");
+      const panel = panelFor(target);
       if (!panel) return false;
       setMethodsMode(panel.dataset.methodsPanel);
       var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -124,14 +114,13 @@
       return true;
     }
 
-    var methodsModeKey = "cygnus-methods-mode";
-    modeButtons.forEach(function (button) {
-      button.addEventListener("click", function () {
+    const methodsModeKey = "cygnus-methods-mode";
+    for (const button of modeButtons) {
+      button.addEventListener("click", () => {
         var mode = button.dataset.methodsMode;
         setMethodsMode(mode);
         if (window.location.hash) {
-          var target = hashTarget(window.location.hash);
-          var panel = target && target.closest("[data-methods-panel]");
+          const panel = panelFor(hashTarget(window.location.hash));
           if (!panel || panel.dataset.methodsPanel !== mode) {
             history.replaceState(null, "", window.location.pathname + window.location.search);
           }
@@ -140,7 +129,7 @@
           sessionStorage.setItem(methodsModeKey, mode);
         } catch (e) { /* The current page keeps the chosen mode. */ }
       });
-    });
+    }
     if (!syncMethodsHash()) {
       var savedMode;
       try {
@@ -151,10 +140,10 @@
     window.addEventListener("hashchange", syncMethodsHash);
   }
 
-  // ------------------------------------------------------ table of contents
+  // Table of contents
   refreshToc = (function () {
-    var toc = document.querySelector(".toc");
-    var docBody = document.querySelector(".doc-body");
+    var toc = $(".toc");
+    var docBody = $(".doc-body");
     if (!toc || !docBody) return;
 
     var sections = [];
@@ -186,12 +175,8 @@
 
     function sectionAtReadingLine() {
       if (isAtPageBottom()) return sections[sections.length - 1];
-      var current = sections[0];
-      for (var i = 1; i < sections.length; i++) {
-        if (sections[i].heading.getBoundingClientRect().top > readingLine) break;
-        current = sections[i];
-      }
-      return current;
+      const next = sections.findIndex(({ heading }, index) => index > 0 && heading.getBoundingClientRect().top > readingLine);
+      return sections[next < 0 ? sections.length - 1 : next - 1];
     }
 
     function syncScroll() {
@@ -218,8 +203,8 @@
     }
 
     function syncHash() {
-      var target = hashTarget(window.location.hash);
-      var section = sections.find(function (section) { return section.heading === target; });
+      const target = hashTarget(window.location.hash);
+      const section = sections.find(({ heading }) => heading === target);
       scrollSection = sectionAtReadingLine();
       if (section) {
         selectAnchor(section);
@@ -280,7 +265,7 @@
     toc.addEventListener("click", function (e) {
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       var link = e.target.closest('a[href^="#"]');
-      var section = sections.find(function (section) { return section.link === link; });
+      const section = sections.find(section => section.link === link);
       if (section) selectAnchor(section);
     });
     window.addEventListener("hashchange", syncHash);
@@ -292,8 +277,8 @@
     return refresh;
   })();
 
-  // ----------------------------------------------------------------- copy
-  var copyButtons = document.querySelectorAll("[data-copy]");
+  // Copy
+  var copyButtons = $$("[data-copy]");
   if (copyButtons.length === 0 || !navigator.clipboard) return;
   var copyStatus = document.createElement("span");
   copyStatus.className = "visually-hidden";
@@ -314,11 +299,10 @@
       latestClick = click;
       clearTimeout(statusTimer);
       copyStatus.textContent = "";
-      var copied;
+      let copied = true;
       try {
         await navigator.clipboard.writeText(btn.dataset.copy);
-        copied = true;
-      } catch (e) {
+      } catch {
         copied = false;
       }
       if (click !== latestClick) return;

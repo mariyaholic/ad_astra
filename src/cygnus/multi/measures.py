@@ -16,6 +16,8 @@ from typing import Any, Iterable
 
 import numpy as np
 
+from ..coordinates import sep_arcsec
+
 G_SI, MSUN, RSUN = 6.674e-11, 1.989e30, 6.957e8
 RHO_SUN = MSUN / (4 / 3 * math.pi * RSUN ** 3)          # kg m^-3 (≈ 1410)
 MJUP_MSUN = 9.5458e-4
@@ -40,12 +42,6 @@ def _q(v: Any) -> float | None:
         return x
     m = re.match(r"\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)", str(v))
     return _f(m.group(1)) if m else None
-
-
-def sep_arcsec(ra1, dec1, ra2, dec2) -> float:
-    r1, d1, r2, d2 = map(math.radians, (ra1, dec1, ra2, dec2))
-    c = math.sin(d1) * math.sin(d2) + math.cos(d1) * math.cos(d2) * math.cos(r1 - r2)
-    return math.degrees(math.acos(max(-1.0, min(1.0, c)))) * 3600
 
 
 # ------------------------------------------------------------------ stellar priors from Gaia
