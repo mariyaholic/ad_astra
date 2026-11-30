@@ -1149,6 +1149,7 @@ class Element extends EventTarget {
 
   get parentElement() { return this.parentNode; }
   get ownerDocument() { return document; }
+  get tagName() { return this.tag.toUpperCase(); }
   get firstChild() { return this.children[0]; }
   get childElementCount() { return this.children.length; }
   get firstElementChild() { return this.children[0]; }
@@ -1224,7 +1225,7 @@ class Element extends EventTarget {
 
   getContext() {
     const methods = ['setTransform', 'fillRect', 'beginPath', 'arc', 'stroke', 'moveTo', 'lineTo', 'fillText',
-      'save', 'restore', 'fill', 'strokeRect', 'clearRect', 'drawImage', 'rect', 'clip', 'setLineDash'];
+      'save', 'restore', 'fill', 'strokeRect', 'clearRect', 'drawImage', 'rect', 'clip', 'setLineDash', 'closePath'];
     const context = Object.fromEntries(methods.map(name => [name, () => {}]));
     if (this.parentNode?.hasClass('cl-sky')) {
       this.arcs = [];
@@ -1236,11 +1237,12 @@ class Element extends EventTarget {
 
 async function mountConsole(t, {
   compact = false, fullUrl = '/live/', hash = '', fetchFn, reduced = false,
-  audioManifest, audioUrl, AudioCtor, AudioContextCtor,
+  audioManifest, audioUrl, AudioCtor, AudioContextCtor, direct = false,
 } = {}) {
   const root = new Element('div');
   root.connected = true;
   if (compact) Object.assign(root.dataset, { mode: 'compact', fullUrl });
+  if (direct) root.dataset.streamUrl = 'https://offline.test/events';
   if (audioManifest) root.dataset.audioManifest = audioManifest;
   else if (fetchFn) root.dataset.historyUrl = historyFixture().url;
   if (audioUrl) root.dataset.audioUrl = audioUrl;
@@ -1270,7 +1272,7 @@ async function mountConsole(t, {
   const globals = {
     window,
     document: Object.assign(new EventTarget(), {
-      baseURI: location.href, hidden: false, defaultView: window, createElement: tag => new Element(tag),
+      baseURI: location.href, location, hidden: false, defaultView: window, createElement: tag => new Element(tag),
       createElementNS: (_namespace, tag) => new Element(tag), querySelectorAll: () => [],
     }),
     EventSource: fakeEventSource(connections),
@@ -1284,6 +1286,7 @@ async function mountConsole(t, {
     reportError: error => { throw error; },
   };
   if (fetchFn) globals.fetch = fetchFn;
+  else if (direct) globals.fetch = async () => new Response(null, {status: 404});
   if (AudioContextCtor) globals.AudioContext = AudioContextCtor;
   const originals = new Map();
   for (const [key, value] of Object.entries(globals)) {
@@ -1315,7 +1318,8 @@ async function mountConsole(t, {
   async function send(seq, overrides = {}) {
     lastSentMs = Math.max(lastSentMs + 1000, Date.now());
     const body = frame(seq, { utc: utc(lastSentMs), ...overrides });
-    connections[0].send(envelope(body), `id-${seq}`);
+    if (direct) connections[0].sendDirect(seq, body);
+    else connections[0].send(envelope(body), `id-${seq}`);
     const expected = `Last verified ${new Date(body.utc).toISOString()}`;
     await until(() => {
       draw();
@@ -1574,6 +1578,134 @@ test('renders R1 for T1 recovery in the punch card and history with its own batc
     rPt.dispatchEvent(new Event('pointerenter'));
     assert.match(tooltip.textContent, new RegExp(`${metric} · 1\\b`));
   }
+});
+
+test('unique punch cards debit superseded sweep and recovery cells and preserve their raw history', async (t) => {
+  const { byClass, draw, send } = await mountConsole(t, { reduced: true, direct: true });
+  const now = Date.now();
+  const sweep = { ...batch('sweep-1000-v7-b42'), finished_utc: utc(now - 30_000), counts: { T0: 1, T1: 2 } };
+  const recovery = { ...batch('t1-recovery-v7-b01'), finished_utc: utc(now - 20_000), counts: { T2: 1 } };
+  const triage = { ...batch('t2-triage-v7-b01'), finished_utc: utc(now - 10_000), counts: { T3: 1 } };
+  const original = { ...target(sweep.cycle), tier: 'T1', disposition: null };
+  const recovered = { ...original, batch: recovery.cycle, tier: 'T2' };
+  const promoted = { ...recovered, batch: triage.cycle, tier: 'T3', disposition: 'promoted_t3' };
+  const recoveryWorker = { ...worker(), lane: 1, stage: 'deliver', target: null };
+  await send(1, {
+    processed_targets: 3, n_batches: 3, tier_totals: { T0: 1, T1: 1, T3: 1 },
+    current_cycle: triage.cycle, recent_batches: [sweep, recovery, triage],
+    targets: [original, recovered, promoted],
+    workers: [{ ...worker(), stage: 'prf_fit' }, recoveryWorker],
+    recent_events: [{ ...recoveryWorker, cycle: recovery.cycle, updated_utc: recovery.finished_utc, slug: null, tic: null }],
+  });
+  const click = control => {
+    control.dispatchEvent(new Event('click'));
+    draw();
+  };
+  const [unique, all] = byClass('cl-punch-mode')[0].children;
+  assert.equal(unique.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(byClass('cl-batch-button').map(header => header.textContent), ['42', 'R1', 'TR01']);
+  assert.match(byClass('cl-batch-button')[2].title, /T2→T3 triage/);
+  assert.deepEqual(byClass('cl-punch-summary').map(cell => cell.dataset.outcome), ['T1', 'T0']);
+  const [promotedCell] = byClass('cl-punch-cell');
+  assert.equal(byClass('cl-punch-cell').length, 1);
+  assert.equal(promotedCell.dataset.lane, 't2_triage');
+  assert.equal(promotedCell.dataset.upgraded, 'true');
+  assert.match(promotedCell.getAttribute('aria-label'), /T1 → T2 \/ T2 → T3 · promoted_t3/);
+  click(promotedCell);
+  assert.equal(byClass('cl-target-transitions')[0].textContent, 'T1 → T2 / T2 → T3 · promoted_t3');
+
+  const [triageLane, recoveryLane] = byClass('cl-lane');
+  assert.equal(triageLane.dataset.laneKind, 't2_triage');
+  assert.equal(recoveryLane.dataset.laneKind, 't1_recovery');
+  assert.deepEqual(byClass('cl-lane-badge').map(badge => badge.textContent), ['T2→T3', 'R1']);
+  assert.match(triageLane.title, /PRF FIT/);
+  assert.deepEqual(triageLane.children.slice(1).map(cell => cell.dataset.current),
+    ['false', 'false', 'true', 'false', 'false']);
+
+  click(all);
+  assert.equal(all.getAttribute('aria-pressed'), 'true');
+  const rawCells = byClass('cl-punch-cell');
+  assert.deepEqual(rawCells.map(cell => cell.dataset.outcome), ['T1', 'T2', 'T3']);
+  assert.equal(rawCells[1].dataset.lane, 't1_recovery');
+  assert.equal(rawCells[1].dataset.upgraded, 'true');
+  click(rawCells[1]);
+  assert.equal(byClass('cl-target-transitions')[0].textContent, 'T1 → T2');
+  click(unique);
+  assert.equal(byClass('cl-punch-cell').length, 1);
+  assert.match(byClass('cl-target-transitions')[0].textContent, /T2 → T3/);
+
+  click(byClass('cl-history-bar')[0]);
+  for (const metric of ['24H', '7D']) {
+    click(byClass('cl-history-metric').find(el => el.textContent === metric));
+    const [sweepPoint, recoveryPoint, triagePoint] = byClass('cl-history-point');
+    assert.equal(triagePoint.dataset.shard, 'triage');
+    for (const point of [recoveryPoint, triagePoint]) assert.equal(point.style.top, sweepPoint.style.top);
+    assert.match(triagePoint.getAttribute('aria-label'), new RegExp(`${metric} · 2 findings`));
+  }
+});
+
+test('full console opens its field guide and routes analytics selections back to both instruments', async (t) => {
+  const { byClass, draw, send, window, destroy } = await mountConsole(t, { reduced: true });
+  const click = control => {
+    control.dispatchEvent(new Event('click'));
+    draw();
+  };
+  const [wikiButton] = byClass('cl-wiki-toggle');
+  assert.equal(wikiButton.getAttribute('aria-label'), 'Open Observatory Wiki & Field Guide');
+  assert.strictEqual(wikiButton.parentNode.children.at(-2), byClass('cl-xo-toggle')[0]);
+  for (const tag of ['input', 'textarea', 'select']) {
+    dispatchTargetedEvent(window, document.createElement(tag), 'keydown', { key: 'w' });
+  }
+  dispatchTargetedEvent(window, wikiButton, 'keydown', { key: 'w', ctrlKey: true });
+  assert.equal(byClass('cl-wiki').length, 0);
+  wikiButton.focus();
+  dispatchTargetedEvent(window, wikiButton, 'keydown', { key: 'W' });
+  const [wiki] = byClass('cl-wiki');
+  assert.equal(wiki.hidden, false);
+  assert.strictEqual(document.activeElement, byClass('cl-wiki-search')[0]);
+  const [wikiTabs] = byClass('cl-wiki-tabs');
+  click(wikiTabs.children.find(tab => tab.textContent === 'Pipeline & Funnel'));
+  assert.deepEqual(descendants(wiki, el => el.tag === 'a').map(link => link.getAttribute('href')),
+    ['/methods/', '/candidates/']);
+  click(byClass('cl-wiki-close')[0]);
+  assert.equal(wiki.hidden, true);
+  assert.strictEqual(document.activeElement, wikiButton);
+
+  const first = { ...batch('sweep-1000-v7-b01'), finished_utc: utc(Date.now() - 20_000), counts: { T0: 1, T2: 1 } };
+  const second = { ...batch('t2-triage-v7-b01'), finished_utc: utc(Date.now() - 10_000), counts: { T3: 1 } };
+  const candidate = { ...target(first.cycle), disposition: null };
+  const baseline = { ...target(first.cycle, 'baseline'), tier: 'T0', disposition: null };
+  await send(1, { current_cycle: first.cycle, recent_batches: [first], targets: [candidate, baseline],
+    processed_targets: 2, tier_totals: { T0: 1, T2: 1 } });
+  click(byClass('cl-analytics-open')[0]);
+  const [analytics] = byClass('cl-analytics');
+  assert.equal(analytics.hidden, false);
+  assert.match(byClass('cl-analytics-zoom-status')[0].textContent, /of 1$/);
+  await send(2, { current_cycle: second.cycle, recent_batches: [second],
+    targets: [{ ...candidate, batch: second.cycle, tier: 'T3', disposition: 'promoted_t3' }],
+    processed_targets: 2, tier_totals: { T0: 1, T3: 1 } });
+  assert.match(byClass('cl-analytics-zoom-status')[0].textContent, /of 2$/);
+  const [chart] = byClass('cl-analytics-canvas');
+  dispatchTargetedEvent(chart, chart, 'keydown', { key: 'Enter' });
+  draw();
+  assert.equal(analytics.hidden, true);
+  const [firstHeader] = byClass('cl-batch-button');
+  assert.equal(firstHeader.getAttribute('aria-pressed'), 'true');
+  assert.strictEqual(document.activeElement, firstHeader);
+
+  click(byClass('cl-history-bar')[0]);
+  const [, historyExpand] = byClass('cl-analytics-open');
+  click(historyExpand);
+  assert.equal(analytics.hidden, false);
+  const selectTier = descendants(byClass('cl-analytics-bars')[0], el => el.tag === 'button' && el.textContent === 'T0')[0];
+  click(selectTier);
+  assert.equal(analytics.hidden, true);
+  assert.strictEqual(document.activeElement, historyExpand);
+  assert.deepEqual(byClass('cl-punch-cell').map(cell => cell.dataset.outcome), ['T0']);
+  assert.equal(byClass('cl-sky-select')[0].lastElementChild.children.length, 1);
+  destroy();
+  assert.equal(byClass('cl-wiki').length, 0);
+  assert.equal(byClass('cl-analytics').length, 0);
 });
 
 test('batch history snaps pointer and keyboard highlights to shard points and shows progress marks', async (t) => {
