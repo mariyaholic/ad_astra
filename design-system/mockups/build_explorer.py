@@ -401,12 +401,13 @@ def field_stars(name: str, *, central: bool = True) -> dict | None:
             field["ra"].append(round(float(row[ra]), 6))
             field["dec"].append(round(float(row[dec]), 6))
             field["g"].append(round(float(row[g]), 2))
-            field["bp_rp"].append(round(float(row[color]), 3) if row[color] else None)
+            col = lambda idx: row[idx] if idx < len(row) else ""
+            field["bp_rp"].append(round(float(col(color)), 3) if col(color) else None)
             if central:
-                field["teff"].append(round(float(row[teff])) if row[teff] else None)
-                field["plx"].append(fnum(row[plx]))
-                field["pmra"].append(fnum(row[pmra]))
-                field["pmdec"].append(fnum(row[pmdec]))
+                field["teff"].append(round(float(col(teff))) if col(teff) else None)
+                field["plx"].append(fnum(col(plx)))
+                field["pmra"].append(fnum(col(pmra)))
+                field["pmdec"].append(fnum(col(pmdec)))
     return field
 
 

@@ -123,7 +123,7 @@ def _check_measure_order(order: list[str], problems: list[str]) -> None:
 def code_fingerprint() -> str:
     """Hash of the source files that define campaign behaviour, so a code change invalidates reuse."""
     pkg = Path(__file__).resolve().parents[1]
-    files = sorted((pkg / "campaign").glob("*.py")) + [pkg / "targets.py", pkg / "priorart.py"]
+    files = sorted((pkg / "campaign").glob("*.py")) + [pkg / "coordinates.py", pkg / "targets.py", pkg / "priorart.py"]
     return _fingerprint(files)
 
 

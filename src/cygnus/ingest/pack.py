@@ -419,12 +419,18 @@ def ledger_products_csv(ledger: Ledger, dest: str | Path) -> Path:
     fields = ("id", "archive", "product_id", "url", "local_path", "checksum", "license",
               "retrieved_utc", "last_seen_utc")
     header = ["checksum_sha256" if k == "checksum" else k for k in fields] + ["extra_json"]
-    with out.open("w", encoding="utf-8") as fh:
-        writer = csv.writer(fh)
-        writer.writerow(header)
-        for row in ledger.iter_products():
-            extra = json.dumps(json.loads(row["extra_json"] or "{}"), sort_keys=True)[:4000]
-            writer.writerow([*(row[key] for key in fields), extra])
+    tmp = out.with_name(f".{out.name}.tmp")
+    try:
+        with tmp.open("w", encoding="utf-8") as fh:
+            writer = csv.writer(fh)
+            writer.writerow(header)
+            for row in ledger.iter_products():
+                extra = json.dumps(json.loads(row["extra_json"] or "{}"), sort_keys=True)[:4000]
+                writer.writerow([*(row[key] for key in fields), extra])
+        tmp.replace(out)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return out
 
 

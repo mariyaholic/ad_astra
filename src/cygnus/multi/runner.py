@@ -46,7 +46,7 @@ def code_fingerprint() -> str:
     """Hash the shared runner as well as the multi-archive implementation."""
     pkg = Path(__file__).resolve().parent
     return _fingerprint(sorted(pkg.glob("*.py")) + sorted((pkg / "archives").glob("*.py"))
-                        + sorted((pkg.parent / "campaign").glob("*.py")))
+                        + sorted((pkg.parent / "campaign").glob("*.py")) + [pkg.parent / "coordinates.py"])
 
 
 def run(spec_path: str | Path, *, ledger: Ledger, root: Path = WORKTREE, force: bool = False,
