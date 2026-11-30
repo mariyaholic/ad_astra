@@ -12,7 +12,7 @@ import {
   createTelemetryFSM,
 } from './cygnus-live-anim.js';
 import {createObservatoryAudio, EQ_PRESETS} from './cygnus-live-audio.js';
-import {createXoVoice, createXoWelcome, attachXoHelp} from './cygnus-live-xo.js';
+import {createXoVoice, createXoWelcome, attachXoHelp, isXoHelpOpen} from './cygnus-live-xo.js';
 import {createObservatoryWiki} from './cygnus-live-wiki.js';
 import {createAnalyticsModal} from './cygnus-live-analytics.js';
 
@@ -170,7 +170,8 @@ function batchId(batch) { return batch?.cycle ?? batch; }
 function targetName(target) { return target.name || target.slug; }
 function cellKey(target) {
   if (!target) return null;
-  const kind = target.summary ? 'summary/' : target.workerOnly ? 'worker/' : '';
+  const kind = target.summary ? 'summary/' : target.workerOnly ? 'worker/' :
+    target.tier === 'incomplete' ? 'incomplete/' : '';
   return `${kind}${target.batch}/${target.slug}`;
 }
 function batchTag(model, batch) {
@@ -2001,7 +2002,8 @@ function modelFor(state, cardMode = 'deduped') {
     const record = authoritative.get(targetIdentity(target));
     const seen = record?.seen_batches ?? [];
     const through = seen.indexOf(target.batch);
-    const transitions = record?.transitions?.filter(step => seen.indexOf(step.batch) <= through);
+    const transitions = record?.transitions?.filter(step =>
+      seen.indexOf(step.batch) <= through && (target.tier !== 'incomplete' || step.batch !== target.batch));
     return transitions ? {...target, transitions} : target;
   }) : targets;
   const pending = new Set([...cardTargets.map(target => target.batch), ...list(state.activeCycles)]);
@@ -2015,9 +2017,17 @@ function modelFor(state, cardMode = 'deduped') {
   }
   const supersededByBatch = new Map();
   if (!all) {
-    const historicalTiers = new Map(rawTargets.map(target => [
-      `${target.batch}/${targetIdentity(target)}`, target.tier,
-    ]));
+    const historicalTiers = new Map();
+    const recordTier = (id, {batch, tier}) => {
+      const key = `${batch}/${id}`;
+      const tiers = historicalTiers.get(key) ?? new Map();
+      tiers.set(tier === 'incomplete', tier);
+      historicalTiers.set(key, tiers);
+    };
+    for (const target of targets) {
+      for (const row of target.history ?? []) recordTier(targetIdentity(target), row);
+    }
+    for (const target of rawTargets) recordTier(targetIdentity(target), target);
     // Remove superseded attempts before filling the remaining cells from batch counts.
     for (const target of targets) {
       const lane = batchLaneKind(target.batch);
@@ -2025,15 +2035,22 @@ function modelFor(state, cardMode = 'deduped') {
       const transitions = targetTransitions(target);
       const id = targetIdentity(target);
       for (const [index, cycle] of seen.entries()) {
-        if (cycle === target.batch || !columns.get(cycle)?.counts) continue;
-        const into = transitions.findLast(step => step.batch === cycle);
-        const next = transitions.find(step => seen.indexOf(step.batch) > index);
-        const tier = historicalTiers.get(`${cycle}/${id}`) ?? into?.to_tier ?? next?.from_tier ??
-          target.prior_tier ?? (lane === 't2_triage' ? 'T2' : lane === 't1_recovery' ? 'T1' : null);
-        if (!tier) continue;
-        if (!supersededByBatch.has(cycle)) supersededByBatch.set(cycle, new Map());
-        const byTier = supersededByBatch.get(cycle);
-        byTier.set(tier, (byTier.get(tier) ?? 0) + 1);
+        if (!columns.get(cycle)?.counts) continue;
+        const known = historicalTiers.get(`${cycle}/${id}`);
+        let tiers = known ? [...known.values()] : [];
+        if (!known && cycle !== target.batch) {
+          const into = transitions.findLast(step => step.batch === cycle);
+          const next = transitions.find(step => seen.indexOf(step.batch) > index);
+          const tier = into?.to_tier ?? next?.from_tier ?? target.prior_tier ??
+            (lane === 't2_triage' ? 'T2' : lane === 't1_recovery' ? 'T1' : null);
+          if (tier) tiers = [tier];
+        }
+        for (const tier of tiers) {
+          if (cycle === target.batch && tier === target.tier) continue;
+          if (!supersededByBatch.has(cycle)) supersededByBatch.set(cycle, new Map());
+          const byTier = supersededByBatch.get(cycle);
+          byTier.set(tier, (byTier.get(tier) ?? 0) + 1);
+        }
       }
     }
   }
@@ -2255,7 +2272,7 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
 
   function canOpenOverlay() {
     return !compact && !events.signal.aborted && !cupolaOpening && !cupola &&
-      !welcome?.isOpen() && !wiki?.isOpen() && !analytics?.isOpen();
+      !welcome?.isOpen() && !wiki?.isOpen() && !analytics?.isOpen() && !isXoHelpOpen(document);
   }
 
   function openWiki() {
@@ -2473,8 +2490,16 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
     let requestedRun = run || (mode === 'live' ? 'v7' : activeRun);
     const wantsLive = mode === 'live';
     let wantsHistory = false;
-    const needsBatchRun = batch && (!activeRun || (view.state.usingHistory &&
-      !list(view.state.batches).some(row => batchId(row) === batch)));
+    if (mode === 'replay' && !run && !batch && !target) {
+      if (!historySettled) return;
+      if (view.state.historyDefaultRun) {
+        requestedRun = view.state.historyDefaultRun;
+        wantsHistory = true;
+      }
+    }
+    const needsBatchRun = batch && batch !== batchId(view.state.activeBatch) &&
+      !list(view.state.batches).some(row => batchId(row) === batch) &&
+      !list(view.state.activeCycles).includes(batch) && !model.rawTargets.some(row => row.batch === batch);
     if (!run && !wantsLive && (target ? !findLinkedTarget(target, batch) : needsBatchRun)) {
       if (historySettled) {
         const historicalRun = engine.findHistoryRun(target, batch);
@@ -2483,7 +2508,7 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
           wantsHistory = true;
         }
       }
-      if (!wantsHistory) {
+      if (!wantsHistory && (target || !requestedRun || view.state.usingHistory)) {
         armPendingLinkTimeout();
         return;
       }
@@ -2494,7 +2519,7 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
         armPendingLinkTimeout();
         return;
       }
-    } else if (requestedRun ? !entry : !historySettled) {
+    } else if (!entry) {
       armPendingLinkTimeout();
       return;
     }

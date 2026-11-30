@@ -214,9 +214,9 @@ def test_published_diagrams_parse_as_javascript(built_live):
         pytest.skip("Node.js is required for the JavaScript syntax check")
     static = built_live.out_dir / "static"
     diagrams = (static / "cygnus-live-diagrams.js").read_text(encoding="utf-8")
-    for module in ("anim", "audio", "wiki", "analytics"):
+    for module in ("anim", "audio", "wiki", "analytics", "xo"):
         assert f"from './cygnus-live-{module}.js'" in diagrams
-    for module in ("diagrams", "anim", "audio", "cupola", "engine", "wiki", "analytics"):
+    for module in ("diagrams", "anim", "audio", "cupola", "engine", "wiki", "analytics", "xo"):
         name = f"cygnus-live-{module}.js"
         script = static / name
         assert "innerHTML" not in script.read_text(encoding="utf-8")
