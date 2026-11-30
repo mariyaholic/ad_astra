@@ -1358,6 +1358,31 @@ test('active bus fills completed stages and estimates current fill from time in 
   close(paint().fractions[2], 0.08);
 });
 
+test('triage worker registers light in gate order with cyan traces and gold badges', () => {
+  const bus = createBusFSM();
+  const worker = { lane: 2, target: 'TIC 901', cycle: 't2-triage-v7-b01', ra_deg: 54, dec_deg: 19 };
+  const gold = '#fed021';
+  const stages = [
+    ['triage_gate', 'GATE'], ['held_out', 'HELD-OUT'], ['prf_fit', 'PRF FIT'],
+    ['dispose', 'DISPOSE'], ['deliver', 'DELIVER'],
+  ];
+  for (const [index, [stage, badge]] of stages.entries()) {
+    bus.updateWorkers([{ ...worker, stage }], null, 1);
+    bus.step(0, true);
+    const ctx = canvasMock();
+    bus.paint(ctx, 400, 80, { colors: { ...colors, t3: gold } });
+    const registers = ctx.commands.filter(command => command.op === 'rect' && command.color === colors.cyan &&
+      command.alpha === 0.88);
+    assert.equal(registers.length, index + 1, stage);
+    assert.ok(ctx.commands.some(command => command.op === 'rect' && command.color === gold), stage);
+    assert.ok(ctx.commands.some(command => command.text === badge && command.color === gold), stage);
+  }
+  const sky = createAstrolabeFSM();
+  const ctx = canvasMock();
+  sky.paint(ctx, 400, 400, { colors, targets: [{ ...target, batch: worker.cycle }] });
+  assert.ok(ctx.commands.some(command => isArc(command, 'stroke', 4.8) && command.color === colors.cyan));
+});
+
 test('punch card ripples diagonally, expires, and switches to and from replay', () => {
   const card = createPunchCardFSM();
   assert.equal(card.getState().state, 'IDLE_BREATHE');
@@ -1421,6 +1446,39 @@ test('punch card eases hover and pin locks, resumes underlying effects, and snap
   assert.equal(card.getState().state, 'BATCH_ARRIVAL_WAVE');
   card.step(0, true);
   assert.equal(card.getState().state, 'IDLE_BREATHE');
+});
+
+test('punch card keeps one locked TIC cell across sweep, recovery, and triage', () => {
+  const card = createPunchCardFSM();
+  const sweep = { ...target, tic: 901, tier: 'T1', batch: 'sweep-1000-v7-b42' };
+  const recovery = { ...sweep, tier: 'T2', batch: 't1-recovery-v7-b01' };
+  const triage = { ...sweep, slug: 'tic-901', tier: 'T3', batch: 't2-triage-v7-b01' };
+  const fallback = { slug: 'unassigned', tier: 'T0' };
+  const effect = key => card.getCellEffect(0, 0, key, false);
+  const legacyKey = `${sweep.batch}/${sweep.slug}`;
+  card.setPinnedCell(legacyKey);
+  card.step(0, true);
+  assert.equal(card.setTargets([sweep, fallback]).length, 2);
+  assert.equal(card.getState().pinnedCell, 'tic:901');
+  assert.deepEqual(effect('tic:901'), {
+    glow: 1, wave: 0, pulse: 0, lane_kind: 'sweep', prior_tier: null, upgraded: false,
+  });
+  assert.equal(card.setTargets([sweep, fallback, recovery]).length, 2);
+  assert.deepEqual(effect(recovery), {
+    glow: 1, wave: 0, pulse: 0, lane_kind: 't1_recovery', prior_tier: 'T1', upgraded: true,
+  });
+  const canonical = card.setTargets([sweep, fallback, triage, recovery]);
+  assert.deepEqual(canonical.map(row => row.slug), [triage.slug, fallback.slug]);
+  const moved = { glow: 1, wave: 0, pulse: 0, lane_kind: 't2_triage', prior_tier: 'T1', upgraded: true };
+  assert.deepEqual(effect(triage), moved);
+  assert.deepEqual(effect(legacyKey), moved);
+  assert.deepEqual(effect('tic:901'), moved);
+  card.setTargets(canonical);
+  assert.deepEqual(effect('tic:901'), moved);
+  card.setHoverCell(fallback);
+  assert.equal(card.getState().hoverCell, 'unassigned');
+  card.step(0, true);
+  close(effect(fallback).glow, 0.7);
 });
 
 test('alternating known shard cycles does not restart a punch card arrival wave', () => {
