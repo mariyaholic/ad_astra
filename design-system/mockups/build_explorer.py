@@ -1,17 +1,4 @@
-"""Build the offline sky explorer bundle in design-system/mockups/explorer/.
-
-Inputs, all recorded files:
-
-* target positions      docs/tier1_pack/NAME_RESOLUTIONS.json   (project, CDS Sesame)
-* study footprints      docs/tier1_pack/MASTER_MANIFEST.csv     (project; parsed from each query as recorded)
-* target categories     docs/tier1_pack/RUN_CONFIG.json         (project)
-* analyses              every sky_record.json under campaigns/ and reports/ (cygnus.skyrecord)
-* background sky, star fields, planet parameters, survey images: data/ (see fetch_sky_data.py and
-  data/PROVENANCE.json)
-
-Queries with an unknown footprint appear in the request list.
-Run with python design-system/mockups/build_explorer.py.
-"""
+"""Build the Sky Explorer from recorded archive inputs and sky records."""
 
 from __future__ import annotations
 
@@ -20,7 +7,6 @@ import html
 import json
 import math
 import re
-import shutil
 from pathlib import Path
 
 import numpy as np
@@ -396,20 +382,37 @@ def planets_by_host() -> dict:
     return out
 
 
-def field_stars(name: str) -> dict | None:
-    f = DATA / f"field_{slug(name)}.csv"
-    if not f.exists():
+FIELD_COLUMNS = ("ra", "dec", "g", "bp_rp")
+
+
+def field_stars(name: str, *, central: bool = True) -> dict | None:
+    path = DATA / f"field_{slug(name)}.csv"
+    if not path.exists():
         return None
-    ra, dec, g, c, t = [], [], [], [], []
-    rows = list(csv.DictReader(f.open(encoding="utf-8")))
-    for r in rows:
-        ra.append(round(float(r["ra"]), 6))
-        dec.append(round(float(r["dec"]), 6))
-        g.append(round(float(r["g"]), 2))
-        c.append(None if not r["bp_rp"] else round(float(r["bp_rp"]), 3))
-        t.append(None if not r["teff_gspphot"] else round(float(r["teff_gspphot"])))
-    return {"ra": ra, "dec": dec, "g": g, "bp_rp": c, "teff": t, "plx": [fnum(r["parallax"]) for r in rows],
-            "pmra": [fnum(r["pmra"]) for r in rows], "pmdec": [fnum(r["pmdec"]) for r in rows]}
+    with path.open(encoding="utf-8", newline="") as stream:
+        reader = csv.reader(stream)
+        header = next(reader, None)
+        field = {key: [] for key in FIELD_COLUMNS}
+        if central:
+            field.update(teff=[], plx=[], pmra=[], pmdec=[])
+        if header is None:
+            return field
+        ra, dec, g, color = (header.index(key) for key in FIELD_COLUMNS)
+        if central:
+            teff, plx, pmra, pmdec = map(header.index, ("teff_gspphot", "parallax", "pmra", "pmdec"))
+        for row in reader:
+            if not row:
+                continue
+            field["ra"].append(round(float(row[ra]), 6))
+            field["dec"].append(round(float(row[dec]), 6))
+            field["g"].append(round(float(row[g]), 2))
+            field["bp_rp"].append(round(float(row[color]), 3) if row[color] else None)
+            if central:
+                field["teff"].append(round(float(row[teff])) if row[teff] else None)
+                field["plx"].append(fnum(row[plx]))
+                field["pmra"].append(fnum(row[pmra]))
+                field["pmdec"].append(fnum(row[pmdec]))
+    return field
 
 
 def central_star(fs: dict, pos: tuple) -> dict | None:
@@ -552,15 +555,18 @@ def map_metadata(root: Path) -> tuple[dict, dict]:
             if name:
                 featured[slug(name)] = {'evidence': record.get('evidence_level'),
                                         'url': f"candidates/{record['candidate_id']}/"}
-    audits = []
     for path in (root / 'docs/colab_runs').glob('*/TIER_MARKS.json'):
         audit = json.loads(path.read_text(encoding='utf-8'))
-        if audit.get('schema') == 'cygnus.colab_tier_audit/1':
-            audits.append(audit)
-    for audit in sorted(audits, key=lambda a: (a['source_utc'], a['run'])):
+        if audit.get('schema') != 'cygnus.colab_tier_audit/1':
+            continue
+        order = audit['source_utc'], audit['run']
         for cid, row in audit['targets'].items():
-            tiers[slug(cid)] = {'tier': row['tier'], 'run_at': row.get('run_at'),
-                                'run': audit['run'], 'source_utc': audit['source_utc'],
+            key = slug(cid)
+            previous = tiers.get(key)
+            if previous and order < (previous['source_utc'], previous['run']):
+                continue
+            tiers[key] = {'tier': row['tier'], 'run_at': row.get('run_at'),
+                                'run': order[1], 'source_utc': order[0],
                                 'blockers': row.get('blockers', [])}
     return featured, tiers
 
@@ -575,6 +581,11 @@ def map_group(target: dict, featured: dict, tiers: dict) -> str:
     if target.get('system') or target.get('cat') in ('bench', 'field', 'tess'):
         return 'known'
     return 'tested' if target.get('status') == 'analysed' else 'other'
+
+
+def write_changed(path: Path, data: bytes) -> None:
+    if not path.is_file() or path.read_bytes() != data:
+        path.write_bytes(data)
 
 
 def build() -> None:
@@ -622,24 +633,25 @@ def build() -> None:
                       "frame": f"{pos['frame']} ({pos['epoch']})", "resolver": pos["position_source"], "cat": "analysis",
                       "patches": {}, "unshaped": [], "counts": {}}
         anchors[n] = (pos["ra_deg"], pos["dec_deg"])
-    field_prov = {k: v for k, v in prov.items() if k.startswith("field_")}
     featured, tiers = map_metadata(WT)
     records_pool, refs_by_target = deduplicate_records(col["by_target"])
+    encode = json.JSONEncoder(ensure_ascii=False, separators=(",", ":")).encode
     out_targets = []
     for n, T in targets.items():
         T["patches"] = sorted(T["patches"].values(), key=lambda p: -(p.get("r") or p.get("w") or 0))
-        fs = field_stars(n)
+        find_central = T["cat"] in ("tess", "bench") and not re.match(r"(NGC|M)\s?\d", n)
+        fs = field_stars(n, central=find_central)
         if fs:
             fn = f"data/fields/{T['id']}.json"
-            (OUT / fn).write_text(json.dumps({k: fs[k] for k in ("ra", "dec", "g", "bp_rp")}, separators=(",", ":")), encoding="utf-8")
-            fp_ = field_prov.get(f"field_{slug(n)}.csv", {})
+            write_changed(OUT / fn, encode({k: fs[k] for k in FIELD_COLUMNS}).encode())
+            fp_ = prov.get(f"field_{T['id']}.csv", {})
             T["field"] = {"file": fn, "n": len(fs["ra"]), "radius": fp_.get("radius_deg"), "gmax": fp_.get("g_max"),
                           "query": fp_.get("query"), "retrieved": fp_.get("retrieved_utc")}
-            if T["cat"] in ("tess", "bench") and not re.match(r"(NGC|M)\s?\d", n):
+            if find_central:
                 T["central"] = central_star(fs, anchors[n])
         img = DATA / "fields" / f"{T['id']}.jpg"
         if img.exists():
-            shutil.copyfile(img, OUT / "img" / img.name)
+            write_changed(OUT / "img" / img.name, img.read_bytes())
             ip = prov.get(f"fields/{img.name}", {})
             T["image"] = {"file": f"img/{img.name}", "fov": ip.get("fov_deg"), "source": ip.get("source"), "terms": ip.get("terms"),
                           "retrieved": ip.get("retrieved_utc")}
@@ -674,8 +686,9 @@ def build() -> None:
         "record_count": len(col["records"]),
         "services": SVC, "stars": stars, "consts": consts, "const_lines": const_lines, "mw": load_density(), "targets": out_targets,
     }
-    (OUT / "data" / "sky.json").write_text(json.dumps(sky, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    shutil.copyfile(WT / 'src/cygnus/publish/static/sky-theme.css', OUT / 'sky-theme.css')
+    write_changed(OUT / "data/sky.json", encode(sky).encode())
+    theme = WT / "src/cygnus/publish/static/sky-theme.css"
+    write_changed(OUT / theme.name, theme.read_bytes())
     np_ = sum(len(t["patches"]) for t in out_targets)
     print(f"targets {len(out_targets)}, patches {np_}, unshaped {sum(len(t['unshaped']) for t in out_targets)}, "
           f"unassigned {len(unassigned)}, stars {len(stars)}, mw cells {len(sky['mw'])}")

@@ -1,7 +1,4 @@
-/* Progressive enhancement only: every page is complete without this file.
-   - Sky and Paper reading themes, remembered per browser
-   - repository filter: text + type chips, synced to ?q=&type= for shareable views
-   - copy buttons for checksums and citations */
+/* Reading themes, repository filters and accessible copy controls. */
 (function () {
   "use strict";
 
@@ -32,11 +29,13 @@
   (function () {
     var form = document.querySelector("[data-filter]");
     if (!form) return;
-    var rows = Array.prototype.slice.call(document.querySelectorAll("[data-filter-row]"));
+    var rows = Array.from(document.querySelectorAll("[data-filter-row]"), function (node) {
+      return { node: node, search: node.dataset.search, type: node.dataset.type };
+    });
     if (rows.length === 0) return;
     var input = form.querySelector("input[type=search]");
     if (!input) return;
-    var chips = Array.prototype.slice.call(form.querySelectorAll("[data-type]"));
+    var chips = Array.from(form.querySelectorAll("[data-type]"));
     var count = document.querySelector("[data-result-count]");
     var empty = document.querySelector("[data-filter-empty]");
     var active = "all";
@@ -44,20 +43,18 @@
 
     var params = new URLSearchParams(window.location.search);
     if (params.get("q")) input.value = params.get("q");
-    if (params.get("type") && chips.some(function (c) { return c.dataset.type === params.get("type"); })) {
-      active = params.get("type");
-    }
+    var initialType = params.get("type");
+    if (chips.some(function (c) { return c.dataset.type === initialType; })) active = initialType;
 
     function apply(push) {
       var q = input.value.trim().toLowerCase();
       var terms = q ? q.split(/\s+/) : [];
       var shown = 0;
       rows.forEach(function (row) {
-        var hay = row.getAttribute("data-search");
-        var okType = active === "all" || row.getAttribute("data-type") === active;
-        var okText = terms.every(function (t) { return hay.indexOf(t) !== -1; });
-        row.hidden = !(okType && okText);
-        if (!row.hidden) shown++;
+        var visible = (active === "all" || row.type === active) &&
+          terms.every(function (term) { return row.search.includes(term); });
+        if (row.node.hidden === visible) row.node.hidden = !visible;
+        if (visible) shown++;
       });
       chips.forEach(function (c) { c.setAttribute("aria-pressed", String(c.dataset.type === active)); });
       if (count) count.textContent = shown + " of " + rows.length + " entries shown";
@@ -98,9 +95,9 @@
   var refreshToc;
   var methodModes = document.querySelector("[data-methods-modes]");
   if (methodModes) {
-    var modeButtons = Array.prototype.slice.call(methodModes.querySelectorAll("[data-methods-mode]"));
-    var methodPanels = Array.prototype.slice.call(document.querySelectorAll("[data-methods-panel]"));
-    var methodTocs = Array.prototype.slice.call(document.querySelectorAll("[data-methods-toc]"));
+    var modeButtons = methodModes.querySelectorAll("[data-methods-mode]");
+    var methodPanels = document.querySelectorAll("[data-methods-panel]");
+    var methodTocs = document.querySelectorAll("[data-methods-toc]");
     function setMethodsMode(mode) {
       modeButtons.forEach(function (button) {
         button.setAttribute("aria-pressed", String(button.dataset.methodsMode === mode));

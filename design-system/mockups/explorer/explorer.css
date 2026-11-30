@@ -70,7 +70,7 @@ button { font: inherit; color: inherit; }
 .intro p { margin: 0 0 12px; color: var(--ink-2); }
 .intro .counts { font: 11.5px/1.7 var(--mono); color: var(--ink-3); padding: 10px 0; margin: 14px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .intro-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.intro[hidden] { display: none; }
+.intro[hidden], .tip[hidden], .plot-crosshair[hidden], .lb-slider[hidden], .lb-swap[hidden] { display: none; }
 .intro button { background: var(--accent); color: var(--accent-on); border: 0; border-radius: 999px; padding: 8px 16px; cursor: pointer;
   font-weight: 600; font-size: 13px; transition: filter .15s; }
 .intro button:hover { filter: brightness(1.08); }
@@ -165,7 +165,6 @@ body.panel-open .map-controls { right: calc(var(--panel-width) + 18px); width: m
 .tip { pointer-events: none; padding: 7px 11px; font-size: 12px; z-index: 4; white-space: nowrap; display: grid; gap: 1px; border-radius: var(--radius-s); }
 .tip b { font-weight: 600; color: var(--ink); display: flex; align-items: center; gap: 7px; }
 .tip span { color: var(--ink-3); }
-.tip[hidden] { display: none; }
 
 /* ------------------------------------------------------------------ panel */
 .panel { position: absolute; right: 0; top: 0; bottom: 0; width: var(--panel-width); background-color: var(--solid);
@@ -210,7 +209,6 @@ body.panel-open .map-controls { right: calc(var(--panel-width) + 18px); width: m
 .panel .plot .veto { fill: rgba(240,194,122,.10); }
 .panel .plot[tabindex] { cursor: crosshair; }
 .plot-crosshair { pointer-events: none; stroke: var(--accent); }
-.plot-crosshair[hidden] { display: none; }
 .plot-crosshair line { vector-effect: non-scaling-stroke; stroke-width: 1px; stroke-dasharray: 3 3; }
 .panel .plot-readout { margin: 7px 0 0; color: var(--ink-2); font: 11px/1.45 var(--mono); }
 .tier-gates { margin: 14px 0; }
@@ -305,10 +303,8 @@ button.pair-item, .pair-open { cursor: zoom-in; }
 .lb-stage.mode-blink.show-b .lb-b { visibility: visible; }
 .lb-stage.mode-blink.show-b .lb-a figcaption, .lb-stage.mode-swipe .lb-a figcaption { visibility: hidden; }
 .lb-slider { display: block; width: min(100%, 68vh); margin: 10px auto 0; accent-color: var(--accent); }
-.lb-slider[hidden] { display: none; }
 .lb-swap { display: block; margin: 10px auto 0; padding: 5px 12px; background: var(--solid-2);
   border: 1px solid var(--line-2); border-radius: var(--radius-s); cursor: pointer; }
-.lb-swap[hidden] { display: none; }
 .lb-card > .note { font-size: 12px; color: var(--ink-3); margin: 12px 0 0; max-width: 90ch; }
 
 /* ------------------------------------------------------------------ small screens */

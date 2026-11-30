@@ -57,10 +57,7 @@
       <div class="callout callout--note small"><p>This manifest describes third-party products. Follow the source links to access the files through their archives.</p></div>
       {{ m.state_legend() }}
       <div class="bars"><div class="bar-row"><span>{{ d.pack_dir }}</span>{{ m.state_bar(d.counts, d.rows | length, d.pack_dir) }}<span class="total">{{ d.rows | length }} rows</span></div></div>
-      <div class="table-wrap" tabindex="0" role="region" aria-label="{{ d.pack_dir }} products">
-        <table>
-          <thead><tr><th scope="col">Product ID</th><th scope="col">State</th><th scope="col" class="num">Size</th><th scope="col">Retrieved (UTC)</th><th scope="col">Checksum</th><th scope="col">Source</th><th scope="col">Note</th></tr></thead>
-          <tbody>
+      {% call m.table(d.pack_dir ~ ' products', ['Product ID', 'State', 'Size', 'Retrieved (UTC)', 'Checksum', 'Source', 'Note'], numeric='Size') %}
           {% for r in d.rows %}
             <tr>
               <td class="id">{{ r.product_id }}</td>
@@ -72,20 +69,13 @@
               <td class="small wrap-any">{{ m.val(r.note, '') }}</td>
             </tr>
           {% endfor %}
-          </tbody>
-        </table>
-      </div>
+      {% endcall %}
       <details class="disclose">
         <summary>Queries and endpoints, verbatim ({{ d.rows | length }})</summary>
         <div class="body">
-          <div class="table-wrap" tabindex="0" role="region" aria-label="{{ d.pack_dir }} queries">
-            <table>
-              <thead><tr><th scope="col">Product ID</th><th scope="col">Endpoint</th><th scope="col">Query / selection</th></tr></thead>
-              <tbody>
+          {% call m.table(d.pack_dir ~ ' queries', ['Product ID', 'Endpoint', 'Query / selection'], indent=10) %}
               {% for r in d.rows %}<tr><td class="id">{{ r.product_id }}</td><td class="small wrap-any">{{ m.val(r.endpoint) }}</td><td class="small wrap-any"><code>{{ r['query'] or '—' }}</code></td></tr>{% endfor %}
-              </tbody>
-            </table>
-          </div>
+          {% endcall %}
         </div>
       </details>
 
@@ -102,10 +92,7 @@
       </dl>
       <h4>Measurements</h4>
       {% if run.measurements %}
-      <div class="table-wrap" tabindex="0" role="region" aria-label="Run {{ run.id }} measurements">
-        <table>
-          <thead><tr><th scope="col">Name</th><th scope="col" class="num">Value</th><th scope="col">Unit</th><th scope="col">Uncertainty</th><th scope="col">Method</th><th scope="col">Input products</th></tr></thead>
-          <tbody>
+      {% call m.table('Run ' ~ run.id ~ ' measurements', ['Name', 'Value', 'Unit', 'Uncertainty', 'Method', 'Input products'], numeric='Value') %}
           {% for ms in run.measurements %}
           <tr>
             <td class="id">{{ ms.name }}</td>
@@ -123,9 +110,7 @@
             </td>
           </tr>
           {% endfor %}
-          </tbody>
-        </table>
-      </div>
+      {% endcall %}
       {% else %}<p class="unset">No measurements recorded for this run.</p>{% endif %}
 
       {% elif it.kind == 'ledger_runs' %}
@@ -136,16 +121,11 @@
       {% elif it.kind == 'module_register' %}
       {% set reg = it.data %}
       <p class="small">The register in <span class="id">{{ reg.source }}</span> lists {% for k, n in reg.counts | dictsort %}{{ n }} {{ k }}{{ ', ' if not loop.last }}{% endfor %}. Planned modules are design specifications awaiting implementation.</p>
-      <div class="table-wrap" tabindex="0" role="region" aria-label="Module register">
-        <table>
-          <thead><tr><th scope="col">Module</th><th scope="col">Function</th><th scope="col">Status</th></tr></thead>
-          <tbody>
+      {% call m.table('Module register', ['Module', 'Function', 'Status']) %}
           {% for r in reg.rows %}
             <tr><td class="id">{{ r.module }}</td><td class="small">{{ r.function_html | safe }}</td><td class="small">{{ m.state(r.status_class) }}<br><span class="muted">{{ r.status_html | safe }}</span></td></tr>
           {% endfor %}
-          </tbody>
-        </table>
-      </div>
+      {% endcall %}
 
       {% elif it.kind == 'candidate' %}
       <dl class="meta">

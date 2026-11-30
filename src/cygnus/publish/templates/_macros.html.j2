@@ -151,3 +151,16 @@
   {% endfor %}
 </ol>
 {%- endmacro %}
+
+{% macro table(label, columns, indent=6, numeric=None, cards=false, table_class=None, caption=None) -%}
+{{ ' ' * indent }}<div class="table-wrap"{% if cards %} data-responsive="cards"{% endif %} tabindex="0" role="region" aria-label="{{ label }}">
+{{ ' ' * (indent + 2) }}<table{% if table_class %} class="{{ table_class }}"{% endif %}>
+{% if caption %}
+{{ ' ' * (indent + 4) }}<caption>{{ caption }}</caption>
+{% endif %}
+{{ ' ' * (indent + 4) }}<thead><tr>{% for name in columns %}<th scope="col"{% if name == numeric %} class="num"{% endif %}>{{ name }}</th>{% endfor %}</tr></thead>
+{{ ' ' * (indent + 4) }}<tbody>
+{{ caller() }}{{ ' ' * (indent + 4) }}</tbody>
+{{ ' ' * (indent + 2) }}</table>
+{{ ' ' * indent }}</div>
+{% endmacro %}

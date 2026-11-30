@@ -128,30 +128,22 @@ h2:hover .anchor, h3:hover .anchor, .anchor:focus { opacity: 1; }
 /* audit states: shape + label + color, never color alone */
 .state { display: inline-flex; align-items: center; gap: 0.4em; font: 500 var(--fs-xs)/1 var(--font-mono); padding: 4px 7px 4px 5px; border-radius: 2px; border: 1px solid currentColor; white-space: nowrap; }
 .state::before { font-weight: 700; width: 1em; text-align: center; }
-.state--passed { color: var(--pass); background: var(--pass-wash); }
-.state--passed::before { content: "✓"; }
+.state--passed, .state--completed, .state--verified { color: var(--pass); background: var(--pass-wash); }
+.state--passed::before, .state--completed::before, .state--verified::before { content: "✓"; }
 .state--failed { color: var(--fail); background: var(--fail-wash); }
 .state--failed::before { content: "✕"; }
 .state--inconclusive { color: var(--warn); background: var(--warn-wash); }
 .state--inconclusive::before { content: "~"; }
-.state--not_tested { color: var(--none); background: var(--none-wash); border-style: dashed; }
-.state--not_tested::before { content: "○"; }
-.state--held { color: var(--ink-2); background: var(--surface-sunk); border-color: var(--rule-strong); }
-.state--held::before { content: "■"; font-size: 0.8em; }
-.state--excluded { color: var(--none); background: var(--none-wash); border-style: dashed; }
+.state--not_tested, .state--excluded { color: var(--none); background: var(--none-wash); border-style: dashed; }
+.state--not_tested::before, .state--planned::before { content: "○"; }
+.state--held, .state--implemented { color: var(--ink-2); background: var(--surface-sunk); border-color: var(--rule-strong); }
+.state--held::before, .state--implemented::before { content: "■"; font-size: 0.8em; }
 .state--excluded::before { content: "–"; }
 .state--open { color: var(--warn); background: var(--warn-wash); border-style: dashed; }
 .state--open::before { content: "…"; }
-.state--completed { color: var(--pass); background: var(--pass-wash); }
-.state--completed::before { content: "✓"; }
 .state--aborted { color: var(--none); background: var(--none-wash); }
 .state--aborted::before { content: "■"; }
-.state--verified { color: var(--pass); background: var(--pass-wash); }
-.state--verified::before { content: "✓"; }
-.state--implemented { color: var(--ink-2); background: var(--surface-sunk); border-color: var(--rule-strong); }
-.state--implemented::before { content: "■"; font-size: 0.8em; }
 .state--planned { color: var(--none); background: transparent; border-style: dashed; }
-.state--planned::before { content: "○"; }
 .state--unknown { color: var(--none); border-style: dotted; }
 
 /* callouts */

@@ -48,16 +48,11 @@
 
     <section class="section" aria-labelledby="thresholds">
       <h2 class="section-title" id="thresholds">Thresholds</h2>
-      <div class="table-wrap" tabindex="0" role="region" aria-label="Thresholds">
-        <table>
-          <thead><tr><th scope="col">Parameter</th><th scope="col">Value</th><th scope="col">Note</th></tr></thead>
-          <tbody>
+      {% call m.table('Thresholds', ['Parameter', 'Value', 'Note']) %}
           {% for t in d.thresholds %}
             <tr><td class="id">{{ t.name }}</td><td>{% if t.value is none %}<span class="unset">not set</span>{% else %}<span class="mono">{{ t.value }}</span>{% endif %}</td><td class="small">{{ m.val(t.note, '') }}</td></tr>
           {% endfor %}
-          </tbody>
-        </table>
-      </div>
+      {% endcall %}
       {% if d.notes %}<p class="prose small">{{ d.notes }}</p>{% endif %}
     </section>
 

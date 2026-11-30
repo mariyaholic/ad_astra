@@ -1,24 +1,17 @@
-"""Local preview server for the built site (127.0.0.1 only, read-only).
-
-Serves files from the build directory and nothing else: paths are resolved
-and must stay inside the root, dotfiles are refused, only GET/HEAD are
-accepted, and responses carry the same security headers recommended for the
-production static host (see ``docs/PUBLISHING.md``).
-"""
+"""Serve built files with the publication headers on localhost."""
 
 from __future__ import annotations
 
 import mimetypes
-from functools import partial
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from .safety import CSP, LIVE_CSP
+
 SECURITY_HEADERS = {
-    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self'; "
-                               "script-src 'self'; connect-src 'self'; base-uri 'none'; "
-                               "form-action 'none'; frame-ancestors 'none'",
+    "Content-Security-Policy": CSP,
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "Permissions-Policy": "interest-cohort=()",
@@ -56,9 +49,7 @@ class Handler(SimpleHTTPRequestHandler):
         path = urlsplit(self.path).path
         is_live = path == live_prefix.rstrip("/") or path.startswith(live_prefix)
         for k, v in SECURITY_HEADERS.items():
-            if is_live and k == "Content-Security-Policy":
-                v = v.replace("connect-src 'self';", "connect-src 'self' https://ntfy.sh https://d6c4b80a4762861813d7.agent37.app;", 1)
-            self.send_header(k, v)
+            self.send_header(k, LIVE_CSP if is_live and k == "Content-Security-Policy" else v)
         super().end_headers()
 
     def send_head(self):  # type: ignore[override]
@@ -115,7 +106,7 @@ class Handler(SimpleHTTPRequestHandler):
 
 def make_server(root: Path, port: int = 8765, base_path: str = "/") -> ThreadingHTTPServer:
     handler = type("BoundHandler", (Handler,), {"root": Path(root).resolve(), "base_path": base_path})
-    return ThreadingHTTPServer(("127.0.0.1", port), partial(handler))
+    return ThreadingHTTPServer(("127.0.0.1", port), handler)
 
 
 def serve(root: Path, port: int = 8765, base_path: str = "/") -> None:

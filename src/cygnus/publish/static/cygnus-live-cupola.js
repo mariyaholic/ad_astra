@@ -1,6 +1,7 @@
-import { attachXoHelp } from './cygnus-live-xo.js';
+import { addElement, attachXoHelp } from './cygnus-live-xo.js';
 import { companionCertaintyFor, paintModeledCompanion } from './cygnus-live-anim.js';
-import { batchLaneKind, deduplicateTargets, targetIdentity } from './cygnus-live-engine.js';
+import { batchLaneKind, deduplicateTargets, loadSkyCatalogue, targetIdentity } from './cygnus-live-engine.js';
+export { loadSkyCatalogue, parseSkyCatalogue } from './cygnus-live-engine.js';
 
 const DEG = Math.PI / 180;
 const SKY_RADIUS = 880;
@@ -143,6 +144,7 @@ export function createCupolaState() {
 
   return {
     getState: () => ({ raDeg, decDeg, fov, goalFov, direction: direction.slice(), moving: moving() }),
+    isMoving: moving,
     flyTo(ra, dec, fov) {
       aim(ra, dec, false);
       setFov(fov);
@@ -173,55 +175,6 @@ export function createCupolaState() {
       return moving();
     },
   };
-}
-
-const STRIDE = 16;
-const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
-const CATALOGUE_URL = new URL('./sky/catalogue.json', import.meta.url);
-let catalogueRequest;
-
-function readRecords(bytes, info, fields) {
-  if (!Number.isSafeInteger(info?.count) || info.count < 1 || info.record_bytes !== STRIDE ||
-      info.fields?.join(' ') !== fields || info.byte_length !== info.count * STRIDE ||
-      bytes?.byteLength !== info.byte_length) {
-    throw new Error('Sky catalogue binary does not match its manifest');
-  }
-  const { buffer, byteOffset } = ArrayBuffer.isView(bytes) ? bytes : { buffer: bytes, byteOffset: 0 };
-  if (LITTLE_ENDIAN && byteOffset % 4 === 0) return new Float32Array(buffer, byteOffset, info.count * 4);
-  const view = new DataView(buffer, byteOffset, bytes.byteLength);
-  return Float32Array.from({ length: info.count * 4 }, (_, i) => view.getFloat32(i * 4, true));
-}
-
-export function parseSkyCatalogue(metadata, starBytes, milkywayBytes) {
-  if (metadata?.version !== 1 || !metadata.constellations || !metadata.landmarks) {
-    throw new Error('Unsupported sky catalogue manifest');
-  }
-  return {
-    metadata,
-    stars: readRecords(starBytes, metadata.stars, 'ra_deg dec_deg vmag bv'),
-    milkyway: readRecords(milkywayBytes, metadata.milkyway, 'x y z log_density'),
-    constellations: metadata.constellations,
-    landmarks: metadata.landmarks,
-  };
-}
-
-export function loadSkyCatalogue() {
-  if (!catalogueRequest) {
-    const read = async (url, format) => {
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`Sky catalogue request failed (HTTP ${response.status})`);
-      return response[format]();
-    };
-    catalogueRequest = Promise.all([
-      read(CATALOGUE_URL, 'json'),
-      read(new URL('stars.bin', CATALOGUE_URL), 'arrayBuffer'),
-      read(new URL('milkyway.bin', CATALOGUE_URL), 'arrayBuffer'),
-    ]).then(([metadata, stars, milkyway]) => parseSkyCatalogue(metadata, stars, milkyway)).catch(error => {
-      catalogueRequest = undefined;
-      throw error;
-    });
-  }
-  return catalogueRequest;
 }
 
 const STAR_VERTEX = `
@@ -657,21 +610,32 @@ export function cupolaMarkers(targets, workers, tierFilter) {
 }
 
 function fillMarkers(three, marker, markers, selected, selectedLane) {
-  const position = [], tint = [], active = [], pinned = [];
-  for (const {target, worker} of markers) {
-    const row = worker ?? target;
-    pushVector(position, icrsToUnitVector(row.ra_deg, row.dec_deg), SKY_RADIUS - 12);
-    tint.push(...(worker ? (selectedLane === worker.lane ? [1, 0.72, 0.37] : [0.32, 0.86, 1]) :
-      TIER_TINTS[target.tier] ?? TIER_TINTS.T0));
-    active.push(Number(Boolean(worker)));
-    pinned.push(Number(Boolean(target && sameTarget(target, selected))));
+  const size = markers.length;
+  let geometry = marker.geometry;
+  if (geometry.getAttribute('position')?.count !== size) {
+    geometry.dispose();
+    marker.geometry = geometry = setAttributes(three, new three.BufferGeometry(), {
+      position: [size * 3, 3], tint: [size * 3, 3], workerActive: [size, 1], pinned: [size, 1],
+    });
   }
-  marker.geometry.dispose();
-  marker.geometry = setAttributes(three, new three.BufferGeometry(), {
-    position: [position, 3], tint: [tint, 3], workerActive: [active, 1], pinned: [pinned, 1],
-  });
-  return active.includes(1);
+  const { position, tint, workerActive, pinned } = geometry.attributes;
+  let active = false;
+  for (const [i, {target, worker}] of markers.entries()) {
+    const row = worker ?? target;
+    const [x, y, z] = icrsToUnitVector(row.ra_deg, row.dec_deg);
+    position.setXYZ(i, x * (SKY_RADIUS - 12), y * (SKY_RADIUS - 12), z * (SKY_RADIUS - 12));
+    tint.array.set(worker ? WORKER_TINTS[Number(selectedLane === worker.lane)] :
+      TIER_TINTS[target.tier] ?? TIER_TINTS.T0, i * 3);
+    workerActive.array[i] = Number(Boolean(worker));
+    pinned.array[i] = Number(Boolean(target && sameTarget(target, selected)));
+    active ||= Boolean(worker);
+  }
+  position.needsUpdate = tint.needsUpdate = workerActive.needsUpdate = pinned.needsUpdate = true;
+  geometry.boundingSphere = geometry.boundingBox = null;
+  return active;
 }
+
+const WORKER_TINTS = [[0.32, 0.86, 1], [1, 0.72, 0.37]];
 
 const OPENING = [
   [-0.88, -0.96], [0.88, -0.96], [0.985, -0.78], [0.985, 0.78],
@@ -768,14 +732,6 @@ function buildBezel(three) {
   bounce.position.set(0, -0.61, 1.05);
   frame.add(bounce);
   return frame;
-}
-
-function addElement(parent, tag, properties, styles) {
-  const element = parent.ownerDocument.createElement(tag);
-  Object.assign(element, properties);
-  Object.assign(element.style, styles);
-  parent.append(element);
-  return element;
 }
 
 function makeHud(root, listen, close, slew, toggle, toggleTier) {
@@ -965,6 +921,27 @@ function drawScanWaveform(ctx, width, height, seconds) {
   ctx.stroke();
 }
 
+const stellarGradients = new WeakMap();
+function stellarGradientPair(ctx, cx, cy, radius, profile) {
+  const cached = stellarGradients.get(ctx);
+  if (cached?.profile === profile && cached.cx === cx && cached.cy === cy && cached.radius === radius) return cached;
+  const glowRadius = radius * profile.coronaSpread;
+  const glow = profile.certainty.showCompanion ?
+    ctx.createRadialGradient?.(cx, cy, radius * 0.90, cx, cy, glowRadius) : null;
+  for (const [at, alpha] of [[0, '81'], [0.36, '28'], [1, '00']]) {
+    glow?.addColorStop(at, `${profile.coronaColor}${alpha}`);
+  }
+  const star = ctx.createRadialGradient?.(cx, cy, 0, cx, cy, radius);
+  star?.addColorStop(0, profile.coreColor);
+  star?.addColorStop(Math.pow(0.74, profile.limbDarkening), profile.coreColor);
+  star?.addColorStop(1, profile.limbColor);
+  const gradients = { profile, cx, cy, radius, glowRadius, glow, star };
+  stellarGradients.set(ctx, gradients);
+  return gradients;
+}
+
+const ORBIT_TRACE = Array.from({length: 65}, (_, i) => orbitPosition(i / 64));
+
 function drawSystemDiagram(ctx, width, height, profile, phase, seconds) {
   const cx = width / 2, cy = height / 2;
   const radius = Math.min(height * 0.37, width / 7) * profile.radiusScale;
@@ -976,16 +953,8 @@ function drawSystemDiagram(ctx, width, height, profile, phase, seconds) {
     paintModeledCompanion(ctx, dx, dy, size, certainty,
       { fill: '#071018', rim: profile.limbColor, lightAngle: Math.atan2(cy - dy, cx - dx) });
   };
-  if (certainty.showCompanion) {
-    const glowRadius = radius * profile.coronaSpread;
-    const glow = ctx.createRadialGradient?.(cx, cy, radius * 0.90, cx, cy, glowRadius);
-    if (glow) {
-      glow.addColorStop(0, `${profile.coronaColor}81`);
-      glow.addColorStop(0.36, `${profile.coronaColor}28`);
-      glow.addColorStop(1, `${profile.coronaColor}00`);
-      fillDisk(ctx, cx, cy, glowRadius, glow);
-    }
-  }
+  const { glow, glowRadius, star } = stellarGradientPair(ctx, cx, cy, radius, profile);
+  if (glow) fillDisk(ctx, cx, cy, glowRadius, glow);
 
   if (certainty.showOrbit) {
     ctx.save();
@@ -994,19 +963,12 @@ function drawSystemDiagram(ctx, width, height, profile, phase, seconds) {
     ctx.lineWidth = 1;
     ctx.setLineDash?.(certainty.dashedOrbit ? [3, 4] : []);
     ctx.beginPath();
-    for (let i = 0; i <= 64; i++) {
-      const [px, py] = orbitPosition(i / 64);
-      ctx.lineTo(cx + radius * px, cy - radius * py);
-    }
+    for (const [px, py] of ORBIT_TRACE) ctx.lineTo(cx + radius * px, cy - radius * py);
     ctx.stroke();
     ctx.restore();
   }
   if (certainty.showCompanion && z < 0) companion();
 
-  const star = ctx.createRadialGradient?.(cx, cy, 0, cx, cy, radius);
-  star?.addColorStop(0, profile.coreColor);
-  star?.addColorStop(Math.pow(0.74, profile.limbDarkening), profile.coreColor);
-  star?.addColorStop(1, profile.limbColor);
   fillDisk(ctx, cx, cy, radius, star ?? profile.coreColor);
   ctx.save();
   ctx.clip();
@@ -1419,6 +1381,7 @@ export function mountSpaceCupola(container, options = {}) {
     camera.fov = view.fov;
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
+    focalPixels.value = height * pixelRatio.value / (2 * Math.tan(view.fov * DEG / 2));
 
     const yaw = Math.sin((view.raDeg - HOME.raDeg) * DEG);
     const pitch = Math.sin((view.decDeg - HOME.decDeg) * DEG);
@@ -1449,14 +1412,15 @@ export function mountSpaceCupola(container, options = {}) {
     requestFrame();
   }
 
+  let cameraReadout;
   function render(now) {
     frameId = null;
     if (!mayRender()) return;
     const reduced = Boolean(media?.matches);
     const dt = previousTime === null ? 1 / 60 : clamp((now - previousTime) / 1000, 0, 0.05);
-    const cameraChanged = state.getState().moving;
+    const cameraChanged = state.isMoving();
     const moving = state.step(dt, reduced);
-    const view = state.getState();
+    const view = cameraChanged || !cameraReadout ? state.getState() : null;
     if (!reduced) animationTime += dt;
     time.value = reduced ? 0.59 : animationTime;
     const seconds = simulation && !reduced ? animationTime - simulation.started : 0;
@@ -1465,16 +1429,18 @@ export function mountSpaceCupola(container, options = {}) {
     let showingModel = false;
 
     if (renderer) {
-      syncProjection(view);
-      focalPixels.value = height * pixelRatio.value / (2 * Math.tan(view.fov * DEG / 2));
-      showingModel = closeUp.update(simulation, view.fov, phase, seconds);
+      if (view) syncProjection(view);
+      showingModel = closeUp.update(simulation, camera.fov, phase, seconds);
       renderer.clear();
       renderer.render(sky, camera);
       renderer.clearDepth();
       renderer.render(structure, structureCamera);
       if (previousCursor && pointers.size === 0 && cameraChanged) updateHover(previousCursor);
     }
-    const cameraReadout = `RA ${view.raDeg.toFixed(2)}°   DEC ${view.decDeg >= 0 ? '+' : ''}${view.decDeg.toFixed(2)}°   FOV ${view.fov.toFixed(1)}°`;
+    if (view) {
+      const { raDeg, decDeg, fov } = view;
+      cameraReadout = `RA ${raDeg.toFixed(2)}°   DEC ${decDeg >= 0 ? '+' : ''}${decDeg.toFixed(2)}°   FOV ${fov.toFixed(1)}°`;
+    }
     const readout = showingModel ? `${cameraReadout}   ·   VISUAL MODEL   ·   ${simulation.profile.certainty.label}` : cameraReadout;
     if (hud.camera.textContent !== readout) hud.camera.textContent = readout;
     if (!reduced && (moving || activeBeacons || showingModel || animateDiagrams)) {

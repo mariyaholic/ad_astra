@@ -1,14 +1,4 @@
-"""Publication safety: path confinement, redaction, and output leak scanning.
-
-Three independent guards, so one mistake is not enough to leak:
-
-1. ``resolve_source`` confines every item source to an allowlisted worktree
-   root (no absolute paths, no ``..``, no escaping symlinks, never ``state/``);
-2. ``redact`` rewrites private locations in text that *is* published
-   (docs mention the scratch root and the Drive remote by design);
-3. ``scan_for_leaks`` runs over the finished site and fails the build if any
-   private path, remote name, credential-shaped string or e-mail survived.
-"""
+"""Confine publication sources, redact private paths and scan public output."""
 
 from __future__ import annotations
 
@@ -16,6 +6,11 @@ import re
 from pathlib import Path, PurePosixPath
 
 from .schema import PublicationError
+
+CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+       "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+LIVE_CSP = CSP.replace("connect-src 'self';",
+                       "connect-src 'self' https://ntfy.sh https://d6c4b80a4762861813d7.agent37.app;", 1)
 
 # kind -> worktree-relative roots its source may live under ("" = top-level files only)
 ALLOWED_SOURCE_ROOTS: dict[str, tuple[str, ...]] = {
@@ -28,6 +23,7 @@ ALLOWED_SOURCE_ROOTS: dict[str, tuple[str, ...]] = {
 }
 
 _FORBIDDEN_PARTS = {"state", ".git", ".env", "venv", ".venv", "scratch", "__pycache__"}
+_EMAIL_LOCAL = r"(?<![\w.+-])[\w.+-]+@"
 
 
 def resolve_source(worktree: Path, kind: str, source: str) -> Path:
@@ -85,21 +81,21 @@ LEAK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("rclone-config", re.compile(r"rclone\.conf|\[cygnus\]\s*\n\s*type\s*=")),
     ("credential", re.compile(r"(?i)(client_secret|refresh_token|access_token|api[_-]?key)\s*[\"':=]")),
     ("ledger-file", re.compile(r"ledger\.sqlite-(?:wal|shm|journal)")),
-    ("email", re.compile(r"[\w.+-]+@[\w-]+\.(?:com|org|net|edu|io)\b")),
+    ("email", re.compile(_EMAIL_LOCAL + r"[\w-]+\.(?:com|org|net|edu|io)\b")),
 )
 
 TEXT_SUFFIXES = {".html", ".json", ".csv", ".md", ".txt", ".yaml", ".yml", ".js", ".css", ".xml", ".svg"}
 
 
 def scan_text(text: str) -> list[str]:
-    return [name for name, pat in LEAK_PATTERNS if pat.search(text)]
+    return [name for name, pat in LEAK_PATTERNS if (name != "email" or "@" in text) and pat.search(text)]
 
 
 def scan_for_leaks(out_dir: Path) -> list[str]:
     """Return 'relative/path: pattern' for every text output that leaks."""
     findings: list[str] = []
     for path in sorted(out_dir.rglob("*")):
-        if path.is_file() and path.suffix.lower() in TEXT_SUFFIXES:
+        if path.suffix.lower() in TEXT_SUFFIXES and path.is_file():
             text = path.read_text(encoding="utf-8", errors="replace")
             for name in scan_text(text):
                 findings.append(f"{path.relative_to(out_dir).as_posix()}: {name}")

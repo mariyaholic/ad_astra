@@ -1,12 +1,4 @@
-"""Cygnus logo concepts, generated from real catalogue data.
-
-The marks use the true shape of the Northern Cross asterism of Cygnus from the Yale Bright Star Catalogue
-(design-system/mockups/data/bsc5.csv, VizieR V/50): gnomonic projection about Sadr, east to the left, then
-rotated as a whole so the long axis (Deneb to Albireo) is vertical. Star sizes follow V magnitude; the colours of
-Albireo's two components follow their catalogue B-V. Nothing is drawn freehand except the wordmark and reticle.
-
-Run:  python design-system/brand/build_brand.py   -> design-system/brand/concepts/*.svg + index.html
-"""
+"""Generate logo proofs using Northern Cross positions from BSC5."""
 
 from __future__ import annotations
 
@@ -39,12 +31,14 @@ def bv_rgb(bv: float) -> str:
 
 
 def load() -> dict:
-    rows = {r["HR"]: r for r in csv.DictReader(BSC.open(encoding="utf-8"))}
+    wanted = set(STARS.values())
+    with BSC.open(encoding="utf-8", newline="") as stream:
+        rows = {r["HR"]: r for r in csv.DictReader(stream) if r["HR"] in wanted}
     return {k: {"ra": float(rows[v]["RAJ2000"]), "dec": float(rows[v]["DEJ2000"]), "V": float(rows[v]["Vmag"]),
                 "bv": float(rows[v]["B-V"])} for k, v in STARS.items()}
 
 
-def project(stars: dict) -> dict:
+def project(stars: dict) -> tuple[dict, float]:
     c = stars["Sadr"]
     a0, d0 = math.radians(c["ra"]), math.radians(c["dec"])
     pts = {}
@@ -260,21 +254,24 @@ def main() -> None:
                  "The same asterism inside a measuring reticle: the sky, and the act of measuring it. Reads well as an app icon and favicon."),
                 ("c", "Transit", concept_c,
                  "A planet crossing a star and the dip it makes in the light curve: the project's core measurement. Not tied to Cygnus the constellation.")]
-    files = {}
-    for key, name, fn, _ in concepts:
+    for key, _, fn, _ in concepts:
         for variant, ink, colour in (("dark", INK_DARK, True), ("light", INK_LIGHT, True), ("mono", INK_LIGHT, False), ("night", NIGHT, False)):
-            f = OUT / f"mark-{key}-{variant}.svg"
-            f.write_text(fn(pts, stars, ink, colour), encoding="utf-8")
-            files[(key, variant)] = f.name
-        (OUT / f"lockup-{key}-dark.svg").write_text(lockup(fn, pts, stars, INK_DARK), encoding="utf-8")
-        (OUT / f"lockup-{key}-light.svg").write_text(lockup(fn, pts, stars, INK_LIGHT), encoding="utf-8")
+            (OUT / f"mark-{key}-{variant}.svg").write_text(fn(pts, stars, ink, colour), encoding="utf-8")
+            if colour:
+                (OUT / f"lockup-{key}-{variant}.svg").write_text(lockup(fn, pts, stars, ink), encoding="utf-8")
 
     seeds = [DEFAULT_SEED + k for k in range(8)]
     for sd in seeds:
         (OUT / f"mark-d-seed{sd}.svg").write_text(concept_d(pts, stars, INK_DARK, True, seed=sd), encoding="utf-8")
     seed_grid = "".join(f'<figure class="dark seed"><img src="concepts/mark-d-seed{sd}.svg" alt="Seed {sd}"><figcaption>seed {sd} · {transit_params(sd)["angle"]}°</figcaption></figure>' for sd in seeds)
     cards = []
-    for key, name, fn, text in concepts:
+    for key, name, _, text in concepts:
+        sizes = []
+        for variant, background, side, label in (("dark", "dark", 64, "64"), ("dark", "dark", 32, "32"),
+                                                 ("dark", "dark", 16, "16"), ("mono", "light", 32, "mono"),
+                                                 ("night", "night", 32, "night")):
+            sizes.append(f'      <figure class="{background}"><img src="concepts/mark-{key}-{variant}.svg" '
+                         f'width="{side}" height="{side}" alt=""><figcaption>{label}</figcaption></figure>')
         cards.append(f"""
 <section class="concept">
   <header><span class="k">{key.upper()}</span><h2>{html.escape(name)}</h2></header>
@@ -283,11 +280,7 @@ def main() -> None:
     <figure class="big dark"><img src="concepts/mark-{key}-dark.svg" alt="{html.escape(name)} on dark"></figure>
     <figure class="big light"><img src="concepts/mark-{key}-light.svg" alt="{html.escape(name)} on light"></figure>
     <div class="small">
-      <figure class="dark"><img src="concepts/mark-{key}-dark.svg" width="64" height="64" alt=""><figcaption>64</figcaption></figure>
-      <figure class="dark"><img src="concepts/mark-{key}-dark.svg" width="32" height="32" alt=""><figcaption>32</figcaption></figure>
-      <figure class="dark"><img src="concepts/mark-{key}-dark.svg" width="16" height="16" alt=""><figcaption>16</figcaption></figure>
-      <figure class="light"><img src="concepts/mark-{key}-mono.svg" width="32" height="32" alt=""><figcaption>mono</figcaption></figure>
-      <figure class="night"><img src="concepts/mark-{key}-night.svg" width="32" height="32" alt=""><figcaption>night</figcaption></figure>
+{chr(10).join(sizes)}
     </div>
   </div>
   <figure class="lock dark"><img src="concepts/lockup-{key}-dark.svg" alt="{html.escape(name)} lockup on dark"></figure>
