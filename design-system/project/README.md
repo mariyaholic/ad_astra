@@ -19,7 +19,7 @@ Sky is the default dark palette. Repository pages offer Paper, a light reading t
 
 Use `bg` for page grounds, `surface` for panels and `surface-sunk` for recessed regions such as table heads and code. Use `ink`, `ink-2` and `ink-3` in descending order of emphasis. Use `accent-ink` for links and `accent-on` for text on solid accent fills. Pair evidence and outcome colors with state words and glyphs.
 
-Use Source Serif 4 for display titles, IBM Plex Sans for prose and interface text, and IBM Plex Mono for identifiers, timestamps and compact data readouts. The CSS defines fallback stacks and the site uses locally available fonts. Recorded figures use tabular numerals. Prose is limited to `68ch`.
+Use Strait for display titles, prose and interface text, and Dosis ExtraLight (200) for telemetry, identifiers, timestamps and compact data readouts, paired with the self-hosted Cygnus Measure Symbols subset for astronomy and math glyphs. All WOFF2 font files are self-hosted under `static/fonts/`. Recorded figures use tabular numerals. Prose is limited to `68ch`.
 
 ## Reading layouts and states
 

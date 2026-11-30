@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Self-Hosted Strait + Dosis ExtraLight Site Typography
+
+From→To: gemini.impl → gemini.review   model: gemini-pro
+Done: Replaced the website typography across Sky Explorer, repository/dossier pages (Sky Dark & Paper Light), and `/live/` Observatory on `feat/strait-dosis-fonts` with self-hosted `Strait` (400, display/prose/UI) and `Dosis ExtraLight` (200, telemetry/measurements/IDs), paired with the 7.2 KiB `Cygnus Measure Symbols` subset (SIL OFL 1.1) for astronomy and box-drawing glyphs: (1) bundled WOFF2 files and OFL-1.1 licenses in `src/cygnus/publish/static/fonts/` and removed unused Oxanium/Share Tech Mono/Departure Mono files; (2) added `src/cygnus/publish/static/cygnus-fonts.css`, updated `cygnus-live-font.css`, `sky-theme.css`, `cygnus-live.css`, `base.html.j2`, `live.html.j2`, and `design-system/mockups/explorer/index.html` with WOFF2 preloads and title-case Live panel headings; (3) updated `design-system/project/{tokens.json,README.md}` and regression tests in `tests/{test_publish,test_publish_live}.py`; (4) no new SIM incident.
+Next: Verify GitHub Actions `test-and-build` CI passes on the PR, squash-merge into `main`, and rebuild/deploy the Cloudflare Pages `site` branch (`tools/build_pages_bundle.py` + `tools/push_site_branch.py`) when ready to push live.
+Files: src/cygnus/publish/static/{cygnus-fonts.css,cygnus-live-font.css,cygnus-live.css,sky-theme.css,fonts/*}, src/cygnus/publish/templates/{base,live}.html.j2, design-system/{mockups/explorer/index.html,project/{tokens.json,README.md}}, tests/{test_publish,test_publish_live}.py, WORKSTACK.md.
+Verify: `pytest -q tests/test_publish.py tests/test_publish_live.py`, `node --test tests/js/*.test.mjs`, `python -m cygnus.publish check`, `python -m cygnus.publish build`, `scan_for_leaks(build/site)`, headless Chrome visual verification across all 4 views, and GitHub Actions `ci`.
+Blockers: none.
+
 ## 24/7 Cloud T1 Recovery Lane & `/live/` Integration
 
 From→To: gemini.tower → gemini.review   model: gemini-pro
