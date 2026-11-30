@@ -1,5 +1,5 @@
 import {
-  createLiveEngine, parseDeepLink, formatDeepLink, batchLaneKind, targetIdentity,
+  createLiveEngine, loadSkyCatalogue, parseDeepLink, formatDeepLink, batchLaneKind, targetIdentity,
   TRIAGE_STAGE_COLUMN, TRIAGE_STAGE_LABEL,
 } from './cygnus-live-engine.js';
 import {
@@ -13,7 +13,7 @@ import {
 } from './cygnus-live-anim.js';
 import {createObservatoryAudio, EQ_PRESETS} from './cygnus-live-audio.js';
 import {createXoVoice, createXoWelcome, attachXoHelp, isXoHelpOpen} from './cygnus-live-xo.js';
-import {createObservatoryWiki} from './cygnus-live-wiki.js';
+import {createObservatoryWiki, svgAdd} from './cygnus-live-wiki.js';
 import {createAnalyticsModal} from './cygnus-live-analytics.js';
 
 const SKY_TIERS = ['T0', 'T1', 'T2', 'T3', 'closed'];
@@ -109,7 +109,7 @@ function canvas(layer = false) {
 
 function palette(root) {
   const style = getComputedStyle(root);
-  return Object.fromEntries(TOKENS.map(name => [name, style.getPropertyValue(`--cl-${name}`).trim()]));
+  return Object.freeze(Object.fromEntries(TOKENS.map(name => [name, style.getPropertyValue(`--cl-${name}`).trim()])));
 }
 
 function surface(canvasEl, maxDpr = Infinity) {
@@ -739,20 +739,21 @@ function createBus(view) {
   }
 
   function paint(colors) {
-    const p = surface(layer);
+    const p = view.surface(layer);
     if (!p) return;
     if (!well.hasAttribute('data-drawn')) well.setAttribute('data-drawn', '');
-    const {ctx, bounds, width, height} = p;
-    const rect = el => {
-      const r = el.getBoundingClientRect();
-      return {x: r.left - bounds.left, y: r.top - bounds.top, width: r.width, height: r.height};
-    };
-    geometry ??= Array.from(lanes.children, row => ({
-      ...rect(row), pressed: row.getAttribute('aria-pressed') === 'true',
-      registers: Array.from(row.children).slice(1).map(el => ({
-        ...rect(el), lit: el.dataset.lit === 'true',
-      })),
-    }));
+    const {ctx, width, height} = p;
+    if (!geometry) {
+      const {left, top} = layer.getBoundingClientRect();
+      const rect = el => {
+        const r = el.getBoundingClientRect();
+        return {x: r.left - left, y: r.top - top, width: r.width, height: r.height};
+      };
+      geometry = Array.from(lanes.children, row => ({
+        ...rect(row), pressed: row.getAttribute('aria-pressed') === 'true',
+        registers: Array.from(row.children).slice(1).map(el => ({...rect(el), lit: el.dataset.lit === 'true'})),
+      }));
+    }
     fsm.paint(ctx, width, height, {
       colors, lanesRects: geometry, workers: view.model.workers, selectedLane: view.state.selectedWorkerLane,
       transparent: true,
@@ -902,7 +903,7 @@ function createAstrolabe(view) {
     const pinned = view.pinned;
     const recorded = pinned && !pinned.summary ? view.model.authoritative.get(targetIdentity(pinned)) ?? pinned : null;
     const locked = recorded && view.isTierVisible(recorded) ? recorded : null;
-    plotted = locked && !targets.some(row => cellKey(row) === cellKey(locked)) ? [...targets, locked] : targets;
+    plotted = Object.freeze(locked && !targets.some(row => cellKey(row) === cellKey(locked)) ? [...targets, locked] : targets);
     picker.disabled = !targets.length;
     const currentKey = cellKey(locked);
     const value = targets.some(row => cellKey(row) === currentKey) ? currentKey : '';
@@ -915,7 +916,7 @@ function createAstrolabe(view) {
 
   function paint(colors, hovered) {
     updateZoomControls();
-    const p = surface(plate);
+    const p = view.surface(plate);
     if (p) fsm.paint(p.ctx, p.width, p.height, {
       colors, targets: plotted, workers: view.model.workers, hovered, selectedLane: view.state.selectedWorkerLane,
       frameLabel: frameLabel(view.state), transparent: true,
@@ -923,6 +924,16 @@ function createAstrolabe(view) {
   }
 
   return {el, head, surface: well, fsm, update, updatePreview, paint};
+}
+
+function readouts(parent, className, labels) {
+  return labels.map(label => {
+    const cell = node('div', {class: className});
+    const value = node('dd');
+    cell.append(node('dt', {}, label), value);
+    parent.append(cell);
+    return value;
+  });
 }
 
 function createInspector(view) {
@@ -954,13 +965,7 @@ function createInspector(view) {
   const starModel = node('p', {class: 'cl-caption', hidden: ''});
   const measurements = node('dl', {class: 'cl-measurements'});
   const fields = ['Transit depth', 'Event time', 'Coordinates', 'Original tier', 'Disposition', 'Archive', 'Tmag', 'Period'];
-  const values = fields.map(field => {
-    const cell = node('div', {class: 'cl-measurement'});
-    const dd = node('dd');
-    cell.append(node('dt', {}, field), dd);
-    measurements.append(cell);
-    return dd;
-  });
+  const values = readouts(measurements, 'cl-measurement', fields);
   const archive = node('a', {target: '_blank', rel: 'noopener noreferrer'}, 'Source record ↗');
 
   function updateMode() {
@@ -1052,7 +1057,7 @@ function createInspector(view) {
 
   function paint(colors, target) {
     if (plate.hidden) return;
-    const p = surface(plate);
+    const p = view.surface(plate);
     if (p) fsm.paint(p.ctx, p.width, p.height, {colors, target, transparent: true});
   }
 
@@ -1259,7 +1264,7 @@ function createToolbar(view) {
       clock.textContent = utc.slice(11, 19) + ' UTC';
       clockSecond = second;
     }
-    const p = surface(waveform);
+    const p = view.surface(waveform);
     if (p) fsm.paintWaveform(p.ctx, p.width, p.height, {colors, connState: view.state.connState, transparent: true});
   }
 
@@ -1269,19 +1274,11 @@ function createToolbar(view) {
 function createAudioSynth(view) {
   const [el, head] = panel('Organon Sonorum', 'Observatory Audio Synthesizer & Radio', 'cl-synth');
   const tools = node('div', {class: 'cl-panel-tools cl-synth-tools'});
-  const audioBtn = button('AUDIO ON', () => {
-    view.audio?.toggle();
-    update();
-  }, {class: 'cl-audio-toggle', 'aria-pressed': 'true'});
+  const audioBtn = button('AUDIO ON', () => view.audio.toggle(), {class: 'cl-audio-toggle', 'aria-pressed': 'true'});
   const radioBtn = button('RADIO ON', () => {
-    const cur = Boolean(view.audio?.getSynthState?.().radioMode);
-    view.audio?.setRadioMode?.(!cur);
-    update();
+    view.audio.setRadioMode(!view.audio.getSynthState().radioMode);
   }, {class: 'cl-radio-toggle', 'aria-pressed': 'true', title: 'Automatically chain cohesive themes without repeating paths until exhausted'});
-  const nextBtn = button('⏭', () => {
-    view.audio?.nextCohesiveTrack?.({cut: true});
-    update();
-  }, {class: 'cl-radio-next', 'aria-label': 'Next cohesive theme', title: 'Skip to next cohesive theme'});
+  const nextBtn = button('⏭', () => view.audio.nextCohesiveTrack({cut: true}), {class: 'cl-radio-next', 'aria-label': 'Next cohesive theme', title: 'Skip to next cohesive theme'});
   tools.append(audioBtn, radioBtn, nextBtn);
   head.append(tools);
 
@@ -1306,83 +1303,65 @@ function createAudioSynth(view) {
   let trackCatalogKey = '';
 
   trackSelect.addEventListener('change', () => {
-    if (trackSelect.value) view.audio?.selectTrack(trackSelect.value);
+    if (trackSelect.value) view.audio.selectTrack(trackSelect.value);
   });
   eqSelect.addEventListener('change', () => {
-    if (eqSelect.value) {
-      view.audio?.setEqPreset?.(eqSelect.value);
-      update();
-      view.requestPaint();
-    }
+    if (eqSelect.value) view.audio.setEqPreset(eqSelect.value);
   });
 
   function update() {
-    const audioState = view.audio?.getState();
-    const synthState = view.audio?.getSynthState?.();
-    const on = Boolean(audioState?.enabled);
+    const on = view.audio.getState().enabled;
+    const { eqPreset, radioMode, nextTrackTitle, nextCohesion } = view.audio.getSynthState();
     audioBtn.textContent = on ? 'AUDIO ON' : 'AUDIO OFF';
     audioBtn.setAttribute('aria-pressed', String(on));
     audioBtn.dataset.audio = on ? 'on' : 'off';
     audioBtn.setAttribute('aria-label', on ? 'Audio on (press M to mute)' : 'Audio off (press M to unmute)');
     audioBtn.title = on ? 'Mute audio (M)' : 'Enable audio (M)';
 
-    const radioOn = synthState ? Boolean(synthState.radioMode) : true;
-    radioBtn.textContent = radioOn ? 'RADIO ON' : 'LOOP 1';
-    radioBtn.setAttribute('aria-pressed', String(radioOn));
-
-    const activeEq = synthState?.eqPreset || 'flat';
-    if (EQ_PRESETS.some(p => p.id === activeEq) && eqSelect.value !== activeEq) {
-      eqSelect.value = activeEq;
-    }
-
-    const catalog = view.audio?.getCatalog?.();
-    const tracks = catalog?.tracks || [];
+    radioBtn.textContent = radioMode ? 'RADIO ON' : 'LOOP 1';
+    radioBtn.setAttribute('aria-pressed', String(radioMode));
+    if (EQ_PRESETS.some(p => p.id === eqPreset)) eqSelect.value = eqPreset;
+    const { groups, tracks, activeTrackId } = view.audio.getCatalog();
     if (tracks.length > 1) {
       const key = tracks.map(t => `${t.id}:${t.group}:${t.title}`).join('|');
       if (key !== trackCatalogKey) {
         trackCatalogKey = key;
-        while (trackSelect.firstChild) trackSelect.firstChild.remove();
-        const groups = catalog.groups?.length ? catalog.groups : [{id: 'default', label: 'Soundtrack'}];
-        for (const group of groups) {
-          const gid = group.group_id ?? group.id;
-          const groupTracks = tracks.filter(t => t.group === gid);
+        trackSelect.replaceChildren();
+        for (const { group_id, label } of groups.length ? groups : [{group_id: 'default', label: 'Soundtrack'}]) {
+          const groupTracks = tracks.filter(track => track.group === group_id);
           if (!groupTracks.length) continue;
-          const optgroup = node('optgroup', {label: group.label});
+          const optgroup = node('optgroup', {label});
           for (const track of groupTracks) {
             optgroup.append(node('option', {value: track.id}, track.title));
           }
           trackSelect.append(optgroup);
         }
       }
-      trackSelect.hidden = false;
-      if (catalog.activeTrackId && trackSelect.value !== catalog.activeTrackId) {
-        trackSelect.value = catalog.activeTrackId;
-      }
-      const active = tracks.find(t => t.id === catalog.activeTrackId) || tracks[0];
-      const prefix = active ? `${active.mode} · ${active.bpm} BPM` : '';
-      const nextText = synthState?.nextTrackTitle
-        ? `NEXT → ${synthState.nextTrackTitle}${Number.isFinite(synthState.nextCohesion) ? ` (${Math.round(synthState.nextCohesion * 100)}%)` : ''}`
-        : '';
-      queueMeta.textContent = [prefix, nextText].filter(Boolean).join(' · ') || 'COHESIVE RADIO';
-      queueMeta.title = queueMeta.textContent;
-      nextBtn.disabled = false;
-    } else {
-      trackSelect.hidden = true;
-      nextBtn.disabled = true;
-      queueMeta.textContent = on ? 'SYNTHESIZER READY' : 'AUDIO MUTED (PRESS M)';
-      queueMeta.title = queueMeta.textContent;
-    }
+      if (activeTrackId && trackSelect.value !== activeTrackId) trackSelect.value = activeTrackId;
+      const active = tracks.find(track => track.id === activeTrackId) ?? tracks[0];
+      const cohesion = Number.isFinite(nextCohesion) ? ` (${Math.round(nextCohesion * 100)}%)` : '';
+      const nextText = nextTrackTitle ? ` · NEXT → ${nextTrackTitle}${cohesion}` : '';
+      queueMeta.textContent = `${active.mode} · ${active.bpm} BPM${nextText}`;
+    } else queueMeta.textContent = on ? 'SYNTHESIZER READY' : 'AUDIO MUTED (PRESS M)';
+    trackSelect.hidden = nextBtn.disabled = tracks.length <= 1;
+    queueMeta.title = queueMeta.textContent;
   }
 
+  const spectrum = new Float32Array(24);
+  let previousPaint, previousSettings;
+
   function paint(colors) {
-    const p = surface(vizCanvas);
+    const p = view.surface(vizCanvas);
     if (!p) return;
+    const settings = view.audio.getVisualizerSettings();
+    if (!settings.running && settings === previousSettings && p === previousPaint) return;
+    previousPaint = p;
+    previousSettings = settings;
+    const { low, mid, high, filterHz } = settings;
+    view.audio.getSpectrum(spectrum.length, spectrum);
     const {ctx, width, height} = p;
     ctx.clearRect(0, 0, width, height);
-    const synthState = view.audio?.getSynthState?.();
-    const bins = 24;
-    const spectrum = view.audio?.getSpectrum?.(bins) || new Float32Array(bins);
-    const eq = synthState?.eqBands || {low: 0, mid: 0, high: 0};
+    const bins = spectrum.length;
 
     // Background hairline grid.
     ctx.strokeStyle = colors.grid || '#293e44';
@@ -1417,7 +1396,7 @@ function createAudioSynth(view) {
       const lowW = Math.max(0, 1 - t * 2.4);
       const midW = Math.exp(-((t - 0.5) ** 2) / 0.055);
       const highW = Math.max(0, (t - 0.55) / 0.45);
-      const db = eq.low * lowW + eq.mid * midW + eq.high * highW;
+      const db = low * lowW + mid * midW + high * highW;
       const x = t * width;
       const y = Math.max(4, Math.min(height - 4, height * 0.5 - (db / 10) * (height * 0.36)));
       if (i === 0) ctx.moveTo(x, y);
@@ -1426,8 +1405,7 @@ function createAudioSynth(view) {
     ctx.stroke();
 
     // Lowpass filter cutoff marker.
-    const hz = synthState?.filterHz || 2200;
-    const cutNorm = Math.max(0.05, Math.min(0.98, Math.log10(hz / 250) / Math.log10(14000 / 250)));
+    const cutNorm = Math.max(0.05, Math.min(0.98, Math.log10(filterHz / 250) / Math.log10(14000 / 250)));
     const cx = Math.round(cutNorm * width) + 0.5;
     ctx.globalAlpha = 0.7;
     ctx.strokeStyle = colors.amber || '#ffc275';
@@ -1518,27 +1496,18 @@ function historyProgress(targets, goal) {
 }
 
 function historyPlot(guides = false) {
-  const svgNode = (tag, attrs) => {
-    if (!document.createElementNS) return node(tag, attrs);
-    const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
-    for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value);
-    return el;
-  };
-  const el = svgNode('svg', {viewBox: '0 0 100 100', preserveAspectRatio: 'none', 'aria-hidden': 'true'});
-  const stroke = {'vector-effect': 'non-scaling-stroke'};
-  const line = svgNode('path', stroke);
+  const el = svgAdd(null, 'svg', {viewBox: '0 0 100 100', preserveAspectRatio: 'none', 'aria-hidden': 'true'}, undefined, document);
+  const addShape = (tag, attrs) => svgAdd(el, tag, {'vector-effect': 'non-scaling-stroke', ...attrs});
   let goalLine, crosshair, ring;
   if (guides) {
-    for (const y of [0, 50, 100]) {
-      el.append(svgNode('line', {class: 'cl-history-gridline', x1: 0, x2: 100, y1: y, y2: y, ...stroke}));
-    }
-    goalLine = svgNode('line', {class: 'cl-history-goal-line', x1: 0, x2: 100, visibility: 'hidden', ...stroke});
-    crosshair = svgNode('line', {class: 'cl-history-crosshair', y1: 0, y2: 100, visibility: 'hidden', ...stroke});
-    ring = svgNode('circle', {class: 'cl-history-active-ring', visibility: 'hidden', ...stroke});
-    el.append(goalLine);
+    for (const y of [0, 50, 100]) addShape('line', {class: 'cl-history-gridline', x1: 0, x2: 100, y1: y, y2: y});
+    goalLine = addShape('line', {class: 'cl-history-goal-line', x1: 0, x2: 100, visibility: 'hidden'});
   }
-  el.append(line);
-  if (guides) el.append(crosshair, ring);
+  const line = addShape('path', {});
+  if (guides) {
+    crosshair = addShape('line', {class: 'cl-history-crosshair', y1: 0, y2: 100, visibility: 'hidden'});
+    ring = addShape('circle', {class: 'cl-history-active-ring', visibility: 'hidden'});
+  }
   return {
     el, goalLine, crosshair, ring,
     draw(rows, values, goal = 0) {
@@ -1849,13 +1818,7 @@ function createCounters(view) {
   const stats = node('dl', {class: 'cl-stat-grid'});
   const history = createHistory(view);
   const labels = ['PROCESSED / GOAL', 'BATCHES', 'T0 NULL', 'T1/T2 CANDIDATES', 'T3 HOLDS', 'VERIFIED / DROPPED'];
-  const values = labels.map(label => {
-    const cell = node('div', {class: 'cl-stat'});
-    const dd = node('dd');
-    cell.append(node('dt', {}, label), dd);
-    stats.append(cell);
-    return dd;
-  });
+  const values = readouts(stats, 'cl-stat', labels);
   const processedControl = button('—', () => history.open('PROCESSED', processedControl), {
     class: 'cl-processed-history', 'aria-expanded': 'false', title: 'Open processed batch history',
   });
@@ -1895,12 +1858,12 @@ function createCounters(view) {
       cadenceItems[0].item.title = r.rateFindingsPerHr == null
         ? 'No timed batches in this run yet'
         : `${rateFmt.format(r.rateFindingsPerHr)} T1–T3 findings/hr · ${rateFmt.format(r.rateTargetsPerHr)} targets/hr across ${r.timedBatches} timed batches (${(r.elapsedSeconds / 3600).toFixed(2)} h)`;
-      cadenceItems[1].valEl.textContent = formatPeriod(r.day);
-      cadenceItems[1].item.title = `Last 24h UTC: ${number(r.day.findings)} T1–T3 findings across ${number(r.day.targets)} targets (${number(r.day.batches)} batches)`;
-      cadenceItems[2].valEl.textContent = formatPeriod(r.week);
-      cadenceItems[2].item.title = `Last 7d UTC: ${number(r.week.findings)} T1–T3 findings across ${number(r.week.targets)} targets (${number(r.week.batches)} batches)`;
-      cadenceItems[3].valEl.textContent = formatPeriod(r.project);
-      cadenceItems[3].item.title = `Entire project (${r.project.runs} runs): ${number(r.project.findings)} T1–T3 findings across ${number(r.project.targets)} targets (${number(r.project.batches)} batches)`;
+      const periods = [[r.day, 'Last 24h UTC'], [r.week, 'Last 7d UTC'], [r.project, `Entire project (${r.project.runs} runs)`]];
+      for (const [i, [period, label]] of periods.entries()) {
+        const {item, valEl} = cadenceItems[i + 1];
+        valEl.textContent = formatPeriod(period);
+        item.title = `${label}: ${number(period.findings)} T1–T3 findings across ${number(period.targets)} targets (${number(period.batches)} batches)`;
+      }
     }
   }
 
@@ -1980,24 +1943,12 @@ function preferredLiveTarget(targets, finished) {
   }, null);
 }
 
-function modelFor(state, cardMode = 'deduped') {
+function buildCardRoster(state, all) {
   const targets = list(state.targets);
   const rawTargets = list(state.rawTargets ?? state.targets);
   const batches = list(state.batches);
   const columns = new Map(batches.map(batch => [batch.cycle, {cycle: batch.cycle, counts: batch.counts, targets: []}]));
-  const activeBatch = batchId(state.activeBatch);
-  const live = isLive(state);
-  const recentEvents = list(state.recentEvents);
-  const workers = list(state.workers).map(worker => {
-    const matches = event => event.lane === worker.lane && (!worker.target || event.target === worker.target);
-    const cycle = worker.cycle ??
-      (recentEvents.findLast(event => matches(event) && event.stage === worker.stage) ??
-        recentEvents.findLast(matches))?.cycle ?? activeBatch;
-    const triageStage = worker.stage !== 'deliver' && Object.hasOwn(TRIAGE_STAGE_COLUMN, worker.stage);
-    return {...worker, cycle, lane_kind: triageStage ? 't2_triage' : batchLaneKind(cycle)};
-  });
   const authoritative = new Map(targets.map(target => [targetIdentity(target), target]));
-  const all = cardMode === 'all';
   const cardTargets = all ? rawTargets.map(target => {
     const record = authoritative.get(targetIdentity(target));
     const seen = record?.seen_batches ?? [];
@@ -2098,16 +2049,34 @@ function modelFor(state, cardMode = 'deduped') {
       }
     }
   }
-  const worker = workers.find(entry => entry.lane === state.selectedWorkerLane);
   const ordered = [...columns.values()];
-  const skyTargets = targets.filter(target => !worker || workerTarget(worker, target));
-  const batchTargets = live ? [] : skyTargets.filter(target => target.batch === activeBatch);
-  const visible = batchTargets.length ? batchTargets : skyTargets;
-  const selectable = all ? cardTargets.filter(target => !worker || workerTarget(worker, target)) : skyTargets;
   const batchTags = new Map(ordered.map(({cycle}, index) => [cycle, formatBatchHeader(cycle, index).text]));
-  return {workers, worker, targets, rawTargets, cardTargets, authoritative, columns: ordered, visible, selectable, batchTags};
+  return { targets, rawTargets, cardTargets, authoritative, columns: ordered, batchTags };
 }
 
+function modelFor(state, roster, all) {
+  const {targets, cardTargets} = roster;
+  const activeBatch = batchId(state.activeBatch);
+  const live = isLive(state);
+  const recentEvents = list(state.recentEvents);
+  const workers = list(state.workers).map(worker => {
+    const matches = event => event.lane === worker.lane && (!worker.target || event.target === worker.target);
+    const cycle = worker.cycle ??
+      (recentEvents.findLast(event => matches(event) && event.stage === worker.stage) ??
+        recentEvents.findLast(matches))?.cycle ?? activeBatch;
+    const triageStage = worker.stage !== 'deliver' && Object.hasOwn(TRIAGE_STAGE_COLUMN, worker.stage);
+    return {...worker, cycle, lane_kind: triageStage ? 't2_triage' : batchLaneKind(cycle)};
+  });
+  const worker = workers.find(entry => entry.lane === state.selectedWorkerLane);
+  const skyTargets = worker ? targets.filter(target => workerTarget(worker, target)) : targets;
+  const batchTargets = live ? [] : skyTargets.filter(target => target.batch === activeBatch);
+  const visible = batchTargets.length ? batchTargets : skyTargets;
+  const selectable = all ? (worker ? cardTargets.filter(target => workerTarget(worker, target)) : cardTargets) : skyTargets;
+  return {...roster, workers, worker, visible, selectable};
+}
+
+const ROSTER_INPUTS = ['batches', 'targets', 'rawTargets'];
+const MODEL_INPUTS = ['activeRun', 'activeBatch', 'workers', 'recentEvents', 'selectedWorkerLane'];
 const mounted = new WeakMap();
 
 export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
@@ -2140,7 +2109,6 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
   let observedRun = null;
   const observedCycles = new Set();
   let backdropFramePending = false;
-  let backdropSurface;
   let pinnedRecord = null;
   let pinned = null;
   let latest = null;
@@ -2155,9 +2123,19 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
   let cardMode = 'deduped';
   const tierFilter = new Set(SKY_TIERS);
 
+  const surfaces = new Map();
+  const inViewport = new Map();
+  let cupolaCoversDeck = false;
   const view = {
-    compact, engine, events, state: engine.getState(), requestPaint, pin, unpin, clearPin, toggleCupola,
+    compact, engine, events, state: engine.getSnapshot?.() ?? engine.getState(), requestPaint, pin, unpin, clearPin, toggleCupola,
     tierFilter, toggleTier, setCardMode, openWiki, openAnalytics,
+    surface(canvas, maxDpr = Infinity) {
+      const prior = surfaces.get(canvas);
+      if (prior && prior.dpr === Math.min(window.devicePixelRatio || 1, maxDpr)) return prior;
+      const paint = surface(canvas, maxDpr);
+      if (paint?.ctx.canvas === canvas && resize) surfaces.set(canvas, paint);
+      return paint;
+    },
     get cardMode() { return cardMode; },
     allTiersVisible: () => SKY_TIERS.every(tier => tierFilter.has(tier)),
     isTierVisible(target) {
@@ -2219,7 +2197,9 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
       pin(view.adjacentTarget(delta));
     },
   };
-  let model = modelFor(view.state, cardMode);
+  let roster = buildCardRoster(view.state, false);
+  let model = modelFor(view.state, roster, false);
+  let paintedRoster, paintedPin, paintedRun, paintedBatch, paintedLive;
 
   const card = createPunchCard(view, fullUrl);
   const summary = compact ? createSummary(view, fullUrl) : null;
@@ -2232,7 +2212,10 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
     originBase: document.baseURI,
     win: window,
     doc: document,
-    onChange: () => synth?.update(),
+    onChange: () => {
+      synth?.update();
+      requestPaint();
+    },
   });
   const voiceBase = audioBaseUrl ? new URL('xo/', audioBaseUrl).href : new URL('./audio/xo/', import.meta.url).href;
   const avatarUrl = root.dataset.xoAvatar ? safeUrl(root.dataset.xoAvatar, document.baseURI)?.href
@@ -2243,7 +2226,11 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
   const sky = compact ? null : createAstrolabe(view);
   synth = compact ? null : createAudioSynth(view);
   const inspector = compact ? null : createInspector(view);
-  const loop = createAnimLoop({onFrame: render, reducedMotion, win: window, doc: document});
+  const loop = createAnimLoop({
+    onFrame: render, reducedMotion,
+    continuous: () => dirty || previewDirty || (!compact && !cupolaCoversDeck) ||
+      (compact && model.targets.length > 0 && inViewport.get(card.surface) !== false),
+  });
   if (compact) {
     consoleEl.append(card.el, summary.el);
   } else {
@@ -2320,7 +2307,8 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
   function setCardMode(mode) {
     if (cardMode === mode) return;
     cardMode = mode;
-    model = modelFor(view.state, cardMode);
+    roster = buildCardRoster(view.state, mode === 'all');
+    model = modelFor(view.state, roster, mode === 'all');
     view.clearPreview();
     const previous = pinned;
     if (pinned?.summary && !model.columns.find(col => col.cycle === pinned.batch)?.targets
@@ -2347,6 +2335,7 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
   }
 
   function refreshTierFilter() {
+    paintedRoster = null;
     if (pointerPreview && pointerPreview.owner.parentNode === sky.surface && !view.isTierVisible(pointerPreview.target)) {
       view.preview(pointerPreview.owner, null);
     }
@@ -2355,6 +2344,8 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
   }
 
   function closeCupola() {
+    cupolaCoversDeck = false;
+    requestPaint();
     cupolaToken += 1;
     cupolaOpening = false;
     if (cupola) {
@@ -2393,6 +2384,7 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
         onUnpin: () => unpin(),
         onClose: () => { if (token === cupolaToken) closeCupola(); },
       });
+      cupolaCoversDeck = true;
       if (view.pinned) cupola.focusTarget(view.pinned);
     }).catch(() => {
       if (token === cupolaToken) closeCupola();
@@ -2444,7 +2436,10 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
 
   function setPin(target) {
     pinnedRecord = target;
-    if (!target) card?.resetReveal();
+    if (!target) {
+      card?.resetReveal();
+      paintedRoster = null;
+    }
     resolvePin();
     pointerPreview = null;
     dirty = previewDirty = true;
@@ -2558,7 +2553,7 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
   }
 
   function resizeSurfaces() {
-    backdropSurface = undefined;
+    surfaces.clear();
     card.invalidate();
     bus?.invalidate();
     requestPaint();
@@ -2579,10 +2574,18 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
         observedCycles.add(cycle);
       }
       const counts = counters ? countersFor(state) : null;
-      card.update(model, batchChanged);
+      const live = isLive(state);
+      if (paintedRoster !== roster || paintedPin !== view.pinned || paintedRun !== run ||
+          paintedBatch !== state.activeBatch || paintedLive !== live || batchChanged) {
+        card.update(model, batchChanged);
+        paintedRoster = roster;
+        paintedPin = view.pinned;
+        paintedRun = run;
+        paintedBatch = state.activeBatch;
+        paintedLive = live;
+      }
       summary?.update(model);
       toolbar?.update();
-      synth?.update();
       counters?.update(state, counts);
       sky?.update(model);
       if (bus) {
@@ -2644,29 +2647,28 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
       if (backdropFramePending) backdropFsm.triggerPulse('frame');
       if (batchChanged) backdropFsm.triggerPulse('batch');
       backdropFramePending = false;
-      if (backdropSurface === undefined) backdropSurface = surface(backdrop, 1.5);
-      if (backdropSurface) {
-        const {ctx, width, height} = backdropSurface;
-        backdropFsm.paint(ctx, width, height, {colors});
-      }
+      const paint = cupolaCoversDeck ? null : view.surface(backdrop, 1.5);
+      if (paint) backdropFsm.paint(paint.ctx, paint.width, paint.height, {colors});
     }
     card.fsm.step(dt, reduced);
     bus?.fsm.step(dt, reduced, now);
     sky?.fsm.step(dt, reduced);
     inspector?.fsm.step(dt, reduced);
     counters?.step(dt, reduced, Date.now());
-    card.paint(colors);
-    bus?.paint(colors);
-    inspector?.paint(colors, current?.summary ? null : current);
-    sky?.paint(colors, hovered?.summary ? null : hovered);
-    synth?.paint(colors);
-    counters?.paint();
-    toolbar?.paint(colors, counters.fsm);
+    const visible = part => part && !cupolaCoversDeck && inViewport.get(part.surface ?? part.el) !== false;
+    if (visible(card)) card.paint(colors);
+    if (visible(bus)) bus.paint(colors);
+    if (visible(inspector)) inspector.paint(colors, current?.summary ? null : current);
+    if (visible(sky)) sky.paint(colors, hovered?.summary ? null : hovered);
+    if (visible(synth)) synth.paint(colors);
+    if (visible(counters)) counters.paint();
+    if (visible(toolbar)) toolbar.paint(colors, counters.fsm);
   }
 
   const unsubscribe = engine.subscribe(state => {
-    const prevAccepted = view.state.stats.accepted;
-    const prevDropped = verificationCounts(view.state).dropped;
+    const prior = view.state;
+    const prevAccepted = prior.stats.accepted;
+    const prevDropped = verificationCounts(prior).dropped;
     if (backdropFsm && isLive(state) && state.stats.accepted > prevAccepted) {
       backdropFramePending = true;
     }
@@ -2674,9 +2676,17 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
     const previous = sameRun && isLive(view.state) ? model.targets : [];
     if (!sameRun) pinnedRecord = null;
     view.state = state;
-    model = modelFor(state, cardMode);
-    analytics?.update(analyticsSnapshot(state));
-    if (isLive(state)) {
+    const rosterChanged = !Object.isFrozen(state) || ROSTER_INPUTS.some(key => state[key] !== prior[key]) ||
+      list(state.activeCycles).join('/') !== list(prior.activeCycles).join('/');
+    const modelChanged = rosterChanged || MODEL_INPUTS.some(key => state[key] !== prior[key]) || isLive(state) !== isLive(prior);
+    const all = cardMode === 'all';
+    if (rosterChanged) roster = buildCardRoster(state, all);
+    if (modelChanged) model = modelFor(state, roster, all);
+    if (analytics?.isOpen() && (rosterChanged || !sameRun || state.tierFlows !== prior.tierFlows ||
+        state.tierTotals !== prior.tierTotals || state.goal !== prior.goal || state.frameCount !== prior.frameCount ||
+        state.frameIndex !== prior.frameIndex)) analytics.update(analyticsSnapshot(state));
+    if (!isLive(state)) latest = null;
+    else if (modelChanged) {
       const available = model.targets.find(target => cellKey(target) === cellKey(latest));
       const finished = new Map(list(state.batches).map(batch => [batch.cycle, Date.parse(batch.finished_utc)]));
       const known = new Set(previous.map(cellKey));
@@ -2688,8 +2698,6 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
         finished.get(target.batch) > (finished.get(available.batch) ?? Date.parse(state.activeUtc)))] : incoming;
       latest = preferredLiveTarget(newRows, sameHead ? finished : null) ??
         available ?? preferredLiveTarget(model.targets, finished);
-    } else {
-      latest = null;
     }
     const previousPin = pinnedRecord;
     resolvePin();
@@ -2706,12 +2714,22 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
     applyLink();
     if (pinned && !pinned.workerOnly && cellKey(pinned) !== cellKey(previousPin)) syncRecordedPin();
     requestPaint();
-  });
+  }, {readonly: true});
 
   const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(resizeSurfaces) : null;
   if (backdrop) resize?.observe(backdrop);
+  if (toolbar) resize?.observe(toolbar.el);
+  const visibility = typeof window.IntersectionObserver === 'function'
+    ? new window.IntersectionObserver(entries => {
+      for (const entry of entries) inViewport.set(entry.target, entry.isIntersecting);
+      requestPaint();
+    })
+    : null;
   for (const part of [card, bus, sky, synth, inspector]) {
     if (part) resize?.observe(part.surface);
+  }
+  for (const part of [card, bus, sky, synth, inspector, toolbar, counters]) {
+    if (part) visibility?.observe(part.surface ?? part.el);
   }
   function updatePalette() {
     colors = null;
@@ -2723,6 +2741,7 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
   }
   forcedColors.addEventListener?.('change', updatePalette, {signal: events.signal});
   window.addEventListener('resize', resizeSurfaces, {signal: events.signal});
+  root.addEventListener('contextrestored', resizeSurfaces, {capture: true, signal: events.signal});
   const clockInterval = toolbar ? window.setInterval(() => {
     if (reducedMotion.matches) requestPaint();
   }, 1000) : null;
@@ -2758,6 +2777,7 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
     xoVoice?.destroy();
     clearPendingLink();
     resize?.disconnect();
+    visibility?.disconnect();
     theme.disconnect();
     if (clockInterval !== null) window.clearInterval(clockInterval);
     audio?.destroy();
@@ -2775,7 +2795,7 @@ export function mountLiveDiagrams(root, {engine: providedEngine} = {}) {
   loop.start();
   engine.start();
   if (!compact && backdropFsm) {
-    import('./cygnus-live-cupola.js').then(mod => mod.loadSkyCatalogue()).then(cat => {
+    loadSkyCatalogue().then(cat => {
       if (events.signal.aborted) return;
       skyCatalogue = cat;
       backdropFsm.setCatalogue(cat);

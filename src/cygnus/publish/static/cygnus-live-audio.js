@@ -882,10 +882,24 @@ export function createObservatoryAudio({
     return mixVersion;
   }
 
-  function getSpectrum(bins = 24) {
+  const hasSpectrum = () => Boolean(analyser && enabled && ctx?.state === 'running');
+  let visualizerSettings;
+
+  function getVisualizerSettings() {
+    const filterHz = effectiveCutoffHz();
+    const running = hasSpectrum();
+    const { low, mid, high } = eqBands;
+    if (visualizerSettings?.eq !== eqBands || visualizerSettings.filterHz !== filterHz ||
+        visualizerSettings.running !== running) {
+      visualizerSettings = Object.freeze({ low, mid, high, filterHz, running, eq: Object.freeze(eqBands) });
+    }
+    return visualizerSettings;
+  }
+
+  function getSpectrum(bins = 24, buffer) {
     const count = Math.max(4, Math.min(64, Math.floor(bins) || 24));
-    const out = new Float32Array(count);
-    if (!analyser || !analyserBuf || !enabled || ctx?.state !== 'running') return out;
+    const out = buffer?.length === count ? buffer : new Float32Array(count);
+    if (!hasSpectrum()) return out.fill(0);
     try {
       analyser.getByteFrequencyData(analyserBuf);
       const step = Math.max(1, Math.floor(analyserBuf.length / count));
@@ -897,7 +911,7 @@ export function createObservatoryAudio({
         out[i] = (sum / Math.max(1, end - start)) / 255;
       }
     } catch {
-      // Ignore analyser read failures.
+      out.fill(0);
     }
     return out;
   }
@@ -976,14 +990,17 @@ export function createObservatoryAudio({
     return Boolean(enabled && !destroyed && !hidden && ctx && sfxGain && ctx.state === 'running');
   }
 
-  function playTone({ freq, endFreq = freq, duration = 0.12, gain = 0.035, type = 'sine', attack = 0.004 }) {
+  function playTone({ freq, endFreq = freq, duration = 0.12, gain = 0.035, type = 'sine', attack = 0.004, pitchDip }) {
     if (!sfxReady()) return false;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const env = ctx.createGain();
     osc.type = type;
     osc.frequency.setValueAtTime(freq, now);
-    if (endFreq !== freq) {
+    if (pitchDip) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(220, freq - pitchDip), now + 0.11);
+      osc.frequency.exponentialRampToValueAtTime(freq, now + 0.24);
+    } else if (endFreq !== freq) {
       osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + duration);
     }
     env.gain.setValueAtTime(0.0001, now);
@@ -991,8 +1008,12 @@ export function createObservatoryAudio({
     env.gain.exponentialRampToValueAtTime(0.0001, now + duration);
     osc.connect(env);
     env.connect(sfxGain);
+    osc.onended = () => {
+      osc.disconnect();
+      env.disconnect();
+    };
     osc.start(now);
-    osc.stop(now + duration + 0.015);
+    osc.stop(now + duration + (pitchDip ? 0.02 : 0.015));
     return true;
   }
 
@@ -1025,24 +1046,9 @@ export function createObservatoryAudio({
   }
 
   function playTransitDip(depthPpm) {
-    const dipHz = computeTransitDipHz(depthPpm);
-    if (!dipHz || !sfxReady()) return false;
-    const now = ctx.currentTime;
-    const base = (activeTrack || DEFAULT_TRACK).root_hz;
-    const osc = ctx.createOscillator();
-    const env = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(base, now);
-    osc.frequency.exponentialRampToValueAtTime(Math.max(220, base - dipHz), now + 0.11);
-    osc.frequency.exponentialRampToValueAtTime(base, now + 0.24);
-    env.gain.setValueAtTime(0.0001, now);
-    env.gain.linearRampToValueAtTime(0.036, now + 0.015);
-    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
-    osc.connect(env);
-    env.connect(sfxGain);
-    osc.start(now);
-    osc.stop(now + 0.28);
-    return true;
+    const pitchDip = computeTransitDipHz(depthPpm);
+    const freq = (activeTrack || DEFAULT_TRACK).root_hz;
+    return Boolean(pitchDip) && playTone({ freq, pitchDip, duration: 0.26, gain: 0.036, attack: 0.015 });
   }
 
   function playSwitchClick(bright = true) {
@@ -1142,7 +1148,7 @@ export function createObservatoryAudio({
     setSynthParams,
     setRadioMode,
     setMixVersion,
-    getSpectrum,
+    getSpectrum, getVisualizerSettings,
     start,
     setEnabled,
     setVoiceDucking,

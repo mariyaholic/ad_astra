@@ -76,7 +76,7 @@ export function filterWikiEntries(query, tabId) {
     }).map(item => ({ ...item, sectionId: section.id, sectionTitle: section.title })));
 }
 
-function add(parent, tag, className, text) {
+export function add(parent, tag, className, text) {
   const el = parent.ownerDocument.createElement(tag);
   if (className) el.className = className;
   if (text) el.textContent = text;
@@ -84,16 +84,68 @@ function add(parent, tag, className, text) {
   return el;
 }
 
-function style(el, properties) {
+export function style(el, properties) {
   for (const [name, value] of Object.entries(properties)) el.style.setProperty(name, value);
 }
 
-function svgAdd(parent, name, attrs, text) {
-  const el = parent.ownerDocument.createElementNS(SVG, name);
+export function svgAdd(parent, name, attrs, text, doc = parent.ownerDocument) {
+  const el = doc.createElementNS?.(SVG, name) ?? doc.createElement(name);
   for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
   if (text) el.textContent = text;
-  parent.append(el);
+  parent?.append(el);
   return el;
+}
+
+export function createDialog(el, focus, { focusSelector, onClose, layout }) {
+  style(el, { position: 'fixed', inset: '0', margin: 'auto', 'z-index': '10', overflow: 'auto',
+    color: 'var(--cl-ink, #e8eef2)', 'color-scheme': 'dark', ...layout });
+  const doc = el.ownerDocument;
+  let previousFocus;
+  const isOpen = () => !el.hidden;
+  function open() {
+    if (isOpen()) return;
+    previousFocus = doc.activeElement;
+    el.hidden = false;
+    if (el.showModal) el.showModal();
+    else el.setAttribute('open', '');
+    focus.focus();
+  }
+
+  function close(notify = true) {
+    if (!isOpen()) return;
+    el.hidden = true;
+    if (el.close) el.close();
+    else el.removeAttribute('open');
+    if (previousFocus?.isConnected) previousFocus.focus();
+    previousFocus = null;
+    onClose(notify);
+  }
+
+  el.addEventListener('cancel', event => {
+    event.preventDefault();
+    close();
+  });
+  el.addEventListener('close', () => {
+    if (isOpen() && !el.open) close();
+  });
+  el.addEventListener('keydown', event => {
+    if (!isOpen()) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    } else if (event.key === 'Tab') {
+      const focusable = [...el.querySelectorAll(focusSelector)]
+        .filter(node => node.tabIndex >= 0 && !node.disabled && !node.closest('[hidden]'));
+      const first = focusable[0];
+      const last = focusable.at(-1);
+      if (doc.activeElement === (event.shiftKey ? first : last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      }
+    }
+  });
+  return { open, close, isOpen };
 }
 
 function drawPipeline(parent) {
@@ -165,10 +217,6 @@ export function createObservatoryWiki(container, {
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-modal', 'true');
   el.setAttribute('aria-labelledby', `${id}-title`);
-  style(el, { position: 'fixed', inset: '0', margin: 'auto', 'z-index': '10', width: 'min(60rem, 94vw)',
-    'max-height': '90vh', overflow: 'auto', 'background-color': 'var(--cl-deck, #0c0f13)',
-    color: 'var(--cl-ink, #e8eef2)', font: '1rem/1.5 var(--cl-display, Strait, sans-serif)',
-    'color-scheme': 'dark' });
   const head = add(el, 'header', 'cl-panel-head');
   const title = add(head, 'h2', '', 'Observatory Field Guide');
   title.id = `${id}-title`;
@@ -197,9 +245,7 @@ export function createObservatoryWiki(container, {
   let activeTab = 'tiers';
   let lastSectionTab = activeTab;
   let query = '';
-  let opened = false;
   let destroyed = false;
-  let previousFocus = null;
 
   for (const section of sections) {
     const tab = add(tabs, 'button');
@@ -277,46 +323,22 @@ export function createObservatoryWiki(container, {
     render();
   }
 
+  const { open: show, close, isOpen } = createDialog(el, search, {
+    focusSelector: 'button, input, a[href], [tabindex]',
+    onClose: notify => { if (notify) onClose?.(); },
+    layout: { width: 'min(60rem, 94vw)', 'max-height': '90vh', 'background-color': 'var(--cl-deck, #0c0f13)',
+      font: '1rem/1.5 var(--cl-display, Strait, sans-serif)' },
+  });
   function open(tabId) {
     if (destroyed) return;
     selectTab(tabId);
-    if (opened) return;
-    previousFocus = doc.activeElement;
-    opened = true;
-    el.hidden = false;
-    if (el.showModal) el.showModal();
-    else el.setAttribute('open', '');
-    search.focus();
-  }
-
-  function close(notify = true) {
-    if (!opened) return;
-    opened = false;
-    if (el.close) el.close();
-    else el.removeAttribute('open');
-    el.hidden = true;
-    if (previousFocus?.isConnected) previousFocus.focus();
-    previousFocus = null;
-    if (notify) onClose?.();
+    show();
   }
 
   search.addEventListener('input', () => setSearch(search.value));
   closeButton.addEventListener('click', () => close());
-  el.addEventListener('cancel', event => {
-    event.preventDefault();
-    close();
-  });
-  el.addEventListener('close', () => {
-    if (opened && !el.open) close();
-  });
   el.addEventListener('keydown', event => {
-    if (!opened) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-      return;
-    }
+    if (!isOpen() || event.defaultPrevented) return;
     const visibleTabs = [...tabButtons].filter(([, button]) => !button.hidden);
     const index = visibleTabs.findIndex(([, button]) => event.target === button);
     if (index !== -1 && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
@@ -326,21 +348,11 @@ export function createObservatoryWiki(container, {
       selectTab(tabId);
       button.focus();
     }
-    if (event.key === 'Tab') {
-      const focusable = [...el.querySelectorAll('button, input, a[href], [tabindex]')]
-        .filter(node => node.tabIndex >= 0 && !node.disabled && !node.closest('[hidden]'));
-      const first = focusable[0];
-      const last = focusable.at(-1);
-      if (event.shiftKey ? doc.activeElement === first : doc.activeElement === last) {
-        event.preventDefault();
-        (event.shiftKey ? last : first)?.focus();
-      }
-    }
   });
   render();
 
   return {
-    el, open, close: () => close(), isOpen: () => opened, setSearch,
+    el, open, close: () => close(), isOpen, setSearch,
     destroy() {
       close(false);
       destroyed = true;

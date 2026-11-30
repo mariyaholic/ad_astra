@@ -1,14 +1,11 @@
-const SVG = 'http://www.w3.org/2000/svg';
+import { add, createDialog, style, svgAdd } from './cygnus-live-wiki.js';
+import { batchLaneKind, FLOW_BY_TIER as OUTCOMES } from './cygnus-live-engine.js';
 const TIERS = ['T0', 'T1', 'T2', 'T3', 'closed', 'incomplete'];
 const FINDINGS = ['T1', 'T2', 'T3'];
 const LANE_ORDER = ['sweep', 't1_recovery', 't2_triage'];
 const LANE_BADGES = { sweep: 'SWEEP', t1_recovery: 'R1', t2_triage: 'T2→T3' };
 const LANE_LABELS = {
   cloud: 'Sweep (Cloud)', colab: 'Sweep (Colab)', t1_recovery: 'T1 Recovery', t2_triage: 'T2→T3 Triage',
-};
-const OUTCOMES = {
-  t1_recovery: { T0: 't1_to_t0', T2: 't1_to_t2', T3: 't1_to_t3', closed: 't1_to_closed' },
-  t2_triage: { T3: 't2_to_t3', closed: 't2_to_closed', T2: 't2_held' },
 };
 const SOURCES = { t1_recovery: 'T1', t2_triage: 'T2' };
 const TIER_COLORS = {
@@ -28,12 +25,7 @@ const percent = (value, total) => total ? 100 * value / total : 0;
 const share = (value, total) => `${percentFormat.format(percent(value, total))}%`;
 const tierColor = tier => `var(--cl-${tier === 'incomplete' ? 'inc' : tier.toLowerCase()}, ${TIER_COLORS[tier]})`;
 
-function laneFor(cycle, hint) {
-  if (LANE_ORDER.includes(hint)) return hint;
-  if (cycle.startsWith('t1-recovery-')) return 't1_recovery';
-  if (cycle.startsWith('t2-triage-')) return 't2_triage';
-  return 'sweep';
-}
+const laneFor = (cycle, hint) => LANE_ORDER.includes(hint) ? hint : batchLaneKind(cycle);
 
 function hostFor(batch, cycle) {
   const host = String(batch.hostKind ?? batch.host_kind ?? batch.shard ?? batch.host ?? '').toLowerCase();
@@ -352,26 +344,6 @@ export function computeZoomRange(totalPoints, startFrac, endFrac, {
   return { startFrac: start, endFrac: Math.min(1, start + width) };
 }
 
-function add(parent, tag, className, text) {
-  const el = parent.ownerDocument.createElement(tag);
-  if (className) el.className = className;
-  if (text) el.textContent = text;
-  parent.append(el);
-  return el;
-}
-
-function svgAdd(parent, tag, attrs, text) {
-  const el = parent.ownerDocument.createElementNS(SVG, tag);
-  for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value);
-  if (text) el.textContent = text;
-  parent.append(el);
-  return el;
-}
-
-function style(el, properties) {
-  for (const [name, value] of Object.entries(properties)) el.style.setProperty(name, value);
-}
-
 function button(parent, label, action) {
   const el = add(parent, 'button', '', label);
   el.type = 'button';
@@ -406,8 +378,7 @@ function canvasSurface(canvas, fallbackHeight, win) {
   if (canvas.width !== pixelsWide) canvas.width = pixelsWide;
   if (canvas.height !== pixelsHigh) canvas.height = pixelsHigh;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, width, height);
-  return { ctx, width, height };
+  return { ctx, width, height, dpr };
 }
 
 const ease = value => 1 - (1 - clamp(value, 0, 1)) ** 3;
@@ -418,11 +389,14 @@ const chartRight = 16;
 const fullZoom = { startFrac: 0, endFrac: 1 };
 const durationMs = 360;
 
-function displayCounts(point, mode, weights) {
-  const values = mode === 'bars' ? point.counts : point.cumulative;
-  if (mode !== 'yield') return TIERS.map(tier => weights[tier] * values[tier]);
-  const findings = sum(FINDINGS.map(tier => point.counts[tier] * weights[tier]));
-  return [point.elapsed_s ? findings * 3600 / point.elapsed_s : 0];
+function displayValue(point, mode, weights, tier) {
+  if (mode === 'yield') {
+    const { T1, T2, T3 } = point.counts;
+    const findings = T1 * weights.T1 + T2 * weights.T2 + T3 * weights.T3;
+    return point.elapsed_s ? findings * 3600 / point.elapsed_s : 0;
+  }
+  const counts = mode === 'bars' ? point.counts : point.cumulative;
+  return counts[tier] * weights[tier];
 }
 
 function chartCoordinates(pointCount, zoom, width) {
@@ -437,28 +411,43 @@ function chartCoordinates(pointCount, zoom, width) {
   };
 }
 
-function renderTimeline(surface, points, state, hovered, brush, palette) {
+function renderTimeline(surface, points, state, hovered, brush, palette, buffers) {
   const { ctx, width, height } = surface;
   const { mode, zoom, weights, previous, blend } = state;
   const top = 18;
   const bottom = height - 32;
   const { first, last, x, plotWidth, barWidth } = chartCoordinates(points.length, zoom, width);
-  const visible = points.slice(Math.max(0, first - 1), last + 2);
+  const start = Math.max(0, first - 1);
+  const length = Math.min(points.length, last + 2) - start;
   ctx.font = '12px Dosis, sans-serif';
   ctx.fillStyle = palette.ink;
   if (!points.length) {
     ctx.fillText('No completed batches in this selection.', chartLeft, height / 2);
     return;
   }
-  const renderValues = (chartMode, chartWeights, alpha, tween) => {
-    const data = visible.map(point => {
-      const values = displayCounts(point, chartMode, chartWeights);
-      const prior = tween ? previous?.get(pointKey(point)) : null;
-      if (!prior) return values.map(value => value * (tween && previous ? blend : 1));
-      const from = displayCounts(prior, chartMode, chartWeights);
-      return values.map((value, index) => mix(from[index], value, blend));
-    });
-    const max = data.reduce((largest, row) => Math.max(largest, sum(row)), 1);
+  if (buffers.floors.length < length) {
+    buffers.floors = new Float64Array(length);
+    buffers.values = new Float64Array(length * TIERS.length);
+  }
+  const { floors, values } = buffers;
+  const renderValues = (chartMode, alpha, tween) => {
+    const yieldRate = chartMode === 'yield';
+    const tiers = yieldRate ? 1 : TIERS.length;
+    let max = 1;
+    for (let i = 0; i < length; i++) {
+      const point = points[start + i];
+      const prior = tween && previous?.get(pointKey(point));
+      let total = 0;
+      for (let j = 0; j < tiers; j++) {
+        const tier = TIERS[j];
+        const measured = displayValue(point, chartMode, weights, tier);
+        const value = prior ? mix(displayValue(prior, chartMode, weights, tier), measured, blend) :
+          measured * (tween && previous ? blend : 1);
+        values[i * tiers + j] = value;
+        total += value;
+      }
+      max = Math.max(max, total);
+    }
     const y = value => bottom - (bottom - top) * value / max;
     if (alpha === 1 || chartMode === mode) {
       ctx.fillStyle = palette.ink;
@@ -479,46 +468,51 @@ function renderTimeline(surface, points, state, hovered, brush, palette) {
     ctx.rect(chartLeft, top, plotWidth, bottom - top);
     ctx.clip();
     ctx.globalAlpha = alpha;
-    const start = Math.max(0, first - 1);
     if (chartMode === 'bars') {
-      for (const [column, row] of data.entries()) {
+      const w = Math.max(0.5, barWidth * .76);
+      for (let i = 0; i < length; i++) {
+        const left = x(start + i) - w / 2;
         let base = 0;
-        const w = Math.max(0.5, barWidth * .76);
-        for (const [tierIndex, value] of row.entries()) {
-          ctx.fillStyle = palette.tiers[TIERS[tierIndex]];
-          if (value > 0) ctx.fillRect(x(start + column) - w / 2, y(base + value), w, y(base) - y(base + value));
+        for (let j = 0; j < tiers; j++) {
+          const value = values[i * tiers + j];
+          if (value > 0) {
+            ctx.fillStyle = palette.tiers[TIERS[j]];
+            ctx.fillRect(left, y(base + value), w, y(base) - y(base + value));
+          }
           base += value;
         }
       }
     } else {
-      const floors = new Array(data.length).fill(0);
-      for (const [tierIndex, color] of (chartMode === 'yield' ? [palette.tiers.T3] : TIERS.map(tier => palette.tiers[tier])).entries()) {
+      floors.fill(0, 0, length);
+      const cap = barWidth > plotWidth / 2 ? barWidth / 2 : 0;
+      for (let j = 0; j < tiers; j++) {
         ctx.beginPath();
-        for (const [i, row] of data.entries()) {
-          const px = x(i + start);
-          const py = y(floors[i] + row[tierIndex]);
-          if (i === 0) ctx.moveTo(barWidth > plotWidth / 2 ? px - barWidth / 2 : px, py);
+        for (let i = 0; i < length; i++) {
+          const px = x(start + i);
+          const py = y(floors[i] + values[i * tiers + j]);
+          if (i === 0) ctx.moveTo(px - cap, py);
           ctx.lineTo(px, py);
-          if (i === data.length - 1 && barWidth > plotWidth / 2) ctx.lineTo(px + barWidth / 2, py);
+          if (cap && i === length - 1) ctx.lineTo(px + cap, py);
         }
+        const color = palette.tiers[yieldRate ? 'T3' : TIERS[j]];
         ctx.strokeStyle = color;
-        ctx.lineWidth = chartMode === 'yield' ? 2 : 1;
+        ctx.lineWidth = yieldRate ? 2 : 1;
         ctx.stroke();
-        if (barWidth > plotWidth / 2) ctx.lineTo(x(data.length - 1 + start) + barWidth / 2, y(floors.at(-1)));
-        for (let i = data.length - 1; i >= 0; i -= 1) ctx.lineTo(x(i + start), y(floors[i]));
-        if (barWidth > plotWidth / 2) ctx.lineTo(x(start) - barWidth / 2, y(floors[0]));
+        if (cap) ctx.lineTo(x(start + length - 1) + cap, y(floors[length - 1]));
+        for (let i = length - 1; i >= 0; i--) ctx.lineTo(x(start + i), y(floors[i]));
+        if (cap) ctx.lineTo(x(start) - cap, y(floors[0]));
+        for (let i = 0; i < length; i++) floors[i] += values[i * tiers + j];
         ctx.closePath();
         ctx.fillStyle = color;
-        ctx.globalAlpha = alpha * (chartMode === 'yield' ? .15 : .62);
+        ctx.globalAlpha = alpha * (yieldRate ? .15 : .62);
         ctx.fill();
         ctx.globalAlpha = alpha;
-        for (const [i, row] of data.entries()) floors[i] += row[tierIndex];
       }
     }
     ctx.restore();
   };
-  if (state.previousMode !== mode && blend < 1) renderValues(state.previousMode, weights, 1 - blend, false);
-  renderValues(mode, weights, state.previousMode === mode ? 1 : blend, true);
+  if (state.previousMode !== mode && blend < 1) renderValues(state.previousMode, 1 - blend, false);
+  renderValues(mode, state.previousMode === mode ? 1 : blend, true);
   const dateLabel = point => point.utc?.slice(0, 10) ?? new Date(point.ms).toISOString().slice(0, 10);
   ctx.fillStyle = palette.ink;
   ctx.textAlign = 'left';
@@ -777,10 +771,6 @@ export function createAnalyticsModal(container, {
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-modal', 'true');
   el.setAttribute('aria-labelledby', `${id}-title`);
-  style(el, { position: 'fixed', inset: '0', margin: 'auto', 'z-index': '10', width: '98vw',
-    height: '96vh', 'max-width': 'none', 'max-height': 'none', 'box-sizing': 'border-box',
-    overflow: 'auto', background: 'var(--cl-deck, #0c0f13)', color: 'var(--cl-ink, #e8eef2)',
-    font: '1rem/1.4 var(--cl-display, Strait, sans-serif)', 'color-scheme': 'dark', border: '1px solid var(--cl-grid, #323b44)' });
   const heading = add(el, 'header', 'cl-panel-head');
   const title = add(heading, 'h2', '', 'Observatory Analytics & Tier History');
   title.id = `${id}-title`;
@@ -832,9 +822,7 @@ export function createAnalyticsModal(container, {
     gap: '.75rem', 'font-family': 'var(--cl-font, Dosis, sans-serif)', 'font-weight': '600', 'font-variant-numeric': 'tabular-nums' });
   for (const panel of [timeline, flow, breakdowns]) style(panel, { 'margin-block': '.75rem' });
 
-  let opened = false;
   let destroyed = false;
-  let previousFocus = null;
   let frame = null;
   let snapshot = {};
   let view = 'overview';
@@ -858,6 +846,19 @@ export function createAnalyticsModal(container, {
   let hovered = -1;
   let drag = null;
   let brush = null;
+
+  const { open: show, close, isOpen } = createDialog(el, closeButton, {
+    focusSelector: 'button, [tabindex]',
+    layout: { width: '98vw', height: '96vh', 'max-width': 'none', 'max-height': 'none', 'box-sizing': 'border-box',
+      background: 'var(--cl-deck, #0c0f13)', border: '1px solid var(--cl-grid, #323b44)',
+      font: '1rem/1.4 var(--cl-display, Strait, sans-serif)' },
+    onClose(notify) {
+      stopFrame();
+      drag = brush = null;
+      setHover(-1);
+      if (notify) onClose?.();
+    },
+  });
 
   const markRange = choices(controls, 'Time range', { all: 'ALL', '7d': '7D', '24h': '24H' }, value => {
     timeWindow = value;
@@ -904,13 +905,25 @@ export function createAnalyticsModal(container, {
     };
   }
 
+  let plot, overview;
+  const chartBuffers = { floors: new Float64Array(0), values: new Float64Array(0) };
+  function resize() {
+    plot = overview = null;
+    requestPaint();
+  }
+
+  function visibilityChanged() {
+    if (doc.hidden) stopFrame();
+    else resize();
+  }
+
   function requestPaint() {
     chartDirty = true;
     schedulePaint();
   }
 
   function schedulePaint() {
-    if (!opened) return;
+    if (!isOpen() || doc.hidden) return;
     if (reduced()) {
       stopFrame();
       paint(0);
@@ -946,11 +959,18 @@ export function createAnalyticsModal(container, {
     }
     if (!timeline.hidden && (chartDirty || chartTween)) {
       const colors = palette();
-      const surface = canvasSurface(chart, 340, win);
-      const small = canvasSurface(mini, 34, win);
+      const dpr = clamp(finite(win.devicePixelRatio, 1), 1, 4);
+      if (plot?.dpr !== dpr) plot = canvasSurface(chart, 340, win);
+      if (overview?.dpr !== dpr) overview = canvasSurface(mini, 34, win);
       const state = { ...displayed, mode, previousMode: chartTween?.previousMode ?? mode, previous: chartTween?.previous, blend };
-      if (surface) renderTimeline(surface, points, state, hovered, brush, colors);
-      if (small) renderMini(small, points, displayed.zoom, colors);
+      if (plot) {
+        plot.ctx.clearRect(0, 0, plot.width, plot.height);
+        renderTimeline(plot, points, state, hovered, brush, colors, chartBuffers);
+      }
+      if (overview) {
+        overview.ctx.clearRect(0, 0, overview.width, overview.height);
+        renderMini(overview, points, displayed.zoom, colors);
+      }
       chartDirty = false;
     }
     if (blend === 1) chartTween = null;
@@ -995,7 +1015,7 @@ export function createAnalyticsModal(container, {
   function update(next = {}) {
     if (destroyed) return;
     snapshot = next ?? {};
-    if (!opened) return;
+    if (!isOpen()) return;
     replaceSeries();
     const graph = buildTierFlows(snapshot);
     const nextGraphKey = JSON.stringify(graph);
@@ -1034,7 +1054,7 @@ export function createAnalyticsModal(container, {
     // A display declaration on the grid would otherwise override the hidden attribute.
     breakdowns.style.setProperty('display', breakdowns.hidden ? 'none' : 'grid');
     chart.style.setProperty('height', view === 'timeline' ? 'clamp(17rem, 56vh, 50rem)' : 'clamp(15rem, 42vh, 32rem)');
-    requestPaint();
+    resize();
   }
 
   function updateZoomStatus() {
@@ -1193,73 +1213,32 @@ export function createAnalyticsModal(container, {
     requestPaint();
   });
   motion?.addEventListener?.('change', requestPaint);
-  const observer = win.ResizeObserver ? new win.ResizeObserver(requestPaint) : null;
+  const observer = win.ResizeObserver ? new win.ResizeObserver(resize) : null;
   observer?.observe(chart);
-  win.addEventListener?.('resize', requestPaint);
+  observer?.observe(mini);
+  win.addEventListener?.('resize', resize);
+  doc.addEventListener?.('visibilitychange', visibilityChanged);
+  el.addEventListener('contextrestored', resize, true);
 
   function open(next = snapshot) {
     if (destroyed) return;
-    if (!opened) {
-      previousFocus = doc.activeElement;
-      opened = true;
-      el.hidden = false;
-      if (el.showModal) el.showModal();
-      else el.setAttribute('open', '');
-      closeButton.focus();
+    if (!isOpen()) {
+      plot = overview = null;
+      show();
     }
     update(next);
   }
 
-  function close(notify = true) {
-    if (!opened) return;
-    opened = false;
-    stopFrame();
-    drag = null;
-    brush = null;
-    setHover(-1);
-    if (el.close) el.close();
-    else el.removeAttribute('open');
-    el.hidden = true;
-    if (previousFocus?.isConnected) previousFocus.focus();
-    previousFocus = null;
-    if (notify) onClose?.();
-  }
-
-  el.addEventListener('cancel', event => {
-    event.preventDefault();
-    close();
-  });
-  el.addEventListener('close', () => {
-    if (opened && !el.open) close();
-  });
-  el.addEventListener('keydown', event => {
-    if (!opened) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-      return;
-    }
-    if (event.key === 'Tab') {
-      const focusable = [...el.querySelectorAll('button, [tabindex]')]
-        .filter(node => node.tabIndex >= 0 && !node.disabled && !node.closest('[hidden]'));
-      const first = focusable[0];
-      const last = focusable.at(-1);
-      if (event.shiftKey ? doc.activeElement === first : doc.activeElement === last) {
-        event.preventDefault();
-        (event.shiftKey ? last : first)?.focus();
-      }
-    }
-  });
   setView(view);
 
   return {
-    el, open, update, close: () => close(), isOpen: () => opened, setView, setZoom, resetZoom,
+    el, open, update, close: () => close(), isOpen, setView, setZoom, resetZoom,
     destroy() {
       close(false);
       destroyed = true;
       observer?.disconnect();
-      win.removeEventListener?.('resize', requestPaint);
+      win.removeEventListener?.('resize', resize);
+      doc.removeEventListener?.('visibilitychange', visibilityChanged);
       motion?.removeEventListener?.('change', requestPaint);
       el.remove();
     },

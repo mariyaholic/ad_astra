@@ -43,8 +43,16 @@ function ease(axis, goal, dt, rate, snap = false) {
   }
 }
 
+const paletteCache = new WeakMap();
+
 function palette(colors) {
-  return Object.fromEntries(Object.entries(PALETTE).map(([key, value]) => [key, colors?.[key] || value]));
+  if (!colors) return PALETTE;
+  const cached = paletteCache.get(colors);
+  if (cached) return cached;
+  const resolved = { ...PALETTE };
+  for (const key in PALETTE) resolved[key] = colors[key] || PALETTE[key];
+  if (Object.isFrozen(colors)) paletteCache.set(colors, resolved);
+  return resolved;
 }
 
 function drawable(ctx, width, height) {
@@ -86,7 +94,7 @@ function startPlate(ctx, width, height, colors, transparent = false) {
 }
 
 export function createAnimLoop({
-  onFrame, reducedMotion, win = globalThis.window, doc = globalThis.document,
+  onFrame, reducedMotion, continuous = () => true, win = globalThis.window, doc = globalThis.document,
 } = {}) {
   let state = 'STOPPED';
   let started = false;
@@ -121,7 +129,8 @@ export function createAnimLoop({
       previousTime = reduced || !validTime ? null : now;
       frameCount++;
       onFrame?.(lastDt, now, reduced);
-      if (state === 'RUNNING') requestFrame();
+      if (state === 'RUNNING' && continuous()) requestFrame();
+      else previousTime = null;
     });
   }
 
@@ -278,30 +287,29 @@ function skyProjector(cx, cy, radius, blend, yaw, pitch) {
   const sinPitch = Math.sin(pitch);
   return (ra, dec, target) => {
     const bearing = ra + yaw;
-    const worldX = Math.cos(dec) * Math.sin(bearing);
-    const worldY = -Math.cos(dec) * Math.cos(bearing);
+    const sine = Math.sin(bearing);
+    const cosine = Math.cos(bearing);
+    const cosDec = Math.cos(dec);
+    const worldX = cosDec * sine;
+    const worldY = -cosDec * cosine;
     const worldZ = Math.sin(dec);
     const globeY = worldY * cosPitch - worldZ * sinPitch;
     const globeDepth = worldY * sinPitch + worldZ * cosPitch;
     const flatRadius = (dec + Math.PI / 2) / Math.PI;
     const depth = mix(1, globeDepth, blend);
     return {
-      x: cx + radius * mix(flatRadius * Math.sin(bearing), worldX, blend),
-      y: cy + radius * mix(-flatRadius * Math.cos(bearing), globeY, blend),
+      x: cx + radius * mix(flatRadius * sine, worldX, blend),
+      y: cy + radius * mix(-flatRadius * cosine, globeY, blend),
       depth, visible: depth >= -1e-10, target,
     };
   };
 }
 
-function skyWire(ctx, colors, project, points, color, back) {
-  ctx.strokeStyle = back ? colors.muted : color;
-  ctx.globalAlpha = back ? 0.32 : 0.83;
-  ctx.setLineDash?.(back ? [2, 4] : []);
-  ctx.beginPath?.();
+function traceSkyWire(path, points, back) {
   let penDown = false;
-  let from = project(...points[0]);
+  let from = points[0];
   for (let i = 1; i < points.length; i++) {
-    let to = project(...points[i]);
+    let to = points[i];
     const fromDrawn = back ? !from.visible : from.visible;
     const toDrawn = back ? !to.visible : to.visible;
     const next = to;
@@ -312,13 +320,12 @@ function skyWire(ctx, colors, project, points, color, back) {
       else to = horizon;
     }
     if (fromDrawn || toDrawn) {
-      if (!penDown) ctx.moveTo?.(from.x, from.y);
-      ctx.lineTo?.(to.x, to.y);
+      if (!penDown) path.moveTo?.(from.x, from.y);
+      path.lineTo?.(to.x, to.y);
     }
     penDown = toDrawn;
     from = next;
   }
-  ctx.stroke?.();
 }
 
 const RA_WIRES = Array.from({ length: 12 }, (_, i) =>
@@ -332,13 +339,38 @@ const ECLIPTIC_WIRE = Array.from({ length: 73 }, (_, i) => {
     Math.asin(Math.sin(angle) * Math.sin(obliquity))];
 });
 
-function skyGrid(ctx, colors, project, cx, cy, radius, angle, dialYaw) {
-  for (const back of [true, false]) {
-    for (const points of RA_WIRES) skyWire(ctx, colors, project, points, colors.grid, back);
-    for (const [index, points] of DEC_WIRES.entries()) {
-      skyWire(ctx, colors, project, points, index === 2 ? colors.muted : colors.grid, back);
-    }
-    skyWire(ctx, colors, project, ECLIPTIC_WIRE, colors.amber, back);
+const SKY_WIRES = [
+  ...RA_WIRES.map(points => [points, 'grid']),
+  ...DEC_WIRES.map((points, i) => [points, i === 2 ? 'muted' : 'grid']),
+  [ECLIPTIC_WIRE, 'amber'],
+];
+const EMPTY_DASH = [];
+const BACK_DASH = [2, 4];
+
+function wirePaths(project) {
+  const wires = SKY_WIRES.map(([points, color]) => [points.map(([ra, dec]) => project(ra, dec)), color]);
+  return [true, false].flatMap(back => wires.map(([points, color]) => {
+    const path = typeof Path2D === 'function' ? new Path2D() : null;
+    if (path) traceSkyWire(path, points, back);
+    return { points: path ? null : points, color: back ? 'muted' : color, back, path };
+  }));
+}
+
+function paintSkyWire(ctx, points, back, path) {
+  ctx.globalAlpha = back ? 0.32 : 0.83;
+  ctx.setLineDash?.(back ? BACK_DASH : EMPTY_DASH);
+  if (path) ctx.stroke(path);
+  else {
+    ctx.beginPath?.();
+    traceSkyWire(ctx, points, back);
+    ctx.stroke?.();
+  }
+}
+
+function skyGrid(ctx, colors, wires, cx, cy, radius, angle, dialYaw) {
+  for (const { points, color, back, path } of wires) {
+    ctx.strokeStyle = colors[color];
+    paintSkyWire(ctx, points, back, path);
   }
   ctx.globalAlpha = 1;
   ctx.setLineDash?.([]);
@@ -365,16 +397,28 @@ function skyGrid(ctx, colors, project, cx, cy, radius, angle, dialYaw) {
   }
 }
 
+function radialGradient(ctx, slot, x, y, inner, outer, style, stops) {
+  let gradients = radialGradients.get(ctx);
+  if (!gradients) radialGradients.set(ctx, gradients = new Map());
+  const cached = gradients.get(slot);
+  if (cached && cached.x === x && cached.y === y && cached.inner === inner &&
+      cached.outer === outer && cached.style === style) return cached.gradient;
+  const gradient = ctx.createRadialGradient?.(x, y, inner, x, y, outer);
+  if (gradient?.addColorStop) {
+    for (const [at, color] of stops(style)) gradient.addColorStop(at, color);
+  }
+  gradients.set(slot, { x, y, inner, outer, style, gradient });
+  return gradient;
+}
+
+const radialGradients = new WeakMap();
+const sweepStops = color => [[0, 'transparent'], [0.35, color], [1, color]];
+const coronaStops = color => [[0, `${color}55`], [0.38, `${color}1d`], [1, `${color}00`]];
+
 function skySweep(ctx, colors, cx, cy, radius, bearing) {
   const angle = bearing - Math.PI / 2;
   const tail = 0.78;
-  const gradient = ctx.createRadialGradient?.(cx, cy, 0, cx, cy, radius);
-  if (gradient?.addColorStop) {
-    gradient.addColorStop(0, 'transparent');
-    gradient.addColorStop(0.35, colors.mint);
-    gradient.addColorStop(1, colors.mint);
-  }
-  ctx.fillStyle = gradient?.addColorStop ? gradient : colors.mint;
+  ctx.fillStyle = radialGradient(ctx, 'sweep', cx, cy, 0, radius, colors.mint, sweepStops) ?? colors.mint;
   for (let band = 0; band < 16; band++) {
     ctx.globalAlpha = 0.19 * ((band + 1) / 16) ** 2;
     ctx.beginPath?.();
@@ -487,7 +531,7 @@ export function createAstrolabeFSM() {
   let staticMode = false;
   let geometry = null;
   let targets = [];
-  let projected = null;
+  let projector, wires, projected, ordered;
 
   const goal = () => mode === 'globe' ? 1 : 0;
   const pitch = () => (SKY_PITCH + orbit.tilt) * unit(blend.value);
@@ -503,13 +547,30 @@ export function createAstrolabeFSM() {
   function projection() {
     const { cx, cy, baseRadius } = geometry;
     const radius = baseRadius * clamp(zoom.value, ASTROLABE_MIN_ZOOM, ASTROLABE_MAX_ZOOM);
-    return skyProjector(cx, cy, radius, unit(blend.value), orbit.yaw, pitch());
+    const tilt = pitch();
+    const weight = unit(blend.value);
+    if (projector?.cx !== cx || projector.cy !== cy || projector.radius !== radius ||
+        projector.weight !== weight || projector.yaw !== orbit.yaw || projector.tilt !== tilt) {
+      const project = skyProjector(cx, cy, radius, weight, orbit.yaw, tilt);
+      projector = { cx, cy, radius, weight, yaw: orbit.yaw, tilt, project };
+      wires = null;
+      projected = null;
+    }
+    return projector.project;
   }
 
-  function projectTargets(project) {
-    return targets
-      .filter(target => Number.isFinite(target?.ra_deg) && Number.isFinite(target?.dec_deg) && Math.abs(target.dec_deg) <= 90)
-      .map(target => project(target.ra_deg * DEG, target.dec_deg * DEG, target));
+  function projectTargets() {
+    const project = projection();
+    if (!projected) {
+      projected = [];
+      for (const target of targets) {
+        if (Number.isFinite(target?.ra_deg) && Number.isFinite(target?.dec_deg) && Math.abs(target.dec_deg) <= 90) {
+          projected.push(project(target.ra_deg * DEG, target.dec_deg * DEG, target));
+        }
+      }
+      ordered = projected.slice().sort((a, b) => a.depth - b.depth);
+    }
+    return projected;
   }
 
   function setViewMode(next) {
@@ -585,16 +646,14 @@ export function createAstrolabeFSM() {
         sweepTravel += sweepRate * dt;
         burst = Math.max(0, burst - dt / 0.85);
       }
-      projected = null;
     },
     getProjectedPoints() {
       if (!geometry) return [];
-      projected ??= projectTargets(projection());
-      return projected.map(point => ({ ...point }));
+      return projectTargets().map(point => ({ ...point }));
     },
     pickTarget(x, y) {
       if (!geometry) return null;
-      projected ??= projectTargets(projection());
+      projectTargets();
       let best = null;
       let distance = 10;
       for (const point of projected) {
@@ -626,21 +685,25 @@ export function createAstrolabeFSM() {
       }
       const scale = clamp(zoom.value, ASTROLABE_MIN_ZOOM, ASTROLABE_MAX_ZOOM);
       const radius = baseRadius * scale;
-      geometry = { cx, cy, radius, baseRadius };
-      targets = Array.isArray(nextTargets) ? nextTargets : [];
+      if (geometry?.cx !== cx || geometry.cy !== cy || geometry.baseRadius !== baseRadius) geometry = { cx, cy, baseRadius };
+      if (targets !== nextTargets || !Object.isFrozen(nextTargets)) {
+        targets = Array.isArray(nextTargets) ? nextTargets : [];
+        projected = null;
+      }
       const project = projection();
-      projected = projectTargets(project);
+      wires ??= wirePaths(project);
+      projectTargets();
       const sweep = wrap(sweepTravel);
       const projectedBeam = project(sweep, 0);
       const bearing = Math.atan2(projectedBeam.x - cx, cy - projectedBeam.y);
       drawStars(ctx, width, height, colors, SKY_STARS, time, { cx, cy, radius: radius + 19 });
       skySweep(ctx, colors, cx, cy, radius, bearing);
-      skyGrid(ctx, colors, project, cx, cy, radius, bearing,
+      skyGrid(ctx, colors, wires, cx, cy, radius, bearing,
         Math.atan2(Math.sin(orbit.yaw), Math.cos(orbit.yaw)) * (1 - unit(blend.value)));
       paintAstrolabeTicks(ctx, colors, reticleRaster, project, cx, cy, radius, unit(blend.value), width, height);
       if (blend.value > 0.05) {
-        const beam = RA_WIRES[0].map(([, dec]) => [sweep, dec]);
-        skyWire(ctx, colors, project, beam, colors.mint, false);
+        ctx.strokeStyle = colors.mint;
+        paintSkyWire(ctx, RA_WIRES[0].map(([, dec]) => project(sweep, dec)), false);
       }
       const lockPoint = projected.find(point => matchesTarget(point.target, selected ?? locked));
       const hoverPoint = projected.find(point => matchesTarget(point.target, hovered));
@@ -649,7 +712,6 @@ export function createAstrolabeFSM() {
         previewKey = nextPreview;
         previewSince = time;
       }
-      const ordered = projected.slice().sort((a, b) => a.depth - b.depth);
       for (const point of ordered) {
         const separation = wrap(sweep - point.target.ra_deg * DEG);
         const offset = separation > TAU - 1e-10 ? 0 : separation;
@@ -673,10 +735,9 @@ export function createAstrolabeFSM() {
           circle(ctx, point.x, point.y, 5.5 + (1 - excitation) * 4.5);
         }
       }
-      const activeWorkers = (Array.isArray(nextWorkers) ? nextWorkers : [])
-        .filter(w => w?.stage !== 'idle' && Number.isFinite(w?.ra_deg) &&
-          Number.isFinite(w?.dec_deg) && Math.abs(w.dec_deg) <= 90);
-      for (const worker of activeWorkers) {
+      for (const worker of Array.isArray(nextWorkers) ? nextWorkers : []) {
+        if (worker?.stage === 'idle' || !Number.isFinite(worker?.ra_deg) ||
+            !Number.isFinite(worker?.dec_deg) || Math.abs(worker.dec_deg) > 90) continue;
         const wp = project(worker.ra_deg * DEG, worker.dec_deg * DEG, worker);
         const selectedWorker = selectedLane === worker.lane;
         const depthAlpha = (wp.visible ? 1 : 0.38) * (selectedLane == null || selectedWorker ? 1 : 0.5);
@@ -1591,11 +1652,8 @@ function transitDiskRadius(width, upper, star) {
 
 function paintStellarCorona(ctx, cx, cy, radius, star) {
   const reach = radius * (1.10 + 0.34 * star.coronaIntensity);
-  const gradient = ctx.createRadialGradient?.(cx, cy, radius, cx, cy, reach);
-  if (!gradient?.addColorStop) return;
-  gradient.addColorStop(0, `${star.coronaColor}55`);
-  gradient.addColorStop(0.38, `${star.coronaColor}1d`);
-  gradient.addColorStop(1, `${star.coronaColor}00`);
+  const gradient = radialGradient(ctx, 'corona', cx, cy, radius, reach, star.coronaColor, coronaStops);
+  if (!gradient) return;
   const alpha = ctx.globalAlpha;
   ctx.globalAlpha = alpha * star.coronaIntensity;
   ctx.fillStyle = gradient;

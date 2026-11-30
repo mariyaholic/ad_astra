@@ -233,9 +233,10 @@ export function createXoVoice({ voiceBase = DEFAULT_VOICE_BASE, audio, win = glo
   };
 }
 
-function addElement(parent, tag, properties) {
+export function addElement(parent, tag, properties, styles) {
   const element = parent.ownerDocument.createElement(tag);
   Object.assign(element, properties);
+  if (styles) Object.assign(element.style, styles);
   parent.append(element);
   return element;
 }
@@ -313,9 +314,6 @@ export function createXoWelcome(container, { storage, onClose, avatarUrl, voice 
   });
   const support = addElement(actions, 'a', {
     className: 'cl-xo-kofi',
-    href: 'https://ko-fi.com/O5O5YFZ0W',
-    target: '_blank',
-    rel: 'noopener noreferrer',
     textContent: 'Support on Ko-fi ↗',
   });
   support.setAttribute('href', 'https://ko-fi.com/O5O5YFZ0W');
