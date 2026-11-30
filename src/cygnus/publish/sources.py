@@ -1,15 +1,11 @@
-"""Loaders that turn allowlisted worktree sources into public view models.
-
-Every loader returns plain dicts of *already sanitized* values. Missing
-metadata stays ``None`` — templates render it as "not recorded" — so the site
-never manufactures a size, date, license or uncertainty.
-"""
+"""Load public views of worktree sources and preserve missing metadata."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import re
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -162,7 +158,7 @@ def load_campaign(path: Path, status_override: str | None = None) -> dict[str, A
     import yaml  # site extra; ships with the science stack
 
     raw = path.read_text(encoding="utf-8")
-    spec = yaml.safe_load(raw) or {}
+    spec = yaml.load(raw, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
     # YAML drops comments, but the spec documents each step inline; keep them.
     step_notes: dict[str, str] = {}
     field_notes: dict[str, str] = {}
@@ -213,17 +209,14 @@ STATE_LABELS = {
 }
 
 
-def load_archive_manifest(path: Path) -> dict[str, Any]:
-    snap = json.loads(path.read_text(encoding="utf-8"))
+def load_archive_manifest(path: Path, *, data: bytes | None = None) -> dict[str, Any]:
+    snap = json.loads((path.read_bytes() if data is None else data).decode("utf-8"))
     rows = []
     for r in snap.get("rows", []):
         cls, label = STATE_LABELS.get(r.get("state", ""), ("unknown", "State not recorded"))
         url = r.get("url") or ""
         rows.append({**r, "state_class": cls, "state_label": label,
                      "archive_link": url if url.startswith("https://") else None})
-    counts: dict[str, int] = {}
-    for r in rows:
-        counts[r["state_class"]] = counts.get(r["state_class"], 0) + 1
     held_bytes = [r["bytes"] for r in rows if r["state_class"] == "held" and r.get("bytes")]
     return {
         "service": snap.get("service"),
@@ -233,7 +226,7 @@ def load_archive_manifest(path: Path) -> dict[str, Any]:
         "source_sha256": snap.get("source_sha256"),
         "source_modified_utc": snap.get("source_modified_utc"),
         "rows": rows,
-        "counts": counts,
+        "counts": dict(Counter(r["state_class"] for r in rows)),
         "held_bytes": sum(held_bytes) if held_bytes else None,
         "licenses": sorted({r["license"] for r in rows if r.get("license")}),
     }
@@ -293,10 +286,7 @@ def load_ledger_run(ledger: Ledger, run_id: int) -> dict[str, Any]:
 
 def load_ledger_runs(ledger: Ledger, script: str) -> dict[str, Any]:
     runs = [public_run(r) for r in ledger.runs(script)]
-    counts: dict[str, int] = {}
-    for r in runs:
-        counts[r["status"]] = counts.get(r["status"], 0) + 1
-    return {"script": script, "runs": runs, "counts": counts}
+    return {"script": script, "runs": runs, "counts": dict(Counter(r["status"] for r in runs))}
 
 
 def ledger_overview(ledger: Ledger) -> dict[str, Any]:
@@ -353,7 +343,8 @@ def load_depiction(worktree: Path, params: Any, candidate: dict[str, Any]) -> di
         if not isinstance(params, dict) or set(params) - {"spec", "concept_image", "concept_caption"}:
             raise ValueError("params.depiction must contain spec and optional concept_image and concept_caption")
         path = _depiction_source(worktree, params.get("spec"), ".json")
-        spec = depiction.validate_depiction_spec(json.loads(path.read_text(encoding="utf-8")), candidate["id"])
+        spec = json.loads(path.read_text(encoding="utf-8"))
+        svg = depiction.render_system_plate_svg(spec, candidate["id"])
         if spec["evidence_level"] not in {candidate["evidence_level"], candidate["evidence_label"]}:
             raise ValueError("depiction evidence level disagrees with the candidate record")
         if redact(spec["target"]) != spec["target"]:
@@ -374,7 +365,7 @@ def load_depiction(worktree: Path, params: Any, candidate: dict[str, Any]) -> di
         if caption is not None and not isinstance(caption, str):
             raise ValueError("concept_caption must be text")
         return {
-            "svg": depiction.render_system_plate_svg(spec),
+            "svg": svg,
             "measured": [row | {"source": redact(row["source"])} for row in spec["measured_constraints"]],
             "unmeasured": [redact(choice) for choice in spec["unmeasured"]],
             "image_source": image_source,

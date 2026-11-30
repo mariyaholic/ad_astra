@@ -17,9 +17,10 @@ import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from ..config import WORKTREE, scratch_dir
-from .build import BuildConfig, build_site
+from .build import BuildConfig, SiteBuilder, build_site
 from .schema import PublicationError, load_collections
 
 
@@ -40,7 +41,9 @@ def cmd_check(args: argparse.Namespace) -> int:
     print(json.dumps(report, indent=1))
     # a dry build into scratch proves sources resolve and the leak scan passes
     out = scratch_dir("site_check")
-    res = build_site(BuildConfig(publish_root=root, out_dir=out / "site"))
+    out.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=out) as tmp:
+        res = SiteBuilder(BuildConfig(publish_root=root, out_dir=Path(tmp) / "site"), verify_only=True).build(colls)
     print(f"dry build ok: {len(res.pages)} pages, {len(res.files)} public files", file=sys.stderr)
     for w in res.warnings:
         print(f"warning: {w}", file=sys.stderr)

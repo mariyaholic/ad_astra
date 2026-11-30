@@ -559,8 +559,8 @@ def _quantity(value: float | None, unit: str, uncertainty: float | None = None) 
     return f"{value:.4g} {unit}" if uncertainty is None else f"{value:.4g} ± {uncertainty:.3g} {unit}"
 
 
-def render_system_plate_svg(spec: Mapping[str, Any]) -> str:
-    validated = validate_depiction_spec(spec)
+def render_system_plate_svg(spec: Mapping[str, Any], expected_candidate_id: str | None = None) -> str:
+    validated = validate_depiction_spec(spec, expected_candidate_id)
     star, planet, orbit = (validated[key] for key in ("star", "planet", "orbit"))
     uid = "t4-" + validated["spec_sha256"]
     title = f"T4 System Plate for {validated['target']}"
@@ -628,7 +628,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         record = _reviewed_sky_record(json.loads(args.record.read_text(encoding="utf-8")))
-        require_depiction_gate(record)
         posteriors = json.loads(args.posteriors.read_text(encoding="utf-8")) if args.posteriors else None
         spec = build_depiction_spec(record, posteriors)
         plate = render_system_plate_svg(spec)

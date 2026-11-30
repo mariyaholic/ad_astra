@@ -10,11 +10,7 @@
 
 <section aria-label="Candidate dossiers">
   {% if candidates %}
-    <div class="table-wrap" data-responsive="cards" tabindex="0" role="region" aria-label="Ranked leads">
-      <table class="candidates-table">
-        <caption>The table orders dossiers by evidence level, then by working ID.</caption>
-        <thead><tr><th scope="col">Working ID</th><th scope="col">Evidence</th><th scope="col">Audit</th><th scope="col">Bottom line</th><th scope="col">Next test</th></tr></thead>
-        <tbody>
+    {% call m.table('Ranked leads', ['Working ID', 'Evidence', 'Audit', 'Bottom line', 'Next test'], indent=4, cards=true, table_class='candidates-table', caption='The table orders dossiers by evidence level, then by working ID.') %}
         {% for coll, v in candidates %}
           {% set d = v.data %}
           <tr>
@@ -29,9 +25,7 @@
             <td class="small" data-label="Next test">{{ m.val(d.next_test) }}</td>
           </tr>
         {% endfor %}
-        </tbody>
-      </table>
-    </div>
+    {% endcall %}
   {% else %}
     <div class="empty">
       <h2>No candidate dossiers have been published</h2>
