@@ -34,6 +34,7 @@ import requests
 
 from ..config import scratch_dir
 from ..fileio import atomic_write_json
+from ..fileio import sha256_file as sha256_file
 from ..throttle import file_lock
 
 USER_AGENT = (
@@ -189,15 +190,6 @@ def retry_delay(attempt: int, retry_after: str | None = None) -> float:
     if math.isfinite(delay):
         return min(90.0, max(1.0, delay))
     return min(90.0, 3.0 * attempt * attempt)
-
-
-def sha256_file(path: str | Path) -> str:
-    """Streaming SHA-256 (matches ledger.file_sha256)."""
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def md5_file(path: str | Path) -> str:

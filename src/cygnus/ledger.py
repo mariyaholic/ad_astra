@@ -17,7 +17,6 @@ coercion; ``candidate_id`` is always a working ``CYG-*`` identifier.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sqlite3
 from contextlib import contextmanager
@@ -27,6 +26,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .config import ledger_path as _default_ledger_path
+from .fileio import sha256_file as file_sha256  # noqa: F401
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS products (
@@ -101,15 +101,6 @@ CREATE INDEX IF NOT EXISTS idx_pa_candidate ON prior_art (candidate_id);
 
 def now_utc() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def file_sha256(path: str | Path) -> str:
-    """Streaming SHA-256 of a (potentially multi-GB) file."""
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _pkg_version() -> str:
@@ -231,13 +222,21 @@ class Ledger:
         return int(row["id"])
 
     def products(self, archive: str | None = None) -> list[dict[str, Any]]:
+        return list(self.iter_products(archive))
+
+    def iter_products(self, archive: str | None = None):
         if archive is None:
             rows = self.db.execute("SELECT * FROM products ORDER BY archive, product_id")
         else:
             rows = self.db.execute(
                 "SELECT * FROM products WHERE archive=? ORDER BY product_id", (archive,)
             )
-        return [dict(r) for r in rows.fetchall()]
+        yield from map(dict, rows)
+
+    def get_product(self, archive: str, product_id: str) -> dict[str, Any] | None:
+        row = self.db.execute("SELECT * FROM products WHERE archive=? AND product_id=?",
+                              (archive, product_id)).fetchone()
+        return dict(row) if row is not None else None
 
     def count_products(self, archive: str | None = None) -> int:
         if archive is None:

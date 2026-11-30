@@ -8,19 +8,24 @@ left ``not_tested``. Register new steps in ``STEPS``.
 from __future__ import annotations
 
 import csv
-import hashlib
-import io
 import json
 import math
 import os
+from itertools import chain
 from pathlib import Path
 from typing import Any, Callable
 
-import numpy as np
-
+from ..fileio import sha256_file as _sha256
 from ..spoc_index import fetch_spoc_product, spoc_urls_for_product
-from .lightcurve import (contiguous_runs, in_veto, local_resid, phase_of, read_spoc, robust_sigma,
-                         screen_events)
+from .lightcurve import (
+    contiguous_runs,
+    in_veto,
+    local_resid,
+    phase_of,
+    read_spoc,
+    robust_sigma,
+    screen_events,
+)
 
 MAST_DOWNLOAD = "https://mast.stsci.edu/api/v0.1/Download/file?uri=mast%3ATESS%2Fproduct%2F{pid}"
 
@@ -48,14 +53,6 @@ def resolve(stored: str) -> Path:
     from ..config import scratch_dir
 
     return scratch_dir() / stored[8:] if stored.startswith("scratch:") else Path(stored)
-
-
-def _sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def jnum(x) -> float | None:
@@ -187,6 +184,8 @@ def step_fetch_products(ctx, params: dict) -> dict:
 def _veto_mask(lc, veto: dict | None, target: dict | None):
     """Cadences inside the known-signal veto. ``ephemeris``: ±veto_phase of a periodic transit;
     ``single_epoch``: ±veto_hours around a single known transit time (e.g. a TOI monotransit)."""
+    import numpy as np
+
     if not veto:
         return np.zeros(lc.time.size, bool), None
     if veto["kind"] == "ephemeris":
@@ -203,15 +202,66 @@ def _target_for(ctx, pid: str) -> dict | None:
     prod = ctx.result("fetch_products")["products"][pid]
     if not prod.get("target"):
         return None
-    for t in list(ctx.spec.get("targets", [])) + ctx.optional_result("target_queue", {}).get("queue", []):
+    for t in chain(ctx.spec.get("targets", []), ctx.optional_result("target_queue", {}).get("queue", [])):
         if t["name"] == prod["target"]:
             return t
     return None
 
 
+def _products(ctx) -> dict[str, dict]:
+    return ctx.result("fetch_products")["products"]
+
+
+def _read_product(product: dict):
+    return read_spoc(resolve(product["path"]))
+
+
+def _channel_info(lc) -> dict:
+    return (getattr(lc, "primary", None) or {}).get("_channels", {})
+
+
+
+def _independent(lc) -> bool:
+    """Whether the two channels are genuinely different reductions.
+
+    A single-channel archive product (e.g. a CSV with one flux column) is read with
+    ``sap == pdc`` and ``independent=False``; the screen then treats it as one
+    channel and says so, instead of pretending to have an independent check.
+    """
+    return bool(_channel_info(lc).get("independent", True))
+
+
+
+def _screen_channels(lc):
+    """The (label, flux) pairs to screen: SAP+PDCSAP when independent, else the single channel."""
+    if _independent(lc):
+        return (("SAP", lc.sap), ("PDCSAP", lc.pdc))
+    return ((_channel_info(lc).get("pdc") or "FLUX", lc.pdc),)
+
+
+
+def significance_state(fap: float, empirical_p: float, n_random: int) -> tuple[str, bool]:
+    """Check state for a single-channel event's red-noise significance.
+
+    ``passed`` needs both the parametric trial-corrected FAP ≤ 0.01 *and* empirical agreement (at
+    most one random epoch of the same light curve as deep as the event): the parametric value is a
+    Gaussian tail and alone cannot pass an event. FAP ≤ 0.1, or a parametric pass the empirical
+    test does not confirm, is ``inconclusive``; otherwise ``failed``.
+    """
+    agrees = empirical_p <= 2.0 / (n_random + 1)
+    if fap <= 0.01 and agrees:
+        return "passed", agrees
+    return ("inconclusive" if fap <= 0.1 else "failed"), agrees
+
+
+
 def group_entries(entries: list[dict], n_windows: int) -> list[dict]:
-    """Merge screen entries that overlap in time (entries repeat across baselines and flux types)
-    into distinct events. ``persistent`` = seen in SAP and PDCSAP at two or more baselines."""
+    """Merge overlapping entries and flag events seen in both channels across baselines."""
+    return _group_entries(entries, n_windows, single_channel=False, multi=False)
+
+
+def _group_entries(entries: list[dict], n_windows: int, *, single_channel: bool, multi: bool) -> list[dict]:
+    """Merge overlapping screen entries across baselines and flux channels."""
     out = []
     for e in sorted(entries, key=lambda e: e["start_time_stored"]):
         if out and e["start_time_stored"] <= out[-1]["_end"]:
@@ -225,11 +275,18 @@ def group_entries(entries: list[dict], n_windows: int) -> list[dict]:
         es = g["entries"]
         deepest = min(es, key=lambda e: e["median_fractional_residual"])
         fl, bl = sorted({e["flux_type"] for e in es}), sorted({e["detrend_days"] for e in es})
-        events.append({"mid_time_BJD_like": deepest["mid_time_BJD_like"], "deepest_median_residual": deepest["median_fractional_residual"],
-                       "max_cadences": max(e["n_cadences"] for e in es), "flux_types": fl, "baselines_days": bl,
-                       "n_entries": len(es), "persistent": fl == ["PDCSAP", "SAP"] and len(bl) >= min(2, n_windows)})
+        enough_baselines = len(bl) >= min(2, n_windows)
+        persistent = (enough_baselines and fl == ["PDCSAP", "SAP"]) or (single_channel and enough_baselines)
+        event = {"mid_time_BJD_like": deepest["mid_time_BJD_like"],
+                 "deepest_median_residual": deepest["median_fractional_residual"],
+                 "max_cadences": max(e["n_cadences"] for e in es),
+                 **({"span_days": float(g["_end"] - g["_start"])} if multi else {}),
+                 "flux_types": fl, "baselines_days": bl, "n_entries": len(es), "persistent": persistent}
+        if multi:
+            event["persistence_basis"] = ("baseline repeatability (single channel; not independent)"
+                                          if single_channel else "SAP and PDCSAP at >=2 baselines")
+        events.append(event)
     return events
-
 
 # ------------------------------------------------------------------ residual screen
 def _threshold(ctx, pid: str, k_param) -> tuple[float, str]:
@@ -249,8 +306,14 @@ def _threshold(ctx, pid: str, k_param) -> tuple[float, str]:
 
 
 def step_residual_screen(ctx, params: dict) -> dict:
+    return _residual_screen(ctx, params, _products, _read_product)
+
+
+def _residual_screen(ctx, params: dict, products, read_lc, *, multi: bool = False) -> dict:
     """Negative excursions ≥ k robust-MAD, ≥ min_cadences, SAP and PDCSAP, several baselines,
     outside the known-signal veto. Writes screen.json and normalized_series.csv per product."""
+    import numpy as np
+
     if (ex := _excluded(ctx)):
         ctx.check("Calibrated false-alarm threshold (sign-flip null)", "not_tested", ex["exclusion"])
         ctx.check("Synthetic signal injection–recovery", "not_tested", ex["exclusion"])
@@ -260,16 +323,19 @@ def step_residual_screen(ctx, params: dict) -> dict:
     windows = tuple(params.get("windows_days", (1.0, 2.0, 3.0)))
     k_decl = params.get("k_mad", 5.0)
     summary = {}
-    for pid, prod in ctx.result("fetch_products")["products"].items():
-        lc = read_spoc(resolve(prod["path"]))
+    for pid, prod in products(ctx).items():
+        lc = read_lc(prod)
+        time_bjd = lc.time_bjd
         k, k_src = _threshold(ctx, pid, k_decl)
         target = _target_for(ctx, pid)
         vmask, ph = _veto_mask(lc, veto, target)
         finite = lc.usable
+        single = multi and not _independent(lc)
         events = []
-        for e in screen_events(lc, windows_days=windows, k_mad=k, min_cadences=int(params.get("min_cadences", 2))):
+        for e in screen_events(lc, windows_days=windows, k_mad=k, min_cadences=int(params.get("min_cadences", 2)),
+                               channels=_screen_channels(lc) if multi else None):
             g = np.arange(e["start_index"], e["stop_index"] + 1)
-            epoch = float(np.nanmedian(lc.time_bjd[g]))
+            epoch = float(np.nanmedian(time_bjd[g]))
             ev = {"detrend_days": jnum(e["detrend_days"]), "flux_type": e["flux_type"], "start_index": e["start_index"],
                   "stop_index": e["stop_index"], "n_cadences": e["n_cadences"],
                   "start_time_stored": jnum(lc.time[g[0]]), "end_time_stored": jnum(lc.time[g[-1]]),
@@ -291,15 +357,16 @@ def step_residual_screen(ctx, params: dict) -> dict:
                "time_max_stored": float(np.nanmax(lc.time[finite])), "bjdref": lc.bjdref,
                "time_scale": lc.table_header.get("TIMESYS"), "cadence_seconds_header": lc.cadence_s,
                "coordinate_convention": "header RA_OBJ/DEC_OBJ as supplied; frame not independently established",
+               **({"channel_mode": "single channel (no independent comparison)" if single else "SAP and PDCSAP",
+                   "channels": _channel_info(lc)} if multi else {}),
                "threshold": {"k_mad": k, "source": k_src}}
         if events:
             res["screened_excursions"] = events
         sw = float(params.get("series_window_days", 2.0))
-        rs, rp = local_resid(lc.sap, finite, lc.cadence_s, sw), local_resid(lc.pdc, finite, lc.cadence_s, sw)
+        rs = local_resid(lc.sap, finite, lc.cadence_s, sw)
+        rp = rs if lc.sap is lc.pdc else local_resid(lc.pdc, finite, lc.cadence_s, sw)
         sub = ctx.product_dir(pid, lc)
-        np.savetxt(sub / "normalized_series.csv", np.column_stack((lc.time, lc.time_bjd, lc.quality, lc.sap, lc.pdc, rs, rp)),
-                   delimiter=",", header="TIME_stored,BJD_like,QUALITY,SAP_FLUX,PDCSAP_FLUX,SAP_frac_resid_2d,PDCSAP_frac_resid_2d",
-                   comments="")
+        _write_normalized_series(sub / "normalized_series.csv", (lc.time, time_bjd, lc.quality, lc.sap, lc.pdc, rs, rp))
         if ph is not None:
             control = finite & ~vmask
             res["controls"] = {"definition": f"same LC phase outside ±{veto['veto_phase']}-cycle window about provisional transit",
@@ -310,16 +377,31 @@ def step_residual_screen(ctx, params: dict) -> dict:
                                        + ("from the campaign's sign-flip calibration" if k_src.startswith("calibrated")
                                           else "is an uncalibrated screen unless calibrate_screen ran")
                                        + "; entries overlap across recipes and are not independent events.")
-        (sub / "screen.json").write_text(json.dumps(res, indent=2, allow_nan=False), encoding="utf-8")
         outside = [e for e in events if not e["inside_veto"]]
-        grouped = group_entries(outside, len(windows))
+        grouped = _group_entries(outside, len(windows), single_channel=single, multi=multi)
+        extra = {}
+        if multi:
+            from ..multi import systematics
+
+            try:
+                sysmod = systematics.product_summary(lc, lc.pdc, grouped,
+                                                     seed=int(ctx.seed or 0) + 1,
+                                                     n_random=int(params.get("rednoise_trials", 300)))
+            except Exception as exc:  # noqa: BLE001 - keep the screen result when the noise model fails
+                sysmod = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+            res["systematics_model"] = sysmod
+            extra = {"channel_mode": "single" if single else "SAP+PDCSAP", "systematics_model": sysmod}
+        (sub / "screen.json").write_text(json.dumps(res, indent=2, allow_nan=False), encoding="utf-8")
         summary[pid] = {"distinct_events_outside_veto": grouped,
                         "persistent_events_outside_veto": sum(g["persistent"] for g in grouped),"dir": ctx.rel(sub), "rows": res["rows"], "usable": res["usable"], "k_mad": k,
+                        **extra,
                         **({} if k_src.startswith(("calibrated", "declared")) else {"threshold_note": k_src}),
                         "entries": len(events), "entries_outside_veto": len(outside),
                         "outside_veto": [{k2: e[k2] for k2 in ("detrend_days", "flux_type", "mid_time_BJD_like", "n_cadences",
                                                                "median_fractional_residual")} for e in outside]}
-        ctx.measure("screen_entries", len(events), unit="count", method=f"-{k} MAD, windows {list(windows)} d, SAP+PDCSAP", products=[pid])
+        ctx.measure("screen_entries", len(events), unit="count",
+                    method=f"-{k} MAD, windows {list(windows)} d, " +
+                           ("single channel (not independent)" if single else "SAP+PDCSAP"), products=[pid])
         ctx.measure("screen_entries_outside_veto", len(outside), unit="count", method="same, outside known-signal veto", products=[pid])
     n_out = sum(s["entries_outside_veto"] for s in summary.values())
     n_ev = sum(len(s["distinct_events_outside_veto"]) for s in summary.values())
@@ -327,6 +409,8 @@ def step_residual_screen(ctx, params: dict) -> dict:
     ctx.note(f"Residual screen: {n_out} threshold entr{'y' if n_out == 1 else 'ies'} outside the known-signal veto across "
              f"{len(summary)} light curve(s)" + (f", forming {n_ev} distinct event(s), {n_pers} persistent in SAP and PDCSAP at "
                                                  f"two or more baselines." if n_out else "."))
+    if multi:
+        _check_single_channel(ctx, summary)
     if k_decl == "calibrated":
         cal = ctx.result("calibrate_screen")["per_product"]
         unc = [pid for pid in summary if cal.get(pid, {}).get("k_star") is None]
@@ -349,14 +433,58 @@ def step_residual_screen(ctx, params: dict) -> dict:
             "persistent_events_outside_veto_total": n_pers}
 
 
+
+def _write_normalized_series(path: Path, columns) -> None:
+    import numpy as np
+
+    with path.open("w", encoding="utf-8") as out:
+        out.write("TIME_stored,BJD_like,QUALITY,SAP_FLUX,PDCSAP_FLUX,SAP_frac_resid_2d,PDCSAP_frac_resid_2d\n")
+        batch = 8192
+        for start in range(0, len(columns[0]), batch):
+            rows = slice(start, start + batch)
+            np.savetxt(out, np.column_stack([column[rows] for column in columns]), delimiter=",")
+
+
+def _check_single_channel(ctx, summary: dict) -> None:
+    single_pids = [pid for pid, s in summary.items() if s.get("channel_mode") == "single"]
+    if single_pids:
+        strongest = None
+        for pid in single_pids:
+            st = (summary[pid].get("systematics_model") or {}).get("strongest")
+            fap_of = lambda event: 1.0 if event["trial_corrected_fap"] is None else event["trial_corrected_fap"]
+            if st and (strongest is None or fap_of(st) < fap_of(strongest)):
+                strongest = {**st, "product": pid}
+        if strongest is None:
+            ctx.check("Single-channel event significance (red noise)", "not_tested",
+                      f"{len(single_pids)} single-channel product(s); no event outside the veto to assess")
+        else:
+            fap = strongest["trial_corrected_fap"]
+            if fap is None:
+                ctx.check("Single-channel event significance (red noise)", "inconclusive",
+                          f"strongest {strongest['product']} event BJD {strongest['event_bjd']:.4f}: "
+                          "the red-noise model could not assign a parametric significance")
+            else:
+                state, empirical_agrees = significance_state(fap, strongest["empirical_p"], strongest["n_random"])
+                ctx.check("Single-channel event significance (red noise)", state,
+                          f"strongest {strongest['product']} event BJD {strongest['event_bjd']:.4f}: box "
+                          f"{strongest['box_statistic']:+.4f}, z vs random-epoch null "
+                          f"{strongest['parametric_z']:+.1f}, empirical p {strongest['empirical_p']:.3g}, "
+                          f"FAP {fap:.3g} (n_eff {strongest['n_effective_trials']:.0f}, tau {strongest['tau_days']})"
+                          + ("" if empirical_agrees else "; the empirical random-epoch test does not confirm it"))
+
 # ------------------------------------------------------------------ BLS recovery
 def step_bls_recovery(ctx, params: dict) -> dict:
+    return _bls_recovery(ctx, params, _read_product)
+
+
+def _bls_recovery(ctx, params: dict, read_lc) -> dict:
     """Box least squares on one PDCSAP light curve plus a permutation diagnostic (as the 2026-09-24
     recovery test). Writes results.json in the campaign output directory."""
     import sys
     from datetime import datetime, timezone
 
     import astropy
+    import numpy as np
     from astropy.timeseries import BoxLeastSquares
 
     if (ex := _excluded(ctx)):
@@ -364,7 +492,7 @@ def step_bls_recovery(ctx, params: dict) -> dict:
         return {"excluded": True, "exclusion": ex["exclusion"]}
     pid = params["product"]
     prod = ctx.result("fetch_products")["products"][pid]
-    lc = read_spoc(resolve(prod["path"]))
+    lc = read_lc(prod)
     finite = np.isfinite(lc.time) & np.isfinite(lc.pdc) & (lc.pdc > 0)
     good = finite & (lc.quality == 0)
     t, f, s = lc.time[good], lc.pdc[good], lc.sap[good]
@@ -413,20 +541,36 @@ def step_bls_recovery(ctx, params: dict) -> dict:
 
 
 # ------------------------------------------------------------------ calibration (null + injection–recovery)
-def _persistent_intervals(lc, sap, pdc, finite, window_days, k, sign, veto_mask):
-    """Intervals flagged in BOTH SAP and PDCSAP at one baseline (the screen's persistence rule),
-    outside the veto. Returns a list of (start, stop) index pairs."""
-    flags = []
-    for flux in (sap, pdc):
-        rr = local_resid(flux, finite, lc.cadence_s, window_days)
-        sig = robust_sigma(rr[finite])
-        hit = finite & np.isfinite(rr) & ((rr < -k * sig) if sign < 0 else (rr > k * sig))
-        flags.append(hit)
-    both = flags[0] & flags[1] & ~veto_mask
-    return [(int(g[0]), int(g[-1])) for g in contiguous_runs(both, 2)]
+def _persistent_intervals(lc, sap, pdc, finite, window_days, k, sign, veto_mask, *, single=False):
+    """Intervals flagged at one baseline, outside the veto. Returns index pairs.
+
+    Multi-channel: flagged in BOTH SAP and PDCSAP (the persistence rule). Single-channel:
+    flagged in the one channel, with the loss of independence carried by the caller.
+    """
+    residuals = _calibration_residuals(lc, sap, pdc, finite, window_days, single)
+    return _intervals_at_threshold(residuals, finite & ~veto_mask, k, sign)
+
+
+def _calibration_residuals(lc, sap, pdc, finite, window_days, single):
+    residuals = [local_resid(flux, finite, lc.cadence_s, window_days)
+                 for flux in ((pdc,) if single else (sap, pdc))]
+    return [(rr, robust_sigma(rr[finite])) for rr in residuals]
+
+
+def _intervals_at_threshold(residuals, usable, k, sign):
+    import numpy as np
+
+    hits = usable.copy()
+    for rr, sigma in residuals:
+        hits &= np.isfinite(rr) & ((rr < -k * sigma) if sign < 0 else (rr > k * sigma))
+    return [(int(g[0]), int(g[-1])) for g in contiguous_runs(hits, 2)]
 
 
 def step_calibrate_screen(ctx, params: dict) -> dict:
+    return _calibrate_screen(ctx, params, _products, _read_product)
+
+
+def _calibrate_screen(ctx, params: dict, products, read_lc, *, multi: bool = False) -> dict:
     """Calibrate the residual screen on each real light curve.
 
     * Null: flip the sign of the residual test (search for brightenings with the same rule). Real
@@ -437,6 +581,8 @@ def step_calibrate_screen(ctx, params: dict) -> dict:
       PDCSAP at random usable times outside the veto (seeded), recovered if a persistent dip interval
       overlaps the box. Completeness is reported at the declared threshold and at k*.
     """
+    import numpy as np
+
     if (ex := _excluded(ctx)):
         ctx.check("Calibrated false-alarm threshold (sign-flip null)", "not_tested", ex["exclusion"])
         ctx.check("Synthetic signal injection–recovery", "not_tested", ex["exclusion"])
@@ -453,55 +599,59 @@ def step_calibrate_screen(ctx, params: dict) -> dict:
     refkey = f"{int(ref['depth_ppm'])}ppm_{float(ref['duration_h']):g}h"
     rng = np.random.default_rng(ctx.seed)
     per = {}
-    for pid, prod in ctx.result("fetch_products")["products"].items():
-        lc = read_spoc(resolve(prod["path"]))
+    for pid, prod in products(ctx).items():
+        lc = read_lc(prod)
         finite = lc.usable
+        single = multi and not _independent(lc)
         vmask, _ = _veto_mask(lc, veto, _target_for(ctx, pid))
-        null = {k: len(_persistent_intervals(lc, lc.sap, lc.pdc, finite, window, k, +1, vmask)) for k in grid}
+        usable = finite & ~vmask
+        residuals = _calibration_residuals(lc, lc.sap, lc.pdc, finite, window, single) if grid else []
+        null = {k: len(_intervals_at_threshold(residuals, usable, k, +1)) for k in grid}
+        del residuals
         ok = [k for k in grid if null[k] <= max_null]
         k_star = min(ok) if ok else None
         at_floor = k_star is not None and k_star == min(grid)   # then k* is only an upper bound
         # injection–recovery
-        usable_idx = np.flatnonzero(finite & ~vmask)
+        usable_idx = np.flatnonzero(usable)
         cad_d = lc.cadence_s / 86400
         if usable_idx.size == 0:
             # the veto window (±veto_phase·P d) swallows every usable cadence: the null and the
             # injections have no sample space, and a k* built on zero data is an empty bound
             per[pid] = {"null_events_by_k": {}, "k_star": None, "k_star_at_grid_floor": False,
                         "depth_for_90pct_completeness_ppm": {}, "completeness": {},
-                        "channel_mode": "SAP+PDCSAP", "usable_cadences_outside_veto": 0,
-                        "all_data_vetoed": True,
+                        "channel_mode": "single" if single else "SAP+PDCSAP",
+                        "usable_cadences_outside_veto": 0, "all_data_vetoed": True,
                         "reference": {"cell": refkey, "declared": None, "calibrated": None}}
             continue
         comp = {}
         for dep in depths:
             for dur in durs:
                 half = dur / 48
-                starts, tries = [], 0
-                while len(starts) < n_inj and tries < 5000:   # non-overlapping boxes, ≥ 1 d apart, fully usable
-                    tries += 1
+                starts, boxes = [], []
+                sap, pdc = lc.sap.copy() if not single else lc.sap, lc.pdc.copy()
+                for _ in range(5000):
+                    if len(starts) >= n_inj:
+                        break
                     c = lc.time[rng.choice(usable_idx)]
-                    if any(abs(c - s) < 1.0 for s in starts):
+                    if any(abs(c - start) < 1.0 for start in starts):
                         continue
-                    box = (lc.time >= c - half) & (lc.time <= c + half)
-                    if box.sum() >= max(2, int(0.8 * dur / 24 / cad_d)) and (finite[box] & ~vmask[box]).all():
-                        starts.append(c)
-                sap, pdc = lc.sap.copy(), lc.pdc.copy()
-                boxes = []
-                for c in starts:
-                    box = (lc.time >= c - half) & (lc.time <= c + half)
-                    sap[box] *= 1 - dep * 1e-6
-                    pdc[box] *= 1 - dep * 1e-6
-                    ii = np.flatnonzero(box)
-                    boxes.append((int(ii[0]), int(ii[-1])))
-                cell = {}
-                for label, k in (("declared", k_decl), ("calibrated", k_star)):
-                    if k is None:
-                        cell[label] = None
+                    indices = np.flatnonzero((lc.time >= c - half) & (lc.time <= c + half))
+                    if indices.size < max(2, int(0.8 * dur / 24 / cad_d)) or not usable[indices].all():
                         continue
-                    found = _persistent_intervals(lc, sap, pdc, finite, window, k, -1, vmask)
-                    rec = sum(any(a <= b1 and b0 <= bb for a, bb in found) for b0, b1 in boxes)
-                    cell[label] = rec / len(boxes) if boxes else None
+                    starts.append(c)
+                    boxes.append((int(indices[0]), int(indices[-1])))
+                    if not single:
+                        sap[indices] *= 1 - dep * 1e-6
+                    pdc[indices] *= 1 - dep * 1e-6
+                cell = dict.fromkeys(("declared", "calibrated"))
+                if boxes:
+                    residuals = _calibration_residuals(lc, sap, pdc, finite, window, single)
+                    for label, k in (("declared", k_decl), ("calibrated", k_star)):
+                        if k is not None:
+                            found = _intervals_at_threshold(residuals, usable, k, -1)
+                            rec = sum(any(a <= b1 and b0 <= bb for a, bb in found) for b0, b1 in boxes)
+                            cell[label] = rec / len(boxes)
+                    del residuals
                 comp[f"{int(dep)}ppm_{dur:g}h"] = {"depth_ppm": dep, "duration_h": dur, "n_injected": len(boxes), **cell}
         depth90 = {}
         for dur in durs:
@@ -510,10 +660,12 @@ def step_calibrate_screen(ctx, params: dict) -> dict:
                 depth90.setdefault(f"{dur:g}h", {})[label] = min(ok90) if ok90 else None
         per[pid] = {"null_events_by_k": {f"{k:g}": v for k, v in null.items()}, "k_star": k_star,
                     "k_star_at_grid_floor": at_floor, "depth_for_90pct_completeness_ppm": depth90, "completeness": comp,
+                    **({"channel_mode": "single" if single else "SAP+PDCSAP"} if multi else {}),
                     "reference": {"cell": refkey, **{lab: comp.get(refkey, {}).get(lab) for lab in ("declared", "calibrated")}}}
         ctx.measure("calibrated_k_mad", (f"<= {k_star:g}" if at_floor else k_star) if k_star is not None else "none on grid",
                     unit="robust sigma",
-                    method=f"sign-flip null, SAP∧PDCSAP at {window} d baseline, ≤{max_null} null events outside veto", products=[pid])
+                    method=f"sign-flip null, {'single channel' if single else 'SAP∧PDCSAP'} at {window} d baseline, "
+                           f"≤{max_null} null events outside veto", products=[pid])
         ctx.measure("null_events_at_declared_k", null.get(k_decl, "k not on grid"), unit="count",
                     method=f"sign-flip null at k={k_decl}", products=[pid])
         rc = per[pid]["reference"]
@@ -563,7 +715,10 @@ def step_calibrate_screen(ctx, params: dict) -> dict:
 # ------------------------------------------------------------------ positive control: the catalogued signal
 def _known_epochs(lc, veto: dict | None, target: dict | None) -> list[float]:
     """Catalogued transit times (BJD) inside this light curve's time span."""
-    t = lc.time_bjd[np.isfinite(lc.time_bjd)]
+    import numpy as np
+
+    time_bjd = lc.time_bjd
+    t = time_bjd[np.isfinite(time_bjd)]
     if not t.size or not veto:
         return []
     lo, hi = float(t.min()), float(t.max())
@@ -578,6 +733,10 @@ def _known_epochs(lc, veto: dict | None, target: dict | None) -> list[float]:
 
 
 def step_known_signal_recovery(ctx, params: dict) -> dict:
+    return _known_signal_recovery(ctx, params, _products, _read_product)
+
+
+def _known_signal_recovery(ctx, params: dict, products, read_lc, *, multi: bool = False) -> dict:
     """Positive control on a known object: does the screen find the catalogued transit where the
     catalogue puts it, and how deep is it?
 
@@ -590,51 +749,60 @@ def step_known_signal_recovery(ctx, params: dict) -> dict:
     ``failed``. The catalogue depth is quoted beside the measurement but is not a pass mark: it comes
     from another reduction with its own dilution correction.
     """
+    import numpy as np
+
     veto = ctx.spec.get("veto") or {}
     windows = tuple(params.get("windows_days", (1.0, 2.0, 3.0)))
     k_decl = params.get("k_mad", "calibrated")
     tol_d = float(params.get("epoch_tolerance_hours", 2.0)) / 24
     series_w = float(params.get("depth_window_days", 2.0))
     per, epochs_all = {}, []
-    for pid, prod in ctx.result("fetch_products")["products"].items():
-        lc = read_spoc(resolve(prod["path"]))
+    for pid, prod in products(ctx).items():
+        lc = read_lc(prod)
+        time_bjd = lc.time_bjd
         target = _target_for(ctx, pid) or {}
         k, k_src = _threshold(ctx, pid, k_decl)
         dur_h = target.get("duration_h") or veto.get("duration_h")
         dur_d = float(dur_h) / 24 if dur_h else 2 / 24
         cat_depth = target.get("depth_ppm") or veto.get("depth_ppm")
         epochs = _known_epochs(lc, veto, target)
+        single = multi and not _independent(lc)
         entry = {"k_mad": k, "threshold_source": k_src, "target": target.get("name"),
+                 **({"channel_mode": "single" if single else "SAP+PDCSAP"} if multi else {}),
                  "catalogue": {"epoch_source": "target t0_bjd" if veto.get("kind") == "single_epoch" else veto.get("source"),
                                "depth_ppm": cat_depth, "duration_h": dur_h},
-                 "time_span_bjd": [float(np.nanmin(lc.time_bjd)), float(np.nanmax(lc.time_bjd))], "epochs": []}
+                 "time_span_bjd": [float(np.nanmin(time_bjd)), float(np.nanmax(time_bjd))], "epochs": []}
         if epochs:
-            events = screen_events(lc, windows_days=windows, k_mad=k, min_cadences=int(params.get("min_cadences", 2)))
+            channels = _screen_channels(lc) if multi else (("SAP", lc.sap), ("PDCSAP", lc.pdc))
+            events = screen_events(lc, windows_days=windows, k_mad=k, min_cadences=int(params.get("min_cadences", 2)),
+                                   channels=channels)
             usable = lc.usable
             resid = local_resid(lc.pdc, usable, lc.cadence_s, series_w)
+            required = {label for label, _ in channels}
             for e in epochs:
-                inwin = np.abs(lc.time_bjd - e) <= dur_d / 2
+                inwin = np.abs(time_bjd - e) <= dur_d / 2
                 n_in = int((inwin & usable).sum())
                 lo, hi = e - dur_d / 2 - tol_d, e + dur_d / 2 + tol_d
-                hits = [ev for ev in events if lc.time_bjd[ev["start_index"]] <= hi and lc.time_bjd[ev["stop_index"]] >= lo]
+                hits = [ev for ev in events if time_bjd[ev["start_index"]] <= hi and time_bjd[ev["stop_index"]] >= lo]
                 fluxes = sorted({ev["flux_type"] for ev in hits})
                 ep = {"epoch_bjd": e, "usable_in_transit_cadences": n_in, "screen_entries": len(hits), "flux_types": fluxes}
                 if n_in >= 2:
-                    near = (np.abs(lc.time_bjd - e) > dur_d) & (np.abs(lc.time_bjd - e) < dur_d + 1.0) & usable
+                    near = (np.abs(time_bjd - e) > dur_d) & (np.abs(time_bjd - e) < dur_d + 1.0) & usable
                     depth = -float(np.nanmedian(resid[inwin & usable])) * 1e6
                     err = robust_sigma(resid[near]) * 1e6 / math.sqrt(n_in) if near.sum() > 10 else None
                     ep.update({"measured_depth_ppm": depth, "depth_err_ppm": err,
                                "depth_ratio_to_catalogue": depth / float(cat_depth) if cat_depth else None})
                     if hits:
-                        mids = [float(np.nanmedian(lc.time_bjd[ev["start_index"]:ev["stop_index"] + 1])) for ev in hits]
+                        mids = [float(np.nanmedian(time_bjd[ev["start_index"]:ev["stop_index"] + 1])) for ev in hits]
                         ep["entry_offset_hours"] = float(np.median(mids) - e) * 24
-                ep["state"] = ("gap" if n_in < 2 else "recovered" if fluxes == ["PDCSAP", "SAP"] else
+                ep["state"] = ("gap" if n_in < 2 else "recovered" if set(fluxes) >= required else
                                "partial" if hits else "not_recovered")
                 entry["epochs"].append(ep)
                 epochs_all.append((pid, ep))
         per[pid] = entry
         for ep in entry["epochs"]:
-            ctx.measure("known_epoch_state", ep["state"], method=f"-{k:g} MAD screen without veto, SAP and PDCSAP within "
+            ctx.measure("known_epoch_state", ep["state"], method=f"-{k:g} MAD screen without veto, "
+                        f"{'single channel' if single else 'SAP and PDCSAP'} within "
                         f"±(dur/2 + {tol_d * 24:g} h) of catalogued epoch {ep['epoch_bjd']:.5f}", products=[pid])
             if "measured_depth_ppm" in ep:
                 ctx.measure("known_transit_depth", ep["measured_depth_ppm"], unit="ppm",
@@ -667,6 +835,10 @@ def step_known_signal_recovery(ctx, params: dict) -> dict:
 
 # ------------------------------------------------------------------ repeat events and period aliases
 def step_period_aliases(ctx, params: dict) -> dict:
+    return _period_aliases(ctx, params, _products, _read_product)
+
+
+def _period_aliases(ctx, params: dict, products, read_lc, *, multi: bool = False) -> dict:
     """For a single-transit target: find screen events that look like a repeat of the catalogued
     transit, and for each list the periods ΔT/n still allowed by the retrieved light curves.
 
@@ -674,9 +846,14 @@ def step_period_aliases(ctx, params: dict) -> dict:
     measured catalogued transit. For each, P_n = ΔT/n (``min_period_days`` ≤ P_n); an alias is
     *excluded* when a predicted transit falls on usable data (≥ ``min_coverage`` of the transit
     window) and the mean residual there is shallower than ``excluded_below`` × the catalogued depth.
-    Aliases whose predicted transits all fall in gaps stay allowed. This constrains the period only
-    within the retrieved sectors; it is not a posterior (no stellar density, no priors).
+    Aliases whose predicted transits all fall in gaps stay allowed. The exclusion constrains the
+    period only within the retrieved sectors and uses no priors. When ``stellar_context`` ran first
+    with usable Gaia priors, each candidate also carries ``duration_likelihood``: how well each allowed
+    alias's circular-orbit transit duration matches the catalogued one, given the stellar density
+    (``measures.alias_duration_likelihood``; its assumptions are listed beside the numbers).
     """
+    import numpy as np
+
     known = ctx.result("known_signal_recovery")["per_product"]
     screen = ctx.result("residual_screen")["per_product"]
     ref = [(pid, ep) for pid, v in known.items() for ep in v["epochs"] if ep["state"] == "recovered" and ep.get("measured_depth_ppm")]
@@ -694,9 +871,10 @@ def step_period_aliases(ctx, params: dict) -> dict:
     below = float(params.get("excluded_below", 0.3))
     # light curves and residuals once
     series, cadence_s = {}, {}
-    for pid, prod in ctx.result("fetch_products")["products"].items():
-        lc = read_spoc(resolve(prod["path"]))
-        series[pid] = (lc.time_bjd, lc.usable, local_resid(lc.pdc, lc.usable, lc.cadence_s, 2.0))
+    for pid, prod in products(ctx).items():
+        lc = read_lc(prod)
+        usable = lc.usable
+        series[pid] = (lc.time_bjd, usable, local_resid(lc.pdc, usable, lc.cadence_s, 2.0))
         cadence_s[pid] = float(lc.cadence_s) if lc.cadence_s and lc.cadence_s > 0 else 120.0
     cands = []
     for pid, v in screen.items():
@@ -742,6 +920,12 @@ def step_period_aliases(ctx, params: dict) -> dict:
                           "reference_depth_ppm": rep["measured_depth_ppm"], "delta_t_days": dT,
                           "n_aliases": len(aliases), "n_allowed": len(allowed),
                           "allowed_periods_days": [round(a["period_days"], 4) for a in allowed], "aliases": aliases})
+            if multi and ctx.optional_result("stellar_context", None) is not None:
+                from ..multi.measure_steps import duration_likelihood_for
+
+                dl = duration_likelihood_for(ctx, tgt or {}, [a["period_days"] for a in allowed], params)
+                if dl is not None:
+                    cands[-1]["duration_likelihood"] = dl
             ctx.measure("repeat_event_delta_t", dT, unit="d", method="catalogued transit to persistent screen event of matching depth",
                         products=[rpid, pid])
             ctx.measure("allowed_period_aliases", len(allowed), unit="count",
@@ -751,9 +935,13 @@ def step_period_aliases(ctx, params: dict) -> dict:
     if cands:
         c = cands[0]
         shown = ", ".join(f"{p:g}" for p in c["allowed_periods_days"][:12]) + (" …" if c["n_allowed"] > 12 else "")
+        dl = c.get("duration_likelihood")
+        best = (max(dl["aliases"], key=lambda a: a["weight_likelihood_only"] or 0) if dl and dl["aliases"] else None)
         ctx.check("Period aliases (repeat events)", "inconclusive",
                   f"{len(cands)} repeat-candidate event(s); first at BJD {c['event_bjd']:.4f}, ΔT = {c['delta_t_days']:.3f} d, "
-                  f"{c['n_allowed']} of {c['n_aliases']} aliases P = ΔT/n ≥ {pmin:g} d allowed by the retrieved data ({shown} d)")
+                  f"{c['n_allowed']} of {c['n_aliases']} aliases P = ΔT/n ≥ {pmin:g} d allowed by the retrieved data ({shown} d)"
+                  + (f"; duration likelihood under Gaia priors (circular orbits) peaks at {best['period_days']:.3g} d "
+                     f"(weight {best['weight_likelihood_only']:.2f})" if best and best["weight_likelihood_only"] else ""))
         ctx.flag_lead(f"Repeat candidate: a persistent event matching the catalogued depth at BJD {c['event_bjd']:.4f} "
                  f"(ΔT {c['delta_t_days']:.2f} d); {c['n_allowed']} period aliases remain. Unverified lead until vetted.")
     else:
@@ -771,7 +959,14 @@ def step_event_null(ctx, params: dict) -> dict:
     random event-free epochs to get a recovery fraction. Uncovered windows are excluded from N, never counted
     as misses or nulls.
     """
-    from ..analysis.events import box_measure, injection_recovery, null_exceedance, null_verdict
+    import numpy as np
+
+    from ..analysis.events import (
+        box_measure,
+        injection_recovery,
+        null_exceedance,
+        null_verdict,
+    )
 
     cands = ctx.optional_result("period_aliases", {}).get("candidates", [])
     if not cands:

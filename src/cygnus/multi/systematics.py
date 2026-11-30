@@ -24,10 +24,14 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-
-import numpy as np
+from typing import TYPE_CHECKING
 
 from .lightcurve import local_resid, robust_sigma
+
+if TYPE_CHECKING:
+    import numpy as np
+else:
+    from ..campaign.lightcurve import np
 
 
 @dataclass
@@ -39,6 +43,8 @@ class RedNoise:
 
 def correlation_timescale(resid: np.ndarray, valid: np.ndarray, cadence_s: float, *, min_points: int = 50) -> RedNoise:
     """Red-noise correlation timescale from the residual autocorrelation function."""
+    import numpy as np
+
     r = np.asarray(resid, float)[valid]
     r = r[np.isfinite(r)]
     n = r.size
@@ -60,6 +66,8 @@ def correlation_timescale(resid: np.ndarray, valid: np.ndarray, cadence_s: float
 def box_statistic(t: np.ndarray, y: np.ndarray, valid: np.ndarray, t_mid: float, dur_d: float,
                   half_window_d: float) -> float | None:
     """In-box mean minus a local quadratic baseline (same sign as the screen: negative = dip)."""
+    import numpy as np
+
     near = valid & np.isfinite(y) & (np.abs(t - t_mid) <= half_window_d)
     inb = near & (np.abs(t - t_mid) <= dur_d / 2)
     fit = near & ~inb
@@ -81,6 +89,8 @@ def event_significance(lc, channel: np.ndarray, resid: np.ndarray, rednoise: Red
     of independent resolution elements and the trial-corrected FAP. ``None`` when the
     event window has too few usable cadences.
     """
+    import numpy as np
+
     valid = lc.usable
     t = lc.time_bjd
     half = max(1.5 * dur_d, dur_d / 2 + 0.6)

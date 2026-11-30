@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import math
 import os
@@ -13,7 +12,9 @@ import struct
 import subprocess
 import tempfile
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
+from functools import cached_property
 from itertools import pairwise
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -206,17 +207,20 @@ class Score:
         return round(60_000_000 / self.bpm)
 
     def tempo_segments(self) -> list[tuple[int, int]]:
-        """Generate expressive rubato tempo segments (tick, tempo_us) across one loop."""
+        """Return a fresh list of tempo segments across one loop."""
+        return list(self._tempo_segments)
+
+    @cached_property
+    def _tempo_segments(self) -> tuple[tuple[int, int], ...]:
         step = PPQ // 2
         depth = max(0.0, min(0.18, self.rubato))
         if depth <= 0.0001:
-            return [(0, self.tempo_us)]
+            return ((0, self.tempo_us),)
         first_b, first_c, turnaround = self.sections
         segments: list[tuple[int, int]] = []
         tick = 0
         while tick < self.loop_ticks:
             bar_pos = tick / self.bar_ticks
-            bar_idx = int(bar_pos) + 1
             phrase_phase = (bar_pos % 4.0) / 4.0
             # Phrase-level rubato: lean slightly forward mid-phrase, breathe out at phrase ends.
             phrase_wave = math.sin(2.0 * math.pi * phrase_phase) * 0.68
@@ -238,7 +242,7 @@ class Score:
             if not segments or segments[-1][1] != tempo:
                 segments.append((tick, tempo))
             tick += step
-        return segments
+        return tuple(segments)
 
     def tick_to_seconds(self, target_tick: int) -> float:
         clamped = max(0, min(self.loop_ticks, target_tick))
@@ -1693,6 +1697,7 @@ def write_musicxml(score: Score, tracks: tuple[TrackSpec, ...], path: Path) -> N
     for number, spec in enumerate(tracks, 1):
         part_id = f"P{number}"
         staves = [xml_voices(spec.notes, staff) for staff in range(1, len(spec.clefs) + 1)]
+        offsets = [[0] * len(voices) for voices in staves]
         lines.append(f'  <part id="{part_id}">')
         for bar in range(1, score.bars + 1):
             bar_start = (bar - 1) * bar_length
@@ -1705,19 +1710,26 @@ def write_musicxml(score: Score, tracks: tuple[TrackSpec, ...], path: Path) -> N
 
             voices_written = 0
             voice_base = 1
-            for staff, voices in enumerate(staves, 1):
+            for staff, (voices, staff_offsets) in enumerate(zip(staves, offsets), 1):
                 staff_written = False
-                for index, voice in enumerate(voices, voice_base):
-                    events = [(start, end, notes) for start, end, notes in voice
-                              if start < bar_end and end > bar_start]
-                    if not events:
+                for voice_number, voice in enumerate(voices):
+                    first = staff_offsets[voice_number]
+                    while first < len(voice) and voice[first][1] <= bar_start:
+                        first += 1
+                    staff_offsets[voice_number] = first
+                    last = first
+                    while last < len(voice) and voice[last][0] < bar_end:
+                        last += 1
+                    if first == last:
                         continue
+                    index = voice_base + voice_number
                     if voices_written:
                         lines.append(f"      <backup><duration>{bar_length}</duration></backup>")
                     voices_written += 1
                     staff_written = True
                     cursor = bar_start
-                    for start, end, notes in events:
+                    for position in range(first, last):
+                        start, end, notes = voice[position]
                         segment_start = max(start, bar_start)
                         segment_end = min(end, bar_end)
                         xml_duration(lines, score, spec, part_id, index, staff, cursor, segment_start, [], 0, 0)
@@ -1763,61 +1775,21 @@ def render_audio(score: Score, tracks: tuple[TrackSpec, ...], out_dir: Path, sou
         loop_wav = tmp_dir / "loop_mastered.wav"
         cut_wav = tmp_dir / "cut_mastered.wav"
 
-        # Render two passes so reverb tails are already present at the second downbeat.
+        # Two MIDI passes let the second downbeat begin with the reverb tail from the first.
         write_midi(score, tracks, render_mid, passes=2)
         env = {**os.environ, "SDL_AUDIODRIVER": "dummy"}
-        subprocess.run(
-            [
-                "fluidsynth",
-                "-ni",
-                "-a", "file",
-                "-T", "wav",
-                "-F", str(raw_wav),
-                "-r", "48000",
-                "-g", str(score.gain),
-                "-R", "1",
-                "-C", str(int(score.chorus_level > 0)),
-                "-o", f"synth.reverb.room-size={score.reverb_room}",
-                "-o", f"synth.reverb.damp={score.reverb_damp}",
-                "-o", "synth.reverb.width=0.95",
-                "-o", f"synth.reverb.level={score.reverb_level}",
-                "-o", f"synth.chorus.level={score.chorus_level}",
-                "-o", "synth.dynamic-sample-loading=1",
-                str(soundfont),
-                str(render_mid),
-            ],
-            check=True,
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-
-        # Render a tighter, drier bounce for cleaner cut-in / cut-out and remix drops.
-        subprocess.run(
-            [
-                "fluidsynth",
-                "-ni",
-                "-a", "file",
-                "-T", "wav",
-                "-F", str(cut_raw_wav),
-                "-r", "48000",
-                "-g", str(score.gain),
-                "-R", "1",
-                "-C", str(int(score.chorus_level > 0)),
-                "-o", f"synth.reverb.room-size={round(score.reverb_room * 0.72, 3)}",
-                "-o", f"synth.reverb.damp={min(0.85, round(score.reverb_damp + 0.14, 3))}",
-                "-o", "synth.reverb.width=0.88",
-                "-o", f"synth.reverb.level={round(score.reverb_level * 0.42, 3)}",
-                "-o", f"synth.chorus.level={round(score.chorus_level * 0.6, 3)}",
-                "-o", "synth.dynamic-sample-loading=1",
-                str(soundfont),
-                str(render_mid),
-            ],
-            check=True,
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        settings = ("reverb.room-size", "reverb.damp", "reverb.width", "reverb.level", "chorus.level")
+        full = (score.reverb_room, score.reverb_damp, 0.95, score.reverb_level, score.chorus_level)
+        dry = (round(score.reverb_room * 0.72, 3), min(0.85, round(score.reverb_damp + 0.14, 3)),
+               0.88, round(score.reverb_level * 0.42, 3), round(score.chorus_level * 0.6, 3))
+        for output, values in ((raw_wav, full), (cut_raw_wav, dry)):
+            effects = [arg for name, value in zip(settings, values) for arg in ("-o", f"synth.{name}={value}")]
+            subprocess.run(
+                ["fluidsynth", "-ni", "-a", "file", "-T", "wav", "-F", str(output), "-r", "48000",
+                 "-g", str(score.gain), "-R", "1", "-C", str(int(score.chorus_level > 0)),
+                 *effects, "-o", "synth.dynamic-sample-loading=1", str(soundfont), str(render_mid)],
+                check=True, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
 
         # Use a sample-accurate second pass with the preceding 20 ms wrapped into its tail.
         frames = round(score.loop_seconds * 48000)
@@ -1837,17 +1809,6 @@ def render_audio(score: Score, tracks: tuple[TrackSpec, ...], out_dir: Path, sou
             "[b2][head]amix=inputs=2:duration=first:normalize=0[seam];"
             "[b1][seam]concat=n=2:v=0:a=1"
         )
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-v", "error",
-                "-i", str(raw_wav),
-                "-filter_complex", filter_chain,
-                "-ar", "48000", "-ac", "2", "-c:a", "pcm_s24le",
-                str(loop_wav),
-            ],
-            check=True,
-        )
-
         # Slice the clean-cut remix window from pass 2 with crisp zero-crossing fades.
         cut_start_tick, cut_end_tick = score.cut_window_ticks()
         cut_start_s = score.tick_to_seconds(cut_start_tick)
@@ -1865,39 +1826,31 @@ def render_audio(score: Score, tracks: tuple[TrackSpec, ...], out_dir: Path, sou
             "aresample=48000,"
             f"afade=t=in:st=0:d=0.025:curve=hsin,afade=t=out:st={fade_out_st:.4f}:d=0.03:curve=hsin"
         )
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-v", "error",
-                "-i", str(cut_raw_wav),
-                "-af", cut_chain,
-                "-ar", "48000", "-ac", "2", "-c:a", "pcm_s24le",
-                str(cut_wav),
-            ],
-            check=True,
-        )
+        for source, chain_flag, chain, output in (
+            (raw_wav, "-filter_complex", filter_chain, loop_wav),
+            (cut_raw_wav, "-af", cut_chain, cut_wav),
+        ):
+            subprocess.run(
+                ["ffmpeg", "-y", "-v", "error", "-i", str(source), chain_flag, chain,
+                 "-ar", "48000", "-ac", "2", "-c:a", "pcm_s24le", str(output)],
+                check=True,
+            )
+            source.unlink(missing_ok=True)
 
-        for wav_path, stem, opus_br, aac_br in (
+        for wav_path, stem, opus_rate, aac_rate in (
             (loop_wav, score.base, "72k", "88k"),
             (cut_wav, score.cut_base, "64k", "80k"),
         ):
-            subprocess.run(
-                [
-                    "ffmpeg", "-y", "-v", "error",
-                    "-i", str(wav_path),
-                    "-c:a", "libopus", "-b:a", opus_br, "-vbr", "on", "-application", "audio",
-                    str(out_dir / f"{stem}.ogg"),
-                ],
-                check=True,
-            )
-            subprocess.run(
-                [
-                    "ffmpeg", "-y", "-v", "error",
-                    "-i", str(wav_path),
-                    "-c:a", "aac", "-b:a", aac_br, "-movflags", "+faststart",
-                    str(out_dir / f"{stem}.m4a"),
-                ],
-                check=True,
-            )
+            for extension, codec, rate, options in (
+                ("ogg", "libopus", opus_rate, ("-vbr", "on", "-application", "audio")),
+                ("m4a", "aac", aac_rate, ("-movflags", "+faststart")),
+            ):
+                subprocess.run(
+                    ["ffmpeg", "-y", "-v", "error", "-i", str(wav_path), "-c:a", codec,
+                     "-b:a", rate, *options, str(out_dir / f"{stem}.{extension}")],
+                    check=True,
+                )
+            wav_path.unlink(missing_ok=True)
 
 
 def _build_one(score: Score, out_dir: Path, soundfont: Path | None) -> str:
@@ -1907,7 +1860,9 @@ def _build_one(score: Score, out_dir: Path, soundfont: Path | None) -> str:
     write_musicxml(score, tracks, out_dir / f"{score.base}.musicxml")
     if soundfont:
         render_audio(score, tracks, out_dir, soundfont)
-    return f"  {score.id} ({score.loop_seconds:.3f} s, cut {score.manifest_entry()['cut_duration_s']:.3f} s)"
+    start, end = score.cut_window_ticks()
+    cut_seconds = score.tick_to_seconds(end) - score.tick_to_seconds(start)
+    return f"  {score.id} ({score.loop_seconds:.3f} s, cut {cut_seconds:.3f} s)"
 
 
 def main() -> None:

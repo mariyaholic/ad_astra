@@ -81,8 +81,17 @@ def _read_bytes(path, limit=MAX_METADATA_BYTES):
     return raw
 
 
-def _metadata_digest(path):
-    return hashlib.sha256(_read_bytes(path)).hexdigest()
+def _metadata_digest(path, limit=MAX_METADATA_BYTES):
+    _check_size(path, limit)
+    checksum = hashlib.sha256()
+    size = 0
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            size += len(chunk)
+            if size > limit:
+                raise ValueError(f"{path.name} exceeds the {limit // 1024**2} MiB size limit")
+            checksum.update(chunk)
+    return checksum.hexdigest()
 
 
 def _object(raw, label):
@@ -317,7 +326,7 @@ def _calibration(root, packet):
     file = packet.get("calib_file")
     if file is not None:
         path = cloud.inside(root, file)
-        if hashlib.sha256(_read_bytes(path, MAX_SPECTRAL_BYTES)).hexdigest() != digest:
+        if _metadata_digest(path, MAX_SPECTRAL_BYTES) != digest:
             raise ValueError("calibration file checksum mismatch")
     return {**calibration, "calib_sha256": digest, "calib_bytes_verified": file is not None}
 

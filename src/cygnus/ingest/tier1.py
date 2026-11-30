@@ -32,10 +32,10 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-from .pack import PackBuilder, ledger_products_csv, now_iso
-from .netio import session as cyg_session
 from ..config import ledger_path
 from ..ledger import Ledger
+from .netio import session as cyg_session
+from .pack import PackBuilder, ledger_products_csv, now_iso
 
 # --------------------------------------------------------------------------- pack configuration
 
@@ -304,7 +304,6 @@ def collect_mast(builder: PackBuilder) -> None:
     def group_nearest_by_target(obs: Any) -> tuple[str | None, list[Any]]:
         """Group CAOM rows by target_name; return the group nearest the cone
         center (minimum 'distance' of the group, when that column exists)."""
-        import numpy as np
 
         targets = [str(t) for t in obs["target_name"]]
         if "distance" in obs.colnames and len(obs) > 0:
@@ -594,6 +593,26 @@ _GAIA_SRC_COLS = (
 )
 
 
+def _register_tap_table(builder, tap, service, pid, dest, query, endpoint, license_, extra, *, detailed=False):
+    try:
+        table, status, route = tap.run(query)
+        path = table_to_csv(table, builder.pack_dir(service) / dest)
+        fields = {"nrows": len(table) if table is not None else 0}
+        if detailed:
+            fields["ncols"] = len(table.colnames) if table is not None else 0
+        fields.update(route=route, status=status)
+        if detailed:
+            fields["format"] = "TAP VOTable bytes -> astropy Table -> ascii.csv"
+        builder.register_table(service, pid, path=path, endpoint=endpoint, query=query,
+                               license_=license_, extra={**(extra or {}), **fields})
+    except Exception as exc:  # noqa: BLE001 - retain each service failure in the manifest
+        builder.log(service, f"query failed ({pid}): {type(exc).__name__}: {exc}")
+        builder._rows.setdefault(service, []).append(
+            builder._row(service, pid, dest_rel=dest, state="failed", url=endpoint,
+                         endpoint=endpoint, query=query, license_=license_,
+                         note=f"query error: {type(exc).__name__}: {str(exc)[:500]}"))
+
+
 def collect_gaia(builder: PackBuilder) -> None:
     """Gaia DR3 via TapDirect (byte-safe TAP; see cygnus.ingest.tap rationale).
 
@@ -607,47 +626,19 @@ def collect_gaia(builder: PackBuilder) -> None:
     lic = "ESA Gaia DR3 archive data; archive terms apply (license recorded after live verification)"
     tap = TapDirect("https://gea.esac.esa.int/tap-server/tap")
 
-    prior = {(p["product_id"], (p["checksum"] or "")): p for p in builder.ledger.products("gaia")} \
-        if builder.ledger else {}
-
-    def reuse_if_cached(pid: str, drel: str, adql: str,
-                        extra: dict[str, Any] | None = None) -> dict[str, Any] | None:
-        for (cpid, ck), prow in prior.items():
-            if cpid == pid and ck:
-                path = builder.pack_dir(svc) / drel
-                if path.exists() and path.stat().st_size > 0:
-                    from cygnus.ingest.netio import sha256_file as cyg_sha
-                    if cyg_sha(path) == ck:
-                        mrow = builder.register_table(svc, pid, path=path,
-                                                      endpoint=_GAIA_EP, query=adql,
-                                                      license_=lic,
-                                                      extra={**(extra or {}),
-                                                             "reuse": "checksum-matched prior stage"})
-                        builder.log(svc, f"REUSE (staged match): {pid}")
-                        return mrow
-        return None
+    prior = {p["product_id"]: p["checksum"] for p in builder.ledger.products(svc)} if builder.ledger else {}
 
     def run_table(pid: str, drel: str, adql: str, extra: dict[str, Any] | None = None) -> None:
-        mrow = reuse_if_cached(pid, drel, adql, extra)
-        if mrow is not None:
-            return
-        try:
-            tab, status, route = tap.run(adql)
-            p = table_to_csv(tab, builder.pack_dir(svc) / drel)
-            builder.register_table(
-                svc, pid, path=p, endpoint=_GAIA_EP, query=adql, license_=lic,
-                extra={**(extra or {}),
-                       "nrows": int(len(tab)) if tab is not None else 0,
-                       "ncols": int(len(tab.colnames)) if tab is not None else 0,
-                       "route": route, "status": status,
-                       "format": "TAP VOTable bytes -> astropy Table -> ascii.csv"},
-            )
-        except Exception as exc:  # noqa: BLE001
-            builder.log(svc, f"query failed ({pid}): {type(exc).__name__}: {exc}")
-            builder._rows.setdefault(svc, []).append(  # noqa: SLF001
-                builder._row(svc, pid, dest_rel=drel, state="failed", url=_GAIA_EP,  # noqa: SLF001
-                             endpoint=_GAIA_EP, query=adql, license_=lic,
-                             note=f"query error: {type(exc).__name__}: {str(exc)[:500]}"))
+        from .netio import sha256_file
+
+        if checksum := prior.get(pid):
+            path = builder.pack_dir(svc) / drel
+            if path.exists() and path.stat().st_size > 0 and sha256_file(path) == checksum:
+                builder.register_table(svc, pid, path=path, endpoint=_GAIA_EP, query=adql, license_=lic,
+                                       extra={**(extra or {}), "reuse": "checksum-matched prior stage"})
+                builder.log(svc, f"REUSE (staged match): {pid}")
+                return
+        _register_tap_table(builder, tap, svc, pid, drel, adql, _GAIA_EP, lic, extra, detailed=True)
 
     # tap_schema dump first: proves which tables the release exposed on the date.
     run_table(
@@ -832,28 +823,33 @@ _CDS_KEYWORDS = ("vsx", "eclipsing binary", "variable star", "period", "ztf", "t
 _LICENSE_CDS = "(CDS distribution; catalog-specific terms apply)"
 
 
+def _object_rows(query_object, names, *, error_limit: int) -> tuple[list[dict], list[str]]:
+    rows, errors = [], []
+    for name in names:
+        try:
+            table = query_object(name)
+            if table is None or len(table) == 0:
+                errors.append(f"{name}: zero rows")
+                continue
+            row = {}
+            for key in table.colnames:
+                value = table[key][0]
+                row[key] = value.item() if hasattr(value, "item") else value
+            row["queried_name"] = name
+            rows.append(row)
+        except Exception as exc:  # noqa: BLE001 - record the errors beside successful queries
+            errors.append(f"{name}: {type(exc).__name__}: {str(exc)[:error_limit]}")
+    return rows, errors
+
+
 def collect_cds(builder: PackBuilder) -> None:
     from .tap import TapDirect
 
     svc = "cds"
     tap = TapDirect(_VIZIER_TAP)
 
-    def run_table(pid: str, drel: str, adql: str, extra: dict[str, Any] | None = None,
-                  license_: str = _LICENSE_CDS) -> None:
-        try:
-            tab, status, route = tap.run(adql)
-            p = table_to_csv(tab, builder.pack_dir(svc) / drel)
-            builder.register_table(
-                svc, pid, path=p, endpoint=_VIZIER_TAP, query=adql, license_=license_,
-                extra={**(extra or {}),
-                       "nrows": int(len(tab)) if tab is not None else 0,
-                       "route": route, "status": status})
-        except Exception as exc:  # noqa: BLE001
-            builder.log(svc, f"query failed ({pid}): {type(exc).__name__}: {exc}")
-            builder._rows.setdefault(svc, []).append(  # noqa: SLF001
-                builder._row(svc, pid, dest_rel=drel, state="failed", url=_VIZIER_TAP,  # noqa: SLF001
-                             endpoint=_VIZIER_TAP, query=adql, license_=license_,
-                             note=f"query error: {type(exc).__name__}: {str(exc)[:500]}"))
+    def run_table(pid: str, drel: str, adql: str, extra: dict[str, Any] | None = None) -> None:
+        _register_tap_table(builder, tap, svc, pid, drel, adql, _VIZIER_TAP, _LICENSE_CDS, extra)
 
     # (1) schema probe to identify the watchlist tables actually served today
     probe_q = (
@@ -908,20 +904,7 @@ def collect_cds(builder: PackBuilder) -> None:
     # (3) SIMBAD object table for the benchmark list
     from astroquery.simbad import Simbad
 
-    rows = []
-    fail_notes = []
-    for name in BENCH_OBJECT_NAMES:
-        q = {"interface": "astroquery.simbad Simbad.query_object", "object": name}
-        try:
-            t = Simbad.query_object(name)
-            if t is None or len(t) == 0:
-                fail_notes.append(f"{name}: zero rows")
-                continue
-            d = {c: (t[c][0].item() if hasattr(t[c][0], "item") else t[c][0]) for c in t.colnames}
-            d["queried_name"] = name
-            rows.append(d)
-        except Exception as exc:  # noqa: BLE001
-            fail_notes.append(f"{name}: {type(exc).__name__}: {str(exc)[:180]}")
+    rows, fail_notes = _object_rows(Simbad.query_object, BENCH_OBJECT_NAMES, error_limit=180)
     if rows:
         import astropy.table
 
@@ -947,19 +930,7 @@ def collect_ned(builder: PackBuilder) -> None:
     lic = "public (NED; cite NED in derived work)"
     from astroquery.ned import Ned
 
-    rows: list[dict[str, Any]] = []
-    err: list[str] = []
-    for name in BENCH_OBJECT_NAMES[:10]:
-        try:
-            t = Ned.query_object(name)
-            if t is None or len(t) == 0:
-                err.append(f"{name}: zero rows")
-                continue
-            dd = {c: (t[c][0].item() if hasattr(t[c][0], "item") else t[c][0]) for c in t.colnames}
-            dd["queried_name"] = name
-            rows.append(dd)
-        except Exception as exc:  # noqa: BLE001
-            err.append(f"{name}: {type(exc).__name__}: {str(exc)[:200]}")
+    rows, err = _object_rows(Ned.query_object, BENCH_OBJECT_NAMES[:10], error_limit=200)
     if rows:
         import astropy.table
 
@@ -1140,7 +1111,6 @@ def collect_irsa(builder: PackBuilder) -> None:
         return default
 
     allwise_tbl = pick_table("allwise_p3as_psd", "allwise_p3as_psd")
-    twomass_tbl = pick_table("twomass", "twomass_psc")
 
     # Live-probed 2026-09-24: the 20-column request (with w1sat, pmra, pmdec,
     # pmraerr, pmdecerr) is rejected server-side (async phase=ERROR); the
@@ -1218,7 +1188,6 @@ def collect_irsa(builder: PackBuilder) -> None:
 
 def collect_legacysurvey(builder: PackBuilder) -> None:
     svc = "legacysurvey"
-    lic = "(license per legacysurvey.org terms; recorded after live verification)"
 
     # The old /api/region/tractor service is retired (nginx 404s observed
     # 2026-09-23). Current documented access (verified live):
@@ -1226,7 +1195,6 @@ def collect_legacysurvey(builder: PackBuilder) -> None:
     #   * tractor files : https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/dr9/{north|south}/tractor/{AAA}/tractor-{brick}.fits
     #   * cutouts       : /viewer/fits-cutout, /viewer/jpeg-cutout
     bricks_url = f"{_LS_BASE}/viewer/bricks/"
-    portal = "https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/dr9"
     boxes = [
         ("M44", 0.5, "ls-dr9", "dr9"),
         ("Pleiades", 0.5, "ls-dr9", "dr9"),
@@ -1390,11 +1358,12 @@ def main(argv: list[str] | None = None) -> int:
                           pack_root=Path(args.pack_root) if args.pack_root else None)
     # recorded_run closes the run as failed/aborted if anything below raises or is interrupted,
     # so a crashed ingest can no longer leave a run stuck at 'open'
-    with ledger.recorded_run("cygnus.ingest.tier1", config_hash=builder.run_config_sha(hashable_config(payload))) as run:
+    config_hash = builder.run_config_sha(hashable_config(payload))
+    with ledger.recorded_run("cygnus.ingest.tier1", config_hash=config_hash) as run:
         run_id = run.id
         cfg_path = builder.root / "RUN_CONFIG.json"
         cfg_path.write_text(json.dumps({"run_id": run_id, **payload}, indent=1), encoding="utf-8")
-        builder.log("run", f"run_id={run_id} config_hash={builder.run_config_sha(hashable_config(payload))}")
+        builder.log("run", f"run_id={run_id} config_hash={config_hash}")
 
         for key in services:
             run_service(builder, key, COLLECTORS[key])

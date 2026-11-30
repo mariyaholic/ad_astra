@@ -13,10 +13,6 @@ import math
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-
-from . import measures as M
-
 CHECK_PRIORS = "Stellar priors (Gaia colour and parallax)"
 CHECK_IDENT_PM = "Target-to-Gaia identification (proper motion propagated)"
 CHECK_BLEND = "Blend and dilution census (Gaia DR3 cone)"
@@ -57,6 +53,8 @@ def _rows_digest(rows: list[dict]) -> str:
 
 def _depth_ppm(ctx, target: dict) -> tuple[float | None, str]:
     """The event depth to test against: the measured catalogued transit if recovered, else the catalogue's."""
+    from . import measures as M
+
     known = ctx.optional_result("known_signal_recovery", {}).get("per_product", {})
     for v in known.values():
         if v.get("target") in (None, target["name"]):
@@ -99,6 +97,8 @@ def step_stellar_context(ctx, params: dict) -> dict:
 
     The result feeds ``period_aliases`` (duration likelihood per alias) when this step runs first.
     """
+    from . import measures as M
+
     radius = float(params.get("radius_arcsec", 3 * M.TESS_PIX_ARCSEC))
     aperture = float(params.get("aperture_arcsec", 2.5 * M.TESS_PIX_ARCSEC))
     match_max = float(params.get("match_arcsec", 2.0))
@@ -187,6 +187,8 @@ def step_stellar_context(ctx, params: dict) -> dict:
 
 def duration_likelihood_for(ctx, target: dict, periods: list[float], params: dict) -> dict | None:
     """Per-alias duration likelihood when ``stellar_context`` produced usable priors, else None."""
+    from . import measures as M
+
     sc = ctx.optional_result("stellar_context", {}).get("targets", {}).get(target.get("name"), {})
     pri = sc.get("priors") or {}
     dur = M._f(target.get("duration_h"))
@@ -209,6 +211,8 @@ def duration_likelihood_for(ctx, target: dict, periods: list[float], params: dic
 # ------------------------------------------------------------------ 8: pointing and quality census per event
 def _engineering(path: Path, prod: dict):
     """(BJD, QUALITY, {series}) from a FITS light curve's engineering columns; (None, why) otherwise."""
+    import numpy as np
+
     fmt = prod.get("format") or "spoc_lc"
     if fmt not in ("spoc_lc", "tess_lc", "kepler_lc", "fits_table"):
         return None, f"format {fmt}: no engineering columns"
@@ -229,6 +233,7 @@ def _engineering(path: Path, prod: dict):
 def step_event_census(ctx, params: dict) -> dict:
     """For every persistent screen event: quality bits within ±pad, and in-event shifts of centroid,
     pointing and background. Writes ``event_census.json``."""
+    from . import measures as M
     from .steps import _lightcurve_products, resolve
 
     events = _persistent_events(ctx)
@@ -282,6 +287,8 @@ def step_moving_objects(ctx, params: dict) -> dict:
     over ``window_h`` hours (default 1) of the target. One that counts supports an asteroid
     explanation of that event; none supports (never proves) a non-asteroid one.
     """
+    from . import measures as M
+
     radius = float(params.get("radius_arcsec", 600.0))
     frac = float(params.get("min_flux_fraction_of_depth", 0.1))
     location = str(params.get("location", "C57"))
@@ -351,6 +358,8 @@ def step_variability_guard(ctx, params: dict) -> dict:
     class of the nearest object fails for eclipsing binaries and galaxies and is inconclusive for
     evolved, multiple, young or accreting stars.
     """
+    from . import measures as M
+
     match = float(params.get("match_arcsec", 10.0))
     radius = float(params.get("radius_arcsec", 30.0))
     periods = _alias_periods(ctx)
@@ -482,6 +491,7 @@ def ztf_series(path: Path, ra_deg: float, dec_deg: float, *, min_points: int = 2
     carries no positions, which is never read as a match).
     """
     import astropy.units as u
+    import numpy as np
     from astropy.coordinates import EarthLocation, SkyCoord
     from astropy.io.votable import parse as votable_parse
     from astropy.time import Time
@@ -530,6 +540,9 @@ def step_alias_cross_instrument(ctx, params: dict) -> dict:
     """Test each allowed period alias in light curves from other instruments (Kepler/K2/HLSP via MAST,
     ZTF via IRSA), including sparse ones the residual screen does not use. Writes
     ``alias_cross_instrument.json``. TESS SPOC light curves are already used by ``period_aliases``."""
+    import numpy as np
+
+    from . import measures as M
     from .steps import _read_lc, resolve
 
     cands = ctx.optional_result("period_aliases", {}).get("candidates", [])
@@ -650,6 +663,9 @@ def step_rv_bounds(ctx, params: dict) -> dict:
     excludes a stellar-mass companion (M2 < ``stellar_limit_msun``); it bounds the eclipsing-binary
     alternative, it does not detect a planet.
     """
+    import numpy as np
+
+    from . import measures as M
     from .readers import ReaderError, read_rv
     from .steps import resolve
 

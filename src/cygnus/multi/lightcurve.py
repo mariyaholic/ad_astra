@@ -10,10 +10,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import numpy as np
-
-from ..campaign.lightcurve import (SpocLightCurve, contiguous_runs, in_veto, local_resid, phase_of,  # noqa: F401
-                                   read_spoc, robust_sigma, screen_events)
+from ..campaign.lightcurve import (  # noqa: F401
+    SpocLightCurve,
+    contiguous_runs,
+    in_veto,
+    local_resid,
+    phase_of,
+    read_spoc,
+    robust_sigma,
+    screen_events,
+)
 
 # Channel pairs that are genuinely different reductions of the same photometry (raw aperture
 # flux vs a systematics-corrected flux). Any other pair — e.g. FLUX and MAG, which are one
@@ -31,6 +37,8 @@ def read_campaign_lc(path: str | Path, *, fmt: str = "spoc_lc") -> SpocLightCurv
     (:data:`INDEPENDENT_PAIRS`); otherwise ``sap`` and ``pdc`` are both the single chosen
     channel and the caller screens it once, with the non-independence visible in the record.
     """
+    import numpy as np
+
     from .readers import read_lightcurve
 
     lc = read_lightcurve(path, fmt=fmt)
