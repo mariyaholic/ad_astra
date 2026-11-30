@@ -41,6 +41,11 @@ const CYCLE_ORDER = new Intl.Collator('en', {numeric: true});
 const COUNT_FORMAT = new Intl.NumberFormat('en');
 
 function formatBatchHeader(cycle, index) {
+  const recovery = /^t1-recovery-(?:[A-Za-z0-9_-]+-)?b(\d+)$/.exec(cycle || '');
+  if (recovery) {
+    const num = Number(recovery[1]);
+    return {text: `R${num}`, shard: 'recovery', aria: `T1 recovery batch ${num} · ${cycle}`};
+  }
   const suffix = /-b(\d+)$/.exec(cycle || '');
   const num = suffix ? Number(suffix[1]) : index + 1;
   if (num >= 100) {
@@ -1400,9 +1405,10 @@ function historyValues(series, metric) {
   let start = 0;
   let end = 0;
   let findings = 0;
+  const findingDelta = row => (row.shard === 'recovery' ? 0 : row.findings);
   return series.map(row => {
-    while (end < series.length && series[end].finishedMs <= row.finishedMs) findings += series[end++].findings;
-    while (series[start].finishedMs < row.finishedMs - windowMs) findings -= series[start++].findings;
+    while (end < series.length && series[end].finishedMs <= row.finishedMs) findings += findingDelta(series[end++]);
+    while (series[start].finishedMs < row.finishedMs - windowMs) findings -= findingDelta(series[start++]);
     return findings;
   });
 }
@@ -1675,7 +1681,7 @@ function createHistory(view) {
       const {key, row, tag, x, y} = entry;
       control.style.left = `${x}%`;
       control.style.top = `${y}%`;
-      control.dataset.shard = tag.shard;
+      control.dataset.shard = row.shard ?? tag.shard;
       control.dataset.milestone = String(milestoneKeys.has(key));
       control.dataset.peak = String(key === peak?.key);
       const labels = pointLabels(entry);

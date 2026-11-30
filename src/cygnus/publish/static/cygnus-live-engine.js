@@ -59,6 +59,7 @@ export function base64urlToBytes(value) {
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const matches = (value, pattern) => typeof value === 'string' && pattern.test(value);
 const validCycle = (value) => matches(value, CYCLE) && !SENSITIVE_LABEL.test(value);
+const isRecoveryBatch = (cycle) => cycle.startsWith('t1-recovery-');
 const integer = (value, min = 0, max = Number.MAX_SAFE_INTEGER) =>
   Number.isSafeInteger(value) && value >= min && value <= max;
 const text = (value, max) => typeof value === 'string' &&
@@ -504,22 +505,24 @@ export function createLiveEngine({
       const { cycle, finished_utc: finishedUtc, elapsed_s: elapsedS, counts } = entry;
       const finishedMs = utcMillis(finishedUtc);
       if (!Number.isFinite(finishedMs)) continue;
+      const recovery = isRecoveryBatch(cycle);
       const targets = countScreened(counts);
       const findings = countFindings(counts);
       historySeries.push({
         cycle, run, finishedUtc, finishedMs, elapsedS, targets, findings,
         ratePerHr: elapsedS > 0 ? (findings / elapsedS) * 3600 : null,
+        ...(recovery ? { shard: 'recovery' } : {}),
       });
       const ageMs = refMs - finishedMs;
       if (ageMs < -300_000) continue;
       if (ageMs <= 86_400_000) {
-        day.findings += findings;
-        day.targets += targets;
+        day.findings += recovery ? 0 : findings;
+        day.targets += recovery ? 0 : targets;
         day.batches += 1;
       }
       if (ageMs <= 7 * 86_400_000) {
-        week.findings += findings;
-        week.targets += targets;
+        week.findings += recovery ? 0 : findings;
+        week.targets += recovery ? 0 : targets;
         week.batches += 1;
       }
     }
@@ -527,15 +530,21 @@ export function createLiveEngine({
       a.cycle.localeCompare(b.cycle, 'en') || a.run.localeCompare(b.run, 'en'));
     let cumulativeTargets = 0;
     let cumulativeFindings = 0;
-    const targetsByRun = new Map();
+    const totalsByRun = new Map();
     for (const point of historySeries) {
-      cumulativeTargets += point.targets;
-      cumulativeFindings += point.findings;
-      const runTargets = (targetsByRun.get(point.run) ?? 0) + point.targets;
-      targetsByRun.set(point.run, runTargets);
+      const recovery = point.shard === 'recovery';
+      const newTargets = recovery ? 0 : point.targets;
+      const newFindings = recovery ? 0 : point.findings;
+      cumulativeTargets += newTargets;
+      cumulativeFindings += newFindings;
+      const runTotals = totalsByRun.get(point.run) ?? { targets: 0, findings: 0 };
+      runTotals.targets += newTargets;
+      runTotals.findings += newFindings;
+      totalsByRun.set(point.run, runTotals);
       point.cumulativeTargets = cumulativeTargets;
       point.cumulativeFindings = cumulativeFindings;
-      point.runCumulativeTargets = runTargets;
+      point.runCumulativeTargets = runTotals.targets;
+      point.runCumulativeFindings = runTotals.findings;
     }
     const project = { findings: 0, targets: 0, batches: 0, runs: runs.size };
     for (const [run, summary] of runs) {
@@ -749,7 +758,7 @@ export function createLiveEngine({
     for (const cycle of cycles) {
       if (!cycle || cycle === 'idle') continue;
       const number = /-b(\d+)$/.exec(cycle)?.[1];
-      const shard = number === undefined ? 'other' : Math.floor(Number(number) / 100);
+      const shard = isRecoveryBatch(cycle) ? 'recovery' : number === undefined ? 'other' : Math.floor(Number(number) / 100);
       if (liveBatchCatalog.has(cycle)) {
         if (activeCycles.get(shard) === cycle) activeCycles.delete(shard);
       } else {

@@ -891,7 +891,7 @@ def test_serve_caches_targets_until_next_sample_and_uses_slots(tmp_path, monkeyp
     server.serve_forever = serve_forever
     args = SimpleNamespace(
         run="v7", interval=2, host="Cloud CPU (1 vCPU)", ingest_token_file=None, ingest_dir=None,
-        progress_file=progress_file, live_workers_file=None, extra_progress_file=[],
+        progress_file=progress_file, live_workers_file=None, extra_progress_file=[], extra_workers_file=[],
         bind="127.0.0.1", port=8765, allow_origin=[],
     )
     assert live._serve(args, _SEED) == 0
@@ -999,6 +999,133 @@ def test_progress_snapshot_merges_runtimes_streams_targets_and_keeps_newest_in_e
     assert verified["recent_batches"] == snap["recent_batches"]
     assert verified["targets"]
     assert verified["targets"][-1]["slug"] == "toi-11-01"
+
+
+def test_partially_completed_recovery_progress_requires_handback_and_completed_counts(tmp_path):
+    progress = tmp_path / "progress.json"
+    partial = dict(_batch("t1-recovery-v7-b01"), exit_code=75, counts={"T2": 1, "incomplete": 2},
+                   handback="docs/handbacks/cloud-0123456789abcdef")
+    progress.write_text(json.dumps({"batches": [
+        dict(_batch(), exit_code=0, counts={"T1": 2}),
+        partial,
+        dict(partial, cycle="t1-recovery-v7-b02", handback=None),
+        dict(partial, cycle="t1-recovery-v7-b03", counts={}),
+        dict(partial, cycle="t1-recovery-v7-b04", counts={"incomplete": 2}),
+        dict(partial, cycle="t1-recovery-v7-b05", counts={"T2": 0, "incomplete": 2}),
+        dict(partial, cycle="t1-recovery-v7-b06", counts={"T2": "invalid"}),
+        dict(partial, cycle="t1-recovery-v7-b07", exit_code=1),
+    ]}))
+
+    snap = live._progress_snapshot(progress, "v7")
+    assert snap["n_batches"] == 2
+    assert [batch["cycle"] for batch in snap["recent_batches"]] == [_batch()["cycle"], partial["cycle"]]
+    assert snap["recent_batches"][-1]["counts"] == partial["counts"]
+    assert snap["processed_targets"] == 2
+    assert snap["tier_totals"] == {"T1": 1, "T2": 1}
+
+
+def test_recovery_progress_keeps_all_batches_and_applies_latest_tier_per_slug(tmp_path):
+    progress = tmp_path / "sweep_1000_progress.json"
+    recovery = tmp_path / "t1_recovery_progress.json"
+    sweep = _batch()
+    progress.write_text(json.dumps({"batches": [
+        dict(sweep, counts={"T0": 4, "T1": 3, "incomplete": 1}, targets=[dict(_target(), tier="T1")]),
+        dict(sweep, cycle="sweep-1000-v7-b02", counts={"T1": 2}),
+    ]}))
+    first = "t1-recovery-v7-b01"
+    second = "t1-recovery-v7-b02"
+    target_a = dict(_target(), batch=first)
+    target_b = dict(target_a, slug="toi-5634-01", name="TOI-5634.01", tic=2, source_url=None)
+    target_c = dict(target_a, slug="toi-5635-01", name="TOI-5635.01", tic=3, source_url=None)
+    first_row = dict(_batch(first), counts={"T2": 3}, targets=[target_a, target_b, target_c])
+    second_row = dict(
+        _batch(second), finished_utc="2026-11-27T16:41:00Z", counts={"T0": 1, "T1": 1, "incomplete": 1},
+        targets=[dict(target_a, batch=second, tier="T0"), dict(target_c, batch=second, tier="T1")],
+    )
+    recovery.write_text(json.dumps({"batches": [
+        second_row, first_row,
+        _batch("t1-recovery-v6-b01"), _batch("t1-recovery-v7-01"),
+        _batch(f"t1-recovery-{'x' * 33}-b01"), dict(_batch("t1-recovery-v7-b03"), exit_code=1),
+    ]}))
+
+    paths = [recovery]
+    snap = live._progress_snapshot(progress, "v7", extra_progress_paths=paths)
+    assert snap["n_batches"] == 4
+    assert [batch["cycle"] for batch in snap["recent_batches"]] == [sweep["cycle"], "sweep-1000-v7-b02", first, second]
+    assert snap["processed_targets"] == 9
+    assert snap["tier_totals"] == {"T0": 5, "T1": 3, "T2": 1, "incomplete": 1}
+    payload, _ = _get_targets(progress, extra_progress_paths=paths)
+    catalog = json.loads(payload)
+    assert catalog["n_batches"] == 4
+    assert catalog["batches"] == snap["recent_batches"]
+    assert catalog["targets"] == snap["targets"]
+    assert [(row["batch"], row["tier"]) for row in catalog["targets"] if row["slug"] == target_a["slug"]] == [
+        (sweep["cycle"], "T1"), (first, "T2"), (second, "T0"),
+    ]
+
+
+def test_summary_only_recovery_transfers_at_most_the_remaining_t1_count(tmp_path):
+    progress = tmp_path / "progress.json"
+    named = "t1-recovery-v7-b02"
+    progress.write_text(json.dumps({"batches": [
+        dict(_batch(), counts={"T0": 4, "T1": 3, "incomplete": 1}),
+        dict(_batch("t1-recovery-b01"), counts={"T0": 1, "T1": 1, "incomplete": 2}, targets=[_target()]),
+        dict(_batch(named), counts={"T2": 1}, targets=[dict(_target(), batch=named)]),
+        dict(_batch("t1-recovery-v7-b03"), counts={"closed": 5}),
+    ]}))
+
+    snap = live._progress_snapshot(progress, "v7")
+    assert snap["n_batches"] == 4
+    assert snap["processed_targets"] == 7
+    assert snap["tier_totals"] == {"T0": 5, "T2": 1, "closed": 1, "incomplete": 1}
+
+
+@pytest.mark.parametrize("available_t1,upgrades", [(0, {}), (2, {"T2": 1, "T3": 1})])
+def test_named_recovery_transfers_at_most_the_remaining_t1_count(tmp_path, available_t1, upgrades):
+    progress = tmp_path / "progress.json"
+    cycle = "t1-recovery-v7-b01"
+    target = dict(_target(), batch=cycle, source_url=None)
+    recovery_targets = [
+        dict(target, slug=f"toi-{i}-01", name=f"TOI-{i}.01", tic=i, tier=tier)
+        for i, tier in enumerate(("T2", "T3", "T3", "closed"), start=1)
+    ]
+    progress.write_text(json.dumps({"batches": [
+        dict(_batch(), counts={"T0": 4, "T1": available_t1, "incomplete": 1}),
+        dict(_batch(cycle), counts={"T2": 1, "T3": 2, "closed": 1}, targets=recovery_targets),
+        dict(_batch("t1-recovery-v7-b02"), counts={"T0": 1}),
+    ]}))
+
+    snap = live._progress_snapshot(progress, "v7")
+    assert snap["n_batches"] == 3
+    assert snap["processed_targets"] == 4 + available_t1
+    assert snap["tier_totals"] == {"T0": 4, "incomplete": 1, **upgrades}
+    assert sum(count for tier, count in snap["tier_totals"].items() if tier != "incomplete") == snap["processed_targets"]
+
+
+def test_extra_workers_file_merges_recovery_events_with_primary_and_peer_workers(tmp_path, monkeypatch):
+    monkeypatch.delenv("CYGNUS_LIVE_WORKERS_PATH", raising=False)
+    ingest_dir = tmp_path / "live_peers"
+    ingest_dir.mkdir()
+    workers = tmp_path / "live_workers.json"
+    recovery_workers = tmp_path / "live_workers_t1.json"
+    peer_workers = ingest_dir / "colab.workers.json"
+    now = datetime.now(timezone.utc)
+    cycles = ["sweep-1000-v7-b01", "t1-recovery-v7-b01", "sweep-1000-v7-b101"]
+    prior_cycles = ["sweep-1000-v7-b00", "t1-recovery-v7-b00", "sweep-1000-v7-b100"]
+    paths = [workers, recovery_workers, peer_workers]
+    for index, (path, cycle, prior_cycle) in enumerate(zip(paths, cycles, prior_cycles)):
+        row = _event(cycle=cycle, updated_utc=live._utc_text(now - timedelta(seconds=3 - index)))
+        prior = dict(row, cycle=prior_cycle, updated_utc=live._utc_text(now - timedelta(seconds=10)))
+        unassigned = dict(row, lane=4)
+        path.write_text(json.dumps({"workers": [prior, row], "recent_events": [prior, row, unassigned]}))
+
+    snap = live._progress_snapshot(
+        tmp_path / "progress.json", "v7", include_events=True,
+        extra_workers_paths=[recovery_workers], ingest_dir=ingest_dir,
+    )
+    assert snap["current_cycle"] == cycles[0]
+    assert [row["lane"] for row in snap["workers"]] == [0, 1, 2]
+    assert [(row["lane"], row["cycle"]) for row in snap["recent_events"]] == list(enumerate(cycles))
 
 
 def test_sweep_extract_public_targets_and_disjoint_sharding(tmp_path, monkeypatch):

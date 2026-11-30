@@ -729,6 +729,22 @@ test('the picker populates and refreshes the target briefer from recorded teleme
   vectorClose(control.getState().direction, icrsToUnitVector(colab.ra_deg, colab.dec_deg));
 });
 
+test('Cupola shows mint recovery batch badges in the briefer', async t => {
+  const first = { ...cloud, batch: 't1-recovery-b01' };
+  const later = { ...colab, batch: 't1-recovery-v7_test-2-b102' };
+  const { briefer, control, paint } = await mountFixture(t, { targets: [first, later] });
+
+  for (const [target, label] of [[first, '[R1]'], [later, '[R102]']]) {
+    control.focusTarget(target);
+    paint();
+    assert.equal(briefer('badge').textContent, label);
+    assert.equal(briefer('badge').dataset.shard, 'recovery');
+  }
+
+  const css = await readFile(new URL('./cygnus-live.css', cupolaUrl), 'utf8');
+  assert.match(css, /\.cl-cupola-briefer-badge\[data-shard="recovery"\]\s*\{\s*color:\s*var\(--cl-cupola-mint\);/);
+});
+
 test('the briefer draws both diagrams at device resolution and updates them for each target', async t => {
   const deeper = {
     ...colab, name: 'TIC 3003', slug: 'tic-3003', tic: 3003, tier: 'T2', tmag: 9.86, depth_ppm: 40000, period_days: 4,

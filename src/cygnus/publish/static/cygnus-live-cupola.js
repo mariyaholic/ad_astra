@@ -831,6 +831,8 @@ const signed = value => value < 0 || Object.is(value, -0) ? '−' : '+';
 const targetName = target => target.name || target.slug || (target.tic != null ? `TIC ${target.tic}` : MISSING);
 
 function batchBadge(batch) {
+  const recovery = /^t1-recovery-(?:[A-Za-z0-9_-]+-)?b(\d+)$/.exec(batch ?? '');
+  if (recovery) return { text: `[R${Number(recovery[1])}]`, shard: 'recovery' };
   const suffix = /-b(\d+)$/.exec(batch ?? '');
   if (!suffix) return { text: batch ? `[${batch}]` : MISSING };
   const number = Number(suffix[1]);

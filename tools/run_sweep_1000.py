@@ -209,8 +209,22 @@ def _retire_stale_cycle(root: Path, cycle: str) -> bool:
     if (handback_dir / "LOCATION.json").is_file():
         return False
     spool_dir = root / "state" / "delivery_spool"
-    if spool_dir.is_dir() and any(p.name.startswith(plan_id) for p in spool_dir.iterdir()):
-        return False
+    if spool_dir.is_dir():
+        handback_rel = handback_dir.relative_to(root).as_posix()
+        if any(p.name.startswith(plan_id) for p in spool_dir.iterdir()):
+            return False
+        if any(spool_dir.glob(f"jobs/*/{handback_rel}")):
+            return False
+        for receipt in (*spool_dir.glob("jobs/*/JOB.json"), *spool_dir.glob("delivered/*.json")):
+            try:
+                row = json.loads(receipt.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(row, dict):
+                continue
+            ingest = row.get("ingest")
+            if row.get("capsule") == plan_id or (isinstance(ingest, dict) and ingest.get("id") == plan_id):
+                return False
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     archive = root / "state" / "interrupted_stale" / f"{safe_cycle}-{stamp}"
