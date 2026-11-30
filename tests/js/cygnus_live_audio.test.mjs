@@ -428,7 +428,8 @@ const expectedTracks = [
 
 test('shipped catalogue lists eleven celestial and ten frontier scores', () => {
   assert.equal(shippedCatalog.schema, 'cygnus.live_audio/1');
-  assert.equal(shippedCatalog.default_track, nocturnus);
+  assert.equal(shippedCatalog.default_track, sirius);
+  assert.deepEqual(shippedCatalog.opening_sequence, [sirius, 'neon-endless-dreamer', nocturnus]);
   assert.deepEqual(shippedCatalog.tracks.map(({ id, group }) => [id, group]),
     expectedTracks.map(([id, group]) => [id, group]));
 });
@@ -880,3 +881,19 @@ test('EQ presets, synth parameters, clean-cut mix version, and DS4.1 alias work 
   assert.ok(instances[0].sources.length >= 2);
 });
 
+
+test('opening sequence plays Sirius -> Neon -> Nocturnus Cygni before resuming cohesive radio', () => {
+  const radio = createCohesiveRadio(shippedCatalog.tracks, {
+    random: () => 0,
+    openingSequence: shippedCatalog.opening_sequence,
+  });
+  radio.recordManualVisit(null, sirius);
+  assert.equal(radio.previewNext(sirius).track.id, 'neon-endless-dreamer');
+  const second = radio.chooseNext(sirius);
+  assert.equal(second.track.id, 'neon-endless-dreamer');
+  assert.equal(radio.previewNext(second.track.id).track.id, nocturnus);
+  const third = radio.chooseNext(second.track.id);
+  assert.equal(third.track.id, nocturnus);
+  const fourth = radio.chooseNext(third.track.id);
+  assert.ok(fourth.track && ![sirius, 'neon-endless-dreamer', nocturnus].includes(fourth.track.id));
+});
