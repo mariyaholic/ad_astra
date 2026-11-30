@@ -4,6 +4,15 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### Publishing verification in the Round 2 worktree
+
+- **Area:** cli
+- **Problem cluster:** The publication dry build could not create scratch output. The Explorer build lacked NumPy on its import path. The preview-server test and Chromium stopped during startup.
+- **Root cause:** The managed worktree has a read-only default scratch directory and restricts TCP sockets and Chromium IPC. The supplied publishing environment did not include the Explorer's scientific dependency.
+- **Rationale:** Point `CYGNUS_SCRATCH` at a writable temporary directory, use the cached NumPy package for Explorer verification, and compare the checked-in Explorer script and the edited script in a Node DOM and canvas fixture.
+- **Predicted vs observed:** The dry build and full bundle passed after the scratch override. Explorer outputs and brand assets matched byte-for-byte. Node recorded matching map draw calls and zero idle animation frames for both versions. The preview-server test failed at socket creation before and after the edits. Chromium remained blocked by IPC permissions, so screenshot parity remains unverified.
+- **Provenance:** 2026-11-30, Round 2 publish worktree, `tests/test_publish.py::test_server_serves_only_built_files`, `python -m cygnus.publish check`, `tools/build_pages_bundle.py`, and Playwright Chromium startup.
+
 ### Live startup and the empty run selector fixture
 
 - **Area:** state-machines

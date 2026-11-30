@@ -58,60 +58,63 @@ def project(stars: dict) -> tuple[dict, float]:
     return {k: ((x - cx) / span, (y - cy) / span) for k, (x, y) in pts.items()}, math.degrees(rot)
 
 
-def radius(V: float, scale: float) -> float:
-    return scale * (0.02 + 0.0125 * max(0.0, 5.3 - V))
+def cross_points(pts, size, cx, cy):
+    return {name: (cx + x * size, cy + y * size) for name, (x, y) in pts.items()}
 
 
-def asterism(pts, stars, size, cx, cy, ink, *, colour_albireo=True, line_w=None, star_scale=1.0, lines=True, gap=True):
-    """Return SVG elements for the Northern Cross fitted in a box `size` wide centred on (cx, cy)."""
-    s = size
-    P = {k: (cx + x * s, cy + y * s) for k, (x, y) in pts.items()}
-    lw = line_w if line_w is not None else s * 0.02
-    out = []
-    if lines:
-        for a, b in LINES:
-            (x1, y1), (x2, y2) = P[a], P[b]
-            if gap:  # stop lines short of the stars so each star reads as a point of light
-                L = math.hypot(x2 - x1, y2 - y1)
-                ga, gb = radius(stars[a]["V"], s * star_scale) + s * 0.03, radius(stars[b]["V"], s * star_scale) + s * 0.03
-                x1, y1, x2, y2 = x1 + (x2 - x1) * ga / L, y1 + (y2 - y1) * ga / L, x2 - (x2 - x1) * gb / L, y2 - (y2 - y1) * gb / L
-            out.append(f'<line x1="{x1:.2f}" y1="{y1:.2f}" x2="{x2:.2f}" y2="{y2:.2f}" stroke="{ink}" stroke-width="{lw:.2f}" stroke-linecap="round" opacity=".7"/>')
-    for k, (x, y) in P.items():
-        if k == "Albireo B":
-            continue
-        r = radius(stars[k]["V"], s * star_scale)
-        fill = bv_rgb(stars[k]["bv"]) if (colour_albireo and k == "Albireo A") else ink
-        out.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="{r:.2f}" fill="{fill}"/>')
-    # Albireo B: the blue companion (true separation 35", far below this scale) drawn just beside A, as a signature
-    xa, ya = P["Albireo A"]
-    rb = radius(stars["Albireo B"]["V"], s * star_scale)
-    ra = radius(stars["Albireo A"]["V"], s * star_scale)
-    fillb = bv_rgb(stars["Albireo B"]["bv"]) if colour_albireo else ink
-    out.append(f'<circle cx="{xa + ra + rb + s * 0.02:.2f}" cy="{ya - s * 0.006:.2f}" r="{rb * 1.25:.2f}" fill="{fillb}"/>')
+def struts(points, gap, ink, width, ends, opacity):
+    for a, b in LINES:
+        (x1, y1), (x2, y2) = points[a], points[b]
+        dx, dy = x2 - x1, y2 - y1
+        length = math.hypot(dx, dy)
+        ga, gb = gap(a), gap(b)
+        yield line(x1 + dx * ga / length, y1 + dy * ga / length,
+                   x2 - dx * gb / length, y2 - dy * gb / length,
+                   ink, width, f' stroke-linecap="{ends}" opacity="{opacity}"')
+
+
+def line(x1, y1, x2, y2, ink, width, extra=""):
+    return (f'<line x1="{x1:.2f}" y1="{y1:.2f}" x2="{x2:.2f}" y2="{y2:.2f}" '
+            f'stroke="{ink}" stroke-width="{width:.2f}"{extra}/>')
+
+
+def cross_stars(points, stars, ink, colour):
+    for name, (x, y) in points.items():
+        if name != "Albireo B":
+            fill = bv_rgb(stars[name]["bv"]) if colour and name == "Albireo A" else ink
+            yield name, x, y, fill
+
+
+def asterism(pts, stars, size, cx, cy, ink, *, colour_albireo=True, star_scale=1.0):
+    """Return the cross with circular stars and a visible Albireo companion."""
+    points = cross_points(pts, size, cx, cy)
+
+    def radius(name):
+        return size * star_scale * (0.02 + 0.0125 * max(0.0, 5.3 - stars[name]["V"]))
+
+    out = list(struts(points, lambda name: radius(name) + size * 0.03, ink, size * 0.02, "round", ".7"))
+    for name, x, y, fill in cross_stars(points, stars, ink, colour_albireo):
+        out.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="{radius(name):.2f}" fill="{fill}"/>')
+    xa, ya = points["Albireo A"]
+    rb, ra = radius("Albireo B"), radius("Albireo A")
+    fill = bv_rgb(stars["Albireo B"]["bv"]) if colour_albireo else ink
+    out.append(f'<circle cx="{xa + ra + rb + size * 0.02:.2f}" cy="{ya - size * 0.006:.2f}" r="{rb * 1.25:.2f}" fill="{fill}"/>')
     return out
 
 
 def reticle(cx, cy, r, ink, w):
-    ticks = []
-    for k in range(4):
-        a = k * math.pi / 2
-        x1, y1 = cx + math.cos(a) * r * 0.88, cy + math.sin(a) * r * 0.88
-        x2, y2 = cx + math.cos(a) * r * 1.1, cy + math.sin(a) * r * 1.1
-        ticks.append(f'<line x1="{x1:.2f}" y1="{y1:.2f}" x2="{x2:.2f}" y2="{y2:.2f}" stroke="{ink}" stroke-width="{w:.2f}" stroke-linecap="round"/>')
-    for k in range(36):
-        if k % 9 == 0:
-            continue
-        a = k * math.pi / 18
-        x1, y1 = cx + math.cos(a) * r, cy + math.sin(a) * r
-        x2, y2 = cx + math.cos(a) * r * 0.955, cy + math.sin(a) * r * 0.955
-        ticks.append(f'<line x1="{x1:.2f}" y1="{y1:.2f}" x2="{x2:.2f}" y2="{y2:.2f}" stroke="{ink}" stroke-width="{w * 0.6:.2f}" opacity=".6"/>')
-    return [f'<circle cx="{cx}" cy="{cy}" r="{r:.2f}" fill="none" stroke="{ink}" stroke-width="{w:.2f}"/>'] + ticks
+    ticks = [f'<circle cx="{cx}" cy="{cy}" r="{r:.2f}" fill="none" stroke="{ink}" stroke-width="{w:.2f}"/>']
+    majors = ((k * math.pi / 2, 0.88, 1.1, w, ' stroke-linecap="round"') for k in range(4))
+    minors = ((k * math.pi / 18, 1, 0.955, w * 0.6, ' opacity=".6"') for k in range(36) if k % 9)
+    for angle, start, end, width, style in (*majors, *minors):
+        dx, dy = math.cos(angle) * r, math.sin(angle) * r
+        ticks.append(line(cx + dx * start, cy + dy * start, cx + dx * end, cy + dy * end, ink, width, style))
+    return ticks
 
 
-def svg(w, h, body, title, bg=None):
-    rect = f'<rect width="{w}" height="{h}" fill="{bg}"/>' if bg else ""
+def svg(w, h, body, title):
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" role="img" aria-label="{html.escape(title)}">'
-            f"<title>{html.escape(title)}</title>{rect}{''.join(body)}</svg>")
+            f"<title>{html.escape(title)}</title>{''.join(body)}</svg>")
 
 
 def concept_a(pts, stars, ink, colour=True, size=512):
@@ -170,26 +173,21 @@ def spike_star(x, y, r, fill, rot=0.0, waist=0.2):
     return f'<polygon points="{" ".join(pts)}" fill="{fill}"/>'
 
 
-def rigid_cross(pts, stars, size, cx, cy, c, star_scale=1.0):
+def rigid_cross(pts, stars, size, cx, cy, c):
     """The Northern Cross with spike stars and square-ended struts."""
-    P = {k: (cx + x * size, cy + y * size) for k, (x, y) in pts.items()}
-    R = lambda k: size * star_scale * (0.05 + 0.032 * max(0.0, 5.3 - stars[k]["V"]))
-    out, lw = [], size * 0.014
-    for a, b in LINES:
-        (x1, y1), (x2, y2) = P[a], P[b]
-        L = math.hypot(x2 - x1, y2 - y1)
-        ga, gb = R(a) * 0.55 + size * 0.03, R(b) * 0.55 + size * 0.03
-        x1, y1, x2, y2 = x1 + (x2 - x1) * ga / L, y1 + (y2 - y1) * ga / L, x2 - (x2 - x1) * gb / L, y2 - (y2 - y1) * gb / L
-        out.append(f'<line x1="{x1:.2f}" y1="{y1:.2f}" x2="{x2:.2f}" y2="{y2:.2f}" stroke="{c["ink"]}" stroke-width="{lw:.2f}" stroke-linecap="butt" opacity=".65"/>')
-    for k, (x, y) in P.items():
-        if k == "Albireo B":
-            continue
-        fill = bv_rgb(stars[k]["bv"]) if (c["albireo"] and k == "Albireo A") else c["ink"]
-        out.append(spike_star(x, y, R(k), fill, waist=0.2 if stars[k]["V"] < 2.5 else 0.26))
-    xa, ya = P["Albireo A"]
-    rb = R("Albireo B") * 1.25
-    fillb = bv_rgb(stars["Albireo B"]["bv"]) if c["albireo"] else c["ink"]
-    out.append(spike_star(xa + R("Albireo A") * 0.7 + rb * 0.8, ya - rb * 0.25, rb, fillb, waist=0.3))
+    points = cross_points(pts, size, cx, cy)
+
+    def radius(name):
+        return size * (0.05 + 0.032 * max(0.0, 5.3 - stars[name]["V"]))
+
+    out = list(struts(points, lambda name: radius(name) * 0.55 + size * 0.03,
+                      c["ink"], size * 0.014, "butt", ".65"))
+    for name, x, y, fill in cross_stars(points, stars, c["ink"], c["albireo"]):
+        out.append(spike_star(x, y, radius(name), fill, waist=0.2 if stars[name]["V"] < 2.5 else 0.26))
+    xa, ya = points["Albireo A"]
+    rb = radius("Albireo B") * 1.25
+    fill = bv_rgb(stars["Albireo B"]["bv"]) if c["albireo"] else c["ink"]
+    out.append(spike_star(xa + radius("Albireo A") * 0.7 + rb * 0.8, ya - rb * 0.25, rb, fill, waist=0.3))
     return out
 
 
@@ -221,7 +219,7 @@ def concept_d(pts, stars, ink, colour=True, size=512, seed=DEFAULT_SEED):
     f1, f2 = at(-half * 0.6, bw * 0.12), at(half * 0.6, bw * 0.12)
     body += [f'<polygon points="{ptxt}" fill="{c["bg"]}" stroke="{c["bg"]}" stroke-width="{gap * 2:.2f}" stroke-linejoin="miter" stroke-miterlimit="10"/>',
              f'<polygon points="{ptxt}" fill="{c["acc"]}"/>',
-             f'<line x1="{f1[0]:.2f}" y1="{f1[1]:.2f}" x2="{f2[0]:.2f}" y2="{f2[1]:.2f}" stroke="{c["bg"]}" stroke-width="{bw * 0.13:.2f}" stroke-linecap="round" opacity=".55"/>']
+             line(*f1, *f2, c["bg"], bw * 0.13, ' stroke-linecap="round" opacity=".55"')]
     # the planet: a dark disc on the bar, in front of everything, with a hard rim
     t = tp["t"]                                    # signed distance along the bar, kept clear of Sadr at the centre
     qx, qy = ox + ux * R * t, oy + uy * R * t

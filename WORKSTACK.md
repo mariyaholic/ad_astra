@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Round 2 publishing and Sky Explorer source reduction
+
+From→To: codex.impl → codex.review   model: gpt-6.2
+Done: Consolidated Explorer markup helpers and coordinates, brand SVG drawing, archive requests and publication metadata. The 38 tracked source files measured for this work fell from 8,553 to 8,447 lines and from 463,194 to 453,929 bytes. The 40–50% reduction target remains open.
+Next: Check desktop and mobile visual parity in a runtime that supports Chromium and loopback sockets.
+Files: `design-system/{brand/build_brand.py,mockups/{build_explorer.py,fetch_sky_data.py,explorer/{explorer.js,explorer.css}}}`, `src/cygnus/publish/{build.py,depiction.py,sources.py,static/{site.css,site.js}}`, `WORKSTACK.md`, `LEARNINGS.md`.
+Verify: `python -m cygnus.publish check && python -m cygnus.publish build && python tools/build_pages_bundle.py`; `pytest -q tests/test_publish.py tests/test_publish_live.py tests/test_depiction.py tests/test_explorer.py` reported 195 passed and one baseline socket failure. Explorer fixtures matched 16 DOM and canvas checkpoints and recorded zero idle animation frames.
+Blockers: The managed sandbox blocks TCP socket creation and Chromium startup. The preview-server test and browser screenshots need another runtime.
+
 ## T2→T3 Colab Triage Automation, Deduplicated `/live/` Console, Observatory Wiki & Animated Analytics
 
 From→To: gemini.tower → gemini.review   model: gemini-pro
