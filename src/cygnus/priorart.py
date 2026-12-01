@@ -163,8 +163,10 @@ def apply_gate(
 _EXO_TAP = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync"
 _VIZIER_TAP = "https://tapvizier.cds.unistra.fr/TAPVizieR/tap/sync"
 _VIZIER_CFA_ASU = "https://vizier.cfa.harvard.edu/viz-bin/asu-tsv"
-_SIMBAD_TAP = "https://simbad.cds.unistra.fr/simbad/sim-tap/sync"
+_VIZIER_IDIA_ASU = "https://vizier.idia.ac.za/viz-bin/asu-tsv"
+_SIMBAD_TAP = "https://simbad.idia.ac.za/simbad/sim-tap/sync"
 _SIMBAD_CFA_TAP = "https://simbad.cfa.harvard.edu/simbad/sim-tap/sync"
+_SIMBAD_CDS_TAP = "https://simbad.cds.unistra.fr/simbad/sim-tap/sync"
 _VSX_COLUMNS = ("Name", "Type", "Period", "RAJ2000", "DEJ2000")
 _CONE_TIMEOUT = (3.0, 6.0)
 
@@ -200,10 +202,10 @@ def _vsx_asu_params(adql: str) -> dict:
     }
 
 
-def _vizier_cfa_vsx(params: dict, timeout: float | tuple[float, float]) -> list[dict]:
+def _vizier_cfa_vsx(params: dict, timeout: float | tuple[float, float], *, endpoint: str = _VIZIER_CFA_ASU) -> list[dict]:
     import requests
 
-    r = requests.get(_VIZIER_CFA_ASU, params=params, headers={"User-Agent": "cygnus-priorart/0.1"}, timeout=timeout)
+    r = requests.get(endpoint, params=params, headers={"User-Agent": "cygnus-priorart/0.1"}, timeout=timeout)
     r.raise_for_status()
     if any(flag in r.text.lower() for flag in ("query_status=error", "query_status=overflow")):
         raise _InvalidCatalogueResponse("CfA VizieR did not return a complete VSX table")
@@ -294,22 +296,23 @@ def catalogue_audit(ra_deg: float, dec_deg: float, *, radius_arcsec: float = 30.
     for svc, (url, adql, fmt, (rc, dc)) in _adapters(ra_deg, dec_deg, radius_arcsec).items():
         if services and svc not in services:
             continue
-        mirror = {_SIMBAD_TAP: _SIMBAD_CFA_TAP, _VIZIER_TAP: _VIZIER_CFA_ASU}.get(url)
-        routes = [url, mirror] if mirror and fetch is None else [url]
-        if os.environ.get("CYGNUS_MIRROR_FIRST") == "1":
-            routes.reverse()
+        mirrors = {_SIMBAD_TAP: (_SIMBAD_CFA_TAP, _SIMBAD_CDS_TAP),
+                   _VIZIER_TAP: (_VIZIER_CFA_ASU, _VIZIER_IDIA_ASU)}.get(url, ())
+        routes = [url, *mirrors] if fetch is None else [url]
+        if os.environ.get("CYGNUS_MIRROR_FIRST") == "1" and len(routes) > 1:
+            routes = [routes[1], routes[0], *routes[2:]] if svc == "SIMBAD" else routes[1:] + routes[:1]
         attempts = []
         try:
             for endpoint in routes:
                 attempt = {"endpoint": endpoint, "query": adql}
                 attempts.append(attempt)
                 try:
-                    asu = _vsx_asu_params(adql) if endpoint == _VIZIER_CFA_ASU else None
+                    asu = _vsx_asu_params(adql) if endpoint in (_VIZIER_CFA_ASU, _VIZIER_IDIA_ASU) else None
                     if fetch is not None:
                         rows = fetch(endpoint, adql)
                     elif asu:
                         attempt["query"] = f"{endpoint}?{urlencode(asu)}"
-                        rows = _vizier_cfa_vsx(asu, _CONE_TIMEOUT)
+                        rows = _vizier_cfa_vsx(asu, _CONE_TIMEOUT, endpoint=endpoint)
                     else:
                         columns = tuple(c.strip().strip('"') for c in adql.split(" FROM ", 1)[0][7:].split(","))
                         rows = _tap_csv(endpoint, adql, columns, _CONE_TIMEOUT)

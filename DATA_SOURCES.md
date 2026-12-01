@@ -8,6 +8,23 @@ Both products used barycentric TDB times and a measured cadence of about 1,800 s
 The two pipelines supply different corrected-flux columns.
 [MAST QLP](https://archive.stsci.edu/hlsp/qlp) and [MAST TESS-SPOC](https://archive.stsci.edu/hlsp/tess-spoc).
 
+## TESS and Gaia reader controls, 2026-12-01
+
+MAST full-product controls exercised TASOC, CDIPS, TGLC, GSFC-ELEANOR-LITE,
+PATHOS and sector 57, 59 and 92 QLP `DET_FLUX` readers; a Gaia DR3 exact-source
+quality query answered through AIP TAP. Product IDs, hashes, cadence, quality
+masks, time metadata and limits are in [the reader control record](docs/T2_HLSP_READER_CONTROLS.md).
+
+## CDS routing control, 2026-12-01
+
+CDS reports a Strasbourg service disruption; SIMBAD CDS and its legacy hostname
+returned HTTP 404 in this environment. The IDIA SIMBAD TAP mirror answered a
+30″ Vega cone; Harvard SIMBAD timed out. At 01:55 UTC both current SIMBAD
+adapters answered the TOI-659.01 control from IDIA on their first attempt. The Harvard and IDIA VizieR ASU TSV
+mirrors both answered VSX controls. Harvard SIMBAD is dated through 2026-10-14
+by CDS, and IDIA mirror freshness was not independently verified. Endpoint and
+query details: [T1 catalogue recovery](docs/T1_CATALOGUE_RECOVERY.md).
+
 ## Public routing controls verified on 2026-11-26
 
 The cloud VM used anonymous access for these bounded requests. The research
@@ -23,7 +40,7 @@ and metadata checks. [Routing research](docs/DATA_ROUTING_RESEARCH_2026-11-26.md
 | Kepler, K2 and QLP | Complete light curves answered at `https://stpubdata.s3.amazonaws.com/` under `kepler/public/lightcurves/`, `k2/public/lightcurves/` and `mast/hlsp/qlp/`. Kepler and K2 controls also answered under `https://archive.stsci.edu/missions/`. The verified QLP STScI file API route is `https://mast.stsci.edu/api/v0.1/Download/file` with the full `mast:HLSP/qlp/…` URI. The same K2 control filename had different SHA-256 hashes on S3 and STScI. Keep pins tied to the recorded route. QLP requires separate timing, flux and quality validation before blind screening. |
 | Gaia DR3 cone | ESA `https://gea.esac.esa.int/tap-server/tap/sync` returned HTML with HTTP 200. GAVO GET `https://dc.g-vo.org/tap/sync` returned `gaia.dr3lite` CSV and MAST GET invoke returned `Mast.Catalogs.GaiaDR3.Cone` JSON. GAVO omits the official NSS flag and recomputes RUWE. [GAVO column and RUWE notes](https://dc.g-vo.org/tableinfo/gaia.dr3lite) |
 | Gaia DR3 NSS and FLAME | GET `https://gaia.aip.de/tap/sync` with `FORMAT=votable` returned a joined exact-source DR3 row. `LEFT JOIN` worked on AIP. The `LEFT OUTER JOIN` control returned HTTP 400 there. |
-| Prior art | Harvard CfA answered at `https://simbad.cfa.harvard.edu/simbad/sim-tap/sync` for SIMBAD and `https://vizier.cfa.harvard.edu/viz-bin/asu-tsv` for VSX. The catalogue audit starts with CDS and uses short timeouts before failover. Set `CYGNUS_MIRROR_FIRST=1` to start with CfA. |
+| Prior art | Harvard CfA answered at `https://simbad.cfa.harvard.edu/simbad/sim-tap/sync` for SIMBAD and `https://vizier.cfa.harvard.edu/viz-bin/asu-tsv` for VSX. The 2026-12-01 recovery update starts SIMBAD at IDIA and VSX at CDS with bounded failover. Set `CYGNUS_MIRROR_FIRST=1` to start with CfA. |
 
 On 2026-11-25, the fleet receipts recorded anonymous responses from ExoFOP-TESS,
 NASA Exoplanet Archive TOI and pscomppars, MAST CAOM and TESScut, Exo.MAST DV,
@@ -42,7 +59,7 @@ designated disposable scratch `cloud_scout_validation/reports/cloud-scout/scout-
 This is not hosted-cloud or all-source access verification. Software coverage
 and explicit manual/metadata/account limits: `docs/CLOUD_SCOUTING.md`.
 
-Maintained 2026-11-26 for the public routing controls above.
+Maintained 2026-12-01 for the public routing controls above.
 Other source verification dates remain as stated below; exact query timestamps are in report JSON.
 
 ESO targeted spectra verification2026-09-30 [V, bounded]: exact-name `ivoa.ObsCore` selections answer after spatial-query timeouts. TOI3500:24HARPS/29FEROS metadata rows;6HARPS/23FEROS science products public,18HARPS/6FEROS productsHTTP401. TOI2666:2publicFEROS spectra.31unique science products total108,622,080bytes. DATALINK VOTable `#this` supplies science URL; `#auxiliary` supplies pipeline bundles. Six public HARPS bundles supplyG2 target-fibre CCFs with correctedRVC,NOISE,BJD andFWHM; later ancillary productsHTTP401. Some FEROS bundles are gzip-compressed even when served asTAR; sparse HTTP Range cannot parse compressed members directly. Anonymous metadata visibility is not public-data eligibility. Exact queries/header/hash/access history: `reports/lead-resolution-2026-09-30/{rv_name_archive.json,spectra_manifest.json,harps_rv.json}`. No credentials required for verified public products; restricted products were not bypassed.
@@ -53,7 +70,7 @@ Verification tags: **[V]** = service live-fetched and read during the Tier-1 pac
 Service health check 2026-09-25 (per-endpoint minimal control query, from this workstation):
 - **Live / answering:** MAST portal API; Gaia TAP+ (DR3); CDS TAPVizieR (VSX); CDS SIMBAD TAP; NED; IRSA TAP (AllWISE); IRSA ZTF light-curve CGI (needs `POS=CIRCLE ra dec radius`); ESO TAP obs; ESA JWST archive; SkyView (astroquery `get_images` + `basicform.pl`; the raw `runquery.pl` GET can 500 — use astroquery); Legacy Survey viewer (bricks JSON) and `portal.nersc.gov` DR10 tractor; NASA Exoplanet Archive TAP; JPL SBDB + Horizons; AstDyS; NASA Earthdata; Copernicus Data Space; MicroObservatory OWN; Skynet.
 - **Targeted re-check 2026-09-27** [V, limited scope]: MAST portal `Mast.Caom.Filtered` + `Mast.Caom.Products` answered for bare TIC 70797900, 170889511, 443666343 and 121341000, returning 5/3/4/2 SPOC `LC` product metadata rows (14 total; no newly listed sector under this selection). NASA Exoplanet Archive TAP `toi` and `pscomppars` answered 30-arcsec target queries for all four, plus the TOI-6695 b known-object regression. Exact rows, query strings and UTC retrieval stamps are in `reports/lead-verification-2026-09-27/{mast_metadata,prior_art}.json` and `campaigns/toi-6695-01/REJECTION.md`. This is service and selection verification only; FFI/HLSP availability and astrophysical nondetections were not tested.
-- **SIMBAD now answers** (TAP control 200): the 2026-09-25 `Tunnel connection failed` failures look like the intermittent proxy, not a SIMBAD outage — re-run any incomplete cross-match before treating it as done.
+- **Historical SIMBAD recheck, 2026-09-25:** a TAP control returned 200 after `Tunnel connection failed` failures. The 2026-12-01 CDS disruption and mirror results above supersede that historical availability observation.
 - **MPC:** the public site `minorplanetcenter.net` is unreachable from this host (DNS resolves, TCP times out on 80/443), but the **data host answers** [V 2026-09-25]: `GET https://data.minorplanetcenter.net/api/get-obs` with a JSON body `{"desigs": ["<name>"]}` and `Content-Type: application/json` returns observations (also `/api/obscodes`; `/api/` returns a hello). The `cygnus.multi` MPC adapter (`src/cygnus/multi/archives/solar_system.py`) uses this route; treat the main-site check as not tested until it answers.
 - **Adapter probe 2026-09-26** (`python -m cygnus.multi archives --check all`, known-answer queries): 19 ok; `eso` TAP read-timed out (120 s) on every attempt that day; `asf`, `usgs`, `firms`, `worldview` need accounts or are browser-only (by design). IRSA ZTF CGI timed out twice (120 s, 180 s) and then answered. Verified details [V 2026-09-26]: Legacy Survey cutout `size` must be an **integer pixel count** (with `pixscale`, 0.262″/px for DR9); a float returns HTTP 500. MPC `get-obs` defaults to XML; `output_format: ["OBS80"]` returns 80-column lines (1998 SF36: 1,260 observations either way). Horizons returns an observer table with `MAKE_EPHEM=YES`, `TLIST` and `ANG_FORMAT=DEG` (Ceres at JD 2460000.5: RA 191.1653°, Dec 12.9377°). SkyBoT cone search returns a server-side `SIGBUS` error for some epochs, reproducibly on retry; the pipeline records those epochs as unanswered.
 - **Mamajek mean dwarf colours/Teff table** [V 2026-09-26]: http://www.pas.rochester.edu/~emamajek/EEM_dwarf_UBVIJHK_colors_Teff.txt, version 2022.04.16, sha256 `1de2edeec17bb3346e0e4e70b999de5ee29947df38474e64cddb7cfacc164b7f`. A 63-row B9V–M9.5V subset is vendored in `src/cygnus/multi/data/` with this provenance in its header (anonymous; cite Pecaut & Mamajek 2013).

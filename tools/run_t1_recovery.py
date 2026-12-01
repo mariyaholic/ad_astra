@@ -282,7 +282,7 @@ def _recover(args: argparse.Namespace) -> int:
             "cycle": cycle,
             "finished_utc": sweep._utc(),
             "elapsed_s": elapsed_s,
-            "exit_code": proc.returncode,
+            "exit_code": exit_code,
             "counts": counts,
             "incomplete": incomplete,
             "handback": handback,

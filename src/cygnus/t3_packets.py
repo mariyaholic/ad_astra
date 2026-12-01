@@ -482,7 +482,8 @@ def _tpf_inputs(root, path, target, event, source):
         pred_var = float(center @ np.linalg.inv(design.T @ design) @ center)
         sigma = np.sqrt(residual.var(axis=0, ddof=2) * pred_var
                         + np.sum(np.square(in_err), axis=0) / inside_box.sum()**2)
-        difference = (center @ model - flat[inside_box].mean(axis=0)).reshape(flux.shape[1:])
+        baseline = (center @ model).reshape(flux.shape[1:])
+        difference = baseline - flat[inside_box].mean(axis=0).reshape(flux.shape[1:])
         wcs = WCS(aperture).celestial
 
     gaia = event.get("gaia_neighbours", {})
@@ -518,7 +519,7 @@ def _tpf_inputs(root, path, target, event, source):
         row = aperture["CRVAL2P"] + (y + 1 - aperture["CRPIX2P"]) * aperture.get("CDELT2P", 1)
         detector = {"sector": int(primary["SECTOR"]), "camera": int(primary["CAMERA"]),
                     "ccd": int(primary["CCD"]), "row": row, "column": column}
-    return {"difference": difference, "sigma": sigma.reshape(difference.shape), "positions": positions,
+    return {"baseline": baseline, "difference": difference, "sigma": sigma.reshape(difference.shape), "positions": positions,
             "detector": detector,
             "provenance": {"archive": "MAST", "product_id": source["id"],
                            "url": "https://mast.stsci.edu/api/v0.1/Download/file?uri=mast:TESS/product/" + source["id"],

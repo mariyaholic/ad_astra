@@ -429,6 +429,9 @@ def _progress_target(item: dict, *, allow_slug: bool = False) -> dict:
     clean = {key: item.get(key) for key in _TARGET_FIELDS}
     missing_tic = allow_slug and clean["tic"] is None
     _validate_target(dict(clean, tic=1) if missing_tic else clean)
+    if (_is_t2_triage_cycle(clean["batch"]) and (clean["disposition"] or "").startswith("closed_")
+            and clean["tier"] != "closed"):
+        raise ValueError("T2 closure disposition requires a closed target tier")
     if item.get("prior_tier") in ("T1", "T2"):
         clean["prior_tier"] = item["prior_tier"]
     history = item.get("transitions")

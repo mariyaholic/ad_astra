@@ -541,4 +541,5 @@ def test_total_prior_art_outage_remains_inconclusive(monkeypatch):
     monkeypatch.setattr(requests, "post", lambda *args, **kwargs: reply(SPLASH))
     monkeypatch.setattr(requests, "get", lambda *args, **kwargs: reply("# proxy maintenance"))
     audit = priorart.catalogue_audit(120, -20, services=["VSX", "SIMBAD"])
-    assert all(row["state"] == "error" and len(row["attempts"]) == 2 for row in audit.values())
+    assert audit["VSX"]["state"] == "error" and len(audit["VSX"]["attempts"]) == 3
+    assert audit["SIMBAD"]["state"] == "error" and len(audit["SIMBAD"]["attempts"]) == 3
