@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from cygnus.catalogue import SIMBAD_TAP
 from cygnus.multi.archives import astronomy, base, solar_system
 from cygnus.multi.archives.base import AdapterError, AdapterUnavailable, ProductRef, Target
 
@@ -198,13 +199,14 @@ def test_simbad_discover_query_ref_fetch_and_checks(tmp_path):
                      f"\"Far\",G,{T.ra_deg + 0.005},{T.dec_deg},,,0.005"))
     a = base.get("simbad", http=http)
     refs = a.discover(T, limit=50, radius_arcsec=20)
-    _assert_tap_post(http.calls[0], astronomy.SIMBAD_TAP)
+    _assert_tap_post(http.calls[0], SIMBAD_TAP[0])
     q = http.adql
     assert q.startswith("SELECT TOP 50 main_id, otype, ra, dec, pmra, pmdec,") and "FROM basic" in q
     assert f"CIRCLE('ICRS', {T.ra_deg:.7f}, {T.dec_deg:.7f}, {20 / 3600:.7f})" in q
     assert len(refs) == 1
     r = refs[0]
     assert (r.archive, r.format, r.kind, r.url) == ("simbad", "csv", "table", None)
+    assert r.extra["catalogue_query"]["endpoint"] == SIMBAD_TAP[0]
     assert r.product_id == "simbad_Test_Star.csv" and "(2 rows)" in r.description and r.extra["inline"] is True
     out = a.fetch(r, tmp_path / "s.csv")
     lines = out.read_text(encoding="utf-8").splitlines()
@@ -213,14 +215,25 @@ def test_simbad_discover_query_ref_fetch_and_checks(tmp_path):
     assert st == {"simbad catalogue rows": "passed", "simbad catalogue nearest match": "passed"}
 
 
-def test_simbad_empty_cone_is_a_zero_row_product_not_unavailable(tmp_path):
-    a = base.get("simbad", http=Http(_csv("main_id,otype,ra,dec,pmra,pmdec,sep_deg")))
+@pytest.mark.parametrize(("name", "header"), [
+    ("simbad", "main_id,otype,ra,dec,pmra,pmdec,sep_deg"),
+    ("vizier", "Name,Type,Period,RAJ2000,DEJ2000"),
+])
+def test_empty_cds_cone_writes_csv_header(tmp_path, monkeypatch, name, header):
+    if name == "vizier":
+        monkeypatch.setenv("CYGNUS_VIZIER_TAP_URLS", "https://tap.invalid/tap/sync")
+        monkeypatch.setenv("CYGNUS_VIZIER_ASU_URLS", "https://asu.invalid/viz-bin/asu-tsv")
+        declarations = "".join(f"#Column\t{column}\tcolumn description\n" for column in header.split(","))
+        http = Http(_Resp(status=404), _Resp("#Table\tB_vsx_vsx:\n" + declarations))
+    else:
+        http = Http(_csv(header))
+    a = base.get(name, http=http)
     refs = a.discover(T)
     assert len(refs) == 1 and refs[0].extra["rows"] == [] and "(0 rows)" in refs[0].description
     out = a.fetch(refs[0], tmp_path / "s.csv")
-    assert out.exists()
+    assert out.read_text(encoding="utf-8").splitlines() == [header]
     checks = a.source_checks(T, refs[0], out, {"kind": "table"})
-    assert [(c.name, c.state) for c in checks] == [("simbad catalogue rows", "inconclusive")]
+    assert [(c.name, c.state) for c in checks] == [(f"{name} catalogue rows", "inconclusive")]
 
 
 @pytest.mark.parametrize("name", ["simbad", "eso", "irsa", "exoarchive"])

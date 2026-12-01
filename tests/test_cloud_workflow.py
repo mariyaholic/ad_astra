@@ -238,6 +238,63 @@ def test_gate_blocks_t3_for_failed_localization_and_for_failed_positive_control(
     assert module.gate(rec, plan["config"])["escalation"]
 
 
+@pytest.mark.parametrize(("flagged", "missing", "catalogue", "earned", "next_stage"), [
+    ((True, True), False, "passed", "closed", None),
+    ((True, True), False, "inconclusive", "closed", None),
+    ((True, True), True, "passed", "T2", "T2"),
+    ((True, False), False, "passed", "T2", "T2"),
+    ((True, False), False, "inconclusive", "T1", None),
+])
+def test_recovery_board_uses_event_census_coverage(tmp_path, monkeypatch, flagged, missing, catalogue,
+                                                   earned, next_stage):
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from cygnus import t1_recovery
+    from cygnus.fileio import atomic_write_json
+    from cygnus.multi import measure_steps, steps
+
+    module, plan = plan_fixture(tmp_path, max_tier="T2", allow_prior_plans=True)
+    cid = "toi-2-01"
+    stage = seed_stage(module, tmp_path, plan, cid, checkpoint=False)
+    path = stage / "sky_record.json"
+    rec = json.loads(path.read_text())
+    next(c for c in rec["checks"] if c["name"] == "Catalogue cross-match")["state"] = catalogue
+    t = np.linspace(2458000, 2458006, 3001)
+    series = dict.fromkeys(("MOM_CENTR1", "MOM_CENTR2", "POS_CORR1", "POS_CORR2", "SAP_BKG"),
+                           np.zeros(t.size))
+    events = [{"product": str(i), "mid_time_BJD_like": mid, "span_days": 0.1}
+              for i, mid in enumerate((2458002, 2458004))]
+    quality = np.zeros(t.size, dtype=int)
+    for event, flagged_in_event in zip(events, flagged):
+        if flagged_in_event:
+            quality[np.abs(t - event["mid_time_BJD_like"]) <= 0.015] = 32  # momentum dump
+    monkeypatch.setattr(measure_steps, "_persistent_events", lambda ctx: events)
+    monkeypatch.setattr(measure_steps, "_engineering", lambda *a: ((t, quality, series), None))
+    monkeypatch.setattr(steps, "_lightcurve_products",
+                        lambda ctx: {str(i): {"path": str(tmp_path)} for i in range(1 if missing else 2)})
+    ctx = SimpleNamespace(outdir=stage, optional_result=lambda *a: True, rel=lambda p: p.name,
+                          check=lambda name, state, note: rec["checks"].append(
+                              dict(name=name, state=state, note=note, source="synthetic census fixture")))
+    measure_steps.step_event_census(ctx, {})
+    atomic_write_json(path, rec)
+    module.save_stage(tmp_path, plan, cid, "screen")
+    row = module._target_board_row(tmp_path, plan, cid)
+    assert (row["earned"], row["next_stage"]) == (earned, next_stage)
+    if earned == "closed":
+        assert row["reason"] == "pointing and quality census flagged every persistent screen event"
+        ledger = {"targets": {cid: {"attempts": 0}}}
+        summary = t1_recovery.record_batch_outcome(ledger, "recovery-test", [cid],
+                                                  [{"slug": cid, "tier": row["earned"]}], [])
+        assert summary["recovered"] == 1
+        assert ledger["targets"][cid]["final_tier"] == "closed"
+    elif earned == "T1":
+        assert row["reason"] == "catalogue cross-match not passed"
+    else:
+        assert row["reason"] == "T1 gates passed and the target qualifies for T2 vetting"
+
+
 def test_t2_without_a_measured_defining_event_cannot_checkpoint(tmp_path):
     module, plan = plan_fixture(tmp_path)
     out = seed_stage(module, tmp_path, plan)

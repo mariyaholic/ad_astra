@@ -1035,7 +1035,7 @@ def step_event_null(ctx, params: dict) -> dict:
 # ------------------------------------------------------------------ prior art
 def step_prior_art(ctx, params: dict) -> dict:
     """Catalogue cross-match for every campaign target through the Known-Object Gate adapters."""
-    from ..priorart import catalogue_audit, review_event_time_prior_art
+    from ..priorart import catalogue_audit, catalogue_ledger_query, review_event_time_prior_art
 
     targets = ctx.targets()
     radius = float(params.get("radius_arcsec", 30.0))
@@ -1044,7 +1044,7 @@ def step_prior_art(ctx, params: dict) -> dict:
     for t in targets:
         res = catalogue_audit(t["ra_deg"], t["dec_deg"], radius_arcsec=radius, services=services)
         for svc, r in res.items():
-            ctx.ledger.add_prior_art(service=svc, result=r["result"], gate="catalog", query=r["query"],
+            ctx.ledger.add_prior_art(service=svc, result=r["result"], gate="catalog", query=catalogue_ledger_query(r),
                                      candidate_id=f"target:{t['name']}", retrieved_utc=r["retrieved_utc"])
         out[t["name"]] = res
     events = ctx.optional_result("period_aliases", {}).get("candidates", [])
