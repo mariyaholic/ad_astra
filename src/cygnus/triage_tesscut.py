@@ -14,7 +14,7 @@ from astropy import units as u
 from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.time import Time
-from astropy.wcs import WCS
+from astropy.wcs import WCS, WcsError
 
 from . import throttle
 from .fileio import atomic_write_json, atomic_write_text, sha256_file
@@ -424,3 +424,185 @@ def extract_tesscut_prf_inputs(
         out["wcs_error_bound_pix"] = wcs_error_bound_pix
         out["wcs_error_provenance"] = wcs_error_provenance
     return out
+
+
+def extract_tesscut_lightcurve(fits_path, target, sector, *, provenance=None):
+    """Extract direct TESScut FFI aperture light curve with outer-ring background subtraction."""
+    from types import SimpleNamespace
+
+    with fits.open(fits_path, memmap=True) as hdul:
+        if len(hdul) < 2:
+            raise ValueError("FITS file must have at least 2 HDUs")
+        hdr0 = hdul[0].header
+        hdr1 = hdul[1].header
+
+        telescop = str(hdr0.get("TELESCOP", "")).upper()
+        if telescop != "TESS":
+            raise ValueError(f"Unexpected TELESCOP: {telescop}")
+
+        fits_sec = _finite(hdr0.get("SECTOR"))
+        if fits_sec is None or int(fits_sec) != int(sector):
+            raise ValueError(f"Sector mismatch: fits={fits_sec}, expected={sector}")
+        sector_int = int(fits_sec)
+
+        cam_val = _finite(hdr0.get("CAMERA"))
+        ccd_val = _finite(hdr0.get("CCD"))
+        camera = int(cam_val) if cam_val is not None else 0
+        ccd = int(ccd_val) if ccd_val is not None else 0
+        if not (1 <= camera <= 4 and 1 <= ccd <= 4):
+            raise ValueError(f"Invalid CAMERA/CCD: {hdr0.get('CAMERA')}, {hdr0.get('CCD')}")
+
+        bjdrefi = _finite(hdr1.get("BJDREFI", hdr0.get("BJDREFI")))
+        if bjdrefi != 2457000:
+            raise ValueError(f"Unexpected BJDREFI: {bjdrefi}")
+
+        timesys = str(hdr1.get("TIMESYS", hdr0.get("TIMESYS", ""))).upper()
+        if timesys != "TDB":
+            raise ValueError(f"Unexpected TIMESYS: {timesys}")
+
+        data1 = hdul[1].data
+        if data1 is None or "TIME" not in data1.names or "FLUX" not in data1.names or "FLUX_ERR" not in data1.names:
+            raise ValueError("HDU 1 missing required columns TIME, FLUX, FLUX_ERR")
+
+        bjdreff = _finite(hdr1.get("BJDREFF", hdr0.get("BJDREFF", 0.0))) or 0.0
+        timezero = _finite(hdr1.get("TIMEZERO", hdr0.get("TIMEZERO", 0.0))) or 0.0
+
+        t = np.asarray(data1["TIME"], dtype=float) + 2457000.0 + bjdreff + timezero
+        fluxes = np.asarray(data1["FLUX"], dtype=float)
+        flux_errs = np.asarray(data1["FLUX_ERR"], dtype=float)
+        q = np.asarray(data1["QUALITY"], dtype=int) if "QUALITY" in data1.names else np.zeros(len(t), dtype=int)
+
+        if fluxes.ndim != 3 or flux_errs.shape != fluxes.shape:
+            raise ValueError("Invalid flux/flux_err dimensions")
+
+        n_cad, height, width = fluxes.shape
+        if not (1 <= n_cad <= 1000000) or height < 3 or width < 3 or height > 101 or width > 101:
+            raise ValueError(f"Cutout dimensions out of bounds or too small: {fluxes.shape}")
+
+        try:
+            wcs_hdu = hdul[2] if len(hdul) > 2 else hdul[1]
+            wcs_obj = WCS(wcs_hdu.header).celestial
+            ra = float(target["ra_deg"])
+            dec = float(target["dec_deg"])
+            sky_coord = SkyCoord(ra, dec, unit="deg", frame="icrs")
+            cx, cy = wcs_obj.world_to_pixel(sky_coord)
+        except (WcsError, ValueError, TypeError, KeyError) as exc:
+            raise ValueError(f"Invalid TESScut WCS header: {exc}") from exc
+
+    cx, cy = float(cx), float(cy)
+    if not (np.isfinite(cx) and np.isfinite(cy) and 0 <= cx < width and 0 <= cy < height):
+        raise ValueError(f"Target pixel ({cx}, {cy}) outside cutout bounds (0..{width}, 0..{height})")
+
+    idx = np.argsort(t, kind="stable")
+    t = t[idx]
+    q = q[idx]
+    fluxes = fluxes[idx]
+    flux_errs = flux_errs[idx]
+
+    icx = int(np.clip(round(cx), 0, width - 1))
+    icy = int(np.clip(round(cy), 0, height - 1))
+
+    yy, xx = np.indices((height, width), dtype=int)
+    ap_mask = (np.abs(xx - icx) <= 1) & (np.abs(yy - icy) <= 1)
+    border_mask = (np.maximum(np.abs(xx - icx), np.abs(yy - icy)) >= 3)
+
+    if not np.any(border_mask):
+        raise ValueError("TESScut cutout too small for outer-ring background border")
+
+    sap_flux = np.zeros(n_cad, dtype=float)
+    sap_err = np.zeros(n_cad, dtype=float)
+    median_border_bkg = np.zeros(n_cad, dtype=float)
+
+    n_ap_expected = int(np.count_nonzero(ap_mask))
+    for i in range(n_cad):
+        f_slice = fluxes[i]
+        e_slice = flux_errs[i]
+
+        b_vals = f_slice[border_mask]
+        b_finite = b_vals[np.isfinite(b_vals)]
+        if b_finite.size > 0:
+            mbkg = float(np.median(b_finite))
+        else:
+            mbkg = np.nan
+        median_border_bkg[i] = mbkg
+
+        ap_f = f_slice[ap_mask]
+        ap_e = e_slice[ap_mask]
+        ap_finite_mask = np.isfinite(ap_f)
+        n_ap = int(np.count_nonzero(ap_finite_mask))
+
+        if n_ap != n_ap_expected or not np.isfinite(mbkg):
+            sap_flux[i] = np.nan
+            sap_err[i] = np.nan
+        else:
+            sum_flux = float(np.sum(ap_f))
+            sap_flux[i] = sum_flux - n_ap * mbkg
+
+            if np.all(np.isfinite(ap_e) & (ap_e > 0)):
+                sap_err[i] = float(np.sqrt(np.sum(np.square(ap_e))))
+            else:
+                sap_err[i] = np.nan
+
+    ok = np.isfinite(t) & (q == 0) & np.isfinite(sap_flux) & (sap_flux > 0)
+    if int(np.count_nonzero(ok)) < 30:
+        raise ValueError(f"Insufficient good cadences: {int(np.count_nonzero(ok))} < 30")
+
+    valid_t = t[np.isfinite(t)]
+    if valid_t.size >= 2:
+        spacing = np.diff(valid_t)
+        spacing = spacing[spacing > 0]
+        cadence = float(np.median(spacing) * 86400.0) if spacing.size >= 30 else 0.0
+    else:
+        cadence = 0.0
+
+    if cadence <= 0 or not any(abs(cadence - nominal) <= 0.10 * nominal for nominal in (200.0, 600.0, 1800.0)):
+        raise ValueError(f"Unsupported or non-finite cadence spacing: {cadence}s")
+
+    scale = float(np.median(sap_flux[ok]))
+    if not (np.isfinite(scale) and scale > 0):
+        raise ValueError(f"Invalid flux normalization scale: {scale}")
+
+    sap_norm = sap_flux / scale
+    pdcsap_norm = sap_norm.copy()
+
+    cols = {"SAP_FLUX": sap_norm, "PDCSAP_FLUX": pdcsap_norm, "SAP_BKG": median_border_bkg}
+    if np.any(np.isfinite(sap_err[ok]) & (sap_err[ok] > 0)):
+        cols["PDCSAP_FLUX_ERR"] = sap_err / scale
+
+    timeref = str(hdr1.get("TIMEREF", hdr0.get("TIMEREF", "INFERRED")))
+    meta = {
+        "pipeline": "TESScut-FFI",
+        "corrected_flux": "SAP_FLUX (background-subtracted TESScut 3x3 aperture without PDC detrending)",
+        "detrending": "none (TESScut FFI aperture flux is background-subtracted SAP without PDC detrending)",
+        "quality_mask": "QUALITY == 0",
+        "TIMESYS": "TDB",
+        "TIMEREF": timeref,
+        "time_scale": "TDB",
+        "bjd_reference_days": float(2457000.0 + bjdreff + timezero),
+        "cadence_s": cadence,
+        "CAMERA": camera,
+        "CCD": ccd,
+        "SECTOR": sector_int,
+        "aperture_center_xy": [icx, icy],
+        "target_pixel_xy": [float(cx), float(cy)],
+        "first_good_bjd_tdb": float(t[ok][0]),
+        "last_good_bjd_tdb": float(t[ok][-1]),
+    }
+    if provenance:
+        if "product_id" in provenance:
+            meta["product_id"] = provenance["product_id"]
+        if "sha256" in provenance:
+            meta["sha256"] = provenance["sha256"]
+        if "url" in provenance:
+            meta["url"] = provenance["url"]
+
+    analysis_quality = np.where(ok, 0, 1)
+    res_obj = SimpleNamespace(
+        t=t,
+        q=q,
+        ok=ok,
+        col=cols,
+        pipeline="TESScut-FFI",
+        analysis_quality=analysis_quality,
+    )
+    return res_obj, meta

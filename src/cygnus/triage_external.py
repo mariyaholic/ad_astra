@@ -7,6 +7,9 @@ import io
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+import threading
+import time
+import urllib.error
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
@@ -19,6 +22,9 @@ from .ledger import now_utc
 EXOFOP_URL = "https://exofop.ipac.caltech.edu/tess/target.php"
 EXOCLOCK_URL = "https://www.exoclock.space/database/planets_json"
 ZTF_URL = "https://irsa.ipac.caltech.edu/cgi-bin/ZTF/nph_light_curves"
+
+_EXOCLOCK_LOCK = threading.Lock()
+_ZTF_LOCK = threading.Lock()
 
 
 def _finite(val):
@@ -98,13 +104,25 @@ def query_exofop_target(tic, cache_dir, *, max_age_hours=24, opener=None):
         else:
             fetch_fn = opener
 
-        with fetch_fn(url) as r:
-            raw = r.read(4 * 1024 * 1024 + 1)
-        if len(raw) > 4 * 1024 * 1024:
-            raise ValueError("ExoFOP response exceeds 4 MiB byte cap")
+        raw = None
+        payload = None
+        for attempt in range(2):
+            try:
+                with fetch_fn(url) as r:
+                    raw = r.read(4 * 1024 * 1024 + 1)
+                if len(raw) > 4 * 1024 * 1024:
+                    raise ValueError("ExoFOP response exceeds 4 MiB byte cap")
+                payload = json.loads(raw.decode("utf-8"))
+                break
+            except urllib.error.HTTPError:
+                raise
+            except (TimeoutError, urllib.error.URLError, json.JSONDecodeError):
+                if attempt == 0:
+                    time.sleep(2.0)
+                else:
+                    raise
 
         raw_sha256 = hashlib.sha256(raw).hexdigest()
-        payload = json.loads(raw.decode("utf-8"))
 
         # Parse planet_parameters alternating provider header dicts with parameter dicts
         raw_params = payload.get("planet_parameters", [])
@@ -180,44 +198,56 @@ def query_exoclock(target, cache_dir, *, max_age_hours=24, opener=None):
     }
 
     payload = None
-    cached_receipt, cached_bytes = _read_verified_cache(
-        cache_file, receipt_file, max_age_hours=max_age_hours, expected_url=EXOCLOCK_URL,
-    )
-    if cached_receipt is not None and cached_bytes is not None:
-        try:
-            payload = json.loads(cached_bytes.decode("utf-8"))
-            receipt["sha256"] = cached_receipt["sha256"]
-            receipt["retrieved_utc"] = cached_receipt["retrieved_utc"]
-            receipt["cached"] = True
-        except (ValueError, UnicodeDecodeError):
-            payload = None
-
     try:
-        if payload is None:
-            if opener is None:
-                throttle.wait(EXOCLOCK_URL)
-                fetch_fn = lambda u: urlopen(u, timeout=45)
-            else:
-                fetch_fn = opener
+        with _EXOCLOCK_LOCK:
+            cached_receipt, cached_bytes = _read_verified_cache(
+                cache_file, receipt_file, max_age_hours=max_age_hours, expected_url=EXOCLOCK_URL,
+            )
+            if cached_receipt is not None and cached_bytes is not None:
+                try:
+                    payload = json.loads(cached_bytes.decode("utf-8"))
+                    receipt["sha256"] = cached_receipt["sha256"]
+                    receipt["retrieved_utc"] = cached_receipt["retrieved_utc"]
+                    receipt["cached"] = True
+                except (ValueError, UnicodeDecodeError):
+                    payload = None
 
-            with fetch_fn(EXOCLOCK_URL) as r:
-                raw = r.read(16 * 1024 * 1024 + 1)
-            if len(raw) > 16 * 1024 * 1024:
-                raise ValueError("ExoClock response exceeds 16 MiB byte cap")
+            if payload is None:
+                if opener is None:
+                    throttle.wait(EXOCLOCK_URL)
+                    fetch_fn = lambda u: urlopen(u, timeout=45)
+                else:
+                    fetch_fn = opener
 
-            text = raw.decode("utf-8")
-            payload = json.loads(text)
-            atomic_write_text(cache_file, text)
-            file_sha = sha256_file(cache_file)
-            receipt["sha256"] = file_sha
-            receipt["cached"] = False
-            atomic_write_json(receipt_file, {
-                "state": "passed",
-                "archive": "ExoClock",
-                "endpoint": EXOCLOCK_URL,
-                "retrieved_utc": receipt["retrieved_utc"],
-                "sha256": file_sha,
-            })
+                raw = None
+                for attempt in range(2):
+                    try:
+                        with fetch_fn(EXOCLOCK_URL) as r:
+                            raw = r.read(16 * 1024 * 1024 + 1)
+                        break
+                    except urllib.error.HTTPError:
+                        raise
+                    except (TimeoutError, urllib.error.URLError):
+                        if attempt == 0:
+                            time.sleep(2.0)
+                        else:
+                            raise
+                if len(raw) > 16 * 1024 * 1024:
+                    raise ValueError("ExoClock response exceeds 16 MiB byte cap")
+
+                text = raw.decode("utf-8")
+                payload = json.loads(text)
+                atomic_write_text(cache_file, text)
+                file_sha = sha256_file(cache_file)
+                receipt["sha256"] = file_sha
+                receipt["cached"] = False
+                atomic_write_json(receipt_file, {
+                    "state": "passed",
+                    "archive": "ExoClock",
+                    "endpoint": EXOCLOCK_URL,
+                    "retrieved_utc": receipt["retrieved_utc"],
+                    "sha256": file_sha,
+                })
 
         target_str = str(target).strip().upper()
         clean_target = target_str.replace("-", "").replace(" ", "").replace("TOI", "")
@@ -262,7 +292,7 @@ def query_exoclock(target, cache_dir, *, max_age_hours=24, opener=None):
     return receipt
 
 
-def query_ztf_lightcurve(ra_deg, dec_deg, event, cache_dir, *, radius_arcsec=3.0, max_age_hours=24, opener=None):
+def query_ztf_lightcurve(ra_deg, dec_deg, event, cache_dir, *, radius_arcsec=3.0, max_age_hours=24, tmag=None, opener=None):
     """Query ZTF light curve from IRSA if within northern footprint (dec >= -30)."""
     ra = _finite(ra_deg)
     dec = _finite(dec_deg)
@@ -276,6 +306,26 @@ def query_ztf_lightcurve(ra_deg, dec_deg, event, cache_dir, *, radius_arcsec=3.0
             "coverage": "outside_footprint",
             "meaningful_precision": False,
             "note": "Target declination is south of ZTF coverage (-30 deg).",
+        }
+
+    tm = _finite(tmag)
+    if tm is not None and tm < 12.5:
+        return {
+            "state": "not_tested",
+            "archive": "IRSA-ZTF",
+            "coverage": "bright_saturation_limit",
+            "meaningful_precision": False,
+            "note": "Target brighter than ZTF saturation limit (Tmag < 12.5).",
+        }
+
+    depth_ppm = _finite((event or {}).get("depth_ppm"))
+    if depth_ppm is not None and 0 < depth_ppm < 3000.0:
+        return {
+            "state": "not_tested",
+            "archive": "IRSA-ZTF",
+            "coverage": "below_precision_floor",
+            "meaningful_precision": False,
+            "note": "Event depth (< 3,000 ppm) is below ZTF single-epoch photometric sensitivity floor (~10–15 mmag).",
         }
 
     r_deg = float(radius_arcsec) / 3600.0
@@ -308,14 +358,27 @@ def query_ztf_lightcurve(ra_deg, dec_deg, event, cache_dir, *, radius_arcsec=3.0
             receipt["retrieved_utc"] = cached_receipt["retrieved_utc"]
             receipt["cached"] = True
         else:
-            if opener is None:
-                throttle.wait(ZTF_URL)
-                fetch_fn = lambda u: urlopen(u, timeout=30)
-            else:
-                fetch_fn = opener
+            with _ZTF_LOCK:
+                if opener is None:
+                    throttle.wait(ZTF_URL)
+                    fetch_fn = lambda u: urlopen(u, timeout=60)
+                else:
+                    fetch_fn = opener
 
-            with fetch_fn(url) as r:
-                raw_csv = r.read(8 * 1024 * 1024 + 1)
+                raw_csv = None
+                for attempt in range(2):
+                    try:
+                        with fetch_fn(url) as r:
+                            raw_csv = r.read(8 * 1024 * 1024 + 1)
+                        break
+                    except urllib.error.HTTPError:
+                        raise
+                    except (TimeoutError, urllib.error.URLError):
+                        if attempt == 0:
+                            time.sleep(3.0)
+                        else:
+                            raise
+
             if len(raw_csv) > 8 * 1024 * 1024:
                 raise ValueError("ZTF response exceeds 8 MiB byte cap")
 
@@ -339,6 +402,7 @@ def query_ztf_lightcurve(ra_deg, dec_deg, event, cache_dir, *, radius_arcsec=3.0
         n_obs = 0
         magerrs = []
         mags = []
+        by_band = {}
         hjd_times = []
 
         for row in rows:
@@ -352,17 +416,20 @@ def query_ztf_lightcurve(ra_deg, dec_deg, event, cache_dir, *, radius_arcsec=3.0
                 mags.append(mag)
                 magerrs.append(magerr)
                 hjd_times.append(hjd)
+                band = (row.get("filtercode") or "").strip()
+                by_band.setdefault(band, []).append(mag)
 
         if n_obs > 0:
             median_magerr = float(np.median(magerrs))
             mag_arr = np.array(mags)
-            rms_mag = float(np.std(mag_arr))
+            band_stds = [float(np.std(vals)) for vals in by_band.values() if len(vals) >= 2]
+            rms_mag = float(np.median(band_stds)) if band_stds else float(np.std(mag_arr))
             scatter_ppm = float(1e6 * (1.0 - 10.0 ** (-0.4 * rms_mag)))
         else:
             median_magerr = 0.0
             scatter_ppm = 0.0
 
-        event_depth_ppm = float(event.get("depth_ppm", 0.0))
+        event_depth_ppm = _finite((event or {}).get("depth_ppm")) or 0.0
         meaningful_precision = bool(n_obs >= 20 and event_depth_ppm >= 3 * scatter_ppm)
 
         receipt.update(
@@ -439,7 +506,7 @@ def query_asassn_check(ra_deg, dec_deg, tmag, event, *, vizier_querier=None):
     ra = _finite(ra_deg)
     dec = _finite(dec_deg)
     tm = _finite(tmag)
-    depth_ppm = float(event.get("depth_ppm", 0.0))
+    depth_ppm = _finite((event or {}).get("depth_ppm")) or 0.0
 
     eligible = bool(tm is not None and tm <= 15.5 and depth_ppm >= 10000.0)
     if not eligible:
@@ -523,7 +590,7 @@ def run_external_archive_checks(target, event, cache_dir, *, opener=None, vizier
 
     try:
         if ra is not None and dec is not None:
-            ztf = query_ztf_lightcurve(ra, dec, event, cache_dir, opener=opener)
+            ztf = query_ztf_lightcurve(ra, dec, event, cache_dir, tmag=tmag, opener=opener)
             searched.append("IRSA-ZTF")
             if ztf.get("error"):
                 archive_errors.append(f"ZTF: {ztf['error']}")

@@ -471,3 +471,74 @@ def test_revet_discovery_events_and_lc_structure(tmp_path):
     assert res_missing_prod["retryable"] is True
     assert res_missing_prod["all_events_closed"] is False
     assert "missing_product" in res_missing_prod["remaining_exclusions"]
+
+
+def test_footprint_deduplication():
+    fp1 = {"complete": True, "sectors": [1, 2], "product_ids": ["prod1"]}
+    fp2 = {"complete": True, "sectors": [1, 2], "product_ids": ["prod1"]}
+    assert target(footprints=[fp1, fp2])["blocks_target_closure"] is False
+
+    fp_diff = {"complete": True, "sectors": [3], "product_ids": ["prod2"]}
+    assert target(footprints=[fp1, fp_diff])["blocks_target_closure"] is True
+
+    fp_empty = {"complete": True, "sectors": [], "product_ids": ["prod1"]}
+    assert target(footprints=[fp1, fp_empty])["blocks_target_closure"] is True
+
+
+def test_assess_nonpositive_target():
+    from cygnus.triage_forensics import assess_nonpositive_target
+
+    forensic_review = {"blocks_target_closure": False}
+    event_nonpos = {
+        "screen_events_fully_covered": True,
+        "depth_ppm": -500.0,
+        "depth_err_ppm": 100.0,
+        "fit": {"n_in": 5},
+    }
+    res = assess_nonpositive_target([event_nonpos], None, forensic_review)
+    assert res is not None
+    assert res["disposition"] == "closed_nonpositive_depth"
+    assert res["evidence"]["n_events"] == 1
+
+    assert assess_nonpositive_target([event_nonpos], None, {"blocks_target_closure": True}) is None
+    assert assess_nonpositive_target([{**event_nonpos, "depth_ppm": 500.0}], None, forensic_review) is None
+    assert assess_nonpositive_target([{**event_nonpos, "screen_events_fully_covered": False}], None, forensic_review) is None
+    assert assess_nonpositive_target([{**event_nonpos, "fit": {"n_in": 3}}], None, forensic_review) is None
+    assert assess_nonpositive_target([{**event_nonpos, "depth_err_ppm": None}], None, forensic_review) is None
+    assert assess_nonpositive_target([], None, forensic_review) is None
+
+
+def test_ztf_short_circuits_and_retries(tmp_path, monkeypatch):
+    import io
+    import time
+    import urllib.error
+    from cygnus.triage_external import query_ztf_lightcurve
+
+    res_bright = query_ztf_lightcurve(
+        10.0, 20.0, {}, tmp_path, tmag=11.0,
+        opener=lambda u: (_ for _ in ()).throw(AssertionError("should not be called")),
+    )
+    assert res_bright["state"] == "not_tested"
+    assert res_bright["coverage"] == "bright_saturation_limit"
+
+    res_floor = query_ztf_lightcurve(
+        10.0, 20.0, {"depth_ppm": 1500.0}, tmp_path, tmag=15.0,
+        opener=lambda u: (_ for _ in ()).throw(AssertionError("should not be called")),
+    )
+    assert res_floor["state"] == "not_tested"
+    assert res_floor["coverage"] == "below_precision_floor"
+
+    calls = []
+    sleeps = []
+
+    def flaky_opener(u):
+        calls.append(1)
+        if len(calls) == 1:
+            raise urllib.error.URLError("timeout")
+        return io.BytesIO(b"hjd,mag,magerr,catflags\n2460000.0,18.0,0.05,0\n")
+
+    monkeypatch.setattr(time, "sleep", lambda sec: sleeps.append(sec))
+    res_retry = query_ztf_lightcurve(10.0, 20.0, {"depth_ppm": 5000.0}, tmp_path, tmag=15.0, opener=flaky_opener)
+    assert res_retry["state"] == "passed"
+    assert len(calls) == 2
+    assert sleeps == [3.0]

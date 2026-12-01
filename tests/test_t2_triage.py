@@ -1611,9 +1611,255 @@ def test_v4_archival_ceiling_wakes_on_live_tesscut_sector_with_unchanged_spoc_db
 
     # spoc_db STILL unchanged, but MAST TESScut now reports a newly released FFI sector 99!
     tesscut_sectors.append(99)
+    # Simulate sector 99 cutout not yet returning usable photometry in TESScut (e.g. non-retryable missing data)
+    # vs. analyzed with 0 guarded repeats. Here, verify it wakes up and analyzes sector 99 via TESScut FFI LC!
+    monkeypatch.setattr(triage.triage_tesscut, "fetch_tesscut_cutout", lambda *a, **kw: {
+        "state": "passed", "archive": "MAST-TESScut", "product_id": "tesscut-s0099",
+        "url": "https://mast.stsci.edu/tesscut/api/v0.1/astrocut", "sha256": "b" * 64,
+        "retrieved_utc": "2026-12-01T00:00:00Z", "sector": 99, "path": str(archive["root"] / "dummy99.fits"),
+    })
+    (archive["root"] / "dummy99.fits").write_bytes(b"stub")
+    monkeypatch.setattr(triage.triage_tesscut, "extract_tesscut_lightcurve", lambda *a, **kw: (
+        SimpleNamespace(t=[1.0, 2.0], q=[0, 0], ok=SimpleNamespace(sum=lambda: 2), col={"PDCSAP_FLUX": [1.0, 1.0]}),
+        {"cadence_s": 1800},
+    ))
+    monkeypatch.setattr(triage, "analyze_sector", lambda path, prov, *a, **kw: _held_out_result(prov, detected=False))
     assert triage.run_batches(**archive, options=opts, workers=1, batch_size=1) == 1
     batches = _read(archive["progress_file"])["batches"]
     woken = batches[1]["targets"][0]
     assert woken["tic"] == 102
-    # Sector 99 has not been analyzed by HLSP/SPOC yet, so target unparks cleanly as t2_held_inconclusive
-    assert woken["disposition"] == "t2_held_inconclusive"
+    assert woken["disposition"] == "t2_archival_ceiling"
+    assert _read(archive["state_dir"] / "t2_triage_ledger.json")["targets"]["tic:102"]["archival_watermark"]["searched_tess_sectors"] == [1, 99]
+
+
+def test_v5_positive_event_outranks_nonpositive_in_inventory_and_revet(archive, monkeypatch, tmp_path):
+    capsule = archive["handbacks_dirs"][0] / "cloud-v5-order"
+    slug, stage = _stage(capsule, 777, slug="toi-777-01")
+    pid = _product(777, 1)
+    vet = _read(stage / "vetting/vetting.json")
+    base_ev = vet["events"][0]
+    neg_ev = dict(base_ev, label="E1", fit={"mid_bjd": MID, "duration_h": 2.0, "depth_ppm": -200.0, "depth_err_ppm": 150.0, "n_in": 12})
+    pos_ev = dict(base_ev, label="E2", fit={"mid_bjd": MID + 2.0, "duration_h": 2.0, "depth_ppm": 900.0, "depth_err_ppm": 120.0, "n_in": 12})
+    _json(stage / "vetting/vetting.json", {"events": [neg_ev, pos_ev]})
+    _json(stage / "period_aliases.json", {"candidates": [
+        {"product": pid, "event_bjd": MID, "allowed_periods_days": [PERIOD]},
+        {"product": pid, "event_bjd": MID + 2.0, "allowed_periods_days": [PERIOD]},
+    ]})
+    _json(stage / "event_census.json", [{"product": pid, "t_mid": MID}, {"product": pid, "t_mid": MID + 2.0}])
+    _json(stage / "sky_record.json", {
+        "status": "completed",
+        "targets": [{"name": "TOI-777.01", "ra_deg": 15.0, "dec_deg": -2.0, "frame": "ICRS", "epoch": "J2015.5"}],
+        "products": [{"id": pid}],
+        "checks": [{"name": "Event-time prior art", "state": "passed"},
+                   {"name": "Pointing and quality census per event", "state": "passed",
+                    "note": "2 persistent event(s), 2 clean."}],
+    })
+    _handback(capsule, [(slug, "completed", "T2")])
+    inv = triage.build_inventory(triage.discover_targets([capsule.parent]), {}, spoc_db=archive["spoc_db"])
+    tgt = next(row for row in inv if row["tic"] == 777)
+    assert tgt["best_event"]["label"] == "E2"
+    assert tgt["best_event"]["depth_ppm"] == 900.0
+
+
+def test_v5_nonpositive_closure_closes_only_when_all_events_covered_nonpositive(archive, monkeypatch, tmp_path):
+    np = pytest.importorskip("numpy")
+    capsule = archive["handbacks_dirs"][0] / "cloud-v5-nonpos"
+    slug, stage = _stage(capsule, 888, slug="toi-888-01", depth_ppm=-150.0, depth_err_ppm=100.0)
+    _handback(capsule, [(slug, "completed", "T2")])
+    t_vals = np.linspace(MID - 2.0, MID + 2.0, 1200)
+    rng = np.random.default_rng(3)
+    flux_vals = 1.0 + rng.normal(0.0, 150e-6, len(t_vals))
+    lc = SimpleNamespace(t=t_vals, q=np.zeros_like(t_vals, dtype=int), ok=np.ones_like(t_vals, dtype=bool),
+                         col={"PDCSAP_FLUX": flux_vals, "SAP_FLUX": flux_vals.copy(),
+                              "PDCSAP_FLUX_ERR": np.full_like(t_vals, 150e-6)})
+    monkeypatch.setattr(triage, "_fetch_product", lambda p, dest, cap: {"product_id": p, "archive": "MAST", "sha256": "c" * 64})
+    monkeypatch.setattr(triage, "_load_spoc", lambda dest, tgt, sec: (lc, {"cadence_s": 120}))
+
+    tgt = next(row for row in triage.build_inventory(triage.discover_targets([capsule.parent]), {}, spoc_db=archive["spoc_db"])
+               if row["tic"] == 888)
+    tgt["follow_held_out"] = False
+    out = tmp_path / "nonpos_out"; out.mkdir()
+    res = triage._triage_target(archive["root"], tgt, "v5-nonpos", out, tmp_path / "scratch",
+                                triage.Options(run_prf=False, max_held_out_sectors=0, revet_discovery=True),
+                                Event(), lambda *_: None, {})
+    assert res["target"]["tier"] == "closed"
+    assert res["disposition"] == "closed_nonpositive_depth"
+    assert res["nonpositive_closure"]["evidence"]["n_events"] == 1
+    triage._write_target(out, res)
+    assert "closed_nonpositive_depth" in (out / "REPORT.md").read_text(encoding="utf-8")
+
+    # Verify a re-vetted positive open event from Stage A+ is merged and outranks a nonpositive event.
+    capsule2 = archive["handbacks_dirs"][0] / "cloud-v5-revet-pos"
+    slug2, stage2 = _stage(capsule2, 889, slug="toi-889-01", depth_ppm=-150.0, depth_err_ppm=100.0)
+    pid2 = _product(889, 1)
+    _json(stage2 / "period_aliases.json", {"candidates": [{"product": pid2, "event_bjd": MID, "allowed_periods_days": [PERIOD]}]})
+    _json(stage2 / "event_census.json", [
+        {"product": pid2, "t_mid": MID},
+        {"product": pid2, "t_mid": MID + 1.0},
+    ])
+    _handback(capsule2, [(slug2, "completed", "T2")])
+    flux2 = flux_vals.copy()
+    flux2[np.abs(t_vals - (MID + 1.0)) <= 1.0 / 24.0] -= 0.0025
+    lc2 = SimpleNamespace(t=t_vals, q=np.zeros_like(t_vals, dtype=int), ok=np.ones_like(t_vals, dtype=bool),
+                          col={"PDCSAP_FLUX": flux2, "SAP_FLUX": flux2.copy(),
+                               "PDCSAP_FLUX_ERR": np.full_like(t_vals, 150e-6)})
+    monkeypatch.setattr(triage, "_load_spoc", lambda dest, tgt, sec: (lc2, {"cadence_s": 120}))
+    tgt2 = next(row for row in triage.build_inventory(triage.discover_targets([capsule2.parent]), {}, spoc_db=archive["spoc_db"])
+                if row["tic"] == 889)
+    tgt2["follow_held_out"] = False
+    out2 = tmp_path / "revet_pos_out"; out2.mkdir()
+    res2 = triage._triage_target(archive["root"], tgt2, "v5-revet-pos", out2, tmp_path / "scratch2",
+                                 triage.Options(run_prf=False, max_held_out_sectors=0, revet_discovery=True),
+                                 Event(), lambda *_: None, {})
+    assert res2["target"]["tier"] == "T2"
+    assert res2["disposition"] == "t2_held_inconclusive"
+    assert res2["discovery"]["best_event"]["depth_ppm"] > 0
+
+
+def test_v5_tesscut_lc_search_and_deterministic_prf_error(archive, monkeypatch, tmp_path):
+    np = pytest.importorskip("numpy")
+    fits = pytest.importorskip("astropy.io.fits")
+    monkeypatch.setattr(triage.spoc_index, "lookup_spoc_lcs", lambda *a, **kw: [])
+    monkeypatch.setattr(triage, "_query_hlsp", lambda *a, **kw: [])
+    monkeypatch.setattr(triage.triage_tesscut, "query_tesscut_sectors", lambda ra, dec, **kw: {
+        "state": "passed", "archive": "MAST-TESScut", "sectors": [1, 44], "sector_details": {},
+    })
+
+    # Build real TESScut FITS for sector 44
+    n_cad = 60
+    btjd = 2000.0 + np.arange(n_cad, dtype=float) * (1800.0 / 86400.0)
+    flux_arr = np.ones((n_cad, 11, 11), dtype=np.float32) * 100.0
+    flux_arr[:, 5, 5] += 2000.0
+    err_arr = np.ones((n_cad, 11, 11), dtype=np.float32)
+    h0 = fits.PrimaryHDU()
+    h0.header.update(TELESCOP="TESS", SECTOR=44, CAMERA=1, CCD=1, BJDREFI=2457000, TIMESYS="TDB")
+    h1 = fits.BinTableHDU.from_columns([
+        fits.Column(name="TIME", format="D", array=btjd),
+        fits.Column(name="FLUX", format="121E", dim="(11,11)", array=flux_arr),
+        fits.Column(name="FLUX_ERR", format="121E", dim="(11,11)", array=err_arr),
+        fits.Column(name="QUALITY", format="J", array=np.zeros(n_cad, dtype=int)),
+    ])
+    h2 = fits.ImageHDU(data=np.zeros((11, 11)))
+    h2.header.update(CTYPE1="RA---TAN", CTYPE2="DEC--TAN", CRVAL1=15.0, CRVAL2=-2.0, CRPIX1=6.0, CRPIX2=6.0, CDELT1=-0.0005, CDELT2=0.0005)
+    cut44 = tmp_path / "cut44.fits"
+    fits.HDUList([h0, h1, h2]).writeto(cut44)
+
+    monkeypatch.setattr(triage.triage_tesscut, "fetch_tesscut_cutout", lambda ra, dec, sec, *a, **kw: {
+        "state": "passed", "archive": "MAST-TESScut", "product_id": f"tesscut-s{int(sec):04d}",
+        "url": "https://mast.stsci.edu/tesscut/api/v0.1/astrocut", "sha256": triage.sha256_file(cut44),
+        "retrieved_utc": "2026-12-01T00:00:00Z", "sector": int(sec), "path": str(cut44),
+    })
+
+    # Verify Stage B executes TESScut FFI LC extraction and clears tesscut_unused_sectors
+    target = next(t for t in triage.build_inventory(triage.discover_targets(archive["handbacks_dirs"]),
+                  triage._parse_exofop(CSV), spoc_db=archive["spoc_db"]) if t["tic"] == 102)
+    target["follow_held_out"] = True
+    held, search = triage._stage_b(target, {"candidates": []}, tmp_path, triage.Options(purge_scratch=False, use_tesscut=True), Event())
+    assert len(held) == 1
+    assert held[0]["sector"] == 44
+    assert held[0]["source_kind"] == "tesscut_ffi"
+    assert search["tesscut_unused_sectors"] == []
+
+    # Verify deterministic ValueError in _prf_fit sets retryable=False
+    monkeypatch.setattr(triage, "_fetch_product", Mock(side_effect=OSError("no spoc tpf")))
+    gaia_csv = tmp_path / "gaia_dr3.csv"
+    gaia_csv.write_text("source_id,ra,dec,pmra,pmdec,g,separation\n111,15.0,-2.0,0,0,11.5,0\n", encoding="utf-8")
+    monkeypatch.setattr(triage, "_gaia_field", lambda tgt, vetted, out: (
+        vetted.__setitem__("gaia_neighbours", {"state": "done", "target_gaia": "111", "source_file": "gaia_dr3.csv", "neighbours": []}),
+        gaia_csv,
+    )[1])
+    monkeypatch.setattr(triage, "urlopen", lambda *a, **kw: io.BytesIO(b""))
+    monkeypatch.setattr("cygnus.throttle.wait", lambda *a: None)
+    monkeypatch.setattr("cygnus.t2_independent.gaia_quality", lambda *a, **kw: {"state": "passed"})
+    monkeypatch.setattr(triage.triage_tesscut, "extract_tesscut_prf_inputs", Mock(side_effect=ValueError("Insufficient cadences: in-event=0 (need >=4)")))
+    prf_res = triage._prf_fit(archive["root"], target, target["best_event"], tmp_path, tmp_path / "sc",
+                              triage.Options(purge_scratch=False, use_tesscut=True), Event())
+    assert prf_res["state"] == "not_tested"
+    assert prf_res["retryable"] is False
+    assert "Insufficient cadences" in prf_res["note"]
+
+
+def test_v5_capabilities_keep_parked_archival_ceiling_when_watermarked():
+    target = {"tic": 102, "slug": "toi-102-01", "identity_slugs": ["toi-102-01"],
+              "best_event": {"label": "E1", "depth_ppm": 800, "closure": None, "period_eligible": True},
+              "follow_held_out": True, "used_sectors": [1], "held_out_products": [], "inputs": {"v": "1"}}
+    opts = triage.Options(exhaustive=True, use_hlsp=True, use_tesscut=True, use_external_archives=True)
+    v5_cap = triage._triage_capabilities(target, opts)
+    assert v5_cap["discovery_revet"] == 2
+    assert v5_cap["tesscut_prf"] == 2
+    assert v5_cap["external_archives"] == 3
+    assert v5_cap["tesscut_lc"] == 1
+    assert v5_cap["nonpositive_closure"] == 1
+
+    v4_parked = {
+        "target": {"tier": "T2", "disposition": "t2_archival_ceiling"},
+        "archival_watermark": {"searched_tess_sectors": [1], "available_tess_sectors": [1]},
+        "capabilities": {**v5_cap, "discovery_revet": 1, "tesscut_prf": 1, "external_archives": 1, "tesscut_lc": 0, "nonpositive_closure": 0},
+    }
+    assert triage._triage_needs_retry(v4_parked, v5_cap) is False
+    # New sector wakes it even under v5 skip rule
+    assert triage._triage_needs_retry(v4_parked, {**v5_cap, "available_tess_sectors": [1, 99]}) is True
+
+
+def test_v5_revet_open_event_with_null_depth_blocks_target_closure(archive, monkeypatch, tmp_path):
+    np = pytest.importorskip("numpy")
+    capsule = archive["handbacks_dirs"][0] / "cloud-v5-null-open"
+    slug, stage = _stage(capsule, 901, slug="toi-901-01", depth_ppm=-4000.0, depth_err_ppm=500.0)
+    pid = _product(901, 1)
+    # Add an unmatched census row that will produce an open event with depth_ppm=None during re-vetting
+    _json(stage / "event_census.json", [
+        {"product": pid, "t_mid": MID},
+        {"product": pid, "t_mid": MID + 1.5},
+    ])
+    _handback(capsule, [(slug, "completed", "T2")])
+    tgt = next(row for row in triage.build_inventory(triage.discover_targets([capsule.parent]), {}, spoc_db=archive["spoc_db"])
+               if row["tic"] == 901)
+    tgt["follow_held_out"] = False
+
+    monkeypatch.setattr(triage.triage_revet, "revet_discovery_events", lambda *a, **kw: {
+        "schema": "cygnus.t2_discovery_revet/1",
+        "state": "passed",
+        "retryable": False,
+        "resolved_exclusions": ["screen_census_event_without_alias"],
+        "remaining_exclusions": [],
+        "revetted_events": [],
+        "open_events": [{
+            "label": "SC1",
+            "product": pid,
+            "mid_bjd": MID + 1.5,
+            "duration_h": 2.0,
+            "depth_ppm": None,
+            "depth_err_ppm": None,
+            "n_in": 0,
+            "screen_events_fully_covered": True,
+            "closure": None,
+        }],
+        "all_events_closed": False,
+        "closing_disposition": None,
+        "products": {pid: "d" * 64},
+        "errors": [],
+    })
+    out = tmp_path / "null_open_out"; out.mkdir()
+    res = triage._triage_target(archive["root"], tgt, "v5-null-open", out, tmp_path / "scratch",
+                                triage.Options(run_prf=False, max_held_out_sectors=0, revet_discovery=True),
+                                Event(), lambda *_: None, {})
+    assert res["target"]["tier"] == "T2"
+    assert res["disposition"] == "t2_held_inconclusive"
+    assert res["diagnostics"]["event_disposition"] == "closed_brightening_artifact"
+
+
+def test_v5_errored_tesscut_sector_remains_in_unused_sectors(archive, monkeypatch, tmp_path):
+    monkeypatch.setattr(triage.spoc_index, "lookup_spoc_lcs", lambda *a, **kw: [])
+    monkeypatch.setattr(triage, "_query_hlsp", lambda *a, **kw: [])
+    monkeypatch.setattr(triage.triage_tesscut, "query_tesscut_sectors", lambda ra, dec, **kw: {
+        "state": "passed", "archive": "MAST-TESScut", "sectors": [1, 55], "sector_details": {},
+    })
+    monkeypatch.setattr(triage.triage_tesscut, "fetch_tesscut_cutout", lambda *a, **kw: {
+        "state": "inconclusive", "archive": "MAST-TESScut", "error": "URLError: timeout",
+    })
+    target = next(t for t in triage.build_inventory(triage.discover_targets(archive["handbacks_dirs"]),
+                  triage._parse_exofop(CSV), spoc_db=archive["spoc_db"]) if t["tic"] == 102)
+    target["follow_held_out"] = True
+    held, search = triage._stage_b(target, {"candidates": []}, tmp_path, triage.Options(use_tesscut=True), Event())
+    assert len(held) == 1 and "error" in held[0]
+    assert search["tesscut_unused_sectors"] == [55]

@@ -271,3 +271,290 @@ def test_compare_external_ephemerides_rejects_negative_errors_and_uses_source_du
     }
     res_wide = timing.compare_external_ephemerides(events, exofop_target_receipt=wide_dur_receipt)
     assert res_wide["comparisons"][0]["state"] == "consistent_within_3sigma"
+
+
+def _create_synthetic_tesscut_fits(
+    tmp_path,
+    *,
+    sector=96,
+    telescop="TESS",
+    camera=1,
+    ccd=1,
+    bjdrefi=2457000,
+    timesys="TDB",
+    n_cad=60,
+    size=15,
+    inject_transit=True,
+    transit_depth=0.01,
+):
+    hdu_primary = fits.PrimaryHDU()
+    hdu_primary.header["TELESCOP"] = telescop
+    hdu_primary.header["SECTOR"] = sector
+    hdu_primary.header["CAMERA"] = camera
+    hdu_primary.header["CCD"] = ccd
+    hdu_primary.header["BJDREFI"] = bjdrefi
+    hdu_primary.header["TIMESYS"] = timesys
+
+    btjd = 1500.0 + np.arange(n_cad, dtype=float) * (1800.0 / 86400.0)
+    flux_arr = np.ones((n_cad, size, size), dtype=np.float32) * 100.0
+    flux_arr[:, size // 2, size // 2] += 5000.0
+
+    if inject_transit:
+        in_evt = (np.arange(n_cad) >= n_cad // 3) & (np.arange(n_cad) <= 2 * n_cad // 3)
+        flux_arr[in_evt, size // 2, size // 2] -= transit_depth * 5000.0
+
+    err_arr = 1.0 * np.ones((n_cad, size, size), dtype=np.float32)
+    col_time = fits.Column(name="TIME", format="D", array=btjd)
+    col_flux = fits.Column(name="FLUX", format=f"{size*size}E", dim=f"({size},{size})", array=flux_arr)
+    col_err = fits.Column(name="FLUX_ERR", format=f"{size*size}E", dim=f"({size},{size})", array=err_arr)
+    col_qual = fits.Column(name="QUALITY", format="J", array=np.zeros(n_cad, dtype=int))
+    hdu_tpf = fits.BinTableHDU.from_columns([col_time, col_flux, col_err, col_qual])
+    hdu_tpf.header["EXTNAME"] = "LIGHTCURVE"
+    hdu_tpf.header["BJDREFI"] = bjdrefi
+    hdu_tpf.header["TIMESYS"] = timesys
+
+    hdu_wcs = fits.ImageHDU(data=np.zeros((size, size)))
+    hdu_wcs.header["EXTNAME"] = "WCS"
+    hdu_wcs.header["CTYPE1"] = "RA---TAN"
+    hdu_wcs.header["CTYPE2"] = "DEC--TAN"
+    hdu_wcs.header["CRVAL1"] = 24.174
+    hdu_wcs.header["CRVAL2"] = -64.876
+    hdu_wcs.header["CRPIX1"] = float(size // 2 + 1)
+    hdu_wcs.header["CRPIX2"] = float(size // 2 + 1)
+    hdu_wcs.header["CDELT1"] = -0.0002778
+    hdu_wcs.header["CDELT2"] = 0.0002778
+
+    hdul = fits.HDUList([hdu_primary, hdu_tpf, hdu_wcs])
+    fpath = tmp_path / f"test_tesscut_s{sector}.fits"
+    hdul.writeto(fpath, overwrite=True)
+    return fpath
+
+
+def test_extract_tesscut_lightcurve_clean_transit(tmp_path):
+    fpath = _create_synthetic_tesscut_fits(tmp_path, sector=96, n_cad=60, size=15, inject_transit=True)
+    target = {"ra_deg": 24.174, "dec_deg": -64.876}
+    res_obj, meta = tesscut.extract_tesscut_lightcurve(fpath, target, 96, provenance={"product_id": "test-prod", "sha256": "abc"})
+
+    assert res_obj.pipeline == "TESScut-FFI"
+    assert meta["SECTOR"] == 96
+    assert meta["product_id"] == "test-prod"
+    assert "SAP_FLUX" in res_obj.col
+    assert "PDCSAP_FLUX" in res_obj.col
+    assert "SAP_BKG" in res_obj.col
+    assert "PDCSAP_FLUX_ERR" in res_obj.col
+    assert abs(meta["cadence_s"] - 1800.0) < 1.0
+
+
+def test_extract_tesscut_lightcurve_rejections(tmp_path):
+    fpath = _create_synthetic_tesscut_fits(tmp_path, sector=96)
+    with fits.open(fpath, mode="update") as hdul:
+        hdul[0].header["TELESCOP"] = "KEPLER"
+        hdul.flush()
+    with pytest.raises(ValueError, match="Unexpected TELESCOP"):
+        tesscut.extract_tesscut_lightcurve(fpath, {"ra_deg": 24.174, "dec_deg": -64.876}, 96)
+
+    fpath = _create_synthetic_tesscut_fits(tmp_path, sector=96)
+    with pytest.raises(ValueError, match="Sector mismatch"):
+        tesscut.extract_tesscut_lightcurve(fpath, {"ra_deg": 24.174, "dec_deg": -64.876}, 97)
+
+    fpath_short = _create_synthetic_tesscut_fits(tmp_path, sector=96, n_cad=20)
+    with pytest.raises(ValueError, match="Insufficient good cadences"):
+        tesscut.extract_tesscut_lightcurve(fpath_short, {"ra_deg": 24.174, "dec_deg": -64.876}, 96)
+
+    fpath = _create_synthetic_tesscut_fits(tmp_path, sector=96, size=11)
+    with pytest.raises(ValueError, match="outside cutout bounds"):
+        tesscut.extract_tesscut_lightcurve(fpath, {"ra_deg": 30.0, "dec_deg": 0.0}, 96)
+
+    # CHECK-01/02 caveat: None CAMERA/CCD and malformed WCS raise clean ValueError
+    with fits.open(fpath, mode="update") as hdul:
+        hdul[0].header["CAMERA"] = None
+        hdul.flush()
+    with pytest.raises(ValueError, match="Invalid CAMERA/CCD"):
+        tesscut.extract_tesscut_lightcurve(fpath, {"ra_deg": 24.174, "dec_deg": -64.876}, 96)
+
+    fpath_wcs = _create_synthetic_tesscut_fits(tmp_path, sector=96, size=11)
+    with fits.open(fpath_wcs, mode="update") as hdul:
+        hdul[2].header["CTYPE1"] = "INVALID"
+        hdul[2].header["CTYPE2"] = "INVALID"
+        hdul.flush()
+    with pytest.raises(ValueError, match="Invalid TESScut WCS header"):
+        tesscut.extract_tesscut_lightcurve(fpath_wcs, {"ra_deg": 24.174, "dec_deg": -64.876}, 96)
+
+
+def test_extract_tesscut_lightcurve_masks_single_nan_in_aperture(tmp_path):
+    fpath = _create_synthetic_tesscut_fits(tmp_path, sector=96, n_cad=60, size=11, inject_transit=False)
+    with fits.open(fpath, mode="update") as hdul:
+        flux = hdul[1].data["FLUX"].copy()
+        flux[10, 5, 5] = np.nan
+        hdul[1].data["FLUX"] = flux
+        hdul.flush()
+
+    res_obj, _meta = tesscut.extract_tesscut_lightcurve(fpath, {"ra_deg": 24.174, "dec_deg": -64.876}, 96)
+    assert bool(res_obj.ok[10]) is False
+    assert np.isnan(res_obj.col["SAP_FLUX"][10])
+    assert np.all(res_obj.ok[:10]) and np.all(res_obj.ok[11:])
+
+
+def test_external_ztf_and_asassn_null_depth_and_http_error_no_retry(tmp_path, monkeypatch):
+    import time
+    import urllib.error
+
+    # CHECK-14: depth_ppm=None and event=None do not raise TypeError/AttributeError
+    ztf_csv = "hjd,mag,magerr,catflags\n2460000.0,15.0,0.01,0\n"
+    for evt in ({"depth_ppm": None}, None):
+        res_z = external.query_ztf_lightcurve(
+            10.0, 20.0, evt, tmp_path / f"z_{id(evt)}", tmag=15.0,
+            opener=lambda u: io.BytesIO(ztf_csv.encode("utf-8")),
+        )
+        assert res_z["state"] == "passed"
+        assert res_z["meaningful_precision"] is False
+
+        res_a = external.query_asassn_check(
+            10.0, 20.0, 12.0, evt, vizier_querier=lambda *a, **kw: [],
+        )
+        assert res_a["state"] == "passed"
+        assert res_a["meaningful_precision"] is False
+
+    # CHECK-15: HTTP 404/400 fails on attempt 1 without sleeping or retrying
+    attempts = []
+    sleeps = []
+    monkeypatch.setattr(time, "sleep", lambda sec: sleeps.append(sec))
+
+    def http_404_opener(url):
+        attempts.append(url)
+        raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+
+    res_404 = external.query_ztf_lightcurve(
+        10.0, 20.0, {"depth_ppm": 5000.0}, tmp_path / "http404", tmag=15.0, opener=http_404_opener,
+    )
+    assert res_404["state"] == "inconclusive"
+    assert "HTTPError" in res_404["error"]
+    assert len(attempts) == 1
+    assert sleeps == []
+
+
+def test_exoclock_retry_on_timeout_and_http_error_no_retry(tmp_path, monkeypatch):
+    import time
+    import urllib.error
+
+    sleeps = []
+    monkeypatch.setattr(time, "sleep", lambda sec: sleeps.append(sec))
+
+    attempts = []
+
+    def flaky_exoclock_opener(url):
+        attempts.append(url)
+        if len(attempts) == 1:
+            raise TimeoutError("timed out")
+        return io.BytesIO(json.dumps({
+            "TOI-2648.01": {
+                "name": "TOI-2648.01",
+                "t0_bjd_tdb": 2458356.866,
+                "t0_unc": 0.001,
+                "period_days": 4.77669,
+                "period_unc": 0.001,
+                "total_observations": 15,
+            }
+        }).encode("utf-8"))
+
+    res = external.query_exoclock("TOI-2648.01", tmp_path / "retry_ok", opener=flaky_exoclock_opener)
+    assert res["state"] == "passed"
+    assert res["matched"] is True
+    assert len(attempts) == 2
+    assert sleeps == [2.0]
+
+    sleeps.clear()
+    http_attempts = []
+
+    def http_500_opener(url):
+        http_attempts.append(url)
+        raise urllib.error.HTTPError(url, 500, "Server Error", {}, None)
+
+    res_err = external.query_exoclock("TOI-2648.01", tmp_path / "http_err", opener=http_500_opener)
+    assert res_err["state"] == "inconclusive"
+    assert "HTTPError" in res_err["error"]
+    assert len(http_attempts) == 1
+    assert sleeps == []
+
+
+def test_exofop_retry_on_json_decode_error_and_http_error_no_retry(tmp_path, monkeypatch):
+    import time
+    import urllib.error
+
+    sleeps = []
+    monkeypatch.setattr(time, "sleep", lambda sec: sleeps.append(sec))
+
+    attempts = []
+    valid_payload = {
+        "basic_info": {"tic_id": "231833236"},
+        "coordinates": {},
+        "tois": [],
+        "planet_parameters": [
+            {"prov": "toi", "prov_title": "TOIs (TESS Project)"},
+            {"name": "TIC 231833236.01", "epoch": "2460157.43", "epoch_e": "0.001", "per": "4.773", "per_e": "0.0004", "dep_p": "11156.0", "dur": "1.7"},
+        ],
+        "time_series": [],
+        "files": [],
+    }
+
+    def flaky_exofop_opener(url):
+        attempts.append(url)
+        if len(attempts) == 1:
+            return io.BytesIO(b"")
+        return io.BytesIO(json.dumps(valid_payload).encode("utf-8"))
+
+    res = external.query_exofop_target(231833236, tmp_path / "exofop_retry", opener=flaky_exofop_opener)
+    assert res["state"] == "passed"
+    assert len(res["data"]["planet_parameters"]) == 1
+    assert len(attempts) == 2
+    assert sleeps == [2.0]
+
+    sleeps.clear()
+    http_attempts = []
+
+    def http_403_opener(url):
+        http_attempts.append(url)
+        raise urllib.error.HTTPError(url, 403, "Forbidden", {}, None)
+
+    res_err = external.query_exofop_target(231833236, tmp_path / "exofop_http", opener=http_403_opener)
+    assert res_err["state"] == "inconclusive"
+    assert "HTTPError" in res_err["error"]
+    assert len(http_attempts) == 1
+    assert sleeps == []
+
+
+def test_ztf_per_filter_scatter_ppm_avoids_multiband_color_offset(tmp_path):
+    rows_lines = ["hjd,mag,magerr,catflags,filtercode"]
+    for i in range(15):
+        rows_lines.append(f"{2459000.0 + i * 0.1},13.4,0.01,0,zg")
+    for i in range(15):
+        rows_lines.append(f"{2459002.0 + i * 0.1},13.0,0.01,0,zr")
+    ztf_csv = "\n".join(rows_lines).encode("utf-8")
+
+    res = external.query_ztf_lightcurve(
+        24.17, 45.0, {"depth_ppm": 5000.0}, tmp_path / "ztf_multiband",
+        tmag=13.2, opener=lambda u: io.BytesIO(ztf_csv),
+    )
+    assert res["state"] == "passed"
+    assert res["n_obs"] == 30
+    assert res["scatter_ppm"] == pytest.approx(0.0, abs=1e-6)
+    assert res["meaningful_precision"] is True
+
+
+def test_triage_capabilities_external_archives_v3():
+    from cygnus import t2_triage
+
+    target = {
+        "tic": 102,
+        "slug": "toi-102-01",
+        "identity_slugs": ["toi-102-01"],
+        "best_event": {"label": "E1", "depth_ppm": 5000, "closure": None, "period_eligible": True},
+        "follow_held_out": True,
+        "used_sectors": [1],
+        "held_out_products": [],
+        "inputs": {"v": "1"},
+    }
+    opts = t2_triage.Options(exhaustive=True, use_hlsp=True, use_tesscut=True, use_external_archives=True)
+    cap = t2_triage._triage_capabilities(target, opts)
+    assert cap["external_archives"] == 3
+    assert cap["archival_ceiling"] == 1
