@@ -105,7 +105,7 @@ def test_default_config_targets_github_and_shard_1_of_2(cells):
     ('TRIAGE_MAX_BATCHES', -1),
     ('TRIAGE_WORKERS', 17),
     ('TRIAGE_RUN_PRF', 'yes'),
-    ('TRIAGE_MAX_HELD_OUT_SECTORS', 5),
+    ('TRIAGE_MAX_HELD_OUT_SECTORS', 61),
     ('TRIAGE_STATE_REL', 'colab_runs/../escape'),
     ('TRIAGE_HANDBACKS_RELS', ['../escape']),
 ])
@@ -113,6 +113,23 @@ def test_validate_config_rejects_invalid_values(cells, key, value):
     mode = 't2_triage' if key.startswith('TRIAGE_') else 'sweep'
     with pytest.raises(ValueError, match=key):
         cells[1]['validate_config'](cells[1]['CONFIG'] | {'MODE': mode, key: value})
+
+
+def test_triage_config_defaults_and_validation(cells):
+    config = cells[1]['CONFIG']
+    assert config['TRIAGE_MAX_HELD_OUT_SECTORS'] == 12
+    assert config['TRIAGE_SPOC_LAST_SECTOR'] == 108
+
+    validate = cells[1]['validate_config']
+    triage_cfg = config | {'MODE': 't2_triage'}
+    assert validate(triage_cfg | {'TRIAGE_MAX_HELD_OUT_SECTORS': 12})['TRIAGE_MAX_HELD_OUT_SECTORS'] == 12
+    assert validate(triage_cfg | {'TRIAGE_MAX_HELD_OUT_SECTORS': 60})['TRIAGE_MAX_HELD_OUT_SECTORS'] == 60
+
+    with pytest.raises(ValueError, match='TRIAGE_MAX_HELD_OUT_SECTORS'):
+        validate(triage_cfg | {'TRIAGE_MAX_HELD_OUT_SECTORS': 61})
+    with pytest.raises(ValueError, match='TRIAGE_MAX_HELD_OUT_SECTORS'):
+        validate(triage_cfg | {'TRIAGE_MAX_HELD_OUT_SECTORS': -1})
+
 
 
 @pytest.mark.parametrize(('mode', 'unused'), [

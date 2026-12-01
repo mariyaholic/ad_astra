@@ -542,3 +542,63 @@ def test_ztf_short_circuits_and_retries(tmp_path, monkeypatch):
     assert res_retry["state"] == "passed"
     assert len(calls) == 2
     assert sleeps == [3.0]
+
+
+def test_footprint_deduplication_ignores_neighbor_spoc_lc_when_tic_given():
+    target_lc = "tess2020000000000-s0001-0000000000000101-0001-s_lc.fits"
+    fp1 = {
+        "complete": True,
+        "sectors": [1],
+        "product_ids": [target_lc, "tess2020000000000-s0001-0000000000000999-0001-s_lc.fits"],
+    }
+    fp2 = {
+        "complete": True,
+        "sectors": [1],
+        "product_ids": [target_lc, "tess2020000000000-s0001-0000000000000888-0001-s_lc.fits"],
+    }
+
+    # With tic=101, neighbor-TIC SPOC _lc.fits files are excluded from signature comparison
+    dedup = target(footprints=[fp1, fp2], tic=101)
+    assert dedup["blocks_target_closure"] is False
+    assert "multiple_or_missing_handback_footprints" not in dedup["blockers"]
+
+    # Without tic, identical behavior to legacy: differing neighbor files still block
+    legacy = target(footprints=[fp1, fp2])
+    assert legacy["blocks_target_closure"] is True
+    assert "multiple_or_missing_handback_footprints" in legacy["blockers"]
+
+    # Differing target-TIC products still block
+    fp_diff_target = {
+        "complete": True,
+        "sectors": [1],
+        "product_ids": ["tess2020000000000-s0001-0000000000000101-0002-s_lc.fits"],
+    }
+    diff_tgt = target(footprints=[fp1, fp_diff_target], tic=101)
+    assert diff_tgt["blocks_target_closure"] is True
+    assert "multiple_or_missing_handback_footprints" in diff_tgt["blockers"]
+
+    # Differing non-_lc.fits product (e.g., _tp.fits) still blocks
+    fp_diff_tp = {
+        "complete": True,
+        "sectors": [1],
+        "product_ids": [target_lc, "tess2020000000000-s0001-0000000000000999-0001-s_tp.fits"],
+    }
+    assert target(footprints=[fp1, fp_diff_tp], tic=101)["blocks_target_closure"] is True
+
+    # Differing sectors still block
+    fp_diff_sec = {"complete": True, "sectors": [2], "product_ids": [target_lc]}
+    assert target(footprints=[fp1, fp_diff_sec], tic=101)["blocks_target_closure"] is True
+
+    # Incomplete footprint still emits both incomplete and multiple blockers
+    fp_incomplete = {"complete": False, "sectors": [1], "product_ids": [target_lc]}
+    inc = target(footprints=[fp1, fp_incomplete], tic=101)
+    assert inc["blocks_target_closure"] is True
+    assert "incomplete_discovery_footprint" in inc["blockers"]
+    assert "multiple_or_missing_handback_footprints" in inc["blockers"]
+
+    # Non-SPOC product matching loose pattern and zeroed-TIC SPOC LC must NOT be filtered (CHECK-08)
+    fp_custom = {"complete": True, "sectors": [1], "product_ids": [target_lc, "custom-s0001-0000000000000999-v1_lc.fits"]}
+    assert target(footprints=[fp1, fp_custom], tic=101)["blocks_target_closure"] is True
+    fp_zero_tic = {"complete": True, "sectors": [1], "product_ids": [target_lc, "tess2020000000000-s0001-0000000000000000-0001-s_lc.fits"]}
+    assert target(footprints=[fp1, fp_zero_tic], tic=101)["blocks_target_closure"] is True
+    assert target(footprints=[fp1, fp2], tic=True)["blocks_target_closure"] is True

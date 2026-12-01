@@ -466,11 +466,11 @@ def test_exoclock_retry_on_timeout_and_http_error_no_retry(tmp_path, monkeypatch
     sleeps.clear()
     http_attempts = []
 
-    def http_500_opener(url):
+    def http_404_opener(url):
         http_attempts.append(url)
-        raise urllib.error.HTTPError(url, 500, "Server Error", {}, None)
+        raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
 
-    res_err = external.query_exoclock("TOI-2648.01", tmp_path / "http_err", opener=http_500_opener)
+    res_err = external.query_exoclock("TOI-2648.01", tmp_path / "http_err", opener=http_404_opener)
     assert res_err["state"] == "inconclusive"
     assert "HTTPError" in res_err["error"]
     assert len(http_attempts) == 1
@@ -556,5 +556,92 @@ def test_triage_capabilities_external_archives_v3():
     }
     opts = t2_triage.Options(exhaustive=True, use_hlsp=True, use_tesscut=True, use_external_archives=True)
     cap = t2_triage._triage_capabilities(target, opts)
-    assert cap["external_archives"] == 3
+    assert cap["external_archives"] == 4
     assert cap["archival_ceiling"] == 1
+
+
+@pytest.mark.parametrize("status_code", [429, 503])
+def test_external_transient_http_errors_retry_once(tmp_path, monkeypatch, status_code):
+    import time
+    import urllib.error
+
+    sleeps = []
+    monkeypatch.setattr(time, "sleep", lambda sec: sleeps.append(sec))
+
+    # ExoFOP
+    exofop_attempts = []
+    valid_exofop = {
+        "basic_info": {"tic_id": "231833236"}, "coordinates": {}, "tois": [],
+        "planet_parameters": [], "time_series": [], "files": [],
+    }
+
+    def exofop_opener(url):
+        exofop_attempts.append(url)
+        if len(exofop_attempts) == 1:
+            raise urllib.error.HTTPError(url, status_code, "Transient", {}, None)
+        return io.BytesIO(json.dumps(valid_exofop).encode("utf-8"))
+
+    res_fop = external.query_exofop_target(231833236, tmp_path / f"fop_{status_code}", opener=exofop_opener)
+    assert res_fop["state"] == "passed"
+    assert len(exofop_attempts) == 2
+    assert sleeps == [2.0]
+
+    # ExoClock
+    sleeps.clear()
+    exoclock_attempts = []
+
+    def exoclock_opener(url):
+        exoclock_attempts.append(url)
+        if len(exoclock_attempts) == 1:
+            raise urllib.error.HTTPError(url, status_code, "Transient", {}, None)
+        return io.BytesIO(json.dumps({"TOI-2648.01": {"name": "TOI-2648.01"}}).encode("utf-8"))
+
+    res_clk = external.query_exoclock("TOI-2648.01", tmp_path / f"clk_{status_code}", opener=exoclock_opener)
+    assert res_clk["state"] == "passed"
+    assert len(exoclock_attempts) == 2
+    assert sleeps == [2.0]
+
+    # ZTF
+    sleeps.clear()
+    ztf_attempts = []
+
+    def ztf_opener(url):
+        ztf_attempts.append(url)
+        if len(ztf_attempts) == 1:
+            raise urllib.error.HTTPError(url, status_code, "Transient", {}, None)
+        return io.BytesIO(b"hjd,mag,magerr,catflags\n2460000.0,15.0,0.01,0\n")
+
+    res_ztf = external.query_ztf_lightcurve(
+        10.0, 20.0, {"depth_ppm": 5000.0}, tmp_path / f"ztf_{status_code}", tmag=15.0, opener=ztf_opener,
+    )
+    assert res_ztf["state"] == "passed"
+    assert len(ztf_attempts) == 2
+    assert sleeps == [3.0]
+
+
+@pytest.mark.parametrize("status_code", [400, 404])
+def test_external_non_transient_http_errors_fail_without_retry(tmp_path, monkeypatch, status_code):
+    import time
+    import urllib.error
+
+    sleeps = []
+    monkeypatch.setattr(time, "sleep", lambda sec: sleeps.append(sec))
+
+    for label, fn in (
+        ("fop", lambda op: external.query_exofop_target(231833236, tmp_path / f"fop_{status_code}", opener=op)),
+        ("clk", lambda op: external.query_exoclock("TOI-2648.01", tmp_path / f"clk_{status_code}", opener=op)),
+        ("ztf", lambda op: external.query_ztf_lightcurve(
+            10.0, 20.0, {"depth_ppm": 5000.0}, tmp_path / f"ztf_{status_code}", tmag=15.0, opener=op,
+        )),
+    ):
+        attempts = []
+
+        def opener(url, _attempts=attempts):
+            _attempts.append(url)
+            raise urllib.error.HTTPError(url, status_code, "Client Error", {}, None)
+
+        res = fn(opener)
+        assert res["state"] == "inconclusive", label
+        assert "HTTPError" in res["error"], label
+        assert len(attempts) == 1, label
+        assert sleeps == [], label

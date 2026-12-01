@@ -25,6 +25,7 @@ ZTF_URL = "https://irsa.ipac.caltech.edu/cgi-bin/ZTF/nph_light_curves"
 
 _EXOCLOCK_LOCK = threading.Lock()
 _ZTF_LOCK = threading.Lock()
+_TRANSIENT_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
 
 
 def _finite(val):
@@ -114,8 +115,11 @@ def query_exofop_target(tic, cache_dir, *, max_age_hours=24, opener=None):
                     raise ValueError("ExoFOP response exceeds 4 MiB byte cap")
                 payload = json.loads(raw.decode("utf-8"))
                 break
-            except urllib.error.HTTPError:
-                raise
+            except urllib.error.HTTPError as exc:
+                if exc.code in _TRANSIENT_HTTP_STATUSES and attempt == 0:
+                    time.sleep(2.0)
+                else:
+                    raise
             except (TimeoutError, urllib.error.URLError, json.JSONDecodeError):
                 if attempt == 0:
                     time.sleep(2.0)
@@ -225,8 +229,11 @@ def query_exoclock(target, cache_dir, *, max_age_hours=24, opener=None):
                         with fetch_fn(EXOCLOCK_URL) as r:
                             raw = r.read(16 * 1024 * 1024 + 1)
                         break
-                    except urllib.error.HTTPError:
-                        raise
+                    except urllib.error.HTTPError as exc:
+                        if exc.code in _TRANSIENT_HTTP_STATUSES and attempt == 0:
+                            time.sleep(2.0)
+                        else:
+                            raise
                     except (TimeoutError, urllib.error.URLError):
                         if attempt == 0:
                             time.sleep(2.0)
@@ -371,8 +378,11 @@ def query_ztf_lightcurve(ra_deg, dec_deg, event, cache_dir, *, radius_arcsec=3.0
                         with fetch_fn(url) as r:
                             raw_csv = r.read(8 * 1024 * 1024 + 1)
                         break
-                    except urllib.error.HTTPError:
-                        raise
+                    except urllib.error.HTTPError as exc:
+                        if exc.code in _TRANSIENT_HTTP_STATUSES and attempt == 0:
+                            time.sleep(3.0)
+                        else:
+                            raise
                     except (TimeoutError, urllib.error.URLError):
                         if attempt == 0:
                             time.sleep(3.0)

@@ -799,7 +799,10 @@ def test_triage_capability_migration_and_selective_requeue():
     stamp = triage._triage_capabilities(no_follow, full)
     assert stamp["hlsp"] is False and stamp["held_out_sectors"] == 0
     assert triage._triage_capabilities({**target, "tic": None}, full)["hlsp"] is False
-    assert triage._triage_capabilities({**target, "best_event": None}, full)["prf"] is False
+    assert triage._triage_capabilities({**target, "best_event": None}, triage.Options(
+        run_prf=True, max_held_out_sectors=2, use_hlsp=True, revet_discovery=False,
+    ))["prf"] is False
+    assert triage._triage_capabilities({**target, "best_event": {"closure": "closed_gap_artifact"}}, full)["prf"] is False
 
 
 def test_triage_retry_preserves_legacy_receipts_and_migrates_alias(archive, monkeypatch):
@@ -1785,9 +1788,9 @@ def test_v5_capabilities_keep_parked_archival_ceiling_when_watermarked():
               "follow_held_out": True, "used_sectors": [1], "held_out_products": [], "inputs": {"v": "1"}}
     opts = triage.Options(exhaustive=True, use_hlsp=True, use_tesscut=True, use_external_archives=True)
     v5_cap = triage._triage_capabilities(target, opts)
-    assert v5_cap["discovery_revet"] == 2
+    assert v5_cap["discovery_revet"] == 3
     assert v5_cap["tesscut_prf"] == 2
-    assert v5_cap["external_archives"] == 3
+    assert v5_cap["external_archives"] == 4
     assert v5_cap["tesscut_lc"] == 1
     assert v5_cap["nonpositive_closure"] == 1
 
@@ -1863,3 +1866,222 @@ def test_v5_errored_tesscut_sector_remains_in_unused_sectors(archive, monkeypatc
     held, search = triage._stage_b(target, {"candidates": []}, tmp_path, triage.Options(use_tesscut=True), Event())
     assert len(held) == 1 and "error" in held[0]
     assert search["tesscut_unused_sectors"] == [55]
+
+
+def test_v5_pre_revet_capabilities_enable_stage_b_and_external_for_missing_or_nonpositive_events():
+    opts = triage.Options(exhaustive=True, use_hlsp=True, use_tesscut=True, use_external_archives=True,
+                          revet_discovery=True, max_held_out_sectors=12)
+    for best_event in (None, {"label": "E1", "depth_ppm": -250.0, "closure": None, "period_eligible": False}):
+        target = {
+            "tic": 201, "slug": "toi-201-01", "identity_slugs": ["toi-201-01"],
+            "best_event": best_event, "follow_held_out": True,
+            "used_sectors": [1], "held_out_products": [], "inputs": {"v": "1"},
+            "discovery_footprint_complete": True,
+        }
+        cap = triage._triage_capabilities(target, opts)
+        assert cap["external_archives"] == 4
+        assert cap["held_out_sectors"] == 12
+        assert cap["tesscut_lc"] == 1
+        assert cap["prf"] == 2
+        assert cap["tesscut_prf"] == 2
+        assert cap["prf_broad"] is True
+        assert cap["known_ephemeris_v2"] is True
+        assert cap["archival_ceiling"] == 1
+        assert cap["discovery_revet"] == 3
+
+        # Legacy held_inconclusive entry (pre-Round 3) gets requeued under the new stamp
+        old_held = {
+            "target": {"tier": "T2", "disposition": "t2_held_inconclusive"},
+            "capabilities": {**cap, "discovery_revet": 2, "external_archives": 0, "held_out_sectors": 0,
+                             "tesscut_lc": 0, "prf": False, "tesscut_prf": 0, "archival_ceiling": 0},
+        }
+        assert triage._triage_needs_retry(old_held, cap) is True
+
+        # Parked archival ceiling with no new sectors remains skipped
+        parked = {
+            "target": {"tier": "T2", "disposition": "t2_archival_ceiling"},
+            "archival_watermark": {"searched_tess_sectors": [1], "available_tess_sectors": [1]},
+            "capabilities": {**cap, "discovery_revet": 2, "external_archives": 3, "archival_ceiling": 1},
+        }
+        assert triage._triage_needs_retry(parked, cap) is False
+
+    # When revet_discovery=False, missing/nonpositive events stay ineligible
+    no_revet = triage.Options(exhaustive=True, use_hlsp=True, use_tesscut=True, use_external_archives=True,
+                              revet_discovery=False, max_held_out_sectors=12)
+    cap_no_revet = triage._triage_capabilities({
+        "tic": 201, "slug": "toi-201-01", "identity_slugs": ["toi-201-01"],
+        "best_event": None, "follow_held_out": True, "used_sectors": [1], "held_out_products": [], "inputs": {"v": "1"},
+    }, no_revet)
+    assert cap_no_revet["external_archives"] == 0
+    assert cap_no_revet["held_out_sectors"] == 0
+    assert cap_no_revet["prf"] is False
+    assert cap_no_revet["archival_ceiling"] == 0
+
+    # Closed event stays ineligible even with revet_discovery=True
+    cap_closed = triage._triage_capabilities({
+        "tic": 201, "slug": "toi-201-01", "identity_slugs": ["toi-201-01"],
+        "best_event": {"label": "E1", "depth_ppm": 500.0, "closure": "closed_gap_artifact"},
+        "follow_held_out": True, "used_sectors": [1], "held_out_products": [], "inputs": {"v": "1"},
+    }, opts)
+    assert cap_closed["external_archives"] == 0
+    assert cap_closed["held_out_sectors"] == 0
+    assert cap_closed["prf"] is False
+    assert cap_closed["archival_ceiling"] == 0
+
+
+def test_v5_period_ineligible_event_triggers_revet_and_exhaustive_stage_b(archive, monkeypatch, tmp_path):
+    capsule = archive["handbacks_dirs"][0] / "cloud-a"
+    slug, stage = _stage(capsule, 106, slug="toi-106-01", checks={triage.CHECKS["gap"]: ["failed", "Gap edge"]})
+    _handback(capsule, [(slug, "completed", "T2")])
+    target = next(t for t in triage.build_inventory(triage.discover_targets(archive["handbacks_dirs"]),
+                  triage._parse_exofop(CSV), spoc_db=archive["spoc_db"]) if t["tic"] == 106)
+    assert target["best_event"]["period_eligible"] is False
+    target["follow_held_out"] = True
+
+    # Non-exhaustive run preserves discovery_artifact_warning without searching held-out sectors
+    held_non_ex, search_non_ex = triage._stage_b(target, {"candidates": []}, tmp_path, triage.Options(exhaustive=False), Event())
+    assert held_non_ex == [] and search_non_ex["reason"] == "discovery_artifact_warning"
+
+    # Exhaustive run searches held-out sectors period-blind, runs Stage A+, blocks closed_prf_blend, and parks at ceiling
+    revet_calls = []
+
+    def fake_revet(tgt, stage_dir, *, lc_loader, stop=None):
+        revet_calls.append(tgt["tic"])
+        return {
+            "schema": "cygnus.t2_discovery_revet/1", "state": "passed", "retryable": False,
+            "resolved_exclusions": [], "remaining_exclusions": [],
+            "revetted_events": [], "open_events": [],
+            "all_events_closed": False, "closing_disposition": None,
+            "products": {_product(106, 1): "a" * 64}, "errors": [],
+        }
+
+    seen_aliases = []
+
+    def fake_analyze(path, prov, tgt, al, *a, **kw):
+        seen_aliases.append(al)
+        return _held_out_result(prov, detected=False)
+
+    monkeypatch.setattr(triage.triage_revet, "revet_discovery_events", fake_revet)
+    monkeypatch.setattr(triage, "_fetch_product", lambda pid, path, cap: {"product_id": pid, "archive": "MAST", "sha256": "a" * 64})
+    monkeypatch.setattr(triage, "analyze_sector", fake_analyze)
+    prf = _prf_result(target["name"], "Gaia DR3 11")
+    prf["neighbor_association"] = {"state": "passed"}
+    prf["neighbor_flux_budget"] = {"state": "passed"}
+    monkeypatch.setattr(triage, "_prf_fit", lambda *a, **kw: prf)
+    monkeypatch.setattr(triage.triage_tesscut, "query_tesscut_sectors", lambda ra, dec, **kw: {
+        "state": "passed", "archive": "MAST-TESScut", "sectors": [1, 3], "sector_details": {},
+    })
+    monkeypatch.setattr(triage.triage_external, "run_external_archive_checks", lambda *a, **kw: {
+        "exofop_target": {"state": "passed", "data": {"planet_parameters": []}},
+        "exoclock": {"state": "passed", "matched": False},
+        "ztf": {"state": "not_tested", "coverage": "outside_footprint"},
+        "asassn": {"state": "passed", "meaningful_precision": False, "variable_matches": []},
+        "searched_archives": ["ExoFOP-TESS", "ExoClock", "IRSA-ZTF", "ASAS-SN"],
+        "meaningful_ground_coverage": False,
+        "archive_errors": [],
+    })
+    out = tmp_path / "out_period_blind"; out.mkdir()
+    res = triage._triage_target(
+        archive["root"], target, "v5-period-blind", out, tmp_path / "scratch",
+        triage.Options(exhaustive=True, revet_discovery=True, run_prf=True, use_hlsp=True,
+                       use_tesscut=True, use_external_archives=True, max_held_out_sectors=12),
+        Event(), lambda *_: None, {},
+    )
+    assert revet_calls == [106]
+    assert seen_aliases == [{"candidates": []}]
+    assert res["discovery"]["best_event"]["period_eligible"] is False
+    assert res["diagnostics"]["event_alias_count"] == 0
+    assert res["diagnostics"]["guarded_repeat"] is False
+    assert res["diagnostics"]["attempted_sectors"] == 1
+    assert res["target"]["tier"] == "T2"
+    assert res["disposition"] == "t2_archival_ceiling"
+
+
+def test_v5_analyze_sector_period_blind_when_period_ineligible(tmp_path, monkeypatch):
+    import numpy as np
+    from types import SimpleNamespace
+
+    t = np.linspace(2460050.0, 2460075.0, 2000)
+    flux = np.ones_like(t)
+    lc = SimpleNamespace(
+        t=t, ok=np.ones_like(t, dtype=bool), q=np.zeros_like(t, dtype=int),
+        col={"PDCSAP_FLUX": flux, "PDCSAP_FLUX_ERR": np.full_like(t, 1e-4)},
+    )
+    monkeypatch.setattr(triage, "_load_spoc", lambda *a, **kw: (
+        lc, {"cadence_s": 120.0, "time_scale": "BJD_TDB", "sector": 3},
+    ))
+    monkeypatch.setattr(triage.t3_packets, "check_independent_sky", lambda *a, **kw: (_ for _ in ()).throw(
+        AssertionError("check_independent_sky must not run for period_eligible=False")
+    ))
+    tgt = {
+        "tic": 106, "name": "TOI-106.01", "products": [_product(106, 1)], "used_sectors": [1],
+        "catalog_tois": [],
+        "best_event": {
+            "label": "E1", "product": _product(106, 1), "mid_bjd": 2460000.0,
+            "duration_h": 2.0, "depth_ppm": 2500.0, "depth_err_ppm": 200.0,
+            "period_eligible": False,
+        },
+    }
+    aliases = {"candidates": [{"product": _product(106, 1), "event_bjd": 2460000.0, "allowed_periods_days": [5.0]}]}
+    out = triage.analyze_sector(tmp_path / "dummy.fits", {"product_id": _product(106, 3), "sector": 3, "pipeline": "TESS-SPOC"}, tgt, aliases, Event())
+    assert out["independent"]["ran"] is False
+    assert out["independent"]["state"] == "not_tested"
+    assert out["independent"]["tested_epochs"] == []
+    assert out["phase_diagnostics"]["state"] == "not_tested"
+
+
+def test_v5_discovery_footprint_accepts_k2_kepler_alongside_tess_and_rejects_unknown():
+    tess_pid = _product(101, 45)
+    vet_ok = {"events": [{"product": tess_pid, "sector": 45}]}
+
+    # TESS + K2 + Kepler products -> complete=True, sectors=[45]
+    rec_mixed = {"products": [
+        {"id": tess_pid},
+        {"id": "mast__ktwo212178066-c16_llc.fits"},
+        {"id": "kplr011904151-2009131105131_llc.fits"},
+    ]}
+    fp_mixed = triage._discovery_footprint(rec_mixed, vet_ok)
+    assert fp_mixed["complete"] is True
+    assert fp_mixed["sectors"] == [45]
+    assert fp_mixed["unknown"] == []
+
+    # K2-only target with zero TESS sectors -> complete=False
+    rec_k2_only = {"products": [{"id": "mast__ktwo212178066-c16_llc.fits"}]}
+    fp_k2_only = triage._discovery_footprint(rec_k2_only, {"events": []})
+    assert fp_k2_only["complete"] is False
+    assert "no discovery sectors identified" in fp_k2_only["unknown"]
+
+    # TESS + truly unknown product -> complete=False
+    rec_unknown = {"products": [{"id": tess_pid}, {"id": "mystery.fits"}]}
+    fp_unknown = triage._discovery_footprint(rec_unknown, vet_ok)
+    assert fp_unknown["complete"] is False
+    assert "product without an identifiable sector: mystery.fits" in fp_unknown["unknown"]
+
+
+def test_v5_max_held_out_sectors_accepts_60_and_rejects_61(archive, monkeypatch):
+    monkeypatch.setattr(triage, "discover_targets", lambda *a, **kw: [])
+    assert triage.run_batches(**archive, options=triage.Options(max_held_out_sectors=60)) == 0
+    with pytest.raises(ValueError, match="sector or cache limits"):
+        triage.run_batches(**archive, options=triage.Options(max_held_out_sectors=61))
+    assert run_t2_triage.main(_cli_args(archive)[:-3] + ["--max-held-out-sectors", "60", "--no-prf"]) == 0
+    with pytest.raises(SystemExit):
+        run_t2_triage.main(_cli_args(archive)[:-3] + ["--max-held-out-sectors", "61", "--no-prf"])
+
+
+def test_v5_watermarked_archival_ceiling_with_legacy_zero_cap_stays_parked():
+    prior_entry = {
+        "target": {"tier": "T2", "disposition": "t2_archival_ceiling"},
+        "capabilities": {"inputs_sha256": "abc123", "archival_ceiling": 0, "external_archives": 0},
+        "archival_watermark": {
+            "searched_tess_sectors": [1, 2],
+            "available_tess_sectors": [1, 2],
+            "searched_archives": ["ExoFOP-TESS", "ExoClock", "IRSA-ZTF", "ASAS-SN"],
+        },
+        "history": [],
+    }
+    cap_same = {"inputs_sha256": "abc123", "archival_ceiling": 1, "external_archives": 4, "available_tess_sectors": [1, 2]}
+    assert triage._triage_needs_retry(prior_entry, cap_same) is False
+    cap_new_sector = {**cap_same, "available_tess_sectors": [1, 2, 109]}
+    assert triage._triage_needs_retry(prior_entry, cap_new_sector) is True
+    cap_new_inputs = {**cap_same, "inputs_sha256": "def456"}
+    assert triage._triage_needs_retry(prior_entry, cap_new_inputs) is True

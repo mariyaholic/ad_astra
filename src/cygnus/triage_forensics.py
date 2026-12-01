@@ -86,8 +86,21 @@ def assess_event(event, *, source_sha256, census=None, census_sha256=None):
     return result
 
 
+_SPOC_LC_RE = re.compile(r"tess\d{13}-s\d{4}-(\d{16})-\d{4}-s_lc\.fits")
+
+
+def _is_neighbor_spoc_lc(pid, tic: int) -> bool:
+    if not isinstance(pid, str) or type(tic) is not int or tic <= 0:
+        return False
+    match = _SPOC_LC_RE.fullmatch(pid)
+    if not match:
+        return False
+    product_tic = int(match.group(1))
+    return product_tic > 0 and product_tic != tic
+
+
 def assess_target(*, event_count, alias_count, exclusions, identity_slugs, footprints,
-                  source_inputs, source_census_complete=False):
+                  source_inputs, source_census_complete=False, tic=None):
     """Document target closure blockers; an empty selection is not a census.
 
     ``source_census_complete`` must only be set after verifying upstream screen,
@@ -107,6 +120,7 @@ def assess_target(*, event_count, alias_count, exclusions, identity_slugs, footp
     else:
         all_valid_complete = True
         signatures = []
+        use_tic_filter = type(tic) is int and tic > 0
         for fp in footprints:
             if not isinstance(fp, dict) or not fp.get("complete", False):
                 all_valid_complete = False
@@ -115,7 +129,11 @@ def assess_target(*, event_count, alias_count, exclusions, identity_slugs, footp
             if not isinstance(sectors, list) or len(sectors) == 0:
                 all_valid_complete = False
                 break
-            p_ids = tuple(sorted(fp.get("product_ids") or []))
+            raw_pids = fp.get("product_ids") or []
+            if use_tic_filter:
+                p_ids = tuple(sorted(pid for pid in raw_pids if not _is_neighbor_spoc_lc(pid, tic)))
+            else:
+                p_ids = tuple(sorted(raw_pids))
             secs = tuple(sorted(sectors))
             signatures.append((p_ids, secs))
         if not all_valid_complete or len(set(signatures)) > 1:
