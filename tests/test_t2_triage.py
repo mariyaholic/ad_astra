@@ -50,7 +50,9 @@ def _stage(capsule, tic, *, slug=None, loc="passed", displacement=None, checks=N
     position = {"name": ".".join(name), "ra_deg": 15.0, "dec_deg": -2.0, "frame": "ICRS", "epoch": "J2015.5"}
     _json(path / "sky_record.json", {
         "status": "completed", "targets": [position], "products": [{"id": product}],
-        "checks": [{"name": "Event-time prior art", "state": "passed"}],
+        "checks": [{"name": "Event-time prior art", "state": "passed"},
+                   {"name": "Pointing and quality census per event", "state": "passed",
+                    "note": "1 persistent event(s), 1 clean."}],
     })
     event_checks = {key: ["passed", "Fixture check"] for key in triage.CHECKS.values()}
     event_checks.update(checks or {})
@@ -67,6 +69,7 @@ def _stage(capsule, tic, *, slug=None, loc="passed", displacement=None, checks=N
     _json(path / "period_aliases.json", {"candidates": [
         {"product": product, "event_bjd": MID, "allowed_periods_days": [PERIOD]},
     ]})
+    _json(path / "event_census.json", [{"product": product, "t_mid": MID}])
     if tic is not None:
         _json(path / "SOURCE_ROW.json", {"tic": f"TIC {tic}", "tmag": 11.5})
     return slug, path
@@ -185,10 +188,13 @@ def test_stage_a_ranks_and_matches_events_deterministically(tmp_path, monkeypatc
     assert rows[104]["best_event"]["phase_collisions"]["primary"] == [
         {"toi": "104.02", "offset_days": 0.0, "disp": "EB"},
     ]
-    assert rows[104]["best_event"]["closure"] == "closed_known_toi"
+    assert rows[104]["best_event"]["closure"] is None
+    assert rows[104]["best_event"]["legacy_closure"] == "closed_known_toi"
     assert rows[105]["best_event"]["phase_collisions"]["secondary"][0]["toi"] == "105.01"
     assert rows[105]["best_event"]["closure"] is None
-    assert rows[106]["best_event"]["closure"] == "closed_gap_artifact"
+    assert rows[106]["best_event"]["closure"] is None
+    assert rows[106]["best_event"]["legacy_closure"] == "closed_gap_artifact"
+    assert rows[106]["best_event"]["period_eligible"] is False
     assert rows[107]["best_event"]["clean_null"] is False
     assert rows[108]["best_event"]["displacement_sigma"] == 4.0
     assert rows[109]["best_event"] is None
@@ -413,6 +419,16 @@ def test_analyze_sector_passes_held_out_photometry_to_independent_checker(tmp_pa
 
 @pytest.fixture
 def archive(tmp_path, monkeypatch):
+    def catalogue_rows(tic):
+        data = dict.fromkeys(triage.triage_ephemeris._COLUMNS["toi"], "0")
+        data.update(toi=f"{tic}.01", tid=str(tic), pl_tranmid=str(MID - 2),
+                    pl_orbper="7", pl_trandurh="2")
+        rows = [data]
+        if tic == 104:
+            rows.append(dict(data, toi="104.02", pl_tranmid=str(MID - PERIOD)))
+        return {"toi": {"state": "passed", "rows": rows}, "pscomppars": {"state": "passed", "rows": []}}
+
+    monkeypatch.setattr(triage.triage_ephemeris, "query_exact_tic", catalogue_rows)
     state = tmp_path / "state"
     paths = {"root": tmp_path, "handbacks_dirs": [tmp_path / "handbacks"], "peer_plans_dir": None,
              "spoc_db": tmp_path / "spoc.sqlite", "state_dir": state,
@@ -511,10 +527,10 @@ def test_run_batches_triages_held_out_sectors_and_prf_then_skips_completed_tics(
     cycle = "t2-triage-regression-b01"
     assert batch["cycle"] == cycle and batch["exit_code"] == 0 and batch["elapsed_s"] >= 0
     live_stream._utc(batch["finished_utc"])
-    outcomes = {101: ("T3", "promoted_t3"), 102: ("closed", "closed_prf_blend"), 103: ("T2", "t2_held_inconclusive")}
-    dispositions = {disposition: 1 for _, disposition in outcomes.values()}
-    assert batch["counts"] == {"T3": 1, "closed": 1, "T2": 1, "incomplete": 0}
-    assert batch["transitions"] == {"t2_to_t3": 1, "t2_to_closed": 1, "t2_held": 1, "dispositions": dispositions}
+    outcomes = {101: ("T3", "promoted_t3"), 102: ("T2", "t2_held_inconclusive"), 103: ("T2", "t2_held_inconclusive")}
+    dispositions = {"promoted_t3": 1, "t2_held_inconclusive": 2}
+    assert batch["counts"] == {"T3": 1, "closed": 0, "T2": 2, "incomplete": 0}
+    assert batch["transitions"] == {"t2_to_t3": 1, "t2_to_closed": 0, "t2_held": 2, "dispositions": dispositions}
     assert batch["inventory_buckets"] == {"T3_PRIORITY_1": 1, "TOP_INCONCLUSIVE": 2, "KNOWN_OR_SECONDARY": 1}
     ledger_file = archive["state_dir"] / "t2_triage_ledger.json"
     ledger = _read(ledger_file)
@@ -536,6 +552,10 @@ def test_run_batches_triages_held_out_sectors_and_prf_then_skips_completed_tics(
         assert _read(dossier / "TRIAGE.json")["transitions"] == [transition]
         assert _read(dossier / "sky_record.json")["status"] == "completed"
 
+    neighbor = _read(archive["output_dir"] / cycle / "tic-102" / "TRIAGE.json")
+    assert neighbor["prf"]["preference"] == "neighbor_preferred"
+    assert "flux budget" in neighbor["prf"]["closure_note"]
+
     events = [snapshot["recent_events"][-1] for snapshot in snapshots[1:-1]]
     stages = ["triage_gate", "held_out", "prf_fit", "dispose", "deliver"]
     for tic in (101, 102, 103):
@@ -551,7 +571,7 @@ def test_run_batches_triages_held_out_sectors_and_prf_then_skips_completed_tics(
     assert triage.run_batches(**archive, run="regression", workers=1) == 1
     batches = _read(archive["progress_file"])["batches"]
     assert batches[0] == batch and batches[1]["cycle"] == "t2-triage-regression-b02"
-    assert [row["disposition"] for row in batches[1]["targets"]] == ["closed_known_toi"]
+    assert [row["disposition"] for row in batches[1]["targets"]] == ["closed_known_ephemeris"]
     assert set(_read(ledger_file)["targets"]) == {"tic:101", "tic:102", "tic:103", "tic:104"}
     assert len(downloads) == 3
     assert triage.run_batches(**archive, run="regression", workers=1) == 0
@@ -1039,7 +1059,7 @@ def test_hlsp_fallback_journals_outcomes_and_dispositions(archive, monkeypatch, 
     assert receipt["diagnostics"]["availability"] == availability
     assert receipt["diagnostics"] == batch["diagnostics"]["tic:101"]
     assert receipt["diagnostics"]["attempted_sectors"] == (lookup == "sector")
-    assert query.call_count == 1
+    assert query.call_count == (2 if lookup == "empty" else 1)
     if lookup != "sector":
         sky = _read(archive["output_dir"] / batch["cycle"] / "tic-101/sky_record.json")
         assert {"name": "Independent alias windows", "state": "not_tested"} in sky["checks"]
@@ -1157,7 +1177,7 @@ def test_closed_event_preserves_sibling_identity_at_t2(archive):
     triage.run_batches(**archive, options=triage.Options(run_prf=False, max_held_out_sectors=0))
     b, = _read(archive['progress_file'])['batches']
     info = b['diagnostics']['tic:104']
-    assert info['event_disposition'] == 'closed_known_toi'
+    assert info['event_disposition'] == 'closed_known_ephemeris'
     assert info['attempted_sectors'] == 0 and info['reason'] == 'discovery_event_closed'
     assert next(r['tier'] for r in b['targets'] if r['tic'] == 104) == 'T2'
 
@@ -1233,3 +1253,110 @@ def test_period_agreement_with_stellar_modulation_is_diagnostic(archive, monkeyp
     batch, = _read(archive['progress_file'])['batches']
     assert next(row['tier'] for row in batch['targets'] if row['tic'] == 101) == 'T2'
     assert batch['diagnostics']['tic:101']['variability_period_agreement']
+
+
+def test_post_b20_ledger_keeps_settled_closures_and_requeues_all_holds(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    snapshot = Path(__file__).resolve().parents[1] / "state/triage_research/t2_triage_ledger_v2_post_b20.json"
+    if not snapshot.exists():
+        pytest.skip("Post-b20 Drive checkpoint is staged locally for the migration rehearsal")
+    assert triage.sha256_file(snapshot) == '982c342c85e8feba77834dd816754413bc6e1cc7f17fe8b037d9ac71a5739d87'
+    original = triage._load_document(snapshot, triage.LEDGER_SCHEMA, {})
+    state = tmp_path / "state"
+    ledger_file = state / "t2_triage_ledger.json"
+    _json(ledger_file, original)
+    entries = original["targets"]
+    closed = {k for k, entry in entries.items() if entry["target"]["tier"] == "closed"}
+    held = set(entries) - closed
+    assert (len(closed), len(held)) == (117, 138)
+    assert sum(not entries[key].get("capabilities") for key in held) == 6
+    inventory = [dict(e["target"], identity_slugs=e["identity_slugs"], bucket="ARTIFACT_OR_WEAK",
+                      best_event=None, inputs={}, used_sectors=[], held_out_products=[]) for e in entries.values()]
+    monkeypatch.setattr(triage, "discover_targets", lambda *a, **kw: inventory)
+    monkeypatch.setattr(triage, "fetch_exofop_tois", lambda *a, **kw: ({}, {}))
+    monkeypatch.setattr(triage, "build_inventory", lambda discovered, *a, **kw: discovered)
+
+    # Replay queue selection even when the earlier selection digest still matches.
+    current_stamp = triage._triage_capabilities
+    def stamp(target, options):
+        cap = current_stamp(target, options)
+        previous = entries[triage._key(target)].get("capabilities", {})
+        if "inputs_sha256" in previous:
+            cap["inputs_sha256"] = previous["inputs_sha256"]
+        return cap
+    monkeypatch.setattr(triage, "_triage_capabilities", stamp)
+    selected = []
+    def jobs(root, batch, state_dir, output_dir, workers, status, stop, finish):
+        for target in batch["pending"]:
+            key = triage._key(target)
+            selected.append(key)
+            row = dict(entries[key]["target"], batch=batch["cycle"], transitions=[])
+            finish(target, row, "0" * 64)
+    monkeypatch.setattr(triage, "_run_jobs", jobs)
+    count = triage.run_batches(root=tmp_path, handbacks_dirs=[], peer_plans_dir=None, spoc_db=tmp_path/"spoc",
+                               state_dir=state, progress_file=state/"progress.json", workers_file=state/"workers.json",
+                               output_dir=tmp_path/"rehearsal", options=triage.Options(exhaustive=True), notify=lambda _: None)
+    assert count == 7 and len(selected) == len(set(selected)) == 138 and set(selected) == held
+    restored = _read(ledger_file)["targets"]
+    assert {k: restored[k] for k in closed} == {k: entries[k] for k in closed}
+    assert all(restored[k]["history"][-1]["result_sha256"] == entries[k]["result_sha256"] for k in held)
+
+
+def test_target_prf_preference_cannot_replace_incomplete_crowding(archive, monkeypatch, tmp_path):
+    capsule = archive['handbacks_dirs'][0] / 'cloud-a'
+    _stage(capsule, 101, checks={triage.CHECKS['crowding']: ['inconclusive', 'census incomplete']})
+    target = next(t for t in triage.build_inventory(triage.discover_targets(archive['handbacks_dirs']),
+                   triage._parse_exofop(CSV), spoc_db=archive['spoc_db']) if t['tic'] == 101)
+    target['follow_held_out'] = True
+    monkeypatch.setattr(triage, '_prf_fit', lambda root, t, *args: _prf_result(t['name'], t['name']))
+    monkeypatch.setattr(triage, '_stage_b', lambda *args: (
+        [_held_out_result({'sector': 3, 'product_id': _product(101, 3)}, detected=True)],
+        {'availability': 'available', 'hlsp': {'state': 'not_tested'}, 'indexed_unused_sectors': 1}))
+    out = tmp_path / 'out'; out.mkdir()
+    result = triage._triage_target(archive['root'], target, 'case', out, tmp_path,
+                                   triage.Options(), Event(), lambda *_: None, {})
+    assert result['prf']['preference'] == 'target_preferred'
+    assert result['target']['tier'] == 'T2'
+    assert 'crowding' in result['diagnostics']['unmet_promotion_gates']
+
+
+def test_unusable_held_out_flux_is_coverage_without_evidence(tmp_path, monkeypatch):
+    target = {"tic": 101, "used_sectors": [1]}
+    product = {"sector": 2, "product_id": _product(101, 2)}
+    provenance = {"archive": "MAST", "sha256": "a" * 64}
+    monkeypatch.setattr(triage, "_fetch_product", Mock(return_value=provenance))
+    read = Mock(side_effect=triage.NoUsablePhotometry("0/302 cadences pass"))
+    monkeypatch.setattr(triage, "analyze_sector", read)
+    result, = triage._held_out(target, {}, tmp_path, triage.Options(), Event(), [product])
+    assert result["photometry_state"] == "not_tested" and result["reason"] == "no_usable_photometry"
+    assert result["sha256"] == provenance["sha256"] and result["attempts"][0]["reason"] == "0/302 cadences pass"
+    assert "error" not in result and triage._held_out_decision([result], {}) == (None, False)
+    read.side_effect = [triage.NoUsablePhotometry("empty coverage"), ValueError("wrong time scale")]
+    product["alternatives"] = [dict(product)]
+    failed, = triage._held_out(target, {}, tmp_path, triage.Options(), Event(), [product])
+    assert "error" in failed and "wrong time scale" in failed["attempts"][1]["error"]
+
+
+@pytest.mark.parametrize(('association', 'budget', 'expected'), [
+    ('passed', 'passed', 'closed_prf_blend'), ('passed', 'inconclusive', 't2_held_inconclusive'),
+    ('inconclusive', 'passed', 't2_held_inconclusive'), (None, None, 't2_held_inconclusive'),
+])
+def test_prf_blend_closes_only_with_association_and_flux_proof(archive, monkeypatch, tmp_path,
+                                                                association, budget, expected):
+    target = next(t for t in triage.build_inventory(triage.discover_targets(archive['handbacks_dirs']),
+                  triage._parse_exofop(CSV), spoc_db=archive['spoc_db']) if t['tic'] == 101)
+    target['follow_held_out'] = False
+    prf = _prf_result(target['name'], 'Gaia DR3 11')
+    if association:
+        prf['neighbor_association'] = {'state': association}
+    if budget:
+        prf['neighbor_flux_budget'] = {'state': budget}
+    monkeypatch.setattr(triage, '_prf_fit', lambda *args: prf)
+    monkeypatch.setattr(triage, '_stage_b', lambda *args: ([], {'availability': 'not_tested',
+                        'hlsp': {'state': 'not_tested'}, 'indexed_unused_sectors': 0}))
+    out = tmp_path / 'proof'; out.mkdir()
+    result = triage._triage_target(archive['root'], target, 'case', out, tmp_path,
+                                   triage.Options(), Event(), lambda *_: None, {})
+    assert result['prf']['preference'] == 'neighbor_preferred'
+    assert result['disposition'] == expected

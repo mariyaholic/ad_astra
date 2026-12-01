@@ -197,7 +197,6 @@ def test_stages_batch_and_persists_public_targets_and_ledger(tmp_path, recovery,
     assert "CYGNUS_SHARD_INDEX" not in run_options["env"]
     assert "CYGNUS_SHARD_TOTAL" not in run_options["env"]
     assert capsule.is_dir()
-
     progress = json.loads(progress_file.read_text())
     assert progress["schema"] == "cygnus.sweep_progress/1"
     assert progress["processed_targets"] == 1
@@ -216,6 +215,16 @@ def test_stages_batch_and_persists_public_targets_and_ledger(tmp_path, recovery,
         "cycle": cycle, "attempted_slugs": ["toi-100-01"], "targets": [target], "incomplete": [],
         "handback": CAPSULE, "location": LOCATION, "max_attempts": 4,
     }]
+
+
+def test_zero_exit_without_result_is_recorded_as_failure(tmp_path, recovery):
+    _seed_ledger(tmp_path, "toi-100-01")
+    recovery.batch_result.side_effect = lambda *args, **kwargs: subprocess.CompletedProcess([], 0, "no result", "")
+    assert driver.main(["--once"]) == 1
+    batch, = _progress(tmp_path)["batches"]
+    assert batch["exit_code"] == 1
+    assert "Missing result JSON" in batch["stderr_tail"]
+    recovery.record_batch_outcome.assert_not_called()
 
 
 def test_batch_cap_and_restart_use_highest_recorded_number(tmp_path, recovery):

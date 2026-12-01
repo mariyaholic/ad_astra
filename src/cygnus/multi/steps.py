@@ -82,7 +82,14 @@ def query_mast_caom_get(filters, columns="*", timeout=(6.0, 20.0), *, position=N
         rows.extend(data)
         paging = body.get("paging") or {}
         page = request["page"]
-        if not isinstance(paging, dict) or paging.get("page", page) != page:
+        if not isinstance(paging, dict):
+            raise ValueError(f"{service} returned invalid pagination")
+        # MAST reports page=0 and pageSize=0 for a verified empty result.
+        if (page == 1 and not rows and paging.get("page") == 0
+                and paging.get("pagesFiltered") == 0 and paging.get("rowsFiltered") == 0
+                and paging.get("rows") == 0):
+            return []
+        if paging.get("page", page) != page:
             raise ValueError(f"{service} returned invalid pagination")
         pages = paging.get("pagesFiltered", page)
         if type(pages) is not int or pages < 0:

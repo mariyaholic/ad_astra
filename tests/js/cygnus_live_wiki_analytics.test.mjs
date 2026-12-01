@@ -624,3 +624,15 @@ test('motion-enabled analytics animates widths and pulses, then applies reduced 
   assert.equal(frames.size, 0);
   ui.destroy();
 });
+
+test('v3 triage closures retain their scientific labels in live analytics', () => {
+  const names = {
+    closed_no_defining_event: 'No defining event', closed_brightening_artifact: 'Measured brightening',
+    closed_failed_localization: 'Off-target localization', closed_known_ephemeris: 'Known transit ephemeris',
+    closed_artifact_guard: 'Discovery artifact',
+  };
+  const { dispositions } = buildBreakdownBars({ tierFlows: {
+    dispositions: Object.fromEntries(Object.keys(names).map(key => [key, 1])),
+  } });
+  assert.deepEqual(Object.fromEntries(dispositions.map(row => [row.id, row.label])), names);
+});

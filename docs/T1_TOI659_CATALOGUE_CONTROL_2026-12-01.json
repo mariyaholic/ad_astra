@@ -1,0 +1,145 @@
+{
+  "NASA_Exoplanet_Archive": {
+    "state": "done",
+    "result": "no match in NASA_Exoplanet_Archive within 30\" as of 2026-12-01T01:44:52Z",
+    "endpoint": "https://exoplanetarchive.ipac.caltech.edu/TAP/sync",
+    "query": "SELECT pl_name, hostname, ra, dec, pl_orbper, pl_tranmid, pl_trandur FROM pscomppars WHERE CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', 150.1538610, -34.6814460, 0.0083333)) = 1",
+    "retrieved_utc": "2026-12-01T01:44:52Z",
+    "matches": [],
+    "rows": [],
+    "attempts": [
+      {
+        "endpoint": "https://exoplanetarchive.ipac.caltech.edu/TAP/sync",
+        "query": "SELECT pl_name, hostname, ra, dec, pl_orbper, pl_tranmid, pl_trandur FROM pscomppars WHERE CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', 150.1538610, -34.6814460, 0.0083333)) = 1",
+        "retrieved_utc": "2026-12-01T01:44:52Z"
+      }
+    ]
+  },
+  "TESS_TOI": {
+    "state": "done",
+    "result": "2 match(es) in TESS_TOI within 30\" as of 2026-12-01T01:44:53Z: TOI-658.01 (TIC 48476907, disposition FP); TOI-659.01 (TIC 48476908, disposition PC)",
+    "endpoint": "https://exoplanetarchive.ipac.caltech.edu/TAP/sync",
+    "query": "SELECT toi, tid, tfopwg_disp, ra, dec, pl_orbper, pl_tranmid, pl_trandurh FROM toi WHERE ra BETWEEN 150.1437272 AND 150.1639948 AND dec BETWEEN -34.6897793 AND -34.6731127",
+    "retrieved_utc": "2026-12-01T01:44:53Z",
+    "matches": [
+      "TOI-658.01 (TIC 48476907, disposition FP)",
+      "TOI-659.01 (TIC 48476908, disposition PC)"
+    ],
+    "rows": [
+      {
+        "toi": "658.01",
+        "tid": "48476907",
+        "tfopwg_disp": "FP",
+        "ra": "150.1526540",
+        "dec": "-34.6818650",
+        "pl_orbper": "4.7192734",
+        "pl_tranmid": "2460030.2730320",
+        "pl_trandurh": "1.3010000"
+      },
+      {
+        "toi": "659.01",
+        "tid": "48476908",
+        "tfopwg_disp": "PC",
+        "ra": "150.1538610",
+        "dec": "-34.6814460",
+        "pl_orbper": "4.7192771",
+        "pl_tranmid": "2460030.2732140",
+        "pl_trandurh": "1.5940000"
+      }
+    ],
+    "attempts": [
+      {
+        "endpoint": "https://exoplanetarchive.ipac.caltech.edu/TAP/sync",
+        "query": "SELECT toi, tid, tfopwg_disp, ra, dec, pl_orbper, pl_tranmid, pl_trandurh FROM toi WHERE ra BETWEEN 150.1437272 AND 150.1639948 AND dec BETWEEN -34.6897793 AND -34.6731127",
+        "retrieved_utc": "2026-12-01T01:44:53Z"
+      }
+    ]
+  },
+  "VSX": {
+    "state": "done",
+    "result": "no match in VSX within 30\" as of 2026-12-01T01:44:56Z",
+    "endpoint": "https://vizier.cfa.harvard.edu/viz-bin/asu-tsv",
+    "query": "https://vizier.cfa.harvard.edu/viz-bin/asu-tsv?-source=B%2Fvsx%2Fvsx&-c=150.1538610-34.6814460&-c.rs=29.999880&-out=Name%2CType%2CPeriod%2CRAJ2000%2CDEJ2000&-out.max=500",
+    "retrieved_utc": "2026-12-01T01:44:56Z",
+    "matches": [],
+    "rows": [],
+    "attempts": [
+      {
+        "endpoint": "https://tapvizier.cds.unistra.fr/TAPVizieR/tap/sync",
+        "query": "SELECT \"Name\", \"Type\", \"Period\", RAJ2000, DEJ2000 FROM \"B/vsx/vsx\" WHERE CONTAINS(POINT('ICRS', RAJ2000, DEJ2000), CIRCLE('ICRS', 150.1538610, -34.6814460, 0.0083333)) = 1",
+        "error": "ConnectTimeout: HTTPSConnectionPool(host='tapvizier.cds.unistra.fr', port=443): Max retries exceeded with url: /TAPVizieR/tap/sync (Caused by ConnectTimeoutError(<HTTPSConnection(host='tapvizier.cds.unistra.fr', port=443) at 0x7fbea9d9f620>, 'Connection to tapvizier.cds.unistra.fr timed out. (connect timeout=3.0)'))",
+        "retrieved_utc": "2026-12-01T01:44:56Z"
+      },
+      {
+        "endpoint": "https://vizier.cfa.harvard.edu/viz-bin/asu-tsv",
+        "query": "https://vizier.cfa.harvard.edu/viz-bin/asu-tsv?-source=B%2Fvsx%2Fvsx&-c=150.1538610-34.6814460&-c.rs=29.999880&-out=Name%2CType%2CPeriod%2CRAJ2000%2CDEJ2000&-out.max=500",
+        "retrieved_utc": "2026-12-01T01:44:56Z"
+      }
+    ]
+  },
+  "SIMBAD": {
+    "state": "done",
+    "result": "5 match(es) in SIMBAD within 30\" as of 2026-12-01T01:45:04Z: TOI-658.01 (Pl?); TOI-659.01 (Pl?); HD  86876A (PM*); HD  86876 (**); HD  86876B (PM*)",
+    "endpoint": "https://simbad.idia.ac.za/simbad/sim-tap/sync",
+    "query": "SELECT main_id, otype, ra, dec FROM basic WHERE CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', 150.1538610, -34.6814460, 0.0083333)) = 1",
+    "retrieved_utc": "2026-12-01T01:45:04Z",
+    "matches": [
+      "TOI-658.01 (Pl?)",
+      "TOI-659.01 (Pl?)",
+      "HD  86876A (PM*)",
+      "HD  86876 (**)",
+      "HD  86876B (PM*)"
+    ],
+    "rows": [
+      {
+        "main_id": "TOI-658.01",
+        "otype": "Pl?",
+        "ra": "150.15291878169998",
+        "dec": "-34.68197900299"
+      },
+      {
+        "main_id": "TOI-659.01",
+        "otype": "Pl?",
+        "ra": "150.15413424578",
+        "dec": "-34.68155537373"
+      },
+      {
+        "main_id": "HD  86876A",
+        "otype": "PM*",
+        "ra": "150.1529187817",
+        "dec": "-34.68197900299"
+      },
+      {
+        "main_id": "HD  86876",
+        "otype": "**",
+        "ra": "150.153316",
+        "dec": "-34.681734999999996"
+      },
+      {
+        "main_id": "HD  86876B",
+        "otype": "PM*",
+        "ra": "150.15413424578",
+        "dec": "-34.68155537373"
+      }
+    ],
+    "attempts": [
+      {
+        "endpoint": "https://simbad.cds.unistra.fr/simbad/sim-tap/sync",
+        "query": "SELECT main_id, otype, ra, dec FROM basic WHERE CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', 150.1538610, -34.6814460, 0.0083333)) = 1",
+        "error": "HTTPError: 404 Client Error: Not Found for url: https://simbad.cds.unistra.fr/simbad/sim-tap/sync",
+        "retrieved_utc": "2026-12-01T01:44:57Z"
+      },
+      {
+        "endpoint": "https://simbad.cfa.harvard.edu/simbad/sim-tap/sync",
+        "query": "SELECT main_id, otype, ra, dec FROM basic WHERE CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', 150.1538610, -34.6814460, 0.0083333)) = 1",
+        "error": "ReadTimeout: HTTPSConnectionPool(host='simbad.cfa.harvard.edu', port=443): Read timed out. (read timeout=6.0)",
+        "retrieved_utc": "2026-12-01T01:45:03Z"
+      },
+      {
+        "endpoint": "https://simbad.idia.ac.za/simbad/sim-tap/sync",
+        "query": "SELECT main_id, otype, ra, dec FROM basic WHERE CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', 150.1538610, -34.6814460, 0.0083333)) = 1",
+        "retrieved_utc": "2026-12-01T01:45:04Z"
+      }
+    ]
+  }
+}
