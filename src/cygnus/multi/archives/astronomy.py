@@ -11,12 +11,12 @@ import csv
 import io
 import json
 import math
-import os
 import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from ...catalogue import VSX_COLUMNS, request_catalogue
 from ...coordinates import sep_arcsec as _sep_arcsec
 from ...fileio import sha256_file
 from ...ledger import now_utc
@@ -333,17 +333,6 @@ class _InlineCatalogue(ArchiveAdapter):
     verified = "[V]"
     row_limited = True
 
-    def tap_csv(self, url, adql, *, timeout=120.0, expected_columns=None):
-        if expected_columns is None:
-            return super().tap_csv(url, adql, timeout=timeout)
-        reply = self.http_post(url, data={"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv", "QUERY": adql},
-                               timeout=timeout)
-        reply.raise_for_status()
-        columns, rows = self._parse_tap_csv(url, reply.text)
-        if not set(expected_columns) <= set(columns):
-            raise AdapterError("TAP response lacks requested columns")
-        return rows
-
     def fetch(self, ref: ProductRef, dest: Path, *, timeout_s: float = 120.0, max_bytes: int | None = None) -> Path:
         if ref.extra.get("inline"):
             return _write_inline_csv(self, ref, dest, max_bytes)
@@ -517,78 +506,24 @@ class SkyViewAdapter(ArchiveAdapter):
 
 
 # --------------------------------------------------------------------------- CDS (VizieR + SIMBAD)
-VIZIER_TAP = "https://tapvizier.cds.unistra.fr/TAPVizieR/tap/sync"
-SIMBAD_TAP = "https://simbad.idia.ac.za/simbad/sim-tap/sync"
-SIMBAD_MIRRORS = ("https://simbad.cfa.harvard.edu/simbad/sim-tap/sync",
-                  "https://simbad.cds.unistra.fr/simbad/sim-tap/sync")
-VIZIER_ASU = "https://vizier.cfa.harvard.edu/viz-bin/asu-tsv"
-VIZIER_IDIA_ASU = "https://vizier.idia.ac.za/viz-bin/asu-tsv"
 
+class _CDSCatalogue(_InlineCatalogue):
+    def query_catalogue(self, adql, **options):
+        return request_catalogue(self.name, adql, get=self.http_get, post=self.http_post, **options)
 
-def _cds_catalogue(adapter, routes, query, label, product_id, description, limit, *, asu_params=None):
-    """Record the attempted routes; only availability failures may select a mirror."""
-    from ...priorart import _is_tap_outage
-
-    if os.environ.get("CYGNUS_MIRROR_FIRST") == "1" and len(routes) > 1:
-        routes = (routes[1], routes[0], *routes[2:]) if routes[0] == SIMBAD_TAP else (*routes[1:], routes[0])
-    attempts = []
-    for endpoint in routes:
-        attempt = {"endpoint": endpoint, "query": query}
-        attempts.append(attempt)
+    def _cds_cone(self, adql, product_id, description, **options):
         try:
-            if endpoint in (VIZIER_ASU, VIZIER_IDIA_ASU):
-                attempt["query"] = f"{endpoint}?{urlencode(asu_params)}"
-                reply = adapter.http_get(endpoint, params=asu_params, timeout=(3.0, 6.0))
-                reply.raise_for_status()
-                body = reply.text
-                lines = [line for line in body.splitlines() if line.strip() and not line.startswith("#")]
-                if ("query_status=error" in body.lower() or "query_status=overflow" in body.lower()
-                        or "#Name: B/vsx/vsx" not in body):
-                    raise AdapterError("VizieR ASU response is incomplete")
-                if not lines:
-                    fields = [line.split("\t")[1].strip() for line in body.splitlines()
-                              if line.startswith("#Column\t") and len(line.split("\t")) >= 2]
-                    if not {"Name", "Type", "Period", "RAJ2000", "DEJ2000"} <= set(fields):
-                        raise AdapterError("VizieR ASU response lacks VSX columns")
-                    rows, columns = [], fields
-                    break
-                if len(lines) < 3:
-                    raise AdapterError("VizieR ASU response is incomplete")
-                fields = [v.strip() for v in lines[0].split("\t")]
-                if not {"Name", "Type", "Period", "RAJ2000", "DEJ2000"} <= set(fields):
-                    raise AdapterError("VizieR ASU response lacks VSX columns")
-                if not all(set(v.strip()) == {"-"} for v in lines[2].split("\t")):
-                    raise AdapterError("VizieR ASU response lacks table separator")
-                rows = []
-                for line in lines[3:]:
-                    values = [v.strip() for v in line.split("\t")]
-                    if len(values) != len(fields):
-                        raise AdapterError("VizieR ASU response has incomplete row")
-                    rows.append(dict(zip(fields, values)))
-                columns = fields
-            else:
-                expected = (("main_id", "otype", "ra", "dec", "pmra", "pmdec", "sep_deg") if label == "SIMBAD"
-                            else ("Name", "Type", "Period", "RAJ2000", "DEJ2000"))
-                rows = adapter.tap_csv(endpoint, query, timeout=(3.0, 6.0), expected_columns=expected)
-                columns = list(rows[0]) if rows else []
-            break
+            rows, receipt = self.query_catalogue(adql, **options)
         except Exception as exc:
-            attempt["error"] = f"{type(exc).__name__}: {exc}"
-            if endpoint == routes[-1] or not (_is_tap_outage(exc) or isinstance(exc, AdapterError)):
-                details = " | ".join(f"{a['endpoint']}: {a['error']}" for a in attempts if "error" in a)
-                raise AdapterUnavailable(f"{label} catalogue failed: {details}") from exc
-        finally:
-            attempt["retrieved_utc"] = now_utc()
-    return as_products([{"product_id": product_id, "format": "csv",
-                         "description": f"{description} ({len(rows)} rows)", "rows": rows,
-                         "column_names": columns, "inline": True, "row_limit_reached": len(rows) >= limit,
-                         "catalogue_endpoint": endpoint, "catalogue_query": attempt["query"],
-                         "catalogue_retrieved_utc": attempt["retrieved_utc"], "catalogue_attempts": attempts}],
-                       adapter.name, "csv")
+            raise AdapterUnavailable(str(exc)) from exc
+        return as_products([{"product_id": product_id, "format": "csv",
+                             "description": f"{description} ({len(rows)} rows)",
+                             "rows": rows, "inline": True, "column_names": receipt["columns"],
+                             "catalogue_query": receipt}], self.name, "csv")
 
 
 @register
-class VizierAdapter(_InlineCatalogue):
+class VizierAdapter(_CDSCatalogue):
     """CDS VizieR: tens of thousands of catalogues via anonymous TAP. Default table VSX."""
 
     name = "vizier"
@@ -600,18 +535,14 @@ class VizierAdapter(_InlineCatalogue):
         racol, deccol = "RAJ2000", "DEJ2000"
         adql = (f'SELECT TOP {int(limit)} * FROM "{table}" WHERE '
                 f'1=CONTAINS(POINT(\'ICRS\', {racol}, {deccol}), CIRCLE(\'ICRS\', {target.ra_deg:.7f}, {target.dec_deg:.7f}, {r:.7f}))')
-        product_id = f"vizier_{table.replace('/', '_')}_{target.name.replace(' ', '_')}.csv"
-        description = f"VizieR {table} cone r={radius_arcsec:g}\""
-        if table != "B/vsx/vsx":
-            return self._catalogue(VIZIER_TAP, adql, "VizieR", product_id, description)
-        params = {"-source": table, "-c": f"{target.ra_deg:.7f}{target.dec_deg:+.7f}",
-                  "-c.rs": f"{radius_arcsec:.6f}", "-out.all": "1", "-out.max": str(limit)}
-        return _cds_catalogue(self, (VIZIER_TAP, VIZIER_ASU, VIZIER_IDIA_ASU), adql, "VizieR", product_id, description, limit,
-                              asu_params=params)
+        vsx = (target.ra_deg, target.dec_deg, radius_arcsec, int(limit)) if table == "B/vsx/vsx" else None
+        return self._cds_cone(adql, f"vizier_{table.replace('/', '_')}_{target.name.replace(' ', '_')}.csv",
+                              f"VizieR {table} cone r={radius_arcsec:g}\"",
+                              columns=VSX_COLUMNS if vsx else (racol, deccol), vsx=vsx)
 
 
 @register
-class SimbadAdapter(_InlineCatalogue):
+class SimbadAdapter(_CDSCatalogue):
     """CDS SIMBAD: object cross-IDs and types via anonymous TAP."""
 
     name = "simbad"
@@ -622,8 +553,9 @@ class SimbadAdapter(_InlineCatalogue):
         adql = (f"SELECT TOP {int(limit)} main_id, otype, ra, dec, pmra, pmdec, {_nearest('ICRS', target)} AS sep_deg FROM basic WHERE "
                 f"1=CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', {target.ra_deg:.7f}, {target.dec_deg:.7f}, {r:.7f})) "
                 f"ORDER BY sep_deg, main_id")
-        return _cds_catalogue(self, (SIMBAD_TAP, *SIMBAD_MIRRORS), adql, "SIMBAD",
-                              f"simbad_{target.name.replace(' ', '_')}.csv", f"SIMBAD cone r={radius_arcsec:g}\"", limit)
+        return self._cds_cone(adql, f"simbad_{target.name.replace(' ', '_')}.csv",
+                              f"SIMBAD cone r={radius_arcsec:g}\"",
+                              columns=("main_id", "otype", "ra", "dec", "pmra", "pmdec", "sep_deg"))
 
 
 # --------------------------------------------------------------------------- NED

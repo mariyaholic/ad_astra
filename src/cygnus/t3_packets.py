@@ -314,7 +314,6 @@ def _exoarchive_rvs(target):
 
 
 def _vizier_rvs(target):
-    from .multi.archives.astronomy import VIZIER_TAP
     from .multi.archives.base import get
 
     tic = target.get("tic")
@@ -325,20 +324,22 @@ def _vizier_rvs(target):
     selection = ("SELECT TOP 16 table_name FROM TAP_SCHEMA.columns WHERE LOWER(column_name) = 'rv' "
                  "AND LOWER(description) LIKE '%barycentric%' AND unit IN ('km/s', 'km.s-1', 'km s-1')")
     datasets = []
-    for row in archive.tap_csv(VIZIER_TAP, selection, timeout=15):
+    tables, selection_receipt = archive.query_catalogue(selection, columns=("table_name",))
+    for row in tables:
         name = row["table_name"].strip("'").strip('"')
         if not re.fullmatch(r"[\w./+-]+", name):
             continue
         schema = f"SELECT column_name, unit FROM TAP_SCHEMA.columns WHERE table_name = '{name}'"
-        cols = {c["column_name"].strip('"').lower(): c.get("unit", "")
-                for c in archive.tap_csv(VIZIER_TAP, schema, timeout=15)}
+        metadata, schema_receipt = archive.query_catalogue(schema, columns=("column_name", "unit"))
+        cols = {c["column_name"].strip('"').lower(): c.get("unit", "") for c in metadata}
         if ("tic" not in cols or cols.get("bjd_tdb") != "d" or cols.get("e_rv") != cols.get("rv")):
             continue
         instrument = ', "Inst" AS instrument' if "inst" in cols else (
             ', "Instrument" AS instrument' if "instrument" in cols else "")
         query = (f'SELECT TOP 10001 "BJD_TDB" AS time_bjd_tdb, "RV" AS rv_kms, '
                  f'"e_RV" AS sigma_kms{instrument} FROM "{name}" WHERE "TIC" = {tic}')
-        rows = archive.tap_csv(VIZIER_TAP, query, timeout=15)
+        columns = ("time_bjd_tdb", "rv_kms", "sigma_kms") + (("instrument",) if instrument else ())
+        rows, receipt = archive.query_catalogue(query, columns=columns)
         if len(rows) > 10000:
             continue
         instruments = {r.get("instrument") for r in rows}
@@ -348,8 +349,9 @@ def _vizier_rvs(target):
             dataset = [r for r in rows if r.get("instrument") == inst]
             datasets.append({**RV_CONVENTIONS, "rows": dataset, "provenance": {
                 "archive": "VizieR", "product_id": f"{name}/{inst}" if inst else name,
-                "url": VIZIER_TAP, "retrieved_utc": now_utc(), "method": query,
-                "metadata_queries": [selection, schema]}})
+                "url": receipt["endpoint"], "retrieved_utc": receipt["retrieved_utc"], "method": query,
+                "metadata_queries": [selection, schema],
+                "catalogue_queries": [selection_receipt, schema_receipt, receipt]}})
     return datasets
 
 

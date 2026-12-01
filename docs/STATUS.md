@@ -39,6 +39,15 @@ Last updated: 2026-10-25 (Asia/Manila; repository transfer and branch cleanup; 2
 
 ## Current state
 
+On December 1, a live 30″ catalogue control at the TOI-659.01 queue position
+answered for all four services after routing SIMBAD to IDIA and VSX to CfA.
+The Strasbourg SIMBAD and VizieR TAP endpoints reproduced the 404 and
+connect timeout seen in T1 recovery. New screens close an unverified
+residual lead when the census flags every persistent event. A census with
+missing measurements or only nearby quality flags cannot establish closure.
+Fresh screen receipts for the 45 targets from `t1-recovery-v7-b01` through
+`b09` await a recovery run. [Endpoint controls and settings](../DATA_SOURCES.md#cds-catalogue-controls-on-2026-12-01-utc)
+
 The Stage 1 review dispositions cover all 20 November 25 T3 packets. Eleven
 residual signals were rejected and nine packets remain on hold. The Sector 79
 TOI-5699.01 PRF comparison favors a neighboring position and leaves large

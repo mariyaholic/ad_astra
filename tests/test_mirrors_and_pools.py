@@ -10,7 +10,7 @@ from xml.parsers.expat import ExpatError
 import pytest
 import requests
 
-from cygnus import cloud, cloud_scout, nss_cloud, priorart, targets
+from cygnus import catalogue, cloud, cloud_scout, nss_cloud, priorart, targets
 from cygnus.multi.archives import astronomy
 from cygnus.multi.archives.base import (
     AdapterError,
@@ -503,9 +503,9 @@ def test_prior_art_mirror_order_parity_and_provenance(monkeypatch, mirror_first)
 
     def post(url, *, data, **kwargs):
         calls.append((url, data))
-        if url in (priorart._SIMBAD_TAP, priorart._VIZIER_TAP):
+        if url in (catalogue.SIMBAD_TAP[0], catalogue.VIZIER_TAP[0]):
             return reply(SPLASH)
-        assert url == priorart._SIMBAD_CFA_TAP
+        assert url == catalogue.SIMBAD_TAP[2 if mirror_first else 1]
         return reply("main_id,otype,ra,dec\nTest,Star,120,-20\n")
 
     def get(url, *, params, **kwargs):
@@ -516,30 +516,31 @@ def test_prior_art_mirror_order_parity_and_provenance(monkeypatch, mirror_first)
     monkeypatch.setattr(requests, "post", post)
     monkeypatch.setattr(requests, "get", get)
     audit = priorart.catalogue_audit(120, -20, services=["SIMBAD", "VSX"])
-    order = [priorart._VIZIER_CFA_ASU, priorart._SIMBAD_CFA_TAP]
+    order = [catalogue.VIZIER_ASU[0], catalogue.SIMBAD_TAP[2 if mirror_first else 1]]
     if not mirror_first:
-        order = [priorart._VIZIER_TAP, order[0], priorart._SIMBAD_TAP, order[1]]
+        order = [catalogue.VIZIER_TAP[0], order[0], catalogue.SIMBAD_TAP[0], order[1]]
         assert calls[-2][1] == calls[-1][1]
     assert [url for url, _ in calls] == order
     assert audit["VSX"]["matches"] == ["Test (type EA, P 2 d)"]
-    assert audit["VSX"]["endpoint"] == priorart._VIZIER_CFA_ASU
+    assert audit["VSX"]["endpoint"] == catalogue.VIZIER_ASU[0]
     params = parse_qs(urlsplit(audit["VSX"]["query"]).query)
     assert params["-c"] == ["120.0000000-20.0000000"]
     assert params["-source"] == ["B/vsx/vsx"]
-    assert audit["SIMBAD"]["endpoint"] == priorart._SIMBAD_CFA_TAP
+    assert audit["SIMBAD"]["endpoint"] == order[-1]
 
 
-@pytest.mark.parametrize("data", ["", "Test\tEA\t2\t120\t-20\n"])
-def test_vizier_vsx_skips_units_even_without_dashes(monkeypatch, data):
-    body = "Name\tType\tPeriod\tRAJ2000\tDEJ2000\n\t\td\tdeg\tdeg\n" + data
-    monkeypatch.setattr(requests, "get", lambda *args, **kwargs: reply(body))
-    rows = priorart._vizier_cfa_vsx({"-out.max": "2"}, 1)
-    assert rows == ([{"Name": "Test", "Type": "EA", "Period": "2", "RAJ2000": "120", "DEJ2000": "-20"}] if data else [])
+@pytest.mark.parametrize("units", ["", "\t\td\tdeg\tdeg\n"], ids=["no-units", "with-units"])
+def test_vizier_vsx_accepts_separator_with_optional_units(units):
+    body = ("Name\tType\tPeriod\tRAJ2000\tDEJ2000\n" + units
+            + "----\t----\t----\t----\t----\nTest\tEA\t2\t120\t-20\n")
+    _, rows, _ = catalogue._asu_rows(body, 1)
+    assert rows == [{"Name": "Test", "Type": "EA", "Period": "2", "RAJ2000": "120", "DEJ2000": "-20"}]
 
 
 def test_total_prior_art_outage_remains_inconclusive(monkeypatch):
     monkeypatch.setattr(requests, "post", lambda *args, **kwargs: reply(SPLASH))
     monkeypatch.setattr(requests, "get", lambda *args, **kwargs: reply("# proxy maintenance"))
     audit = priorart.catalogue_audit(120, -20, services=["VSX", "SIMBAD"])
-    assert audit["VSX"]["state"] == "error" and len(audit["VSX"]["attempts"]) == 3
-    assert audit["SIMBAD"]["state"] == "error" and len(audit["SIMBAD"]["attempts"]) == 3
+    assert all(row["state"] == "error" for row in audit.values())
+    assert len(audit["VSX"]["attempts"]) == len(catalogue.VIZIER_TAP) + len(catalogue.VIZIER_ASU)
+    assert len(audit["SIMBAD"]["attempts"]) == len(catalogue.SIMBAD_TAP)
