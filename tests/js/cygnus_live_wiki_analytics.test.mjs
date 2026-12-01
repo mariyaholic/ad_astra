@@ -636,3 +636,14 @@ test('v3 triage closures retain their scientific labels in live analytics', () =
   } });
   assert.deepEqual(Object.fromEntries(dispositions.map(row => [row.id, row.label])), names);
 });
+
+test('t2_archival_ceiling and t2_held_inconclusive render cleanly in live analytics dispositions', () => {
+  const { dispositions } = buildBreakdownBars({ tierFlows: {
+    dispositions: { t2_archival_ceiling: 3, t2_held_inconclusive: 2 },
+  } });
+  const mapped = Object.fromEntries(dispositions.map(row => [row.id, [row.label, row.count]]));
+  assert.equal(mapped.archival_ceiling[0], 'Archival ceiling');
+  assert.equal(mapped.archival_ceiling[1], 3);
+  assert.equal(mapped.t2_held_inconclusive[0], 'Held inconclusive');
+  assert.equal(mapped.t2_held_inconclusive[1], 2);
+});

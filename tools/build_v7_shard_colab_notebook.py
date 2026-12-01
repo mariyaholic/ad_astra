@@ -36,9 +36,10 @@ def build(output: Path = OUTPUT, *, cygnus_folder_id: str = '') -> Path:
         '`Cygnus/colab_runs/shard1_state/` after every batch so restarting after a Colab disconnect resumes '
         'without repeating completed targets.\n\n'
         'Set `MODE = "t2_triage"` to follow up completed T2 handbacks. When the local SPOC index has no unused '
-        'sector, Stage B searches TESS-SPOC and QLP, then additional MAST high-level products. '
-        'Stage A checks discovery receipts and exact-TIC NASA ephemerides. Held targets become eligible '
-        'when the runner gains an applicable check. Existing closed and T3 entries keep their receipts. '
+        'sector, Stage B searches TESS-SPOC and QLP, then additional MAST high-level products, TESScut image cutouts, '
+        'and external archive checks. Stage A re-vets discovery receipts and exact-TIC NASA ephemerides. '
+        'Held targets are parked at the archival ceiling (`t2_archival_ceiling`) or held inconclusive (`t2_held_inconclusive`) '
+        'until eligible checks gain new data. Existing closed and T3 entries keep their receipts. '
         'Triage journals and compact reports sync to `Cygnus/colab_runs/t2_triage_state/` by default.\n\n'
         f'Notebook build `{revision}`.\n'
     ).splitlines(keepends=True)}]

@@ -165,3 +165,112 @@ def review(target):
     return {"state": state, "shifted_sequences": shifted, "catalogues": records, "missing_expected_tois": missing,
             "events": measured, "note": "Checks catalogue primary epochs. Individual published transit times, "
             "TTV bounds, community TOIs and variable-star eclipse phases require separate review."}
+
+
+def compare_external_ephemerides(events, exofop_target_receipt=None, exoclock_receipt=None):
+    """Compare positive-depth events against ExoFOP user-uploaded parameters and ExoClock ephemerides."""
+    ephemeris_competitors = []
+    comparisons_summary = []
+
+    sources = []
+    if exofop_target_receipt and exofop_target_receipt.get("state") == "passed":
+        data = exofop_target_receipt.get("data", {})
+        for p in data.get("planet_parameters", []):
+            if p.get("provider") == "user_uploaded" or p.get("t0_bjd") is not None:
+                sources.append({
+                    "source": p.get("name") or p.get("toi") or "ExoFOP User",
+                    "t0_bjd": _finite(p.get("t0_bjd")),
+                    "epoch_err": _finite(p.get("epoch_err_days")),
+                    "period": _finite(p.get("period_days")),
+                    "period_err": _finite(p.get("period_err_days")),
+                    "duration_h": _finite(p.get("duration_h")),
+                    "type": "exofop_user",
+                })
+
+    if exoclock_receipt and exoclock_receipt.get("state") == "passed" and exoclock_receipt.get("matched"):
+        ephem = exoclock_receipt.get("ephemeris", {})
+        if ephem.get("t0_bjd") and ephem.get("period_days"):
+            sources.append({
+                "source": f"ExoClock:{exoclock_receipt.get('planet_key', 'target')}",
+                "t0_bjd": _finite(ephem.get("t0_bjd")),
+                "epoch_err": _finite(ephem.get("epoch_err_days")),
+                "period": _finite(ephem.get("period_days")),
+                "period_err": _finite(ephem.get("period_err_days")),
+                "duration_h": _finite(ephem.get("duration_h")),
+                "type": "exoclock",
+            })
+
+    for event in events:
+        mid = _finite(event.get("mid_bjd"))
+        dur_h = _finite(event.get("duration_h")) or 2.0
+        depth = _finite(event.get("depth_ppm")) or 0.0
+        if mid is None or depth <= 0 or dur_h <= 0:
+            continue
+
+        for src in sources:
+            epoch = src["t0_bjd"]
+            period = src["period"]
+            if epoch is None or period is None or period <= 0:
+                continue
+
+            epoch_err = src["epoch_err"]
+            period_err = src["period_err"]
+            if epoch_err is None or epoch_err < 0 or period_err is None or period_err < 0:
+                comparisons_summary.append({
+                    "event_label": event.get("label"),
+                    "event_mid_bjd": mid,
+                    "source": src["source"],
+                    "state": "uncertain",
+                    "reason": "missing or negative ephemeris uncertainty",
+                })
+                continue
+
+            src_dur_h = src["duration_h"] if (src["duration_h"] is not None and src["duration_h"] > 0) else dur_h
+            cycle = round((mid - epoch) / period)
+            predicted = epoch + cycle * period
+            residual = mid - predicted
+            sigma = epoch_err + abs(cycle) * period_err
+            bound = 3 * sigma + 2 / 1440
+            inside = min(dur_h, src_dur_h) / 48.0
+            overlap = (dur_h + src_dur_h) / 48.0
+
+            if abs(residual) + bound <= inside:
+                match_state = "match"
+            elif abs(residual) <= overlap + bound:
+                match_state = "consistent_within_3sigma"
+            elif abs(residual) > overlap + bound:
+                match_state = "clear"
+            else:
+                match_state = "uncertain"
+
+            comp = {
+                "event_label": event.get("label"),
+                "event_mid_bjd": mid,
+                "source": src["source"],
+                "cycle": cycle,
+                "predicted_bjd": predicted,
+                "residual_days": residual,
+                "sigma_days": sigma,
+                "state": match_state,
+            }
+            comparisons_summary.append(comp)
+
+    source_matches = {}
+    for c in comparisons_summary:
+        if c["state"] in ("match", "consistent_within_3sigma"):
+            source_matches.setdefault(c["source"], []).append(c)
+
+    for src_name, matches in source_matches.items():
+        if len(matches) >= min(3, len(events)):
+            ephemeris_competitors.append({
+                "source": src_name,
+                "matching_events_count": len(matches),
+                "state": "competitor_match",
+                "note": f"Source {src_name} accounts for {len(matches)} events within propagated ephemeris uncertainty.",
+            })
+
+    return {
+        "state": "passed",
+        "comparisons": comparisons_summary,
+        "ephemeris_competitors": ephemeris_competitors,
+    }

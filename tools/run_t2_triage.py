@@ -26,6 +26,12 @@ def main(argv=None):
     parser.add_argument("--exhaustive", action="store_true", help="Consider every unresolved defining dip for Stage B")
     parser.add_argument("--no-hlsp", action="store_true",
                         help="Restrict held-out discovery to the local 120-second SPOC index")
+    parser.add_argument("--no-revet-discovery", action="store_true",
+                        help="Disable Stage A+ targeted discovery light-curve re-vetting")
+    parser.add_argument("--no-tesscut", action="store_true",
+                        help="Disable Stage C+ TESScut FFI pixel cutout fallback")
+    parser.add_argument("--no-external-archives", action="store_true",
+                        help="Disable Stage B+/D external archive and ephemeris checks")
     parser.add_argument("--max-held-out-sectors", type=int, default=4, choices=range(5))
     parser.add_argument("--top-inconclusive", type=int, default=4)
     parser.add_argument("--exofop-max-age-hours", type=float, default=24, help="0 refreshes the CSV")
@@ -105,6 +111,8 @@ def main(argv=None):
             workers=args.workers, options=t2_triage.Options(
                 run_prf=args.run_prf, exhaustive=args.exhaustive, max_held_out_sectors=args.max_held_out_sectors,
                 top_inconclusive=args.top_inconclusive, purge_scratch=not args.keep_scratch, use_hlsp=not args.no_hlsp,
+                revet_discovery=not args.no_revet_discovery, use_tesscut=not args.no_tesscut,
+                use_external_archives=not args.no_external_archives,
             ),
             stop=stop, exofop_max_age_hours=args.exofop_max_age_hours, notify=lambda text: print(text, flush=True),
         )

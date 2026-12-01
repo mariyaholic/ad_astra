@@ -4,6 +4,15 @@
 New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 `Area` (`skills|video|deploy|design|state-machines|delegation|cli|security|data`), `Problem cluster`, `Root cause`, `Rationale`, `Predicted vs observed`, and `Provenance`.
 
+### T2 triage v4 state-machine audit catches and VizieR TAP timeout on ASAS-SN
+
+- **Area:** state-machines
+- **Problem cluster:** During T2 triage v4 expansion (`feat/t2-triage-v4-onhold`), the Flash Implicit State-Machine Auditor caught three defects (`CHECK-02`, `CHECK-11`, `CHECK-15`): missing/empty `product` on a re-vetting task raised `KeyError`; external archive caches in `triage_external.py` wrote non-atomically without SHA-256 verification on read; and parked `t2_archival_ceiling` targets checked only `spoc_db` (`held_out_products`) and would not auto-wake for newly released MAST FFI/HLSP/TESScut sectors. Separately, live testing on `TOI-2648.01` and `TOI-2627.01` hit `ConnectTimeout` on `tapvizier.cds.unistra.fr` during `query_asassn_check`.
+- **Root cause:** `revet_discovery_events` filtered falsy products out of `needed_products` before indexing `product_lcs[prod_id]`; `triage_external.py` used direct `.write_text`/`.write_bytes` without `_read_verified_cache`; `run_batches` only fed local `spoc_db` sectors into `_triage_capabilities`; and `query_asassn_check` queried only VizieR TAP without falling back to `cygnus.catalogue.VIZIER_ASU` mirrors.
+- **Rationale:** Guarding missing products as retryable `not_tested` errors, adding atomic writes plus SHA-256 + `max_age_hours` cache validation, adding memoized `_live_available_tess_sectors` probing for parked `t2_archival_ceiling` entries, streaming zip extraction against `2 * max_bytes + 1`, and adding VizieR ASU mirror fallback resolves every failure mode while preserving 100% `cygnus.t2_triage_ledger/1` compatibility.
+- **Predicted vs observed:** Predicted the initial v4 integration (358 tests passing) satisfied all state-machine invariants; observed the Flash Auditor reproduce all 3 defects and 3 caveats (`CHECK-04`, `CHECK-07`, `CHECK-12`) plus the live VizieR TAP timeout. After the fix pass, all 17/17 audit checks passed and 361 Python + 20 JS tests passed.
+- **Provenance:** `feat/t2-triage-v4-onhold`, 2026-12-01, Flash State-Machine Auditor (`CHECK-01`..`CHECK-17`), `src/cygnus/{triage_revet,triage_external,triage_tesscut,triage_ephemeris,t2_triage}.py`.
+
 ### T2 held results and Gaia archive failures
 
 - **Area:** state-machines

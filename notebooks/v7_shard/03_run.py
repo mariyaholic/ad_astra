@@ -271,6 +271,12 @@ def build_triage_argv(repo_dir, local, config, spoc_db, handback_paths, *, relay
         argv.append('--exhaustive')
     if not config.get('TRIAGE_USE_HLSP', True):
         argv.append('--no-hlsp')
+    if config.get('TRIAGE_REVET_DISCOVERY', True) is False:
+        argv.append('--no-revet-discovery')
+    if config.get('TRIAGE_USE_TESSCUT', True) is False:
+        argv.append('--no-tesscut')
+    if config.get('TRIAGE_USE_EXTERNAL_ARCHIVES', True) is False:
+        argv.append('--no-external-archives')
     for path in handback_paths:
         argv.extend(['--drive-handbacks-dir', path])
     if relay:
