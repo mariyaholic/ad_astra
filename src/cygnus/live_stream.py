@@ -432,6 +432,9 @@ def _progress_target(item: dict, *, allow_slug: bool = False) -> dict:
     if (_is_t2_triage_cycle(clean["batch"]) and (clean["disposition"] or "").startswith("closed_")
             and clean["tier"] != "closed"):
         raise ValueError("T2 closure disposition requires a closed target tier")
+    if (_is_t2_triage_cycle(clean["batch"]) and clean["disposition"] == "t2_archival_ceiling"
+            and clean["tier"] != "T2"):
+        raise ValueError("t2_archival_ceiling disposition requires a T2 target tier")
     if item.get("prior_tier") in ("T1", "T2"):
         clean["prior_tier"] = item["prior_tier"]
     history = item.get("transitions")

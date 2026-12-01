@@ -44,12 +44,13 @@ def summarize_triage(progress_path):
         dispositions.update(row.get('transitions', {}).get('dispositions', {}))
         counts.update(row.get('counts', {}))
     elapsed = sum(row.get('elapsed_s', 0) for row in batches)
+    archival_ceiling_count = dispositions.get('t2_archival_ceiling', 0)
     lines = [
         f'T2 triage recorded {elapsed:.1f} s across {len(batches)} timed batches (inventory setup excluded).',
         f"Latest inventory buckets {batches[-1].get('inventory_buckets', {})}",
         'Cumulative attempts across all batches',
         f"T2 → T3 promotions {counts['T3']}, closures {counts['closed']}, "
-        f"held at T2 {counts['T2']}, incomplete attempts {counts['incomplete']}.",
+        f"held at T2 {counts['T2']} (archival ceiling parked: {archival_ceiling_count}), incomplete attempts {counts['incomplete']}.",
         f'Dispositions {dict(sorted(dispositions.items()))}',
     ]
     latest = {}

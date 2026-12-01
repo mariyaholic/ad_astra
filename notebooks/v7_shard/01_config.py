@@ -14,6 +14,9 @@ TRIAGE_STATE_REL = "colab_runs/t2_triage_state"
 TRIAGE_HANDBACKS_RELS = ["batches", "handbacks", "colab_runs/shard1_state/handbacks"]
 TRIAGE_SPOC_LAST_SECTOR = 98  # Build the local index through this sector only if a reusable DB is unavailable.
 TRIAGE_LIVE_INGEST = False  # Also write peer snapshots under Cygnus/live_ingest/ when enabled.
+TRIAGE_REVET_DISCOVERY = True
+TRIAGE_USE_TESSCUT = True
+TRIAGE_USE_EXTERNAL_ARCHIVES = True
 
 REPO_URL = 'https://github.com/mariyaholic/ad_astra.git'
 GIT_REF = 'main'
@@ -154,6 +157,7 @@ def validate_config(cfg):
         'TRIAGE_BATCH_SIZE', 'TRIAGE_MAX_BATCHES', 'TRIAGE_WORKERS', 'TRIAGE_RUN_PRF',
         'TRIAGE_EXHAUSTIVE', 'TRIAGE_USE_HLSP', 'TRIAGE_MAX_HELD_OUT_SECTORS', 'TRIAGE_STATE_REL',
         'TRIAGE_HANDBACKS_RELS', 'TRIAGE_SPOC_LAST_SECTOR', 'TRIAGE_LIVE_INGEST',
+        'TRIAGE_REVET_DISCOVERY', 'TRIAGE_USE_TESSCUT', 'TRIAGE_USE_EXTERNAL_ARCHIVES',
     )
     for key in triage_keys:
         config[key] = cfg.get(key, globals()[key])
@@ -167,7 +171,10 @@ def validate_config(cfg):
     ):
         if type(config[key]) is not int or not low <= config[key] <= high:
             raise ValueError(f'{key} must be an integer from {low} to {high}')
-    for key in ('TRIAGE_RUN_PRF', 'TRIAGE_EXHAUSTIVE', 'TRIAGE_USE_HLSP', 'TRIAGE_LIVE_INGEST'):
+    for key in (
+        'TRIAGE_RUN_PRF', 'TRIAGE_EXHAUSTIVE', 'TRIAGE_USE_HLSP', 'TRIAGE_LIVE_INGEST',
+        'TRIAGE_REVET_DISCOVERY', 'TRIAGE_USE_TESSCUT', 'TRIAGE_USE_EXTERNAL_ARCHIVES',
+    ):
         if type(config[key]) is not bool:
             raise ValueError(f'{key} must be a boolean')
     if not _is_relative_posix(config['TRIAGE_STATE_REL']) or not config['TRIAGE_STATE_REL'].startswith('colab_runs/'):

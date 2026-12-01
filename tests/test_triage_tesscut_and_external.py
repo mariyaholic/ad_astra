@@ -1,0 +1,273 @@
+import io
+import json
+import zipfile
+from pathlib import Path
+
+import numpy as np
+import pytest
+from astropy.io import fits
+
+from cygnus import triage_ephemeris as timing
+from cygnus import triage_external as external
+from cygnus import triage_tesscut as tesscut
+
+
+def test_triage_ephemeris_comparisons():
+    events = [
+        {"label": "E1", "mid_bjd": 2458356.866, "duration_h": 1.7, "depth_ppm": 1000},
+        {"label": "E2", "mid_bjd": 2458361.643, "duration_h": 1.7, "depth_ppm": 1000},
+        {"label": "E3", "mid_bjd": 2458366.42, "duration_h": 1.7, "depth_ppm": 1000},
+    ]
+    exofop_receipt = {
+        "state": "passed",
+        "data": {
+            "planet_parameters": [
+                {"provider": "user_uploaded", "name": "jroth_ephem", "t0_bjd": 2458356.866, "epoch_err_days": 0.0032, "period_days": 4.77669, "period_err_days": 0.00103}
+            ]
+        }
+    }
+    res = timing.compare_external_ephemerides(events, exofop_target_receipt=exofop_receipt)
+    assert res["state"] == "passed"
+    assert len(res["ephemeris_competitors"]) == 1
+    assert res["ephemeris_competitors"][0]["matching_events_count"] == 3
+
+
+def test_tesscut_sectors_and_cutout(tmp_path):
+    # Test invalid coordinates
+    inv = tesscut.query_tesscut_sectors(400.0, 0.0)
+    assert inv["state"] == "inconclusive"
+
+    # Mock fetch for sectors
+    def mock_sector_opener(url):
+        payload = {"results": [{"sector": 96, "camera": 1, "ccd": 2, "sectorName": "S96"}]}
+        return io.BytesIO(json.dumps(payload).encode("utf-8"))
+
+    sec_res = tesscut.query_tesscut_sectors(24.174, -64.876, opener=mock_sector_opener)
+    assert sec_res["state"] == "passed"
+    assert sec_res["sectors"] == [96]
+    assert sec_res["sector_details"]["96"]["camera"] == 1
+
+    # Test cutout fetch with synthetic zip
+    hdu_primary = fits.PrimaryHDU()
+    hdu_primary.header["TELESCOP"] = "TESS"
+    hdu_primary.header["SECTOR"] = 96
+    hdu_primary.header["CAMERA"] = 1
+    hdu_primary.header["CCD"] = 1
+    hdu_primary.header["BJDREFI"] = 2457000
+    hdu_primary.header["TIMESYS"] = "TDB"
+
+    n_cad = 60
+    btjd = np.linspace(1500.0, 1500.5, n_cad)
+    flux_arr = np.ones((n_cad, 11, 11), dtype=np.float32) * 100.0
+    in_evt = np.abs((btjd + 2457000.0) - 2458500.25) <= 1.0 / 24.0
+    flux_arr[in_evt, 5, 5] = 95.0
+    err_arr = 0.1 * np.ones((n_cad, 11, 11), dtype=np.float32)
+    col_time = fits.Column(name="TIME", format="D", array=btjd)
+    col_flux = fits.Column(name="FLUX", format="121E", dim="(11,11)", array=flux_arr)
+    col_err = fits.Column(name="FLUX_ERR", format="121E", dim="(11,11)", array=err_arr)
+    col_qual = fits.Column(name="QUALITY", format="J", array=np.zeros(n_cad, dtype=int))
+    hdu_tpf = fits.BinTableHDU.from_columns([col_time, col_flux, col_err, col_qual])
+    hdu_tpf.header["EXTNAME"] = "LIGHTCURVE"
+
+    hdu_wcs = fits.ImageHDU(data=np.zeros((11, 11)))
+    hdu_wcs.header["EXTNAME"] = "WCS"
+    hdu_wcs.header["CTYPE1"] = "RA---TAN"
+    hdu_wcs.header["CTYPE2"] = "DEC--TAN"
+    hdu_wcs.header["CRVAL1"] = 24.174
+    hdu_wcs.header["CRVAL2"] = -64.876
+    hdu_wcs.header["CRPIX1"] = 6.0
+    hdu_wcs.header["CRPIX2"] = 6.0
+    hdu_wcs.header["CDELT1"] = -0.0002778
+    hdu_wcs.header["CDELT2"] = 0.0002778
+
+    hdul = fits.HDUList([hdu_primary, hdu_tpf, hdu_wcs])
+    fits_bytes = io.BytesIO()
+    hdul.writeto(fits_bytes)
+    raw_fits = fits_bytes.getvalue()
+
+    zip_bytes_io = io.BytesIO()
+    with zipfile.ZipFile(zip_bytes_io, "w") as zf:
+        zf.writestr("tess-cutout.fits", raw_fits)
+    valid_zip = zip_bytes_io.getvalue()
+
+    def mock_cutout_opener(url):
+        return io.BytesIO(valid_zip)
+
+    cutout_res = tesscut.fetch_tesscut_cutout(24.174, -64.876, 96, tmp_path, size=11, opener=mock_cutout_opener)
+    assert cutout_res["state"] == "passed"
+    assert cutout_res["cached"] is False
+
+    # Test cache retrieval
+    cutout_res_cached = tesscut.fetch_tesscut_cutout(24.174, -64.876, 96, tmp_path, size=11, opener=mock_cutout_opener)
+    assert cutout_res_cached["cached"] is True
+
+    # Test PRF input extraction
+    target = {"name": "TOI-2648.01", "ra_deg": 24.174, "dec_deg": -64.876}
+    event = {"mid_bjd": 2458500.25, "duration_h": 2.0}
+    gaia_neighbors = [{"source_id": "12345", "ra_deg": 24.1745, "dec_deg": -64.8755, "pmra": 10.0, "pmdec": -5.0}]
+    provenance = {"sector": 96, "url": cutout_res["url"], "retrieved_utc": cutout_res["retrieved_utc"], "sha256": cutout_res["sha256"]}
+
+    prf_inputs = tesscut.extract_tesscut_prf_inputs(
+        cutout_res["path"], target, event, gaia_neighbors, provenance=provenance
+    )
+    assert prf_inputs["provenance"]["method"] == "TESScut FFI difference image"
+    assert "TOI-2648.01" in prf_inputs["positions"]
+    assert "Gaia DR3 12345" in prf_inputs["positions"]
+    assert prf_inputs["localization"]["state"] == "done"
+    assert "wcs_error_bound_pix" not in prf_inputs
+
+
+def test_zip_traversal_rejection(tmp_path):
+    zip_bytes_io = io.BytesIO()
+    with zipfile.ZipFile(zip_bytes_io, "w") as zf:
+        zf.writestr("../evil.fits", b"bad")
+    bad_zip = zip_bytes_io.getvalue()
+
+    def mock_opener(url):
+        return io.BytesIO(bad_zip)
+
+    res = tesscut.fetch_tesscut_cutout(24.0, -64.0, 1, tmp_path, opener=mock_opener)
+    assert res["state"] == "inconclusive"
+    assert "Unsafe path traversal" in res["error"]
+
+
+def test_external_archives(tmp_path):
+    # Test ExoFOP parsing with real schema structure
+    exofop_mock_payload = {
+        "basic_info": {"tic_id": "231833236"},
+        "coordinates": {"ra": "24.17", "dec": "-64.87"},
+        "tois": [{"toi": "TOI 2648.01"}],
+        "planet_parameters": [
+            {"prov": "toi", "prov_title": "TOIs (TESS Project)"},
+            {"name": "TIC 231833236.01", "epoch": "2460157.43", "epoch_e": "0.001", "per": "4.773", "per_e": "0.0004", "dep_p": "11156.0", "dur": "1.7"}
+        ],
+        "time_series": [1, 2],
+        "files": []
+    }
+
+    def mock_exofop_opener(url):
+        return io.BytesIO(json.dumps(exofop_mock_payload).encode("utf-8"))
+
+    exofop_res = external.query_exofop_target(231833236, tmp_path, opener=mock_exofop_opener)
+    assert exofop_res["state"] == "passed"
+    assert len(exofop_res["data"]["planet_parameters"]) == 1
+
+    # Test ExoClock matching
+    exoclock_mock_payload = {
+        "TOI-2648.01": {
+            "name": "TOI-2648.01",
+            "t0_bjd_tdb": 2458356.866,
+            "t0_unc": 0.001,
+            "period_days": 4.77669,
+            "period_unc": 0.001,
+            "total_observations": 15
+        }
+    }
+
+    def mock_exoclock_opener(url):
+        return io.BytesIO(json.dumps(exoclock_mock_payload).encode("utf-8"))
+
+    exoclock_res = external.query_exoclock("TOI-2648.01", tmp_path, opener=mock_exoclock_opener)
+    assert exoclock_res["state"] == "passed"
+    assert exoclock_res["matched"] is True
+    assert exoclock_res["ephemeris"]["period_days"] == 4.77669
+
+    # Test ZTF southern footprint short-circuit
+    ztf_south = external.query_ztf_lightcurve(24.17, -64.87, {"depth_ppm": 1000}, tmp_path)
+    assert ztf_south["state"] == "not_tested"
+    assert ztf_south["coverage"] == "outside_footprint"
+
+    # Test ZTF northern CSV parsing
+    csv_content = "hjd,mag,magerr,catflags\n2459000.1,15.1,0.02,0\n2459000.2,15.12,0.02,0\n"
+    # Need at least 20 obs for meaningful precision, let's generate 25 rows
+    rows_lines = ["hjd,mag,magerr,catflags"]
+    for i in range(25):
+        rows_lines.append(f"{2459000.0 + i * 0.1},15.0,{0.01},0")
+    ztf_csv_bytes = "\n".join(rows_lines).encode("utf-8")
+
+    def mock_ztf_opener(url):
+        return io.BytesIO(ztf_csv_bytes)
+
+    ztf_north = external.query_ztf_lightcurve(24.17, 45.0, {"depth_ppm": 20000}, tmp_path, opener=mock_ztf_opener)
+    assert ztf_north["state"] == "passed"
+    assert ztf_north["n_obs"] == 25
+    assert ztf_north["meaningful_precision"] is True
+
+    # Test ASAS-SN check eligibility with mock vizier querier
+    asassn_res = external.query_asassn_check(24.17, -64.87, 12.0, {"depth_ppm": 15000}, vizier_querier=lambda ra, dec, radius_arcsec, catalog: [])
+    assert asassn_res["state"] == "passed"
+    assert asassn_res["meaningful_precision"] is True
+
+
+def test_external_cache_sha256_corruption_triggers_refetch(tmp_path):
+    # ExoFOP cache hit vs corruption re-fetch
+    calls = {"exofop": 0, "exoclock": 0, "ztf": 0}
+
+    def exofop_opener(url):
+        calls["exofop"] += 1
+        payload = {
+            "basic_info": {}, "coordinates": {}, "tois": [], "time_series": [], "files": [],
+            "planet_parameters": [
+                {"prov": "toi", "prov_title": "TOIs"},
+                {"name": "TIC 123.01", "epoch": "2460000.0", "epoch_e": "0.001", "per": "5.0", "per_e": "0.0001", "dep_p": "1000", "dur": "2.0"},
+            ],
+        }
+        return io.BytesIO(json.dumps(payload).encode("utf-8"))
+
+    r1 = external.query_exofop_target(123, tmp_path, opener=exofop_opener)
+    assert r1["cached"] is False and len(r1["sha256"]) == 64
+    r2 = external.query_exofop_target(123, tmp_path, opener=exofop_opener)
+    assert r2["cached"] is True and calls["exofop"] == 1
+    (tmp_path / "exofop_tic123.json").write_text('{"corrupted": true}', encoding="utf-8")
+    r3 = external.query_exofop_target(123, tmp_path, opener=exofop_opener)
+    assert r3["cached"] is False and calls["exofop"] == 2
+
+    # ExoClock cache hit vs corruption re-fetch
+    def exoclock_opener(url):
+        calls["exoclock"] += 1
+        return io.BytesIO(json.dumps({"TOI-123.01": {"name": "TOI-123.01", "t0_bjd_tdb": 2460000.0, "t0_unc": 0.001, "period_days": 5.0, "period_unc": 0.0001}}).encode("utf-8"))
+
+    c1 = external.query_exoclock("TOI-123.01", tmp_path, opener=exoclock_opener)
+    assert c1["sha256"] != "cached" and len(c1["sha256"]) == 64
+    c2 = external.query_exoclock("TOI-123.01", tmp_path, opener=exoclock_opener)
+    assert c2["cached"] is True and calls["exoclock"] == 1
+    (tmp_path / "exoclock_planets.json").write_text("{corrupt", encoding="utf-8")
+    c3 = external.query_exoclock("TOI-123.01", tmp_path, opener=exoclock_opener)
+    assert c3["cached"] is False and calls["exoclock"] == 2
+
+    # ZTF cache hit vs corruption re-fetch
+    rows_lines = ["hjd,mag,magerr,catflags"] + [f"{2459000.0 + i * 0.1},15.0,0.01,0" for i in range(25)]
+    ztf_bytes = "\n".join(rows_lines).encode("utf-8")
+
+    def ztf_opener(url):
+        calls["ztf"] += 1
+        return io.BytesIO(ztf_bytes)
+
+    z1 = external.query_ztf_lightcurve(10.0, 20.0, {"depth_ppm": 20000}, tmp_path, opener=ztf_opener)
+    assert z1["cached"] is False
+    z2 = external.query_ztf_lightcurve(10.0, 20.0, {"depth_ppm": 20000}, tmp_path, opener=ztf_opener)
+    assert z2["cached"] is True and calls["ztf"] == 1
+    (tmp_path / "ztf_ra10.0_dec20.0.csv").write_text("hjd,mag,magerr,catflags\n", encoding="utf-8")
+    z3 = external.query_ztf_lightcurve(10.0, 20.0, {"depth_ppm": 20000}, tmp_path, opener=ztf_opener)
+    assert z3["cached"] is False and z3["n_obs"] == 25 and calls["ztf"] == 2
+
+
+def test_compare_external_ephemerides_rejects_negative_errors_and_uses_source_duration():
+    events = [{"label": "E1", "mid_bjd": 2460000.12, "duration_h": 1.0, "depth_ppm": 1000}]
+    neg_err_receipt = {
+        "state": "passed",
+        "data": {"planet_parameters": [
+            {"provider": "user_uploaded", "name": "bad", "t0_bjd": 2460000.0, "epoch_err_days": -0.001, "period_days": 5.0, "period_err_days": 0.0001, "duration_h": 2.0},
+        ]},
+    }
+    res_neg = timing.compare_external_ephemerides(events, exofop_target_receipt=neg_err_receipt)
+    assert res_neg["comparisons"][0]["state"] == "uncertain"
+
+    wide_dur_receipt = {
+        "state": "passed",
+        "data": {"planet_parameters": [
+            {"provider": "user_uploaded", "name": "wide", "t0_bjd": 2460000.0, "epoch_err_days": 0.001, "period_days": 5.0, "period_err_days": 0.0001, "duration_h": 6.0},
+        ]},
+    }
+    res_wide = timing.compare_external_ephemerides(events, exofop_target_receipt=wide_dur_receipt)
+    assert res_wide["comparisons"][0]["state"] == "consistent_within_3sigma"

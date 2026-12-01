@@ -2,6 +2,7 @@
 from copy import deepcopy
 
 import pytest
+import numpy as np
 
 from cygnus.triage_forensics import assess_event, assess_target
 
@@ -300,3 +301,173 @@ def test_drive_summary_sync_pulls_only_declared_manifest_bound_astrometry(tmp_pa
     root, = t2_triage.sync_drive_summaries([rel], tmp_path)
     assert set(selected) == {prefix + name for name in (*t2_triage.STAGE_FILES, "vetting/astrometry.json")}
     assert t2_triage._source_inputs(root / prefix)["vetting/astrometry.json"] == sha
+
+
+def test_triage_revet_and_secondary_eclipse_modules():
+    from types import SimpleNamespace
+    from cygnus import triage_revet
+    from cygnus.triage_forensics import assess_revetted_target
+
+    # Test assess_revetted_target
+    base_review = {
+        "blockers": ["upstream_event_census_not_proven_complete", "excluded_or_unexamined_events"],
+        "event_exclusions": {"screen_census_event_without_alias": 1},
+        "source_census_complete": False,
+        "vetted_event_count": 1,
+        "alias_candidate_count": 1,
+        "source_inputs": {"vetting/vetting.json": SHA}
+    }
+    valid_revet = {
+        "schema": "cygnus.t2_discovery_revet/1",
+        "state": "passed",
+        "retryable": False,
+        "remaining_exclusions": [],
+        "products": {"p.fits": SHA}
+    }
+    updated = assess_revetted_target(base_review, valid_revet)
+    assert not updated["blocks_target_closure"]
+    assert updated["source_census_complete"]
+    assert updated["event_exclusions"] == {}
+
+    # Test run_covered_local_null_and_injection & secondary eclipse with synthetic LC
+    t_vals = np.linspace(2460000.0, 2460010.0, 2000)
+    flux_vals = np.ones_like(t_vals) + np.random.default_rng(42).normal(0, 0.001, len(t_vals))
+    lc = SimpleNamespace(t=t_vals, ok=np.ones_like(t_vals, dtype=bool), q=np.zeros_like(t_vals, dtype=int), col={"PDCSAP_FLUX": flux_vals})
+    event = {"mid_bjd": 2460005.0, "duration_h": 2.0, "depth_ppm": 2000.0}
+
+    null_res = triage_revet.run_covered_local_null_and_injection(lc, event, n_null=50, n_inject=20, seed=42)
+    assert null_res["state"] == "passed"
+    assert "empirical_upper_bound" in null_res
+
+    # Secondary eclipse circular match test (phi = 0.5, repeated dip -> failed)
+    t0 = 2460000.0
+    period = 4.0
+    flux_sec = flux_vals.copy()
+    for cyc in range(3):
+        in_sec = np.abs(t_vals - (t0 + (cyc + 0.5) * period)) <= 1.0 / 24.0
+        flux_sec[in_sec] -= 0.002
+    lc_sec = SimpleNamespace(t=t_vals, ok=np.ones_like(t_vals, dtype=bool), q=np.zeros_like(t_vals, dtype=int), col={"PDCSAP_FLUX": flux_sec})
+    sec_event = {"mid_bjd": 2460002.0, "duration_h": 2.0, "depth_ppm": 2000.0}
+    ephem = {"t0_bjd": t0, "period_days": period, "duration_h": 2.0, "epoch_err_days": 0.001, "period_err_days": 1e-5}
+    sec_res = triage_revet.evaluate_secondary_eclipse_model(lc_sec, sec_event, ephem)
+    assert sec_res["phase_assessment"] == "circular_secondary_match"
+    assert sec_res["state"] == "failed"
+    assert sec_res["circular_secondary"]["n_cycles"] >= 2
+
+    # Eccentric secondary candidate test (phi = 0.60, like TOI-2627.01)
+    ecc_event = {"mid_bjd": 2460002.4, "duration_h": 2.0, "depth_ppm": 2000.0}
+    ecc_res = triage_revet.evaluate_secondary_eclipse_model(lc, ecc_event, ephem)
+    assert ecc_res["phase_assessment"] == "eccentric_secondary_candidate"
+    assert ecc_res["state"] == "inconclusive"
+
+    # Empty covered windows -> not_tested
+    empty_null = triage_revet.run_covered_local_null_and_injection(
+        SimpleNamespace(t=np.array([2460005.0]), ok=np.array([True]), q=np.array([0]), col={"PDCSAP_FLUX": np.array([1.0])}),
+        event,
+    )
+    assert empty_null["state"] == "not_tested"
+    assert empty_null["covered_windows"] == 0
+
+
+def test_revet_discovery_events_and_lc_structure(tmp_path):
+    from types import SimpleNamespace
+    import json
+    from cygnus import triage_revet
+
+    pid = "tess2020000000000-s0001-0000000000101010-0001-s_lc.fits"
+    t_vals = np.linspace(2459995.0, 2460005.0, 4800)
+    rng = np.random.default_rng(7)
+    base_flux = 1.0 + rng.normal(0.0, 200e-6, len(t_vals))
+    base_bkg = rng.normal(0.0, 1.0, len(t_vals))
+    prov = {"product_id": pid, "sha256": SHA, "sector": 1, "url": ""}
+
+    # 1. Unmatched census row: closed ONLY when BOTH quality bit and |z|>=5 shift exist.
+    stage_census = tmp_path / "census_only"
+    (stage_census / "vetting").mkdir(parents=True)
+    (stage_census / "sky_record.json").write_text(json.dumps({"products": [{"id": pid}]}))
+    (stage_census / "vetting" / "vetting.json").write_text(json.dumps({"events": []}))
+    (stage_census / "period_aliases.json").write_text(json.dumps({"candidates": []}))
+    (stage_census / "event_census.json").write_text(json.dumps([{"product": pid, "t_mid": 2460000.0}]))
+
+    q_only = np.zeros_like(t_vals, dtype=int)
+    q_only[np.abs(t_vals - 2460000.0) <= 1.0 / 24.0] = 128
+    lc_q_only = SimpleNamespace(
+        t=t_vals, ok=q_only == 0, q=q_only,
+        col={"PDCSAP_FLUX": base_flux.copy(), "SAP_BKG": base_bkg.copy()},
+    )
+    res_q_only = triage_revet.revet_discovery_events({"slug": "toi-101-01"}, stage_census, lc_loader=lambda *_: (lc_q_only, prov))
+    assert res_q_only["state"] == "passed"
+    assert res_q_only["all_events_closed"] is False
+    assert len(res_q_only["open_events"]) == 1
+
+    bkg_both = base_bkg.copy()
+    bkg_both[np.abs(t_vals - 2460000.0) <= 1.0 / 24.0] += 15.0
+    lc_both = SimpleNamespace(
+        t=t_vals, ok=q_only == 0, q=q_only,
+        col={"PDCSAP_FLUX": base_flux.copy(), "SAP_BKG": bkg_both},
+    )
+    res_both = triage_revet.revet_discovery_events({"slug": "toi-101-01"}, stage_census, lc_loader=lambda *_: (lc_both, prov))
+    assert res_both["state"] == "passed"
+    assert res_both["all_events_closed"] is True
+    assert res_both["closing_disposition"] == "closed_artifact_guard"
+
+    # Failing loader leaves target retryable and not_tested
+    bad_res = triage_revet.revet_discovery_events({"slug": "toi-101-01"}, stage_census, lc_loader=lambda *_: (_ for _ in ()).throw(OSError("net")))
+    assert bad_res["retryable"] is True
+    assert bad_res["state"] == "not_tested"
+    assert bad_res["all_events_closed"] is False
+
+    # 2. Uncovered grouped fit: TOI-4783.01-like brightening closes, genuine positive transit stays open.
+    stage_group = tmp_path / "group"
+    (stage_group / "vetting").mkdir(parents=True)
+    (stage_group / "sky_record.json").write_text(json.dumps({"products": [{"id": pid}]}))
+    (stage_group / "vetting" / "vetting.json").write_text(json.dumps({
+        "reference": {"fit": {"duration_h": 2.0}},
+        "events": [{
+            "label": "E1", "product": pid, "given_by_hand": False, "screen_candidates": 2, "screen_span_h": 2.0,
+            "fit": {"mid_bjd": 2460000.0, "duration_h": 0.56, "depth_ppm": -4000.0, "depth_err_ppm": 500.0},
+        }],
+    }))
+    (stage_group / "period_aliases.json").write_text(json.dumps({
+        "candidates": [
+            {"product": pid, "event_bjd": 2460000.0 - 1.0 / 24.0},
+            {"product": pid, "event_bjd": 2460000.0 + 1.0 / 24.0},
+        ]
+    }))
+    (stage_group / "event_census.json").write_text(json.dumps([
+        {"product": pid, "t_mid": 2460000.0 - 1.0 / 24.0},
+        {"product": pid, "t_mid": 2460000.0 + 1.0 / 24.0},
+    ]))
+
+    bright_flux = base_flux.copy()
+    bright_flux[np.abs(t_vals - 2460000.0) <= 2.5 / 24.0] += 0.005
+    lc_bright = SimpleNamespace(t=t_vals, ok=np.ones_like(t_vals, dtype=bool), q=np.zeros_like(t_vals, dtype=int), col={"PDCSAP_FLUX": bright_flux})
+    res_bright = triage_revet.revet_discovery_events({"slug": "toi-4783-01"}, stage_group, lc_loader=lambda *_: (lc_bright, prov))
+    assert res_bright["all_events_closed"] is True
+    assert res_bright["closing_disposition"] == "closed_brightening_artifact"
+    assert res_bright["revetted_events"][0]["screen_events_fully_covered"] is True
+
+    dip_flux = base_flux.copy()
+    dip_flux[np.abs(t_vals - 2460000.0) <= 2.0 / 24.0] -= 0.005
+    lc_dip = SimpleNamespace(t=t_vals, ok=np.ones_like(t_vals, dtype=bool), q=np.zeros_like(t_vals, dtype=int), col={"PDCSAP_FLUX": dip_flux})
+    res_dip = triage_revet.revet_discovery_events({"slug": "toi-2776-01"}, stage_group, lc_loader=lambda *_: (lc_dip, prov))
+    assert res_dip["state"] == "passed"
+    assert res_dip["retryable"] is False
+    assert res_dip["all_events_closed"] is False
+    assert len(res_dip["open_events"]) == 1
+
+    # 3. Missing/empty product ID in vetting.json must not raise KeyError (CHECK-02)
+    stage_missing_prod = tmp_path / "missing_prod"
+    (stage_missing_prod / "vetting").mkdir(parents=True)
+    (stage_missing_prod / "sky_record.json").write_text(json.dumps({"products": []}))
+    (stage_missing_prod / "vetting" / "vetting.json").write_text(json.dumps({
+        "events": [{"label": "E1", "product": None, "fit": {"mid_bjd": 2460000.0, "duration_h": 2.0, "depth_ppm": 1000.0, "depth_err_ppm": 100.0}},
+                   {"label": "E2", "product": "", "fit": {"mid_bjd": 2460001.0, "duration_h": 2.0, "depth_ppm": 1000.0, "depth_err_ppm": 100.0}}]
+    }))
+    (stage_missing_prod / "period_aliases.json").write_text(json.dumps({"candidates": []}))
+    (stage_missing_prod / "event_census.json").write_text(json.dumps([]))
+    res_missing_prod = triage_revet.revet_discovery_events({"slug": "toi-101-01"}, stage_missing_prod, lc_loader=lambda *_: (lc_dip, prov))
+    assert res_missing_prod["state"] == "not_tested"
+    assert res_missing_prod["retryable"] is True
+    assert res_missing_prod["all_events_closed"] is False
+    assert "missing_product" in res_missing_prod["remaining_exclusions"]

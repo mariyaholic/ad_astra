@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## T2 Triage v4 Expansion: Discovery Re-Vetting, TESScut FFI PRF, Priority Hold Follow-Up & Archival Ceiling
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Implemented the T2 triage v4 expansion on `feat/t2-triage-v4-onhold` (Standard Antigravity squad after Codex CLI returned ChatGPT usage-limit exhaustion: Flash Manager + 3 Flash-Lite workers + Flash Implicit State-Machine Auditor 17/17 PASS after fix pass): (1) added `src/cygnus/triage_revet.py` and `triage_forensics.assess_revetted_target` for SHA-256-bound targeted discovery light-curve re-vetting of unmatched census/alias/uncovered-group holds plus covered local null, synthetic injection-recovery, and circular/eccentric secondary-eclipse phase modeling; (2) added `src/cygnus/triage_tesscut.py` for bounded, cached `TESScut` FFI cutout retrieval and PRF localization (zip traversal & stream decompression caps, Gaia proper-motion propagation, strict flux-budget & source-bound WCS error-bound gating before `closed_prf_blend`); (3) added `src/cygnus/triage_external.py` and `triage_ephemeris.compare_external_ephemerides` for ExoFOP user-uploaded ephemerides/time-series, ExoClock, ZTF (southern `Dec < -30°` short-circuit), and ASAS-SN (VizieR TAP + ASU mirror fallback), and executed live follow-up checks on `TOI-2648.01` (`TIC 231833236`: user `jroth` ExoFOP ephemeris `P = 4.77669 ± 0.00103 d` matches Sector 96 `E5` within `0.65σ`, 8 TESScut sectors) and `TOI-2627.01` (`TIC 262829328`: Sector 103 covered null `0/200`, injection recovery `50/50`, flat primary phase `0.00` and circular secondary phase `0.50`, 19-cycle repeating `10,773 ± 260 ppm` dip at phase `0.6031`, intra-sector `P = 1.0643423 d`); (4) added `t2_archival_ceiling` hold parking with `archival_watermark` and automatic wakeup on new MAST SPOC or TESScut sectors while preserving 100% `cygnus.t2_triage_ledger/1` compatibility (all 117 closures untouched), updated `live_stream.py`, `cygnus-live-analytics.js` (mirrored to `mariyaholic.github.io`), `tools/run_t2_triage.py`, and rebuilt `notebooks/cygnus_v7_shard_colab.ipynb` deterministically.
+Next: Review and merge the PRs in `ad_astra` and `mariyaholic.github.io`, then run a hosted Colab v4 triage pass against `Cygnus/colab_runs/t2_triage_state/`.
+Files: `src/cygnus/{triage_revet,triage_tesscut,triage_external,triage_forensics,triage_ephemeris,t2_triage,live_stream}.py`, `src/cygnus/publish/static/cygnus-live-analytics.js`, `tools/{run_t2_triage,build_v7_shard_colab_notebook}.py`, `notebooks/v7_shard/{01_config,03_run,04_readout}.py`, `notebooks/cygnus_v7_shard_colab.ipynb`, `tests/`, `LEARNINGS.md`, `WORKSTACK.md`.
+Verify: uv science pytest suite (361 passed, 1 skipped), `node --test tests/js/cygnus_live_wiki_analytics.test.mjs` (20 passed), notebook deterministic rebuild verified, `git diff --check`, Flash State-Machine Auditor 17/17 PASS, `uika session check`, `uika encore lint LEARNINGS.md`.
+Blockers: none.
+
 ## T1 catalogue response validation
 
 From→To: codex.impl → codex.review

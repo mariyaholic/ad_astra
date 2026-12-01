@@ -215,7 +215,7 @@ def test_notebook_mode_dispatch_across_all_cells(notebook, cells, tmp_path, monk
             'cycle': 't2-triage-v7-b01', 'elapsed_s': 3, 'counts': {'T3': 1, 'closed': 1, 'T2': 2},
             'inventory_buckets': {'TOP_INCONCLUSIVE': 4}, 'transitions': {'dispositions': {'promoted_t3': 1}},
         }]}), encoding='utf-8')
-        expected_text = 'T2 → T3 promotions 1, closures 1, held at T2 2, incomplete attempts 0.'
+        expected_text = 'T2 → T3 promotions 1, closures 1, held at T2 2 (archival ceiling parked: 0), incomplete attempts 0.'
     _run_cell_entrypoint(notebook, 4, cells[4] | run_scope)
     assert expected_text in capsys.readouterr().out
 

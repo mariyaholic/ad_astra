@@ -197,3 +197,42 @@ def check_census_count(sky_record, census):
             "declared_count": declared,
             "reason": "aggregate screen count matches census" if declared == len(census)
                       else "aggregate screen count differs from census"}
+
+
+def assess_revetted_target(forensic_review, revet_receipt) -> dict:
+    """Conservatively update target closure blockers using re-vetting receipts."""
+    if not isinstance(forensic_review, dict):
+        return {"blocks_target_closure": True, "blockers": ["invalid_forensic_review"]}
+
+    has_blockers_list = isinstance(forensic_review.get("blockers"), list)
+    blockers = list(forensic_review.get("blockers", []))
+    if not has_blockers_list and forensic_review.get("blocks_target_closure"):
+        blockers.append("upstream_event_census_not_proven_complete")
+    exclusions = dict(forensic_review.get("event_exclusions") or {})
+    source_census_complete = forensic_review.get("source_census_complete", False)
+
+    if isinstance(revet_receipt, dict) and revet_receipt.get("schema") == "cygnus.t2_discovery_revet/1":
+        if (revet_receipt.get("state") == "passed" and not revet_receipt.get("retryable")
+                and not revet_receipt.get("remaining_exclusions")):
+            products = revet_receipt.get("products")
+            if isinstance(products, dict) and products and all(
+                isinstance(v, str) and _SHA256.fullmatch(v) for v in products.values()
+            ):
+                if has_blockers_list or revet_receipt.get("all_events_closed"):
+                    source_census_complete = True
+                    if "upstream_event_census_not_proven_complete" in blockers:
+                        blockers.remove("upstream_event_census_not_proven_complete")
+                    if "excluded_or_unexamined_events" in blockers:
+                        blockers.remove("excluded_or_unexamined_events")
+                    exclusions = {}
+
+    return {
+        "target_disposition": forensic_review.get("target_disposition"),
+        "blocks_target_closure": bool(blockers),
+        "blockers": blockers,
+        "vetted_event_count": forensic_review.get("vetted_event_count", 0),
+        "alias_candidate_count": forensic_review.get("alias_candidate_count", 0),
+        "event_exclusions": exclusions,
+        "source_census_complete": source_census_complete,
+        "source_inputs": forensic_review.get("source_inputs", {})
+    }
