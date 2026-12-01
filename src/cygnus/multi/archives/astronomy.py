@@ -16,6 +16,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from ...catalogue import VSX_COLUMNS, request_catalogue
 from ...coordinates import sep_arcsec as _sep_arcsec
 from ...fileio import sha256_file
 from ...ledger import now_utc
@@ -505,12 +506,24 @@ class SkyViewAdapter(ArchiveAdapter):
 
 
 # --------------------------------------------------------------------------- CDS (VizieR + SIMBAD)
-VIZIER_TAP = "https://tapvizier.cds.unistra.fr/TAPVizieR/tap/sync"
-SIMBAD_TAP = "https://simbad.cds.unistra.fr/simbad/sim-tap/sync"
+
+class _CDSCatalogue(_InlineCatalogue):
+    def query_catalogue(self, adql, **options):
+        return request_catalogue(self.name, adql, get=self.http_get, post=self.http_post, **options)
+
+    def _cds_cone(self, adql, product_id, description, **options):
+        try:
+            rows, receipt = self.query_catalogue(adql, **options)
+        except Exception as exc:
+            raise AdapterUnavailable(str(exc)) from exc
+        return as_products([{"product_id": product_id, "format": "csv",
+                             "description": f"{description} ({len(rows)} rows)",
+                             "rows": rows, "inline": True, "column_names": receipt["columns"],
+                             "catalogue_query": receipt}], self.name, "csv")
 
 
 @register
-class VizierAdapter(_InlineCatalogue):
+class VizierAdapter(_CDSCatalogue):
     """CDS VizieR: tens of thousands of catalogues via anonymous TAP. Default table VSX."""
 
     name = "vizier"
@@ -522,12 +535,14 @@ class VizierAdapter(_InlineCatalogue):
         racol, deccol = "RAJ2000", "DEJ2000"
         adql = (f'SELECT TOP {int(limit)} * FROM "{table}" WHERE '
                 f'1=CONTAINS(POINT(\'ICRS\', {racol}, {deccol}), CIRCLE(\'ICRS\', {target.ra_deg:.7f}, {target.dec_deg:.7f}, {r:.7f}))')
-        return self._catalogue(VIZIER_TAP, adql, "VizieR",
-                               f"vizier_{table.replace('/', '_')}_{target.name.replace(' ', '_')}.csv", f"VizieR {table} cone r={radius_arcsec:g}\"")
+        vsx = (target.ra_deg, target.dec_deg, radius_arcsec, int(limit)) if table == "B/vsx/vsx" else None
+        return self._cds_cone(adql, f"vizier_{table.replace('/', '_')}_{target.name.replace(' ', '_')}.csv",
+                              f"VizieR {table} cone r={radius_arcsec:g}\"",
+                              columns=VSX_COLUMNS if vsx else (racol, deccol), vsx=vsx)
 
 
 @register
-class SimbadAdapter(_InlineCatalogue):
+class SimbadAdapter(_CDSCatalogue):
     """CDS SIMBAD: object cross-IDs and types via anonymous TAP."""
 
     name = "simbad"
@@ -538,8 +553,9 @@ class SimbadAdapter(_InlineCatalogue):
         adql = (f"SELECT TOP {int(limit)} main_id, otype, ra, dec, pmra, pmdec, {_nearest('ICRS', target)} AS sep_deg FROM basic WHERE "
                 f"1=CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', {target.ra_deg:.7f}, {target.dec_deg:.7f}, {r:.7f})) "
                 f"ORDER BY sep_deg, main_id")
-        return self._catalogue(SIMBAD_TAP, adql, "SIMBAD",
-                               f"simbad_{target.name.replace(' ', '_')}.csv", f"SIMBAD cone r={radius_arcsec:g}\"")
+        return self._cds_cone(adql, f"simbad_{target.name.replace(' ', '_')}.csv",
+                              f"SIMBAD cone r={radius_arcsec:g}\"",
+                              columns=("main_id", "otype", "ra", "dec", "pmra", "pmdec", "sep_deg"))
 
 
 # --------------------------------------------------------------------------- NED

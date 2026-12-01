@@ -1,5 +1,62 @@
 # CYGNUS DATA SOURCES — Data-Gathering Reference
 
+## CDS catalogue controls on 2026-12-01 UTC
+
+CDS reported degraded Strasbourg access after taking some servers offline on
+November 30. Both Strasbourg SIMBAD hosts served the CDS “Page unavailable”
+HTML response with HTTP 404, including on a request without a User-Agent. The
+three Strasbourg VizieR TAP hosts timed out connecting to TCP port 443 before
+TLS or HTTP. Successful HTTPS controls used certificate verification. The
+network probe establishes the point of failure from this runtime. The
+server-level cause of the VizieR connection timeout remains unverified.
+[CDS service notice and mirror list](https://cds.unistra.fr/)
+
+| Hosts | Path and methods tested | Result |
+| --- | --- | --- |
+| `simbad.cds.unistra.fr`, `simbad.u-strasbg.fr` | `/simbad/sim-tap/sync` and `/async` GET and POST, `/capabilities` GET | HTTP 404 on both hosts |
+| `simbad.idia.ac.za` | Same SIMBAD paths and methods | Sync GET and POST returned HTTP 200 CSV. Capabilities and async GET returned XML. Async POST returned 303 and the job reached COMPLETED. DELETE returned 303. |
+| `simbad.cfa.harvard.edu` | Same SIMBAD paths and methods | TLS connected. No HTTP response arrived within 9 seconds. A sync GET without a User-Agent also timed out at 20 seconds. CDS lists this mirror's ingestion snapshot as 2026-10-14. |
+| `tapvizier.cds.unistra.fr`, `tapvizier.u-strasbg.fr`, `tapvizier1.cds.unistra.fr` | `/TAPVizieR/tap/sync` and `/async` GET and POST, `/capabilities` GET | Connect timeout within 5 seconds for each request |
+| `vizier.cfa.harvard.edu`, `vizier.idia.ac.za` | Same VizieR TAP paths and methods | HTTP 404 on both hosts |
+| `vizier.cfa.harvard.edu`, `vizier.idia.ac.za` | GET `/viz-bin/asu-tsv`, catalogue `B/vsx/vsx`, `-c=291.3663000+42.7844000`, `-c.rs=30` | HTTP 200 TSV for RR Lyr. Both mirrors reported VSX version 2026-10-18. The CfA empty control at ICRS (0°, 0°), radius 3″, returned the VSX table metadata with zero rows. |
+| `vizier.nao.ac.jp` | GET `/TAPVizieR/tap/sync` and `/viz-bin/asu-tsv` over HTTP and HTTPS | TCP connect timeout on ports 80 and 443 |
+| `vizier.china-vo.org` | Same VizieR paths over HTTP and HTTPS | HTTPS connection failed on port 443. HTTP TAP returned 404. HTTP ASU returned RR Lyr from VSX version 2025-12-14. |
+
+The SIMBAD sync control used `SELECT TOP 1 main_id,otype,ra,dec FROM basic`
+and a 30″ cone at ICRS (279.2345833°, +38.7836111°). The VizieR sync control
+requested `Name, Type, Period, RAJ2000, DEJ2000` from `"B/vsx/vsx"` in the
+RR Lyr cone above. TAP requests used `REQUEST=doQuery`, `LANG=ADQL`, and
+`FORMAT=csv`. ASU requested the same five columns with `-out`. The
+production 30″ cone at the dated TOI-659.01 queue position (ICRS
+150.153875°, −34.68144722222222°) answered for all four catalogue checks at
+01:49:18–01:49:24 UTC. NASA answered both of its queries. SIMBAD returned
+five cone rows via IDIA and CfA VSX returned the metadata-backed empty
+cone. The two variability adapters repeated those results at
+01:49:17–01:49:20 UTC. The Tier-1 exact-identifier query returned one
+Vega row via IDIA at 01:49:19 UTC. These controls verify catalogue access.
+The event identities and light curves require separate review.
+
+Cygnus accepts comma-separated public URLs in `CYGNUS_SIMBAD_TAP_URLS`,
+`CYGNUS_VIZIER_TAP_URLS`, and `CYGNUS_EXOARCHIVE_TAP_URLS`. Use TAP base URLs
+or full `/sync` endpoints. `CYGNUS_VIZIER_ASU_URLS` accepts full
+`/viz-bin/asu-tsv` URLs for the VSX cone fallback. An explicit TAP list takes
+precedence over `CYGNUS_MIRROR_FIRST=1`, which otherwise puts the CfA routes
+first for SIMBAD and VSX. Defaults favor Strasbourg for freshness. The
+SIMBAD order then goes to IDIA and CfA. VSX tries CfA and IDIA ASU before
+the alternate Strasbourg TAP host. General VizieR ADQL queries and bulk
+watchlists require TAP. The ASU fallback serves the five VSX guard columns.
+
+Catalogue cones use 3-second connect and 10-second read timeouts. Cygnus
+tries other routes before one delayed retry for transient transport and
+server errors. A permanent HTTP 404 or rate limit moves directly to the
+next route. The receipts in `runner/prior_art.json` and
+`variability_guard.json` record the request, method, endpoint, HTTP status
+or transport error, and UTC time. The VSX ASU receipt also records the
+release when it appears in the response. Cross-matches stay inconclusive
+when a required catalogue exhausts its routes.
+
+## Light-curve controls on 2026-11-30
+
 On 2026-11-30, anonymous `Mast.Caom.Filtered` requests for 139 held TICs returned
 single-sector light curves under `mast:HLSP/qlp/` and `mast:HLSP/tess-spoc/`.
 The triage reader verified 1,064 quality-zero cadences with usable flux in QLP

@@ -340,3 +340,39 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Predicted vs observed:** Predicted missing `python3.13-venv`/`ensurepip` caused the silent exit 1; streaming output revealed `.venv` installed cleanly and the exact failure was `FAIL import:matplotlib: import failed (ValueError)` from Colab's inherited `MPLBACKEND`.
 - **Provenance:** `fix/colab-py313-venv-setup`, 2026-11-28, Colab Python 3.13 Cell 2 streamed output (`notebooks/v7_shard/02_setup.py:175`, `notebooks/v7_shard/03_run.py:187`, `tests/test_v7_shard_colab_notebook.py:242`).
 
+### Strasbourg catalogue outage blocked T1 recovery
+
+- **Area:** data
+- **Problem cluster:** The nine T1 recovery batches ended after screening. The TOI-659.01 record showed an inconclusive catalogue gate, two untested variability checks, and zero clean persistent events.
+- **Root cause:** Strasbourg SIMBAD served the CDS outage page with HTTP 404. The VizieR TAP TCP connection timed out. The variability adapters used Strasbourg directly, while the catalogue gate had a separate, shorter mirror list. The failed census state could describe any number of suspect events, so the tier decision lacked evidence that every event had been flagged.
+- **Rationale:** Share catalogue routes, preserve each attempt, and record whether the census flagged every persistent event. The latter permits a closure based on screen evidence while catalogue failures stay visible.
+- **Predicted vs observed:** Changing GET to POST or using async might have restored the Strasbourg route. Both methods reproduced the outages. IDIA SIMBAD TAP and CfA VSX ASU answered the production cone. SIMBAD IDIA also returned HTTP 400 for a benchmark identifier query using LOWER. Direct identifier equality returned the Vega row.
+- **Provenance:** 2026-12-01, `cloud-87259b41936e5803`, [catalogue controls](DATA_SOURCES.md#cds-catalogue-controls-on-2026-12-01-utc), and recovery board regression cases.
+
+### Local validation used read-only cache paths and a mismatched fixture path type
+
+- **Area:** cli
+- **Problem cluster:** uv could not open its cache lock. Archive controls and two supplemental tests failed to create the Cygnus scratch directory. The first census regression run failed before evaluating event data.
+- **Root cause:** The harness mounts the default home cache read-only. The new test fixture passed a Path where the runner stores a product path string.
+- **Rationale:** Run validation with writable temporary cache and scratch directories and make the fixture match the runner's product record.
+- **Predicted vs observed:** The default tool locations looked usable from the worktree. Writes failed with read-only filesystem errors. The census fixture reached the gate after its path was serialized as text.
+- **Provenance:** 2026-12-01, `fix/t1-simbad-api-config`, uv startup, the live adapter control, and `test_recovery_board_uses_event_census_coverage`.
+
+### TAP and ASU response validation and empty CSV headers
+
+- **Area:** state-machines
+- **Problem cluster:** Malformed HTTP 200 responses could stop mirror failover as empty or usable results. Empty SIMBAD and VSX products wrote a blank CSV record.
+- **Root cause:** TAP accepted arbitrary headers when the caller supplied no expected columns. ASU skipped metadata without requiring a complete dashed separator. CDS inline product metadata omitted the response columns.
+- **Rationale:** Reject JSON and validate inferred TAP column names, require an ASU separator with dashes in every field, and pass the response columns to the inline CSV writer.
+- **Predicted vs observed:** The audit predicted false successful responses and missing CSV headers. Ten regression cases reproduced the defects before the fix, including a separator with an empty field and empty cones through both adapters.
+- **Provenance:** Flash Implicit State-Machine Auditor CHECK-01 through CHECK-03, `fix/t1-simbad-api-config`, `tests/test_priorart.py`, and `tests/test_adapter_contracts.py`.
+
+### PyPI DNS and Uika checks in the T1 fix pass
+
+- **Area:** cli
+- **Problem cluster:** uv stopped during resolution, and Uika's wrap checks flagged two existing SIM area values.
+- **Root cause:** PyPI DNS was unavailable in the managed environment. The Uika launcher was absent from PATH, and two SIM entries used area names outside the schema.
+- **Rationale:** Resolve the requested uv dependencies offline from the existing cache. Run the Uika Node entry point from the worktree and use schema area values for both entries.
+- **Predicted vs observed:** The exact uv command stopped before pytest. The cached run passed all 243 tests. Direct Uika invocation reached the worktree and identified the two invalid area values.
+- **Provenance:** `fix/t1-simbad-api-config`, uv dependency resolution, `uika session check`, and `uika encore lint`.
+

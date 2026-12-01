@@ -20,7 +20,8 @@ Gates (2026-09-30, reviewed by the Opus adviser; AGENTS.md lead-promotion gate):
   T3->T4  T3 + passed localization and injection recovery + an independent-sky check passed
           + evidence >= Vetted candidate.
   closed  event identified as a known signal, VSX collision failed, every defining event rejected,
-          REJECTION.md exists, or abandoned.
+          every persistent screen event flagged in a complete pointing/quality census of an
+          unverified lead, REJECTION.md exists, or abandoned.
 Every check name in a record must map to a role in GATE_CHECKS (or IGNORED); a test enforces this.
 """
 
@@ -61,6 +62,7 @@ GATE_CHECKS: list[tuple[str, str]] = [
     (r"^Transit centroid / difference image / blend audit$", "loc_other"),
     (r"^Two-source Gaussian-PSF sensitivity grid\b", "loc_other"),
     (r"^Pointing and quality census per event$", "pointing_census"),
+    (r"^Persistent event survives pointing and quality census$", "pointing_census_survival"),
     (r"^Pointing / (centroid-)?jitter correlation$", "pointing_census_ts"),
     (r"^Calibrated false-alarm threshold\b|^Red-noise-aware null\b", "null"),
     (r"^Event-epoch null exceedance\b", "null_event"),          # k/N at the event epoch (T2 tool, gates T3)
@@ -176,6 +178,9 @@ def decide(record: dict, *, spec: dict | None = None, rejection_note: bool = Fal
     all_events = {ev for _, _, ev in roles.get("loc_event", [])}
     if all_events and not defining:
         return closed("every localized event is marked rejected")
+    if (outcome == "lead" and evidence in (None, "Unverified lead")
+            and _has(roles, "pointing_census_survival", ("failed",))):
+        return closed("pointing and quality census flagged every persistent screen event")
 
     if outcome not in ("lead", "candidate"):
         b = ["no persistent repeat event (outcome != lead)"]

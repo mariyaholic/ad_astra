@@ -17,6 +17,7 @@ CHECK_PRIORS = "Stellar priors (Gaia colour and parallax)"
 CHECK_IDENT_PM = "Target-to-Gaia identification (proper motion propagated)"
 CHECK_BLEND = "Blend and dilution census (Gaia DR3 cone)"
 CHECK_CENSUS = "Pointing and quality census per event"
+CHECK_CENSUS_SURVIVAL = "Persistent event survives pointing and quality census"
 CHECK_MOVING = "Moving objects at screen-event epochs"
 CHECK_VSX = "Variable-catalogue collision (VSX)"
 CHECK_SIMBAD = "Object-class guard (SIMBAD)"
@@ -31,19 +32,25 @@ def _positioned_targets(ctx) -> list[dict]:
     return [dict(t) for t in ctx.spec.get("targets", []) if t.get("ra_deg") is not None and t.get("dec_deg") is not None]
 
 
-def _query(adapter_name: str, target: dict, **opts) -> tuple[list[dict] | None, str]:
+def _query(adapter_name: str, target: dict, *, receipt: dict | None = None, **opts) -> tuple[list[dict] | None, str]:
     """Rows from an inline catalogue adapter, or (None, why) when the service could not answer."""
+    from ..catalogue import CatalogueUnavailable
     from .archives import base as _base
 
     try:
         refs = _base.get(adapter_name).discover(_base.Target.from_mapping(target), **opts)
     except _base.AdapterUnavailable as exc:
+        if receipt is not None and isinstance(exc.__cause__, CatalogueUnavailable):
+            receipt["attempts"] = exc.__cause__.attempts
         return None, f"{adapter_name} unavailable: {str(exc)[:200]}"
     except Exception as exc:  # noqa: BLE001 - a failed query is recorded, never read as 'no rows'
         return None, f"{adapter_name} query failed: {type(exc).__name__}: {str(exc)[:200]}"
     rows = []
     for r in refs:
-        rows += list((r.extra or {}).get("rows") or [])
+        extra = r.extra or {}
+        rows += list(extra.get("rows") or [])
+        if receipt is not None:
+            receipt.update(extra.get("catalogue_query", {}))
     return rows, f"{len(rows)} row(s)"
 
 
@@ -276,6 +283,12 @@ def step_event_census(ctx, params: dict) -> dict:
         if not flagged:
             parts.append(f"no artifact quality bit within ±{pad:g} d and no centroid, pointing or background shift beyond {zmax:g}σ")
         ctx.check(CHECK_CENSUS, _aggregate_state(states), "; ".join(parts)[:900])
+    suspect = states.count("failed")
+    if events:
+        state = "failed" if suspect == len(events) else "passed" if "passed" in states else "inconclusive"
+        ctx.check(CHECK_CENSUS_SURVIVAL, state,
+                  f"In-event quality bits or engineering shifts flagged {suspect}/{len(events)} persistent events. "
+                  f"The census found {states.count('passed')} clean. See event_census.json for the measurements.")
     return _save(ctx, "event_census.json", out, field="events")
 
 
@@ -369,7 +382,8 @@ def step_variability_guard(ctx, params: dict) -> dict:
     for t in _positioned_targets(ctx):
         name, ra, dec = t["name"], float(t["ra_deg"]), float(t["dec_deg"])
         entry = {}
-        rows, why = _query("vizier", t, radius_arcsec=radius, table="B/vsx/vsx")
+        vsx_receipt = {}
+        rows, why = _query("vizier", t, radius_arcsec=radius, table="B/vsx/vsx", receipt=vsx_receipt)
         if rows is None:
             entry["vsx"] = {"error": why}
             vs.append(("not_tested", f"{name}: {why}"))
@@ -380,7 +394,8 @@ def step_variability_guard(ctx, params: dict) -> dict:
                              + (f" (collides with alias {e['period_collisions'][0]['period_days']:g} d)" if e["period_collisions"] else "")
                              for e in g["entries"][:3])
             vs.append((g["state"], f"{name}: " + (desc if g["entries"] else f"no VSX entry within {match:g}\"")))
-        rows, why = _query("simbad", t, radius_arcsec=radius)
+        sb_receipt = {}
+        rows, why = _query("simbad", t, radius_arcsec=radius, receipt=sb_receipt)
         if rows is None:
             entry["simbad"] = {"error": why}
             sb.append(("not_tested", f"{name}: {why}"))
@@ -390,6 +405,9 @@ def step_variability_guard(ctx, params: dict) -> dict:
             e0 = g["entries"][0] if g["entries"] else None
             sb.append((g["state"], f"{name}: " + (f"{e0['main_id']} otype {e0['otype']} ({e0['class']}) at {e0['sep_arcsec']:.1f}\""
                                                   if e0 else g.get("reason", ""))))
+        for key, receipt in (("vsx", vsx_receipt), ("simbad", sb_receipt)):
+            if receipt:
+                entry[key]["catalogue_query"] = receipt
         out[name] = entry
     from .steps import _aggregate_state
 

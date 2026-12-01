@@ -13,6 +13,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
+from ..catalogue import CatalogueUnavailable, request_catalogue
 from ..config import ledger_path
 from ..ledger import Ledger
 from .netio import session as cyg_session
@@ -95,8 +96,6 @@ BENCH_OBJECT_NAMES = [
 MAST_API_DL = "https://mast.stsci.edu/api/v0.1/Download/file"
 TESSCUT_EP = "astroquery.mast Tesscut (REST https://mast.stsci.edu/tesscut/api/v0.1/)"
 _GAIA_EP = "Gaia DR3 TAP+ via astroquery.gaia (server https://gea.esac.esa.int/tap-server/tap)"
-_VIZIER_TAP = "https://tapvizier.cds.unistra.fr/TAPVizieR/tap"
-_SIMBAD_EP = "SIMBAD TAP via astroquery.simbad (https://simbad.cds.unistra.fr/simbad/sim-tap)"
 _IRSA_TAP = "https://irsa.ipac.caltech.edu/TAP"
 _ZTF_NPH = "https://irsa.ipac.caltech.edu/cgi-bin/ZTF/nph_light_curves"
 _ESO_TAP = "https://archive.eso.org/tap_obs"
@@ -780,37 +779,41 @@ def _object_rows(query_object, names, *, error_limit: int) -> tuple[list[dict], 
 
 
 def collect_cds(builder: PackBuilder) -> None:
-    from .tap import TapDirect
+    from astropy.table import Table
 
     svc = "cds"
-    tap = TapDirect(_VIZIER_TAP)
+    session = cyg_session()
 
-    def run_table(pid: str, drel: str, adql: str, extra: dict[str, Any] | None = None) -> None:
-        _register_tap_table(builder, tap, svc, pid, drel, adql, _VIZIER_TAP, _LICENSE_CDS, extra)
+    def run_table(pid: str, drel: str, adql: str, *, columns=(), extra=None) -> list[dict]:
+        try:
+            rows, receipt = request_catalogue("vizier", adql, columns=columns, timeout=(3, 45),
+                                              get=session.get, post=session.post)
+        except CatalogueUnavailable as exc:
+            builder.log(svc, f"query failed ({pid}): {exc}")
+            builder.record_row(svc, pid, dest_rel=drel, state="failed", endpoint=exc.attempts[-1]["endpoint"],
+                               query=adql, license_=_LICENSE_CDS, extra={"attempts": exc.attempts})
+            return []
+        path = table_to_csv(Table(rows=rows, names=receipt["columns"]), builder.pack_dir(svc) / drel)
+        builder.register_table(svc, pid, path=path, endpoint=receipt["endpoint"], query=adql,
+                               license_=_LICENSE_CDS, extra={**(extra or {}), "nrows": len(rows),
+                                                            "catalogue_query": receipt})
+        return rows
 
     # (1) schema probe to identify the watchlist tables actually served today
     probe_q = (
         "SELECT TOP 120 table_name, description FROM tap_schema.tables WHERE "
         + "(" + " OR ".join(f"description LIKE '%{k}%'" for k in _CDS_KEYWORDS) + ")"
     )
-    probe_tab = None
-    try:
-        tab, status, route = tap.run(probe_q)
-        probe_tab = tab
-        p = table_to_csv(tab, builder.pack_dir(svc) / "tap_schema_probe.csv")
-        builder.register_table(svc, "tap_schema_probe", path=p, endpoint=_VIZIER_TAP,
-                               query=probe_q, license_=_LICENSE_CDS,
-                               extra={"note": "watchlist-discovery probe (ANALYSIS_STACK.md Gate 1)",
-                                      "nrows": int(len(tab)), "route": route, "status": status})
-    except Exception as exc:  # noqa: BLE001
-        builder.log(svc, f"tap_schema probe failed: {type(exc).__name__}: {exc}")
+    probe_tab = run_table("tap_schema_probe", "tap_schema_probe.csv", probe_q,
+                          columns=("table_name", "description"),
+                          extra={"note": "watchlist-discovery probe (ANALYSIS_STACK.md Gate 1)"})
 
     # (2) deterministic picks from the probe (VSX first), else fall back to known ids
     # TAPVizieR returns tap_schema.table_name values already wrapped in quotes
     # (e.g. "'I/357/tboes'" or '"B/vsx"'); strip them before wrapping in the
     # ADQL double quotes the FROM clause needs.
     picks: list[tuple[str, str]] = []
-    if probe_tab is not None and len(probe_tab) > 0:
+    if probe_tab:
         scored = []
         for r in probe_tab:
             tname = str(r["table_name"]).strip("'\" ").strip()
@@ -839,24 +842,37 @@ def collect_cds(builder: PackBuilder) -> None:
         )
 
     # (3) SIMBAD object table for the benchmark list
-    from astroquery.simbad import Simbad
-
-    rows, fail_notes = _object_rows(Simbad.query_object, BENCH_OBJECT_NAMES, error_limit=180)
+    columns = ("main_id", "ra", "dec", "coo_err_maj", "coo_err_min", "coo_err_angle",
+               "coo_wavelength", "coo_bibcode", "matched_id")
+    rows, queries = [], {}
+    for name in BENCH_OBJECT_NAMES:
+        identifier = name.replace("'", "''")
+        adql = (f"SELECT TOP 1 {', '.join('b.' + c for c in columns[:-1])}, i.id AS matched_id "
+                "FROM basic AS b JOIN ident AS i ON b.oid = i.oidref "
+                f"WHERE i.id = '{identifier}'")
+        try:
+            matches, receipt = request_catalogue("simbad", adql, columns=columns,
+                                                  get=session.get, post=session.post)
+            queries[name] = receipt
+            rows.extend({**row, "queried_name": name} for row in matches)
+        except CatalogueUnavailable as exc:
+            queries[name] = {"attempts": exc.attempts, "error": str(exc)}
     if rows:
-        import astropy.table
-
-        atab = astropy.table.Table(rows)
-        p3 = table_to_csv(atab, builder.pack_dir(svc) / "simbad_benchmark_objects.csv")
+        endpoint = queries[rows[0]["queried_name"]]["endpoint"]
+        p3 = table_to_csv(Table(rows), builder.pack_dir(svc) / "simbad_benchmark_objects.csv")
         builder.register_table(
-            svc, "simbad_benchmark_objects", path=p3, endpoint=_SIMBAD_EP,
-            query="Simbad.query_object(name) for each of BENCH_OBJECT_NAMES; see NAME_RESOLUTIONS.json",
+            svc, "simbad_benchmark_objects", path=p3, endpoint=endpoint,
+            query="Exact SIMBAD identifier lookups. See the per-object queries and routes in catalogue_queries.",
             license_=_LICENSE_CDS,
             extra={"objects_requested": len(BENCH_OBJECT_NAMES), "objects_matched": len(rows),
-                   "failures": fail_notes[:60]}
+                   "catalogue_queries": queries}
         )
     else:
-        builder.log(svc, "SIMBAD: no benchmark object resolved "
-                         f"(failures: {'; '.join(fail_notes[:8])})")
+        attempt = next(reversed(queries.values()))["attempts"][-1]
+        builder.record_row(svc, "simbad_benchmark_objects", dest_rel="simbad_benchmark_objects.csv",
+                           state="failed" if any("error" in q for q in queries.values()) else "empty",
+                           endpoint=attempt["endpoint"], query="Exact SIMBAD identifier lookups",
+                           license_=_LICENSE_CDS, extra={"catalogue_queries": queries})
 
 
 # --------------------------------------------------------------------------- NED

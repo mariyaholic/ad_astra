@@ -2,6 +2,24 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## T1 catalogue response validation
+
+From→To: codex.impl → codex.review
+Done: Malformed TAP and VSX ASU responses now trigger mirror failover. Empty SIMBAD and VSX inline products keep their CSV headers.
+Next: Review the response validation before rerunning T1 recovery.
+Files: `src/cygnus/catalogue.py`, `src/cygnus/multi/archives/astronomy.py`, `tests/test_priorart.py`, `tests/test_adapter_contracts.py`, `tests/test_mirrors_and_pools.py`, and `LEARNINGS.md`.
+Verify: `UV_OFFLINE=1 UV_CACHE_DIR=/tmp/cygnus-t1-uv-cache PYTHONPATH=src:. /opt/pipx/bin/uv run --no-project --with numpy --with scipy --with astropy --with astroquery --with jinja2 --with pyyaml --with cryptography --with requests --with pytest pytest -q tests/test_priorart.py tests/test_adapter_contracts.py tests/test_mirrors_and_pools.py tests/test_cloud_workflow.py tests/test_native_lead_tools.py` passed 243 tests. Ten regression cases reproduced the defects before the fix.
+Blockers: PyPI DNS prevented online resolution. The existing uv cache supported the full requested test scope.
+
+## T1 recovery catalogue routing
+
+From→To: codex.impl → codex.review
+Done: Shared the SIMBAD and VizieR routes across the catalogue gate and variability checks. The recovery board closes a screen lead when the census flags every persistent event and shows the reason from the tier decision.
+Next: Use a fresh recovery run to produce new screen receipts for batches `t1-recovery-v7-b01` through `b09`.
+Files: `src/cygnus/catalogue.py`, the catalogue callers and tier gates, regression tests, [data sources](DATA_SOURCES.md), and [project status](docs/STATUS.md).
+Verify: The TOI-659.01 position control answered four catalogue checks. SIMBAD fell back to IDIA after 404 and VSX fell back to CfA after a connect timeout. Focused pytest passed 191 tests. Supplemental pytest passed 421 tests with four skipped. Git diff checks passed.
+Blockers: General VizieR ADQL still requires a reachable TAP endpoint. The Uika CLI is unavailable in this harness.
+
 ## Colab T2 held-target triage
 
 From→To: codex.impl → codex.review

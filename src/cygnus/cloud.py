@@ -757,7 +757,7 @@ def _target_board_row(root, plan, cid):
     if latest:
         earned, current = latest["earned"], latest["run_at"]
         if earned == "closed":
-            nxt, reason = None, "closed by recorded evidence"
+            nxt, reason = None, latest["decision"]["reason"]
         elif latest["decision"]["escalation"]:
             nxt = None
             reason = ("failed native artifact checks; review required: " +
@@ -773,7 +773,8 @@ def _target_board_row(root, plan, cid):
                       "; ".join(latest["decision"]["blockers"]) or "configured tier ceiling")
         else:
             nxt = "T2" if rank(earned) >= 2 and rank(plan["config"]["max_tier"]) >= 2 else None
-            reason = "; ".join(latest["decision"]["blockers"]) or "configured tier ceiling"
+            reason = ("T1 gates passed and the target qualifies for T2 vetting" if nxt else
+                      "; ".join(latest["decision"]["blockers"]) or "configured tier ceiling")
     return {"earned": latest["earned"] if latest else None,
             "run_at": latest["run_at"] if latest else None,
             "evidence": latest["evidence"] if latest else None,

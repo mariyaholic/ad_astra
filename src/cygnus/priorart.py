@@ -15,10 +15,8 @@ Contract:
 
 from __future__ import annotations
 
-import os
-from urllib.parse import urlencode
-
 from .candidate_record import CandidateRecord
+from .catalogue import CatalogueUnavailable, request_catalogue
 from .coordinates import sep_arcsec as _sep_arcsec
 from .ledger import Ledger, now_utc
 
@@ -142,9 +140,7 @@ def apply_gate(
     if ledger is not None:
         for svc, res in results.items():
             check = catalogue_checks.get(svc)
-            query = check["query"] if check else f"domain={domain}"
-            if check and not query.startswith(check["endpoint"]):
-                query = f"{check['endpoint']} {query}"
+            query = catalogue_ledger_query(check) if check else f"domain={domain}"
             ledger.add_prior_art(
                 service=svc,
                 result=res,
@@ -160,102 +156,11 @@ def apply_gate(
 # Anonymous TAP services (DATA_SOURCES.md). Each returns a dated result line and the query verbatim,
 # so the ledger's prior_art table records exactly what was asked and when. Errors are reported as
 # errors (state 'error'), never as 'no match'.
-_EXO_TAP = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync"
-_VIZIER_TAP = "https://tapvizier.cds.unistra.fr/TAPVizieR/tap/sync"
-_VIZIER_CFA_ASU = "https://vizier.cfa.harvard.edu/viz-bin/asu-tsv"
-_SIMBAD_TAP = "https://simbad.cds.unistra.fr/simbad/sim-tap/sync"
-_SIMBAD_CFA_TAP = "https://simbad.cfa.harvard.edu/simbad/sim-tap/sync"
-_VSX_COLUMNS = ("Name", "Type", "Period", "RAJ2000", "DEJ2000")
-_CONE_TIMEOUT = (3.0, 6.0)
-
-
-class _InvalidCatalogueResponse(RuntimeError):
-    pass
-
-
-def _is_tap_outage(exc: Exception) -> bool:
-    import requests
-
-    if isinstance(exc, (requests.ConnectionError, requests.Timeout, _InvalidCatalogueResponse)):
-        return True
-    if isinstance(exc, requests.HTTPError):
-        code = getattr(exc.response, "status_code", None)
-        return code in (403, 404, 408, 429) or (isinstance(code, int) and 500 <= code <= 599)
-    return False
-
-
-def _vsx_asu_params(adql: str) -> dict:
-    import re
-
-    m = re.search(r"CIRCLE\('[^']+',\s*([-+0-9.]+),\s*([-+0-9.]+),\s*([0-9.]+)\)", adql)
-    if not m or '"B/vsx/vsx"' not in adql:
-        raise ValueError("Unsupported VizieR ADQL for CfA VSX fallback")
-    ra, dec, r_deg = float(m.group(1)), float(m.group(2)), float(m.group(3))
-    return {
-        "-source": "B/vsx/vsx",
-        "-c": f"{ra:.7f}{dec:+.7f}",
-        "-c.rs": f"{r_deg * 3600.0:.6f}",
-        "-out": ",".join(_VSX_COLUMNS),
-        "-out.max": "500",
-    }
-
-
-def _vizier_cfa_vsx(params: dict, timeout: float | tuple[float, float]) -> list[dict]:
-    import requests
-
-    r = requests.get(_VIZIER_CFA_ASU, params=params, headers={"User-Agent": "cygnus-priorart/0.1"}, timeout=timeout)
-    r.raise_for_status()
-    if any(flag in r.text.lower() for flag in ("query_status=error", "query_status=overflow")):
-        raise _InvalidCatalogueResponse("CfA VizieR did not return a complete VSX table")
-    lines = [ln for ln in r.text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
-    if not lines:
-        comments = [ln.strip() for ln in r.text.splitlines() if ln.lstrip().startswith("#")]
-        has_table = any("B_vsx_vsx" in c or "B/vsx/vsx" in c for c in comments)
-        declared = {
-            c.split("\t")[1].strip() for c in comments
-            if c.startswith("#Column\t") and len(c.split("\t")) >= 2
-        }
-        if has_table and set(_VSX_COLUMNS) <= declared:
-            return []
-        raise _InvalidCatalogueResponse("CfA VizieR did not return a complete VSX table")
-    headers = [h.strip() for h in lines[0].split("\t")]
-    if not set(_VSX_COLUMNS) <= set(headers):
-        raise _InvalidCatalogueResponse("CfA VizieR did not return a complete VSX table")
-    start = next((i + 1 for i, line in enumerate(lines[1:3], 1) if set("".join(line.split())) == {"-"}), 1)
-    if start == 1 and len(lines) > start:
-        parts = [part.strip().lower() for part in lines[start].split("\t")]
-        if len(parts) == len(headers):
-            units = dict(zip(headers, parts))
-            if (not units["Name"] and not units["Type"] and units["Period"] in ("", "d")
-                    and units["RAJ2000"] in ("deg", "h:m:s") and units["DEJ2000"] in ("deg", "d:m:s")):
-                start += 1
-    rows = []
-    for ln in lines[start:]:
-        parts = [p.strip() for p in ln.split("\t")]
-        if len(parts) != len(headers):
-            raise _InvalidCatalogueResponse("CfA VizieR returned an incomplete VSX row")
-        rows.append(dict(zip(headers, parts)))
-    if len(rows) >= int(params["-out.max"]):
-        raise _InvalidCatalogueResponse("CfA VizieR VSX reached the row cap")
-    return rows
-
-
-def _tap_csv(url: str, adql: str, columns: tuple[str, ...], timeout: float | tuple[float, float]) -> list[dict]:
-    import csv
-    import io
-
-    import requests
-
-    r = requests.post(url, data={"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv", "QUERY": adql},
-                      headers={"User-Agent": "cygnus-priorart/0.1"}, timeout=timeout)
-    r.raise_for_status()
-    reader = csv.DictReader(io.StringIO(r.text.lstrip("\ufeff")))
-    if not set(columns) <= set(reader.fieldnames or ()):
-        raise _InvalidCatalogueResponse("TAP response is missing the requested CSV columns")
-    rows = list(reader)
-    if any(None in row or any(row[c] is None for c in columns) for row in rows):
-        raise _InvalidCatalogueResponse("TAP returned an incomplete CSV row")
-    return rows
+def catalogue_ledger_query(check: dict) -> str:
+    endpoint, query = check.get("endpoint"), check["query"]
+    if endpoint and not query.startswith(endpoint):
+        return f"{endpoint} {query}"
+    return query
 
 
 def _cone(ra, dec, r_deg, racol, deccol, frame="ICRS"):
@@ -268,16 +173,16 @@ def _adapters(ra: float, dec: float, radius_arcsec: float) -> dict:
     r = radius_arcsec / 3600
     dra = r / max(0.01, math.cos(math.radians(dec)))
     return {
-        "NASA_Exoplanet_Archive": (_EXO_TAP, f"SELECT pl_name, hostname, ra, dec, pl_orbper, pl_tranmid, pl_trandur FROM pscomppars WHERE {_cone(ra, dec, r, 'ra', 'dec')}",
+        "NASA_Exoplanet_Archive": ("exoarchive", f"SELECT pl_name, hostname, ra, dec, pl_orbper, pl_tranmid, pl_trandur FROM pscomppars WHERE {_cone(ra, dec, r, 'ra', 'dec')}",
                                    lambda row: f"{row['pl_name']} (host {row['hostname']})", ("ra", "dec")),
         # the TOI table does not support CONTAINS; box query then an exact separation cut below
-        "TESS_TOI": (_EXO_TAP, (f"SELECT toi, tid, tfopwg_disp, ra, dec, pl_orbper, pl_tranmid, pl_trandurh "
+        "TESS_TOI": ("exoarchive", (f"SELECT toi, tid, tfopwg_disp, ra, dec, pl_orbper, pl_tranmid, pl_trandurh "
                                 f"FROM toi WHERE ra BETWEEN {ra - dra:.7f} AND {ra + dra:.7f} "
                                 f"AND dec BETWEEN {dec - r:.7f} AND {dec + r:.7f}"),
                      lambda row: f"TOI-{row['toi']} (TIC {row['tid']}, disposition {row['tfopwg_disp'] or 'none'})", ("ra", "dec")),
-        "VSX": (_VIZIER_TAP, f'SELECT "Name", "Type", "Period", RAJ2000, DEJ2000 FROM "B/vsx/vsx" WHERE {_cone(ra, dec, r, "RAJ2000", "DEJ2000")}',
+        "VSX": ("vizier", f'SELECT "Name", "Type", "Period", RAJ2000, DEJ2000 FROM "B/vsx/vsx" WHERE {_cone(ra, dec, r, "RAJ2000", "DEJ2000")}',
                 lambda row: f"{row['Name'].strip()} (type {row['Type'].strip() or '?'}, P {row['Period'] or '—'} d)", ("RAJ2000", "DEJ2000")),
-        "SIMBAD": (_SIMBAD_TAP, f"SELECT main_id, otype, ra, dec FROM basic WHERE {_cone(ra, dec, r, 'ra', 'dec')}",
+        "SIMBAD": ("simbad", f"SELECT main_id, otype, ra, dec FROM basic WHERE {_cone(ra, dec, r, 'ra', 'dec')}",
                    lambda row: f"{row['main_id']} ({row['otype']})", ("ra", "dec")),
     }
 
@@ -291,48 +196,41 @@ def catalogue_audit(ra_deg: float, dec_deg: float, *, radius_arcsec: float = 30.
     ``error``; a ``done`` result with no rows reads "no match in <service> within r″ as of <date>".
     """
     out = {}
-    for svc, (url, adql, fmt, (rc, dc)) in _adapters(ra_deg, dec_deg, radius_arcsec).items():
+    for svc, (service, adql, fmt, (rc, dc)) in _adapters(ra_deg, dec_deg, radius_arcsec).items():
         if services and svc not in services:
             continue
-        mirror = {_SIMBAD_TAP: _SIMBAD_CFA_TAP, _VIZIER_TAP: _VIZIER_CFA_ASU}.get(url)
-        routes = [url, mirror] if mirror and fetch is None else [url]
-        if os.environ.get("CYGNUS_MIRROR_FIRST") == "1":
-            routes.reverse()
-        attempts = []
+        receipt = {"endpoint": None, "query": adql, "retrieved_utc": now_utc(), "attempts": []}
         try:
-            for endpoint in routes:
-                attempt = {"endpoint": endpoint, "query": adql}
-                attempts.append(attempt)
-                try:
-                    asu = _vsx_asu_params(adql) if endpoint == _VIZIER_CFA_ASU else None
-                    if fetch is not None:
-                        rows = fetch(endpoint, adql)
-                    elif asu:
-                        attempt["query"] = f"{endpoint}?{urlencode(asu)}"
-                        rows = _vizier_cfa_vsx(asu, _CONE_TIMEOUT)
-                    else:
-                        columns = tuple(c.strip().strip('"') for c in adql.split(" FROM ", 1)[0][7:].split(","))
-                        rows = _tap_csv(endpoint, adql, columns, _CONE_TIMEOUT)
-                    break
-                except Exception as exc:
-                    attempt["error"] = f"{type(exc).__name__}: {exc}"
-                    if endpoint == routes[-1] or not _is_tap_outage(exc):
-                        raise
-                finally:
-                    ts = attempt["retrieved_utc"] = now_utc()
+            columns = tuple(c.strip().strip('"') for c in adql.split(" FROM ", 1)[0][7:].split(","))
+            vsx = (ra_deg, dec_deg, radius_arcsec, 500) if svc == "VSX" else None
+            rows, receipt = request_catalogue(service, adql, columns=columns, vsx=vsx, fetch=fetch)
             rows = [x for x in rows if x.get(rc) not in (None, "") and
                     _sep_arcsec(ra_deg, dec_deg, float(x[rc]), float(x[dc])) <= radius_arcsec]
             names = [fmt(x) for x in rows]
+            ts = receipt["retrieved_utc"]
             if names:
                 res = f"{len(names)} match(es) in {svc} within {radius_arcsec:g}\" as of {ts}: " + "; ".join(names[:12]) + \
                       ("" if len(names) <= 12 else f"; +{len(names) - 12} more")
             else:
                 res = f"no match in {svc} within {radius_arcsec:g}\" as of {ts}"
-            out[svc] = {"state": "done", "result": res, **attempt, "matches": names, "rows": rows}
-        except Exception as exc:  # noqa: BLE001 - an outage is inconclusive, never 'no match'
-            out[svc] = {"state": "error", "result": f"inconclusive ({svc} query failed as of {ts}: {type(exc).__name__}: {str(exc)[:200]})",
-                        **attempt, "matches": [], "rows": []}
-        out[svc]["attempts"] = attempts
+            out[svc] = {"state": "done", "result": res, **receipt, "matches": names, "rows": rows}
+        except Exception as exc:  # external service or parsing failures leave the catalogue inconclusive
+            if isinstance(exc, CatalogueUnavailable):
+                receipt.update(exc.attempts[-1], attempts=exc.attempts)
+            ts = receipt["retrieved_utc"]
+            error = receipt.get("error") or type(exc).__name__
+            out[svc] = {"state": "error", "result": f"inconclusive ({svc} query failed as of {ts}: {error})",
+                        **receipt, "matches": [], "rows": []}
+        attempts = out[svc]["attempts"]
+        if attempts and attempts[0]["method"]:
+            history = []
+            for a in attempts:
+                status = f"HTTP {a['http_status']}" if a["http_status"] is not None else "no HTTP status"
+                error = a.get("error")
+                if error and error != status:
+                    status = f"{status}, {error}"
+                history.append(f"{a['method']} {a['endpoint']} at {a['retrieved_utc']} returned {status}.")
+            out[svc]["result"] += ". " + " ".join(history)
     return out
 
 
