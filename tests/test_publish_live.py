@@ -208,6 +208,19 @@ def test_live_css_keeps_the_grid_shrinkable_and_styles_forced_colors(built_live)
     assert "forced-color-adjust: none;" in selected_lit
 
 
+def test_published_inspector_reserves_space_for_each_measurement_layout(built_live):
+    css = (built_live.out_dir / "static" / "cygnus-live.css").read_text(encoding="utf-8")
+    assert re.search(r"\.cl-inspector\s*\{[^}]*container-type: inline-size;[^}]*container-name: cl-inspector-readout;", css)
+    assert re.search(r"^\.cl-inspector-readout\s*\{[^}]*block-size: 13\.5rem;[^}]*overflow: hidden;", css, re.M)
+    assert re.search(r"^\.cl-measurements\s*\{[^}]*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\);", css, re.M)
+    for width, viewport, height, columns in ((33, 1120, 15.75, 3), (24.75, 520, 18, 2)):
+        layout = (rf"\s*\{{\s*\.cl-inspector-readout\s*\{{\s*block-size: {re.escape(str(height))}rem;\s*\}}"
+                  rf"\s*\.cl-measurements\s*\{{\s*grid-template-columns: repeat\({columns}, minmax\(0, 1fr\)\);\s*\}}")
+        assert re.search(rf"@container cl-inspector-readout \(width < {re.escape(str(width))}rem\)" + layout, css)
+        assert re.search(rf"@media \(max-width: {viewport}px\)" + layout, css)
+    assert re.search(r"@supports not \(container-type: inline-size\)\s*\{\s*@media \(max-width: 1120px\)", css)
+
+
 def test_published_diagrams_parse_as_javascript(built_live):
     node = shutil.which("node")
     if not node:

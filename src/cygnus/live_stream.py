@@ -1168,16 +1168,12 @@ def _catalog_progress_targets(path: Path, batches: list[dict], cycles: dict) -> 
 
 def _catalog_targets(batches: list[dict], targets: list[dict]) -> tuple[list[dict], dict]:
     finished = {batch["cycle"]: batch["finished_utc"] for batch in batches}
-    latest = {}
+    grouped = defaultdict(list)
     histories = defaultdict(list)
     batch_history = defaultdict(dict)
     for target in targets:
         key = _target_identity(target)
-        current = latest.get(key)
-        if not current or (current["tier"] != "incomplete", _target_order(current)) <= (
-            target["tier"] != "incomplete", _target_order(target)
-        ):
-            latest[key] = target
+        grouped[key].append(target)
         cycle = target["batch"]
         previous = batch_history[key].get(cycle)
         if previous is None or previous["tier"] == "incomplete" or target["tier"] != "incomplete":
@@ -1205,7 +1201,21 @@ def _catalog_targets(batches: list[dict], targets: list[dict]) -> tuple[list[dic
             if target["disposition"] is not None:
                 dispositions[target["disposition"]] += 1
 
-    for key, target in latest.items():
+    latest = []
+    for key, attempts in grouped.items():
+        attempts.sort(key=lambda row: (row["tier"] != "incomplete", _target_order(row)))
+        target = attempts[-1].copy()
+        earlier = [row for row in reversed(attempts[:-1]) if row["tier"] != "incomplete"]
+        depth_source = None
+        if target["depth_ppm"] is None:
+            depth_source = next((row for row in earlier if row["depth_ppm"] is not None), None)
+            if depth_source is not None:
+                target.update({field: depth_source[field] for field in ("depth_ppm", "depth_err_ppm", "event_bjd")})
+        backfill = ("tmag", "period_days", "loc", "source_url") if depth_source is not None else (
+            "event_bjd", "tmag", "period_days", "loc", "source_url")
+        for field in backfill:
+            if target[field] is None:
+                target[field] = next((row[field] for row in earlier if row[field] is not None), None)
         history = sorted(histories[key], key=lambda row: _target_order({"batch": row["batch"]}))
         if history:
             target["prior_tier"] = history[-1]["from_tier"]
@@ -1221,7 +1231,8 @@ def _catalog_targets(batches: list[dict], targets: list[dict]) -> tuple[list[dic
                 if origin is not None and not any(row["batch"] == origin["batch"] for row in target["history"]):
                     # The sweep batch links its original count to the target's latest outcome.
                     target["history"][0] = origin
-    return list(latest.values()), dict(flows, dispositions=dict(sorted(dispositions.items())))
+        latest.append(target)
+    return latest, dict(flows, dispositions=dict(sorted(dispositions.items())))
 
 
 def _progress_catalog(path: Path, run: str, extra_progress_paths: Sequence[Path], ingest_dir: Path | None,

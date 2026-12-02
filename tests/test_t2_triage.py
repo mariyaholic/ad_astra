@@ -121,6 +121,25 @@ def test_discover_completed_t2_handbacks_and_deduplicate_tics(tmp_path):
     assert by_tic[802]["stage"] == str(newest)
 
 
+@pytest.mark.parametrize(("lineage", "expected"), [
+    ({"depth_ppm": 1400}, (1400, None, None)),
+    ({"t0_bjd": MID}, (None, MID, None)),
+    ({"period_days": None}, (None, None, None)),
+    ({"tmag": 13.0}, (900, MID + 1, None)),
+])
+def test_discover_uses_one_authoritative_catalog_row(tmp_path, lineage, expected):
+    capsule = tmp_path / "handbacks" / "partial-lineage"
+    slug, stage = _stage(capsule, 111)
+    _handback(capsule, [(slug, "completed", "T2")])
+    _json(capsule / "LINEAGE.json", {"targets": {slug: lineage}})
+    _json(stage / "SOURCE_ROW.json", _read(stage / "SOURCE_ROW.json") | {"depth_ppm": 900, "t0_bjd": MID + 1})
+    peers = tmp_path / "plans"
+    _json(peers / capsule.name / "PLAN.json", {"targets": {slug: {"period_days": PERIOD}}})
+
+    row, = triage.discover_targets([capsule], peer_plans_dir=peers)
+    assert (row["catalog_depth_ppm"], row["catalog_t0_bjd"], row["catalog_period_days"]) == expected
+
+
 def test_exofop_csv_parses_siblings_and_reuses_verified_cache(tmp_path, monkeypatch):
     throttle = Mock()
     download = Mock(side_effect=lambda *args, **kwargs: io.BytesIO(CSV.encode()))
@@ -444,6 +463,7 @@ def archive(tmp_path, monkeypatch):
     monkeypatch.setattr(triage.spoc_index, "lookup_spoc_lcs", lambda tic, **kwargs: [
         {"sector": 3, "product_id": _product(tic, 3)},
     ])
+    monkeypatch.setattr(triage, "_query_hlsp", lambda *args: [])
     monkeypatch.setattr(triage.triage_external, "run_external_archive_checks", lambda target, event, cache_dir, **kw: {
         "exofop_target": {"state": "passed", "data": {"planet_parameters": []}},
         "exoclock": {"state": "passed", "matched": False},
@@ -458,6 +478,34 @@ def archive(tmp_path, monkeypatch):
     })
     paths["state_dir"].mkdir()
     return paths
+
+
+@pytest.mark.parametrize(("measured", "catalog", "expected"), [
+    (False, ("1200", str(MID + 1), "4.25"), (1200.0, None, MID + 1, 4.25)),
+    (True, ("1200", str(MID + 1), "4.25"), (-80.0, 100.0, MID, 4.25)),
+    (False, (-1200, "NaN", "Infinity"), (None, None, None, None)),
+    (False, (True, True, True), (None, None, None, None)),
+])
+def test_triage_summary_uses_catalog_photometry_without_vetted_event(archive, measured, catalog, expected):
+    capsule = archive["handbacks_dirs"][0] / "catalog-photometry"
+    slug, stage = _stage(capsule, 111, depth_ppm=-80.0)
+    _handback(capsule, [(slug, "completed", "T2")])
+    fields = ("depth_ppm", "t0_bjd", "period_days")
+    _json(capsule / "LINEAGE.json", {"targets": {slug: dict(zip(fields, catalog))}})
+    _json(stage / "SOURCE_ROW.json", _read(stage / "SOURCE_ROW.json") | dict.fromkeys(fields))
+    if not measured:
+        _json(stage / "vetting/vetting.json", {"events": []})
+
+    target, = triage.build_inventory(triage.discover_targets([capsule]), {}, spoc_db=archive["spoc_db"])
+    assert (target["best_event"] is not None) == measured
+    assert all(target[f"catalog_{field}"] is None or type(target[f"catalog_{field}"]) is float for field in fields)
+    target["follow_held_out"] = False
+    options = triage.Options(revet_discovery=False, run_prf=False, use_tesscut=False, use_external_archives=False)
+    result = triage._triage_target(archive["root"], target, "t2-triage-v7-b01", stage, stage, options,
+                                   Event(), lambda _: None, {})
+    summary = live_stream._progress_target(result["target"])
+    assert summary["tier"] == "T2"
+    assert tuple(summary[field] for field in ("depth_ppm", "depth_err_ppm", "event_bjd", "period_days")) == expected
 
 
 def _held_out_result(provenance, *, detected=False):
