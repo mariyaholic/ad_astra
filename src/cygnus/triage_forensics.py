@@ -86,8 +86,21 @@ def assess_event(event, *, source_sha256, census=None, census_sha256=None):
     return result
 
 
+_SPOC_LC_RE = re.compile(r"tess\d{13}-s\d{4}-(\d{16})-\d{4}-s_lc\.fits")
+
+
+def _is_neighbor_spoc_lc(pid, tic: int) -> bool:
+    if not isinstance(pid, str) or type(tic) is not int or tic <= 0:
+        return False
+    match = _SPOC_LC_RE.fullmatch(pid)
+    if not match:
+        return False
+    product_tic = int(match.group(1))
+    return product_tic > 0 and product_tic != tic
+
+
 def assess_target(*, event_count, alias_count, exclusions, identity_slugs, footprints,
-                  source_inputs, source_census_complete=False):
+                  source_inputs, source_census_complete=False, tic=None):
     """Document target closure blockers; an empty selection is not a census.
 
     ``source_census_complete`` must only be set after verifying upstream screen,
@@ -99,10 +112,34 @@ def assess_target(*, event_count, alias_count, exclusions, identity_slugs, footp
         blockers.append("upstream_event_census_not_proven_complete")
     if not isinstance(identity_slugs, list) or len(identity_slugs) != 1:
         blockers.append("multiple_or_missing_identities")
-    if not isinstance(footprints, list) or len(footprints) != 1:
+    if not isinstance(footprints, list) or not footprints:
         blockers.append("multiple_or_missing_handback_footprints")
-    elif not footprints[0].get("complete", False):
-        blockers.append("incomplete_discovery_footprint")
+    elif len(footprints) == 1:
+        if not (isinstance(footprints[0], dict) and footprints[0].get("complete", False)):
+            blockers.append("incomplete_discovery_footprint")
+    else:
+        all_valid_complete = True
+        signatures = []
+        use_tic_filter = type(tic) is int and tic > 0
+        for fp in footprints:
+            if not isinstance(fp, dict) or not fp.get("complete", False):
+                all_valid_complete = False
+                break
+            sectors = fp.get("sectors")
+            if not isinstance(sectors, list) or len(sectors) == 0:
+                all_valid_complete = False
+                break
+            raw_pids = fp.get("product_ids") or []
+            if use_tic_filter:
+                p_ids = tuple(sorted(pid for pid in raw_pids if not _is_neighbor_spoc_lc(pid, tic)))
+            else:
+                p_ids = tuple(sorted(raw_pids))
+            secs = tuple(sorted(sectors))
+            signatures.append((p_ids, secs))
+        if not all_valid_complete or len(set(signatures)) > 1:
+            if any(not isinstance(fp, dict) or not fp.get("complete", False) for fp in footprints):
+                blockers.append("incomplete_discovery_footprint")
+            blockers.append("multiple_or_missing_handback_footprints")
     if not isinstance(exclusions, dict) or any(type(v) is not int or v != 0 for v in exclusions.values()):
         blockers.append("excluded_or_unexamined_events")
     if not isinstance(source_inputs, dict) or not source_inputs or any(
@@ -116,6 +153,64 @@ def assess_target(*, event_count, alias_count, exclusions, identity_slugs, footp
             "event_exclusions": dict(exclusions) if isinstance(exclusions, dict) else None,
             "source_census_complete": source_census_complete is True,
             "source_inputs": source_inputs}
+
+
+def assess_nonpositive_target(events, revet_receipt, forensic_review) -> dict | None:
+    """Return closed_nonpositive_depth only when every non-closed event is covered and nonpositive."""
+    if not isinstance(forensic_review, dict) or forensic_review.get("blocks_target_closure"):
+        return None
+
+    non_closed = []
+    if isinstance(events, list):
+        for ev in events:
+            if isinstance(ev, dict) and not ev.get("closure"):
+                non_closed.append(ev)
+
+    if isinstance(revet_receipt, dict):
+        open_evs = revet_receipt.get("open_events")
+        if isinstance(open_evs, list):
+            for ev in open_evs:
+                if isinstance(ev, dict) and not ev.get("closure") and ev not in non_closed:
+                    non_closed.append(ev)
+
+    if not non_closed:
+        return None
+
+    depths = []
+    errs = []
+    unique_keys = set()
+    for idx, ev in enumerate(non_closed):
+        if ev.get("screen_events_fully_covered") is not True:
+            return None
+        fit = ev.get("fit") or {}
+        n_in = fit.get("n_in") if "n_in" in fit else ev.get("n_in")
+        if n_in is not None and (type(n_in) is not int or n_in < 4):
+            return None
+        depth = _finite(ev.get("depth_ppm"))
+        err = _finite(ev.get("depth_err_ppm"))
+        if depth is None or depth > 0 or err is None or err <= 0:
+            return None
+        depths.append(depth)
+        errs.append(err)
+        lbl, prod = ev.get("label"), ev.get("product")
+        unique_keys.add((lbl, prod) if (isinstance(lbl, str) and lbl and isinstance(prod, str) and prod) else ("_idx", idx))
+
+    max_depth_ppm = max(depths)
+    upper_3sigma_ppm = max(d + 3.0 * e for d, e in zip(depths, errs))
+    note = (
+        "Every fully covered screened event fits a nonpositive flux depth "
+        "(no positive dimming detected); pipeline-scope closure, not a stellar-flare classification."
+    )
+    return {
+        "disposition": "closed_nonpositive_depth",
+        "evidence": {
+            "n_events": len(unique_keys),
+            "max_depth_ppm": max_depth_ppm,
+            "upper_3sigma_ppm": upper_3sigma_ppm,
+            "rule": note,
+            "note": note,
+        },
+    }
 
 
 def reconstruct_screen_groups(candidates, vetted, reference_duration_h):

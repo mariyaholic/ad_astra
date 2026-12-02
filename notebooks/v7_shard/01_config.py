@@ -9,10 +9,10 @@ TRIAGE_WORKERS = 6
 TRIAGE_RUN_PRF = True  # Download and purge an event TPF when a calibrated fit is warranted.
 TRIAGE_EXHAUSTIVE = True  # Consider every unresolved defining dip for Stage B. Stage C checks eligible discovery pixels and Gaia neighbors.
 TRIAGE_USE_HLSP = True  # Search MAST for FFI light curves when the local index has no unused sector.
-TRIAGE_MAX_HELD_OUT_SECTORS = 4
+TRIAGE_MAX_HELD_OUT_SECTORS = 12
 TRIAGE_STATE_REL = "colab_runs/t2_triage_state"
 TRIAGE_HANDBACKS_RELS = ["batches", "handbacks", "colab_runs/shard1_state/handbacks"]
-TRIAGE_SPOC_LAST_SECTOR = 98  # Build the local index through this sector only if a reusable DB is unavailable.
+TRIAGE_SPOC_LAST_SECTOR = 108  # Build the local index through this sector only if a reusable DB is unavailable.
 TRIAGE_LIVE_INGEST = False  # Also write peer snapshots under Cygnus/live_ingest/ when enabled.
 TRIAGE_REVET_DISCOVERY = True
 TRIAGE_USE_TESSCUT = True
@@ -167,7 +167,7 @@ def validate_config(cfg):
 
     for key, low, high in (
         ('TRIAGE_BATCH_SIZE', 1, 10000), ('TRIAGE_MAX_BATCHES', 0, 10000), ('TRIAGE_WORKERS', 1, 16),
-        ('TRIAGE_MAX_HELD_OUT_SECTORS', 0, 4), ('TRIAGE_SPOC_LAST_SECTOR', 1, 9999),
+        ('TRIAGE_MAX_HELD_OUT_SECTORS', 0, 60), ('TRIAGE_SPOC_LAST_SECTOR', 1, 9999),
     ):
         if type(config[key]) is not int or not low <= config[key] <= high:
             raise ValueError(f'{key} must be an integer from {low} to {high}')

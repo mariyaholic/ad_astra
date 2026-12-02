@@ -51,6 +51,10 @@ _HLSP_LC = {
 }
 _TASOC_LC = re.compile(r"hlsp_tasoc_tess_(?P<kind>ffi|tpf)_tic(?P<tic>\d{11})-s(?P<sector>\d{4})-cam(?P<cam>[1-4])-ccd(?P<ccd>[1-4])-c(?P<cadence>0120|1800)_tess_v(?P<version>\d+)_cbv-lc\.fits")
 _SECTOR = re.compile(r"(?:^|-)s([0-9]{1,4})(?:-|$)")
+_NON_TESS_MISSION_PRODUCT = re.compile(
+    r"^(?:mast__)?(?:ktwo\d+-c\d+|kplr\d+)[A-Za-z0-9_.-]*\.fits$",
+    re.IGNORECASE,
+)
 _REJECTED_TOI = {"FP", "FA", "APC"}
 
 
@@ -178,7 +182,9 @@ def _discovery_footprint(record, vet):
             sectors.add(sector)
             if isinstance(product, str) and product:
                 explicit.setdefault(product, set()).add(sector)
-        elif _sector(product) is None:
+        elif _sector(product) is None and not (
+            isinstance(product, str) and _NON_TESS_MISSION_PRODUCT.fullmatch(product)
+        ):
             unknown.append("event without an identifiable sector")
     for item in record.get("products", []):
         product = item.get("id", item.get("product_id")) if isinstance(item, dict) else None
@@ -190,7 +196,7 @@ def _discovery_footprint(record, vet):
         sector = _sector(product)
         if sector is not None and sector > 0:
             sectors.add(sector)
-        elif product not in explicit:
+        elif product not in explicit and not _NON_TESS_MISSION_PRODUCT.fullmatch(product):
             unknown.append("product without an identifiable sector: " + product)
     if not sectors:
         unknown.append("no discovery sectors identified")
@@ -656,13 +662,14 @@ def build_inventory(targets, catalog, *, spoc_db: Path) -> list[dict]:
             exclusions=dict(exclusions), identity_slugs=target.get("identity_slugs"),
             footprints=footprints, source_inputs=source_inputs,
             source_census_complete=census_complete,
+            tic=target.get("tic"),
         )
         forensic_review["screen_census_count"] = census_count
         # A clean event can outrank other events from the same TIC. A known or
         # rejected event cannot close a TIC with a separate unresolved event.
-        events.sort(key=lambda ev: (ev["closure"] is not None, not ev["period_eligible"],
-                                    BUCKETS.index(ev["bucket"]), not ev["clean_null"],
-                                    -ev["snr"], ev["mid_bjd"], ev["label"] or ""))
+        events.sort(key=lambda ev: (ev["closure"] is not None, (ev.get("depth_ppm") or 0) <= 0,
+                                    not ev["period_eligible"], BUCKETS.index(ev["bucket"]),
+                                    not ev["clean_null"], -ev["snr"], ev["mid_bjd"], ev["label"] or ""))
         best = events[0] if events else None
         extra = {}
         if target["tic"] and footprint_complete:
@@ -1083,11 +1090,14 @@ def _catalog_recovery(lc, event, siblings, dips):
     return results
 
 
-def analyze_sector(path, provenance, target, aliases, stop):
+def analyze_sector(path, provenance, target, aliases, stop, *, loader=None):
     """Analyze and release one sector's calibrated arrays before the next download."""
     from .campaign.vet import sinusoidal_variability_guard
 
-    lc, header = _load_spoc(path, target, provenance["sector"])
+    if loader is not None:
+        lc, header = loader(path, target, provenance["sector"])
+    else:
+        lc, header = _load_spoc(path, target, provenance["sector"])
     event, siblings = target["best_event"], target["catalog_tois"]
     dips = _sliding_boxes(lc, event, siblings, stop)
     _checkpoint(stop)
@@ -1095,13 +1105,17 @@ def analyze_sector(path, provenance, target, aliases, stop):
     item = {**provenance, "mission": "TESS", "instrument": provenance.get("pipeline", "TESS SPOC 120-s"),
             "time_bjd_tdb": lc.t, "flux": lc.col["PDCSAP_FLUX"],
             "flux_err": lc.col.get("PDCSAP_FLUX_ERR"), "quality": getattr(lc, "analysis_quality", lc.q)}
-    if provenance.get("pipeline") in {*_HLSP_LC, "TASOC", "CDIPS", "TGLC", "GSFC-ELEANOR-LITE", "PATHOS"} and event["duration_h"] * 3600 < 5 * header["cadence_s"]:
+    effective_aliases = aliases if event.get("period_eligible", True) else {"candidates": []}
+    if not event.get("period_eligible", True):
+        independent = {"ran": False, "state": "not_tested", "tested_epochs": [],
+                       "note": "Discovery event is not period-eligible; held-out search ran period-blind."}
+    elif provenance.get("pipeline") in {*_HLSP_LC, "TASOC", "CDIPS", "TGLC", "GSFC-ELEANOR-LITE", "PATHOS", "TESScut-FFI"} and event["duration_h"] * 3600 < 5 * header["cadence_s"]:
         independent = {"ran": False, "state": "not_tested", "tested_epochs": [],
                        "note": "The discovery duration spans fewer than five FFI cadences. "
                                "An exposure-integrated model is needed to compare depths."}
     else:
         independent = t3_packets.check_independent_sky(
-            target, defining_events=[dict(event, fit=event)], period_aliases=aliases,
+            target, defining_events=[dict(event, fit=event)], period_aliases=effective_aliases,
             discovery_products=target["products"], discovery_sectors=target["used_sectors"],
             adapters={"MAST": [item]}, max_products=1,
         )
@@ -1113,12 +1127,12 @@ def analyze_sector(path, provenance, target, aliases, stop):
         trial["catalog_matches"] = _nearest_catalog(mid, trial["duration_days"] * 24, siblings)
     from .t2_independent import phase_diagnostics
 
-    if (event.get("product") and event.get("mid_bjd") and header.get("cadence_s")
-            and event["duration_h"] * 3600 >= 5 * header["cadence_s"]):
-        periods = t3_packets._periods_for_event(aliases, event["product"], event["mid_bjd"], event["duration_h"] / 24)
+    if (event.get("period_eligible", True) and event.get("product") and event.get("mid_bjd")
+            and header.get("cadence_s") and event["duration_h"] * 3600 >= 5 * header["cadence_s"]):
+        periods = t3_packets._periods_for_event(effective_aliases, event["product"], event["mid_bjd"], event["duration_h"] / 24)
         shape = phase_diagnostics(lc, event, periods, t3_packets._measure_window, lambda: _checkpoint(stop))
     else:
-        shape = {"state": "not_tested", "note": "Missing event identity or fewer than five cadences per duration."}
+        shape = {"state": "not_tested", "note": "Period-ineligible event, missing identity, or fewer than five cadences per duration."}
     return {**provenance, "headers": header, "time_standard": (
         "BJD_TDB (inferred from documented BTJD convention)" if "inferred" in header.get("time_scale", "") else "BJD_TDB"),
             "cadence_s": header.get("cadence_s", 120),
@@ -1380,6 +1394,7 @@ def _prf_fit(root, target, event, out, scratch, options, stop):
         return {"state": "not_tested", "note": "No exact SPOC TPF identity or sky coordinates for PRF fit."}
 
     input_errors = []
+    deterministic_notes = []
     baseline_inputs = {}
     used_source_kind = ["spoc_tpf"]
 
@@ -1460,13 +1475,26 @@ def _prf_fit(root, target, event, out, scratch, options, stop):
                                 baseline_inputs.update(wcs)
                             used_source_kind[0] = "tesscut_ffi"
                             input_errors.clear()
-                    except (OSError, ValueError, RuntimeError) as exc:
+                            deterministic_notes.clear()
+                        else:
+                            input_errors.clear()
+                            deterministic_notes.append("TESScut cutout lacks a projected Gaia neighbor for PRF comparison.")
+                    except ValueError as exc:
+                        # Deterministic pixel/cadence/coordinate limitations are not retryable archive errors.
+                        input_errors.clear()
+                        deterministic_notes.append(f"{type(exc).__name__}: {exc}")
+                    except (OSError, RuntimeError) as exc:
                         input_errors.append(f"{type(exc).__name__}: {exc}")
                     finally:
                         if options.purge_scratch and cutout.get("path"):
                             Path(cutout["path"]).unlink(missing_ok=True)
                 elif cutout.get("error"):
-                    input_errors.append(cutout["error"])
+                    err_text = str(cutout["error"])
+                    if err_text.startswith("ValueError:"):
+                        input_errors.clear()
+                        deterministic_notes.append(err_text)
+                    else:
+                        input_errors.append(err_text)
         return pixels
 
     def load_calibration(_, vetted, pixels):
@@ -1485,7 +1513,8 @@ def _prf_fit(root, target, event, out, scratch, options, stop):
         out, Path(target["stage"]), out, target=definition, tpf_loader=load_pixels, prf_loader=load_calibration,
     )
     if not built["built"]:
-        return {"state": "not_tested", "note": input_errors[0] if input_errors else built["reason"],
+        note = input_errors[0] if input_errors else (deterministic_notes[0] if deterministic_notes else built["reason"])
+        return {"state": "not_tested", "note": note,
                 "retryable": bool(input_errors)}
     packet = built["packet"]
     result = profile_packet(out, packet, definition)
@@ -1611,6 +1640,70 @@ def _supports_variability(results, event):
     return False
 
 
+def _tesscut_held_out(target, aliases, scratch, options, stop, sectors):
+    """Fetch and analyze unsearched TESScut FFI cutout light curves up to max_held_out_sectors."""
+    results = []
+    for sector in sectors:
+        _checkpoint(stop)
+        cutout = triage_tesscut.fetch_tesscut_cutout(
+            target["ra_deg"], target["dec_deg"], sector, scratch / "tesscut_lc",
+        )
+        if cutout.get("state") != "passed":
+            err_msg = str(cutout.get("error") or "TESScut cutout retrieval failed")
+            if err_msg.startswith("ValueError:"):
+                results.append({
+                    "sector": sector,
+                    "pipeline": "TESScut-FFI",
+                    "source_kind": "tesscut_ffi",
+                    "product_id": cutout.get("product_id") or f"tesscut-s{int(sector):04d}",
+                    "archive": "MAST-TESScut",
+                    "photometry_state": "not_tested",
+                    "reason": "no_usable_photometry",
+                    "note": err_msg,
+                })
+            else:
+                results.append({
+                    "sector": sector,
+                    "pipeline": "TESScut-FFI",
+                    "source_kind": "tesscut_ffi",
+                    "product_id": cutout.get("product_id") or f"tesscut-s{int(sector):04d}",
+                    "archive": "MAST-TESScut",
+                    "error": err_msg,
+                })
+            continue
+        path = Path(cutout["path"])
+        prov = {
+            "product_id": cutout["product_id"],
+            "pipeline": "TESScut-FFI",
+            "sector": int(sector),
+            "archive": cutout.get("archive", "MAST-TESScut"),
+            "url": cutout.get("url"),
+            "sha256": cutout.get("sha256"),
+            "retrieved_utc": cutout.get("retrieved_utc"),
+            "source_kind": "tesscut_ffi",
+        }
+        try:
+            def _load_cutout(p, tgt, sec, *, _prov=prov):
+                return triage_tesscut.extract_tesscut_lightcurve(p, tgt, sec, provenance=_prov)
+
+            res = analyze_sector(path, prov, target, aliases, stop, loader=_load_cutout)
+            results.append(res)
+        except ValueError as exc:
+            # Deterministic insufficient/unusable cadence or bounds error yields no usable photometry.
+            results.append({
+                **prov,
+                "photometry_state": "not_tested",
+                "reason": "no_usable_photometry",
+                "note": str(exc),
+            })
+        except (ImportError, OSError, RuntimeError, KeyError) as exc:
+            results.append({**prov, "error": f"{type(exc).__name__}: {exc}"})
+        finally:
+            if options.purge_scratch:
+                path.unlink(missing_ok=True)
+    return results
+
+
 def _stage_b(target, aliases, scratch, options, stop):
     event = target["best_event"]
     products = target["held_out_products"]
@@ -1622,7 +1715,7 @@ def _stage_b(target, aliases, scratch, options, stop):
         search["reason"] = "discovery_event_closed"
     elif event["depth_ppm"] <= 0:
         search["reason"] = "nonpositive_discovery_depth"
-    elif not event.get("period_eligible", True):
+    elif not event.get("period_eligible", True) and not options.exhaustive:
         search["reason"] = "discovery_artifact_warning"
     elif not target["follow_held_out"] or not options.max_held_out_sectors:
         search["reason"] = "outside_followup_budget"
@@ -1644,9 +1737,46 @@ def _stage_b(target, aliases, scratch, options, stop):
                 extended.update(error=f"{type(exc).__name__}: {exc}")
                 search["reason"] = "archive_lookup_error"
                 return [], search
+        held = []
         if products:
+            held = _held_out(target, aliases, scratch, options, stop, products)
+
+        remaining_budget = options.max_held_out_sectors - len(held)
+        if (options.use_tesscut and remaining_budget > 0
+                and _number(target.get("ra_deg")) is not None
+                and _number(target.get("dec_deg")) is not None):
+            tesscut_sec_res = triage_tesscut.query_tesscut_sectors(target["ra_deg"], target["dec_deg"])
+            search["tesscut_sectors"] = tesscut_sec_res
+            if tesscut_sec_res.get("state") == "passed":
+                already_searched = set(target.get("used_sectors") or [])
+                already_searched.update(
+                    item["sector"] for item in held if isinstance(item.get("sector"), int)
+                )
+                unused_tesscut = sorted(
+                    {int(s) for s in tesscut_sec_res.get("sectors", []) if isinstance(s, int)}
+                    - already_searched
+                )
+                search["tesscut_unused_sectors"] = unused_tesscut
+                if unused_tesscut:
+                    tesscut_held = _tesscut_held_out(
+                        target, aliases, scratch, options, stop, unused_tesscut[:remaining_budget],
+                    )
+                    held.extend(tesscut_held)
+                    searched_after = already_searched | {
+                        item["sector"] for item in tesscut_held
+                        if isinstance(item.get("sector"), int) and "error" not in item
+                    }
+                    search["tesscut_unused_sectors"] = sorted(
+                        {int(s) for s in tesscut_sec_res.get("sectors", []) if isinstance(s, int)}
+                        - searched_after
+                    )
+            elif tesscut_sec_res.get("error"):
+                search["reason"] = "archive_lookup_error"
+                return held, search
+
+        if held:
             search["availability"] = "available"
-            return _held_out(target, aliases, scratch, options, stop, products), search
+            return held, search
         if search.get("extended_hlsp", {}).get("unvalidated"):
             search.update(availability="not_tested", reason="unvalidated_extended_products")
         else:
@@ -1704,6 +1834,7 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
             or any(v > 0 for v in (target.get("event_exclusions") or {}).values())
             or target.get("best_event") is None
             or (target.get("best_event", {}).get("depth_ppm", 0) <= 0)
+            or (target.get("best_event") is not None and not target.get("best_event", {}).get("period_eligible", True))
         )
     )
     if needs_revet:
@@ -1712,25 +1843,109 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
         target["discovery_forensics"] = evidence
         if revet_receipt.get("state") == "passed" and not revet_receipt.get("retryable"):
             target["event_exclusions"] = evidence.get("event_exclusions") or {}
-            revet_by_label = {
-                rev.get("label"): rev
-                for rev in revet_receipt.get("revetted_events", [])
-                if isinstance(rev, dict) and rev.get("closure")
+            revet_by_key = {
+                (rev.get("label"), rev.get("product")): rev
+                for rev in [
+                    *revet_receipt.get("revetted_events", []),
+                    *revet_receipt.get("open_events", []),
+                ]
+                if isinstance(rev, dict) and rev.get("label") and rev.get("product")
             }
-            if revet_by_label and target.get("events"):
-                updated_events = []
-                for ev in target["events"]:
-                    rev = revet_by_label.get(ev.get("label"))
-                    if rev and not ev.get("closure") and rev.get("product") == ev.get("product"):
-                        updated_events.append({
-                            **ev,
+            updated_events = []
+            seen_keys = set()
+            for ev in target.get("events", []):
+                ev_key = (ev.get("label"), ev.get("product"))
+                seen_keys.add(ev_key)
+                rev = revet_by_key.get(ev_key)
+                if rev:
+                    rev_depth = _number(rev.get("depth_ppm"))
+                    rev_err = _number(rev.get("depth_err_ppm"))
+                    updated = dict(ev)
+                    if rev.get("closure") and not ev.get("closure"):
+                        updated.update({
                             "closure": rev["closure"],
                             "forensics": rev.get("forensics", ev.get("forensics")),
                             "period_eligible": False,
                         })
-                    else:
-                        updated_events.append(ev)
-                updated_events.sort(key=lambda ev: ev["closure"] is not None)
+                    elif (not ev.get("closure") and rev_depth is not None and rev_err is not None and rev_err > 0
+                            and (ev.get("depth_ppm", 0) <= 0 or not ev.get("screen_events_fully_covered"))):
+                        # Replace uncovered or nonpositive legacy fit with covered box fit from Stage A+.
+                        updated.update({
+                            "mid_bjd": rev.get("mid_bjd", ev.get("mid_bjd")),
+                            "duration_h": rev.get("duration_h", ev.get("duration_h")),
+                            "depth_ppm": rev_depth,
+                            "depth_err_ppm": rev_err,
+                            "snr": rev_depth / rev_err,
+                            "n_in": rev.get("n_in", ev.get("n_in")),
+                            "screen_event_bjds": rev.get("screen_event_bjds", ev.get("screen_event_bjds")),
+                            "screen_events_fully_covered": bool(rev.get("screen_events_fully_covered", True)),
+                            "forensics": rev.get("forensics", ev.get("forensics")),
+                            "period_eligible": (
+                                rev_depth > 0
+                                and bool(rev.get("screen_events_fully_covered", True))
+                                and updated.get("localization") != "failed"
+                                and updated.get("checks", {}).get("gap") != "failed"
+                                and updated.get("checks", {}).get("scattered_light") != "failed"
+                            ),
+                        })
+                    updated_events.append(updated)
+                else:
+                    updated_events.append(ev)
+
+            for rev_key, rev in revet_by_key.items():
+                if rev_key in seen_keys:
+                    continue
+                rev_depth = _number(rev.get("depth_ppm"))
+                rev_err = _number(rev.get("depth_err_ppm"))
+                if rev_depth is None:
+                    continue
+                snr = (rev_depth / rev_err) if (rev_err and rev_err > 0) else 0.0
+                loc_state = rev.get("localization") or "not_tested"
+                gap_default = "passed" if (rev_depth > 0 and rev.get("screen_events_fully_covered")) else "not_tested"
+                new_ev = {
+                    "label": rev.get("label"),
+                    "product": rev.get("product"),
+                    "mid_bjd": rev.get("mid_bjd"),
+                    "duration_h": rev.get("duration_h"),
+                    "depth_ppm": rev_depth,
+                    "depth_err_ppm": rev_err,
+                    "n_in": rev.get("n_in"),
+                    "snr": snr,
+                    "localization": loc_state,
+                    "displacement_sigma": rev.get("displacement_sigma"),
+                    "displacement_arcsec": rev.get("displacement_arcsec"),
+                    "checks": {k: "not_tested" for k in CHECKS} | {"scattered_light": "not_tested"},
+                    "clean_null": False,
+                    "null_exceed": None,
+                    "null_covered": None,
+                    "injection": "not_tested",
+                    "bucket": "TOP_INCONCLUSIVE" if (rev_depth > 0 and loc_state == "inconclusive") else "ARTIFACT_OR_WEAK",
+                    "closure": rev.get("closure"),
+                    "forensics": rev.get("forensics"),
+                    "screen_event_bjds": rev.get("screen_event_bjds", []),
+                    "screen_events_fully_covered": bool(rev.get("screen_events_fully_covered", False)),
+                    "period_eligible": (
+                        rev.get("closure") is None
+                        and bool(rev.get("screen_events_fully_covered", False))
+                        and rev_depth > 0
+                        and loc_state != "failed"
+                    ),
+                }
+                if gap_default == "passed":
+                    new_ev["checks"]["gap"] = "not_tested"
+                updated_events.append(new_ev)
+
+            if updated_events:
+                updated_events.sort(key=lambda ev: (
+                    ev.get("closure") is not None,
+                    (ev.get("depth_ppm") or 0) <= 0,
+                    not ev.get("period_eligible", True),
+                    BUCKETS.index(ev.get("bucket", "ARTIFACT_OR_WEAK")),
+                    not ev.get("clean_null", False),
+                    -(ev.get("snr") or 0.0),
+                    ev.get("mid_bjd") or 0.0,
+                    ev.get("label") or "",
+                ))
                 target.update(events=updated_events, best_event=updated_events[0], bucket=updated_events[0]["bucket"])
 
     timing = {"state": "not_tested", "events": [], "note": "No open defining event for the exact-TIC comparison."}
@@ -1742,7 +1957,16 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
                       if (not ev["closure"] and ev["depth_ppm"] > 0 and ev.get("period_eligible", True)
                           and (ev["label"], ev["product"], ev["mid_bjd"]) in known) else ev
                       for ev in target["events"]]
-            events.sort(key=lambda ev: ev["closure"] is not None)
+            events.sort(key=lambda ev: (
+                ev["closure"] is not None,
+                (ev.get("depth_ppm") or 0) <= 0,
+                not ev.get("period_eligible", True),
+                BUCKETS.index(ev.get("bucket", "ARTIFACT_OR_WEAK")),
+                not ev.get("clean_null", False),
+                -(ev.get("snr") or 0.0),
+                ev.get("mid_bjd") or 0.0,
+                ev.get("label") or "",
+            ))
             target.update(events=events, best_event=events[0], bucket=events[0]["bucket"])
     event = target["best_event"]
     disposition = event["closure"] if event else evidence.get("target_disposition")
@@ -1750,16 +1974,25 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
             and not evidence.get("blocks_target_closure") and not revet_receipt.get("retryable")
             and revet_receipt.get("closing_disposition")):
         disposition = revet_receipt["closing_disposition"]
+    nonpositive_review = None
+    if (not disposition and options.revet_discovery
+            and (event is None or (event.get("depth_ppm") or 0) <= 0)):
+        nonpositive_review = triage_forensics.assess_nonpositive_target(
+            target["events"], revet_receipt, evidence,
+        )
+        if nonpositive_review and nonpositive_review.get("disposition") == "closed_nonpositive_depth":
+            disposition = "closed_nonpositive_depth"
 
     prf = {"state": "not_tested", "note": "The calibrated PRF check was outside this target's gate."}
     follow = target["follow_held_out"] and event is not None
     repeated = False
     aliases = _read(stage / "period_aliases.json")
+    stage_b_aliases = aliases if (event and event.get("period_eligible", True)) else {"candidates": []}
     periods = (t3_packets._periods_for_event(aliases, event["product"], event["mid_bjd"], event["duration_h"] / 24)
                if event and event.get("period_eligible", True) else [])
     if follow and not disposition:
         emit("held_out")
-    held, search = _stage_b(target, aliases, scratch, options, stop)
+    held, search = _stage_b(target, stage_b_aliases, scratch, options, stop)
     if held:
         held_disposition, repeated = _held_out_decision(held, event)
         disposition = disposition or held_disposition
@@ -1817,7 +2050,7 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
     _checkpoint(stop)
 
     external_checks = None
-    tesscut_sectors_receipt = None
+    tesscut_sectors_receipt = search.get("tesscut_sectors")
     if not disposition and options.use_external_archives and event is not None and event["depth_ppm"] > 0:
         ext_cache = scratch / "external_cache"
         external_checks = triage_external.run_external_archive_checks(target, event, ext_cache)
@@ -1829,7 +2062,7 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
     if (not disposition and options.use_tesscut and not held
             and search.get("reason") == "no_unused_sector_in_sources_searched"
             and _number(target.get("ra_deg")) is not None and _number(target.get("dec_deg")) is not None):
-        tesscut_sectors_receipt = triage_tesscut.query_tesscut_sectors(target["ra_deg"], target["dec_deg"])
+        tesscut_sectors_receipt = search.get("tesscut_sectors") or triage_tesscut.query_tesscut_sectors(target["ra_deg"], target["dec_deg"])
     elif (not disposition and options.exhaustive and options.use_tesscut and options.use_hlsp
           and follow and event is not None and event["depth_ppm"] > 0
           and _number(target.get("ra_deg")) is not None and _number(target.get("dec_deg")) is not None):
@@ -1845,7 +2078,7 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
                 _discover_extended_hlsp(target, ext_receipt)
             except (ImportError, KeyError, OSError, RuntimeError, ValueError) as exc:
                 ext_receipt["error"] = f"{type(exc).__name__}: {exc}"
-        tesscut_sectors_receipt = triage_tesscut.query_tesscut_sectors(target["ra_deg"], target["dec_deg"])
+        tesscut_sectors_receipt = search.get("tesscut_sectors") or triage_tesscut.query_tesscut_sectors(target["ra_deg"], target["dec_deg"])
 
     emit("dispose")
     errors = [item["error"] for item in held if "error" in item]
@@ -1854,6 +2087,8 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
         errors.append(search["hlsp"]["error"])
     if "error" in search.get("extended_hlsp", {}):
         errors.append(search["extended_hlsp"]["error"])
+    if "error" in search.get("tesscut_sectors", {}):
+        errors.append(search["tesscut_sectors"]["error"])
     if prf.get("retryable"):
         errors.append(prf["note"])
     if revet_receipt is not None and revet_receipt.get("retryable"):
@@ -1861,9 +2096,20 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
     errors.extend(f"NASA {table}: {r['error']}" for table, r in timing.get("catalogues", {}).items() if "error" in r)
 
     event_disposition = disposition
-    other_events = (len(target["identity_slugs"]) > 1 or
-                    any(other != event and not other["closure"] for other in target["events"]))
-    if revet_receipt is not None and revet_receipt.get("all_events_closed") and not evidence.get("blocks_target_closure"):
+    other_events = (
+        len(target["identity_slugs"]) > 1
+        or any(other != event and not other.get("closure") for other in target["events"])
+        or any(
+            isinstance(open_ev, dict)
+            and not open_ev.get("closure")
+            and (
+                event is None
+                or (open_ev.get("label"), open_ev.get("product")) != (event.get("label"), event.get("product"))
+            )
+            for open_ev in ((revet_receipt or {}).get("open_events") or [])
+        )
+    )
+    if (revet_receipt is not None and revet_receipt.get("all_events_closed") and not evidence.get("blocks_target_closure")) or nonpositive_review is not None:
         other_events = False
     if disposition and (other_events or evidence.get("blocks_target_closure")):
         disposition = None
@@ -1907,7 +2153,10 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
     else:
         tier = "T2"
         searched_sectors = set(target.get("used_sectors") or [])
-        searched_sectors.update(item["sector"] for item in held if isinstance(item.get("sector"), int))
+        searched_sectors.update(
+            item["sector"] for item in held
+            if isinstance(item.get("sector"), int) and "error" not in item
+        )
         available_sectors = set(searched_sectors)
         available_sectors.update(item["sector"] for item in target.get("held_out_products", []) if isinstance(item.get("sector"), int))
         for hlsp_key in ("hlsp", "extended_hlsp"):
@@ -1981,6 +2230,8 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
     }
     if revet_receipt is not None:
         result_doc["discovery_revet"] = revet_receipt
+    if nonpositive_review is not None:
+        result_doc["nonpositive_closure"] = nonpositive_review
     if discovery_followup is not None:
         result_doc["discovery_followup"] = discovery_followup
     if external_checks is not None:
@@ -2070,6 +2321,13 @@ def _write_target(out, result):
         for row in evidence.get("screen_census", []):
             lines.append(f"At BJD_TDB {row['t_mid']}, in-event quality counts were "
                          f"{row['quality_bits_in_event']}. Engineering shift statistics were {row['engineering_z']}.")
+    elif result.get("nonpositive_closure"):
+        np_ev = result["nonpositive_closure"]["evidence"]
+        lines.extend(["", (
+            f"All {np_ev['n_events']} fully covered screened event(s) fitted nonpositive flux depth "
+            f"(max {np_ev['max_depth_ppm']:.1f} ppm, 3-sigma upper bound {np_ev['upper_3sigma_ppm']:.1f} ppm); "
+            f"`closed_nonpositive_depth`: {np_ev['note']}"
+        )])
     if target["tier"] == "T2":
         gates = ", ".join(key.replace("_", " ") for key in result["diagnostics"]["unmet_promotion_gates"])
         lines.extend(["", f"Open promotion checks include {gates}." if gates else "The source assignment needs review."])
@@ -2223,8 +2481,15 @@ def _triage_capabilities(target, options):
     """Describe the work this frozen attempt can perform, for later requeue decisions."""
     event = target.get("best_event")
     dip = event is not None and not event.get("closure") and event.get("depth_ppm", 1) > 0
-    follow = bool(target.get("follow_held_out") and dip and event.get("period_eligible", True) and target.get("tic")
-                  and target.get("discovery_footprint_complete", True))
+    could_revet = bool(options.revet_discovery and (event is None or not event.get("closure")))
+    dip_or_revet = bool(dip or (could_revet and target.get("discovery_footprint_complete", True)))
+    follow = bool(
+        target.get("follow_held_out")
+        and target.get("tic")
+        and target.get("discovery_footprint_complete", True)
+        and dip_or_revet
+        and (options.exhaustive or (event is not None and event.get("period_eligible", True)))
+    )
     selection = {k: target.get(k) for k in ("inputs", "used_sectors", "held_out_products", "identity_slugs")}
     selection["catalog"] = [{k: v for k, v in row.items() if k not in ("row", "comments")}
                             for row in target.get("catalog_tois", [])]
@@ -2238,14 +2503,16 @@ def _triage_capabilities(target, options):
     )
     return {
         "stage_a": 2, "inputs_sha256": digest, "discovery_forensics": 1,
-        "known_ephemeris_v2": bool(dip and target.get("tic")),
-        "hlsp_extended": hlsp, "prf_broad": bool(dip and options.run_prf),
+        "known_ephemeris_v2": bool(dip_or_revet and target.get("tic")),
+        "hlsp_extended": hlsp, "prf_broad": bool(dip_or_revet and options.run_prf),
         "held_out_sectors": options.max_held_out_sectors if follow else 0,
         "hlsp": hlsp,
-        "prf": 2 if dip and options.run_prf else False,
-        "discovery_revet": 1 if options.revet_discovery else 0,
-        "tesscut_prf": 1 if (dip and options.run_prf and options.use_tesscut) else 0,
-        "external_archives": 1 if (dip and options.use_external_archives) else 0,
+        "prf": 2 if dip_or_revet and options.run_prf else False,
+        "discovery_revet": 3 if options.revet_discovery else 0,
+        "nonpositive_closure": 1 if options.revet_discovery else 0,
+        "tesscut_prf": 2 if (dip_or_revet and options.run_prf and options.use_tesscut) else 0,
+        "tesscut_lc": 1 if (follow and options.use_tesscut) else 0,
+        "external_archives": 4 if (dip_or_revet and options.use_external_archives) else 0,
         "archival_ceiling": 1 if (options.exhaustive and follow and options.use_hlsp and options.use_external_archives) else 0,
         "available_tess_sectors": available_sectors,
     }
@@ -2272,6 +2539,23 @@ def _triage_needs_retry(entry, capabilities):
     """Only a held target with newly available, applicable work is requeued."""
     if entry.get("target", {}).get("tier") != "T2":
         return False
+    if entry.get("target", {}).get("disposition") == "t2_archival_ceiling":
+        watermark = entry.get("archival_watermark") or entry.get("diagnostics", {}).get("archival_watermark") or {}
+        searched = set(watermark.get("searched_tess_sectors") or [])
+        avail = set(capabilities.get("available_tess_sectors") or [])
+        attempts = [*entry.get("history", []), entry]
+        stamps = [attempt["capabilities"] for attempt in attempts if isinstance(attempt.get("capabilities"), dict)]
+        has_verified_watermark = bool(searched and watermark.get("searched_archives"))
+        if (not (avail - searched)) and any(
+            s.get("inputs_sha256") == capabilities.get("inputs_sha256")
+            and (
+                (s.get("archival_ceiling", 0) >= capabilities.get("archival_ceiling", 0)
+                 and s.get("archival_ceiling", 0) >= 1)
+                or (has_verified_watermark and capabilities.get("archival_ceiling", 0) <= 1)
+            )
+            for s in stamps
+        ):
+            return False
     attempts = [*entry.get("history", []), entry]
     stamps = [attempt["capabilities"] for attempt in attempts if isinstance(attempt.get("capabilities"), dict)]
     ignore = {"inputs_sha256", "available_tess_sectors"}
@@ -2324,7 +2608,7 @@ def run_batches(*, root: Path, handbacks_dirs, peer_plans_dir, spoc_db: Path, st
                 stop: Event | None = None, exofop_max_age_hours: float = 24, notify=print) -> int:
     """Run finite local batches and checkpoint each completed TIC before publishing progress."""
     if (not re.fullmatch(r"[A-Za-z0-9_-]{1,28}", run) or batch_size < 1 or max_batches < 0
-            or not 1 <= workers <= 16 or not 0 <= options.max_held_out_sectors <= 4
+            or not 1 <= workers <= 16 or not 0 <= options.max_held_out_sectors <= 60
             or options.top_inconclusive < 0 or not math.isfinite(exofop_max_age_hours) or exofop_max_age_hours < 0):
         raise ValueError("Invalid triage run or worker, batch, sector or cache limits")
     stop = Event() if stop is None else stop

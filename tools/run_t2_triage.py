@@ -32,7 +32,7 @@ def main(argv=None):
                         help="Disable Stage C+ TESScut FFI pixel cutout fallback")
     parser.add_argument("--no-external-archives", action="store_true",
                         help="Disable Stage B+/D external archive and ephemeris checks")
-    parser.add_argument("--max-held-out-sectors", type=int, default=4, choices=range(5))
+    parser.add_argument("--max-held-out-sectors", type=int, default=4, choices=range(61))
     parser.add_argument("--top-inconclusive", type=int, default=4)
     parser.add_argument("--exofop-max-age-hours", type=float, default=24, help="0 refreshes the CSV")
     parser.add_argument("--keep-scratch", action="store_true", help="Retain downloaded FITS in the scratch directory")
