@@ -1817,7 +1817,8 @@ def _load_discovery_lc_cached(product_id, sector, target, scratch, cache, purge_
             dest.unlink(missing_ok=True)
 
 
-def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catalog_receipt):
+def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catalog_receipt, *,
+                   shared_external_cache=None):
     _checkpoint(stop)
     emit("triage_gate")
     target = dict(target)
@@ -2063,7 +2064,9 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
     tesscut_sectors_receipt = search.get("tesscut_sectors")
     if not disposition and options.use_external_archives and event is not None and event["depth_ppm"] > 0:
         ext_cache = scratch / "external_cache"
-        external_checks = triage_external.run_external_archive_checks(target, event, ext_cache)
+        external_checks = triage_external.run_external_archive_checks(
+            target, event, ext_cache, shared_cache_dir=shared_external_cache,
+        )
         timing["external_ephemerides"] = triage_ephemeris.compare_external_ephemerides(
             target["events"],
             external_checks.get("exofop_target"),
@@ -2470,7 +2473,10 @@ def _run_jobs(root, batch, state_dir, output_dir, workers, status, stop, finish)
             ):
                 raise ValueError(f"Triage receipt differs from the frozen batch in {receipt}")
             if result is None:
-                result = _triage_target(root, target, cycle, out, scratch, options, stop, emit, batch["exofop"])
+                result = _triage_target(
+                    root, target, cycle, out, scratch, options, stop, emit, batch["exofop"],
+                    shared_external_cache=state_dir / "external_cache",
+                )
                 emit("deliver")
                 receipt = _write_target(out, result)
             return result["target"], sha256_file(receipt), result.get("diagnostics")

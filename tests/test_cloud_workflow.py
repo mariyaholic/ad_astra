@@ -1391,3 +1391,36 @@ def test_t3_stage_builds_rv_and_records_independent_epoch_without_promotion(tmp_
     assert updated["state"] == "passed" and updated["source"] == "diagnostics.json"
     inputs = json.loads((out / "INPUTS.json").read_text())
     assert (tmp_path / inputs["rv_fit"]["path"]).is_file()
+
+
+def test_run_plan_shares_ratelimit_dir_and_spoc_db_across_parallel_children(tmp_path, monkeypatch):
+    parent_scratch = tmp_path / "parent_scratch"
+    spoc_db = parent_scratch / "indexes" / "spoc_lc.sqlite"
+    spoc_db.parent.mkdir(parents=True)
+    spoc_db.write_bytes(b"placeholder")
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(parent_scratch))
+    monkeypatch.delenv("CYGNUS_RATELIMIT_DIR", raising=False)
+    monkeypatch.delenv("CYGNUS_SPOC_DB", raising=False)
+
+    module, plan = plan_fixture(tmp_path, limit=2)
+    captured = []
+
+    def fake_supervise(argv, root, log, scratch, **kwargs):
+        captured.append((scratch, dict(kwargs["env"])))
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text("ok\n", encoding="utf-8")
+        return {"state": "failed", "returncode": 1, "elapsed_s": 0.01, "scratch_bytes_peak": 0}
+
+    monkeypatch.setattr(module, "supervise", fake_supervise)
+    module.run_plan(tmp_path, plan, max_workers=2)
+
+    assert len(captured) >= 2
+    child_scratches = {str(s) for s, _ in captured}
+    assert len(child_scratches) == 2
+    for scratch, env in captured:
+        assert env["CYGNUS_SCRATCH"] == str(scratch)
+        assert env["CYGNUS_RATELIMIT_DIR"] == str(parent_scratch / "ratelimit")
+        assert env["CYGNUS_SPOC_DB"] == str(spoc_db)
+        assert env["OMP_NUM_THREADS"] == "1"
+        assert env["OPENBLAS_NUM_THREADS"] == "1"
+        assert env["MKL_NUM_THREADS"] == "1"

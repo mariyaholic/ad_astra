@@ -997,3 +997,21 @@ def test_restore_first_drive_batch_discards_stale_uncommitted_progress(cells, tm
     (remote / 't2_triage_ledger.json').write_text(json.dumps(ledger))
     cells[2]['restore_triage_state'](repo, cygnus, cfg)
     assert not (local / 't2_triage_progress.json').exists()
+
+
+def test_spool_deliver_config_validation_and_argv_forwarding(cells, tmp_path):
+    base = cells[1]['CONFIG']
+    assert base['SPOOL_DELIVER'] is False
+    argv_default = cells[3]['build_sweep_argv'](tmp_path, base, tmp_path / 'progress.json')
+    assert '--spool-deliver' not in argv_default
+    assert '--purge-handbacks' in argv_default
+
+    spooled = cells[1]['validate_config'](base | {'SPOOL_DELIVER': True, 'PURGE_HANDBACKS': False})
+    argv_spooled = cells[3]['build_sweep_argv'](tmp_path, spooled, tmp_path / 'progress.json')
+    assert '--spool-deliver' in argv_spooled
+    assert '--purge-handbacks' not in argv_spooled
+
+    with pytest.raises(ValueError, match='SPOOL_DELIVER'):
+        cells[1]['validate_config'](base | {'SPOOL_DELIVER': 'yes'})
+    with pytest.raises(ValueError, match='SPOOL_DELIVER cannot be combined with PURGE_HANDBACKS'):
+        cells[1]['validate_config'](base | {'SPOOL_DELIVER': True, 'PURGE_HANDBACKS': True})

@@ -13,6 +13,15 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Predicted vs observed:** Predicted the first worker fix pass resolved all eight audit findings after `267` Python and `273` JS tests passed; observed `gpt-6.2-astra` reproduce cross-event epoch pairing, uncapped `summaryCounts` drift, and Matrix batch-toggle pin mismatch, followed by a fuzz oracle update in `cygnus_live_fuzz.test.mjs` and a null-donor-epoch JS regression test before all suites (`267` live/triage + `102` publish Python, `277` JS) and headless Chrome layout checks (`1440 px` down to `310 px`, `0 px` clipping, `0 px` 6-vs-8-cell height delta) passed.
 - **Provenance:** `feat/live-tabula-depth-footer`, 2026-12-02, Flash State-Machine Auditor (`CHECK-01`..`CHECK-18`), `gpt-6.2-astra` (`medium`) re-verifier, `src/cygnus/{t2_triage,live_stream}.py`, `src/cygnus/publish/static/cygnus-live-{engine,diagrams}.js`, `src/cygnus/publish/static/cygnus-live.css`, `tests/js/cygnus_live_{engine,fuzz}.test.mjs`.
 
+### Codex research workhorse `600s` timeout and `codex exec resume` model/sandbox reset
+
+- **Area:** delegation
+- **Problem cluster:** During `/squad research codex` on concurrent worker limits, the `gpt-6.2-astra` (`high`) workhorse hit the `600s` shell command timeout right after its verification snippet finished, leaving its underlying process holding the thread-store writer lock briefly; resuming with bare `codex exec resume <session_id>` then switched the model to `gpt-6.2-sol` and reset the sandbox to `read-only`, preventing direct file writes to `state/research/concurrent_workers_limit.md`.
+- **Root cause:** `run_command` terminates the foreground pipe at `600s` before the detached Codex process flushes its session lock, and `codex exec resume` does not automatically preserve `-m gpt-6.2-astra`, `-c 'model_reasoning_effort="high"'`, or `-s workspace-write` unless explicitly passed on the resume invocation.
+- **Rationale:** Waiting for the original PID to exit before resuming, passing `-m gpt-6.2-astra -c 'model_reasoning_effort="high"'`, and capturing the synthesized report directly via `-o state/research/concurrent_workers_limit.md` reused the full cached session without re-running helper scans and bypassed the `read-only` resume sandbox cleanly.
+- **Predicted vs observed:** Predicted `codex exec resume <id>` would inherit `gpt-6.2-astra` and `workspace-write` from the recorded session; observed a `thread-store conflict` until the prior PID exited, followed by `gpt-6.2-sol` + `read-only` on bare resume, and clean completion via `-m gpt-6.2-astra -c 'model_reasoning_effort="high"' -o ...` (`10/10` Flash Verifier checks passed).
+- **Provenance:** `feat/batch-concurrency-unlocks`, 2026-12-02, Codex session `01a2358a-43a1-79f1-bf51-246437ac00f2`, `state/research/concurrent_workers_limit.md`.
+
 ### T2 triage v5 Round 3 audit catches (period-blind Stage B, SPOC neighbor regex) and live `archival_ceiling=0` requeue
 
 - **Area:** state-machines

@@ -203,7 +203,7 @@ def query_exoclock(target, cache_dir, *, max_age_hours=24, opener=None):
 
     payload = None
     try:
-        with _EXOCLOCK_LOCK:
+        with _EXOCLOCK_LOCK, throttle.file_lock(cdir / "exoclock.lock"):
             cached_receipt, cached_bytes = _read_verified_cache(
                 cache_file, receipt_file, max_age_hours=max_age_hours, expected_url=EXOCLOCK_URL,
             )
@@ -566,7 +566,8 @@ def query_asassn_check(ra_deg, dec_deg, tmag, event, *, vizier_querier=None):
     }
 
 
-def run_external_archive_checks(target, event, cache_dir, *, opener=None, vizier_querier=None):
+def run_external_archive_checks(target, event, cache_dir, *, opener=None, vizier_querier=None,
+                                shared_cache_dir=None):
     """Run all external archive checks cleanly."""
     ra = target.get("ra_deg")
     dec = target.get("dec_deg")
@@ -591,7 +592,7 @@ def run_external_archive_checks(target, event, cache_dir, *, opener=None, vizier
 
     try:
         name = target.get("name") or f"TOI-{tic}"
-        exoclock = query_exoclock(name, cache_dir, opener=opener)
+        exoclock = query_exoclock(name, shared_cache_dir or cache_dir, opener=opener)
         searched.append("ExoClock")
         if exoclock.get("error"):
             archive_errors.append(f"ExoClock: {exoclock['error']}")

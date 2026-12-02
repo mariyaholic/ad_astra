@@ -645,3 +645,60 @@ def test_external_non_transient_http_errors_fail_without_retry(tmp_path, monkeyp
         assert "HTTPError" in res["error"], label
         assert len(attempts) == 1, label
         assert sleeps == [], label
+
+
+def test_run_external_archive_checks_shares_exoclock_cache_across_targets(tmp_path):
+    shared_cache = tmp_path / "shared_external"
+    exoclock_calls = []
+
+    exoclock_payload = json.dumps({
+        "TOI-2648b": {"t0_bjd_tdb": 2459000.1, "period_days": 4.7767, "name": "TOI-2648b"},
+        "TOI-2627b": {"t0_bjd_tdb": 2459100.2, "period_days": 1.0643, "name": "TOI-2627b"},
+    }).encode("utf-8")
+
+    def fake_opener(url):
+        if "exoclock.space" in url:
+            exoclock_calls.append(url)
+            return io.BytesIO(exoclock_payload)
+        if "exofop.ipac.caltech.edu" in url:
+            return io.BytesIO(json.dumps({"basic_info": {}, "planet_parameters": []}).encode("utf-8"))
+        return io.BytesIO(b"mjd,mag,magerr,filtercode,catflags\n")
+
+    t1 = {"name": "TOI-2648.01", "tic": 231833236, "ra_deg": 100.0, "dec_deg": -45.0, "tmag": 11.0}
+    t2 = {"name": "TOI-2627.01", "tic": 262829328, "ra_deg": 110.0, "dec_deg": -45.0, "tmag": 11.5}
+    ev = {"mid_bjd": 2459000.1, "duration_h": 2.0, "depth_ppm": 5000.0}
+
+    r1 = external.run_external_archive_checks(
+        t1, ev, tmp_path / "target_1", opener=fake_opener, vizier_querier=lambda *a, **k: [],
+        shared_cache_dir=shared_cache,
+    )
+    r2 = external.run_external_archive_checks(
+        t2, ev, tmp_path / "target_2", opener=fake_opener, vizier_querier=lambda *a, **k: [],
+        shared_cache_dir=shared_cache,
+    )
+
+    assert len(exoclock_calls) == 1
+    assert r1["exoclock"]["cached"] is False
+    assert r2["exoclock"]["cached"] is True
+    assert (shared_cache / "exoclock_planets.json").is_file()
+    assert not (tmp_path / "target_1" / "exoclock_planets.json").exists()
+    assert not (tmp_path / "target_2" / "exoclock_planets.json").exists()
+
+
+def test_run_t2_triage_pins_single_threaded_blas_env_by_default():
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS")}
+    env["PYTHONPATH"] = f"{root / 'src'}:{root}"
+    proc = subprocess.run(
+        [sys.executable, "-c",
+         "import os, tools.run_t2_triage; "
+         "print(*(os.environ.get(k) for k in ('OMP_NUM_THREADS','OPENBLAS_NUM_THREADS','MKL_NUM_THREADS','NUMEXPR_NUM_THREADS')))"],
+        cwd=root, env=env, check=True, capture_output=True, text=True,
+    )
+    assert proc.stdout.strip() == "1 1 1 1"

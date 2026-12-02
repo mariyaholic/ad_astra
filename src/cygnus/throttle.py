@@ -67,7 +67,8 @@ def interval(env: dict | None = None) -> float:
 def _state_dir() -> Path:
     from .config import scratch_dir
 
-    d = scratch_dir("ratelimit")
+    override = os.environ.get("CYGNUS_RATELIMIT_DIR", "").strip()
+    d = Path(override) if override else scratch_dir("ratelimit")
     d.mkdir(parents=True, exist_ok=True)
     return d
 

@@ -28,6 +28,7 @@ TARGET_GOAL = 2000
 MAX_BATCHES_PER_SESSION = 0  # 0 = run until shard queue is exhausted or Colab disconnects
 WORKERS = 2
 DELIVER = 'drive'
+SPOOL_DELIVER = False  # Set True (with PURGE_HANDBACKS = False) to queue capsules locally for a separate spool-drain worker
 PURGE_HANDBACKS = True
 OUTAGE_BACKOFF_S = 120
 MAX_CONSECUTIVE_OUTAGES = 5
@@ -78,8 +79,12 @@ def _validate_sweep_config(config):
         raise ValueError('WORKERS must be an integer from 1 to 8')
     if config['DELIVER'] not in ('drive', 'auto', 'git'):
         raise ValueError('DELIVER must be drive, auto or git')
+    if not isinstance(config['SPOOL_DELIVER'], bool):
+        raise ValueError('SPOOL_DELIVER must be a boolean')  # noqa: TRY004
     if not isinstance(config['PURGE_HANDBACKS'], bool):
         raise ValueError('PURGE_HANDBACKS must be a boolean')  # noqa: TRY004
+    if config['SPOOL_DELIVER'] and config['PURGE_HANDBACKS']:
+        raise ValueError('SPOOL_DELIVER cannot be combined with PURGE_HANDBACKS')
     if type(config['OUTAGE_BACKOFF_S']) is not int or config['OUTAGE_BACKOFF_S'] < 0:
         raise ValueError('OUTAGE_BACKOFF_S must be an integer >= 0')
     if type(config['MAX_CONSECUTIVE_OUTAGES']) is not int or config['MAX_CONSECUTIVE_OUTAGES'] < 1:
@@ -115,6 +120,7 @@ def validate_config(cfg):
         'LIVE_RELAY_PEER', 'LIVE_RELAY_TOKEN', 'LIVE_RELAY_INTERVAL_S',
     )
     config = {key: cfg.get(key) for key in keys}
+    config['SPOOL_DELIVER'] = cfg.get('SPOOL_DELIVER', False)
 
     mode = cfg.get('MODE', 'sweep')
     if mode not in ('sweep', 't2_triage'):
