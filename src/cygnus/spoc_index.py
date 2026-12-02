@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import sqlite3
 from contextlib import closing
@@ -62,7 +63,10 @@ def parse_sector_manifest(text: str, sector: int) -> list[dict]:
 
 
 def _index_path(db_path) -> Path:
-    return Path(db_path) if db_path is not None else scratch_dir("indexes") / "spoc_lc.sqlite"
+    if db_path is not None:
+        return Path(db_path)
+    override = os.environ.get("CYGNUS_SPOC_DB", "").strip()
+    return Path(override) if override else scratch_dir("indexes") / "spoc_lc.sqlite"
 
 
 def _check_version(db, allowed):

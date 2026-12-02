@@ -7,8 +7,11 @@ import signal
 from pathlib import Path
 from threading import Event, Thread
 
-from cygnus import live_stream, t2_triage
-from cygnus.config import scratch_dir
+for _thread_var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ.setdefault(_thread_var, "1")
+
+from cygnus import live_stream, t2_triage  # noqa: E402
+from cygnus.config import scratch_dir  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 

@@ -1388,6 +1388,12 @@ def run_plan(root, plan, *, max_workers: int = 1):
 
     cycle = os.environ.get("CYGNUS_LIVE_CYCLE", plan["id"])
     workers_path = os.environ.get("CYGNUS_LIVE_WORKERS_PATH", str(root / "state/live_workers.json"))
+    shared_ratelimit = os.environ.get("CYGNUS_RATELIMIT_DIR", "").strip() or str(scratch_dir("ratelimit"))
+    shared_spoc_db = os.environ.get("CYGNUS_SPOC_DB", "").strip()
+    if not shared_spoc_db:
+        candidate_spoc_db = scratch_dir() / "indexes" / "spoc_lc.sqlite"
+        if candidate_spoc_db.is_file():
+            shared_spoc_db = str(candidate_spoc_db)
     lanes = SimpleQueue()
     for lane in range(max_workers):
         lanes.put(lane)
@@ -1424,9 +1430,11 @@ def run_plan(root, plan, *, max_workers: int = 1):
                         break
                     close_orphan_runs(state / "ledger.sqlite", cid, "exclusive cloud worker resume")
                 log = state / "logs" / f"{cid}.{stage}.{time.time_ns()}.log"
-                env = {**os.environ, "CYGNUS_SCRATCH": str(scratch), "MPLBACKEND": "Agg",
-                       "PYTHONUNBUFFERED": "1", "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1",
-                       "MKL_NUM_THREADS": "1"}
+                env = {**os.environ, "CYGNUS_SCRATCH": str(scratch), "CYGNUS_RATELIMIT_DIR": shared_ratelimit,
+                       "MPLBACKEND": "Agg", "PYTHONUNBUFFERED": "1", "OMP_NUM_THREADS": "1",
+                       "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
+                if shared_spoc_db:
+                    env["CYGNUS_SPOC_DB"] = shared_spoc_db
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     break

@@ -27,6 +27,8 @@ def build_sweep_argv(repo_dir, config, progress_file, workers_file=None):
     ]
     if workers_file is not None:
         argv.extend(['--live-workers-file', str(workers_file)])
+    if config.get('SPOOL_DELIVER'):
+        argv.append('--spool-deliver')
     if config['PURGE_HANDBACKS']:
         argv.append('--purge-handbacks')
     return argv

@@ -459,3 +459,32 @@ def test_neighbour_caom_outage_raises_without_legacy_post(monkeypatch, tmp_path)
     monkeypatch.setattr(requests, "get", timed_out)
     with pytest.raises(requests.Timeout):
         vet.neighbour_lcs(10., 20., 1, 1, 2, TIC, tmp_path)
+
+
+def test_throttle_state_dir_honors_cygnus_ratelimit_dir(monkeypatch, tmp_path):
+    from cygnus import throttle
+
+    shared = tmp_path / "shared_rl"
+    child_scratch = tmp_path / "child_scratch"
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(child_scratch))
+    monkeypatch.setenv("CYGNUS_RATELIMIT_DIR", str(shared))
+
+    assert throttle._state_dir() == shared
+    assert shared.is_dir()
+    assert not (child_scratch / "ratelimit").exists()
+
+
+def test_spoc_index_honors_cygnus_spoc_db(monkeypatch, tmp_path):
+    parent_db = tmp_path / "parent_indexes" / "spoc_lc.sqlite"
+    parent_db.parent.mkdir(parents=True)
+    url = spoc_index.spoc_urls_for_product(LC)[0]
+    manifest = f"curl -C - -L -o {LC} {url}\n"
+    assert spoc_index.index_sector_manifest(1, manifest, "https://archive.stsci.edu/test.sh", db_path=parent_db) == 1
+
+    child_scratch = tmp_path / "child_scratch"
+    monkeypatch.setenv("CYGNUS_SCRATCH", str(child_scratch))
+    monkeypatch.setenv("CYGNUS_SPOC_DB", str(parent_db))
+
+    rows = spoc_index.lookup_spoc_lcs(TIC, max_products=4)
+    assert [row["product_id"] for row in rows] == [LC]
+    assert not (child_scratch / "indexes").exists()
