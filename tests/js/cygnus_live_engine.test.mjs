@@ -238,6 +238,34 @@ test('deduplicates by TIC and slug fallback using lane, numeric batch, and input
   assert.equal(data[0].name, 'Earlier revision');
 });
 
+test('carries forward photometry from completed batches and preserves a winning measurement', () => {
+  const sweep = { ...target('sweep-1000-v7-b102'), period_days: 4.2 };
+  const donor = { ...sweep, batch: 't2-triage-v7-b17', depth_ppm: 950, depth_err_ppm: null,
+    event_bjd: 2459724, tmag: null, period_days: null, source_url: null };
+  const partial = { ...donor, batch: 't2-triage-v7-b18', depth_ppm: null, depth_err_ppm: 80, event_bjd: 2459725 };
+  const held = { ...partial, batch: 't2-triage-v7-b19', disposition: 't2_held_inconclusive',
+    event_bjd: 2459726, loc: undefined };
+  const retry = { ...sweep, batch: 't2-triage-v7-b20', tier: 'incomplete', depth_ppm: 500, tmag: 12 };
+  const rows = [partial, retry, held, sweep, donor].map(Object.freeze);
+  const [winner] = deduplicateTargets(rows);
+  assert.equal(winner.batch, held.batch);
+  assert.equal(winner.disposition, held.disposition);
+  assert.deepEqual([winner.depth_ppm, winner.depth_err_ppm, winner.event_bjd],
+    [donor.depth_ppm, null, donor.event_bjd]);
+  assert.deepEqual([winner.period_days, winner.tmag, winner.loc, winner.source_url],
+    [sweep.period_days, sweep.tmag, donor.loc, sweep.source_url]);
+
+  const measured = { ...held, depth_ppm: 0, depth_err_ppm: null };
+  const [retained] = deduplicateTargets([...rows, measured]);
+  assert.deepEqual([retained.depth_ppm, retained.depth_err_ppm, retained.event_bjd],
+    [measured.depth_ppm, measured.depth_err_ppm, measured.event_bjd]);
+
+  const donorNoEpoch = { ...donor, event_bjd: null };
+  const [noCrossEpoch] = deduplicateTargets([sweep, donorNoEpoch, partial, held].map(Object.freeze));
+  assert.deepEqual([noCrossEpoch.depth_ppm, noCrossEpoch.depth_err_ppm, noCrossEpoch.event_bjd],
+    [donorNoEpoch.depth_ppm, null, null]);
+});
+
 test('verifies the exact UTF-8 payload before parsing and strips unknown fields', async () => {
   const body = frame(1, {
     host: 'Colab CPU (2 vCPU) · test',
@@ -881,6 +909,60 @@ test('catalog accepts slug-only targets and keeps the last eight transitions', a
   assert.equal(retained.tic, null);
   assert.equal(retained.slug, row.slug);
   assert.deepEqual(retained.transitions, moves.slice(-8));
+});
+
+test('catalog reconstruction supplies photometry for earlier sweep and triage rows in ALL mode', async (t) => {
+  const cycles = ['sweep-1000-v7-b102', 't2-triage-v7-b18', 't2-triage-v7-b19'];
+  const history = cycles.map(cycle => ({ batch: cycle, tier: 'T2',
+    disposition: cycle.startsWith('t2-triage') ? 't2_held_inconclusive' : null }));
+  const batches = cycles.map(cycle => ({ ...batch(cycle), counts: { T2: 1 } }));
+  const latest = { ...target(cycles.at(-1)), ...history.at(-1), period_days: 4.2, history };
+  const { engine, connections } = harness(t, {
+    streamUrl: 'https://offline.test/events',
+    fetchFn: async () => Response.json({
+      schema: 'cygnus.live_targets/1', run: 'v7', utc: UTC, n_batches: batches.length, batches, targets: [latest],
+    }),
+  });
+  engine.start();
+  connections[0].sendDirect(1, { current_cycle: latest.batch, n_batches: batches.length, recent_batches: batches });
+  await until(() => engine.getState().rawTargets.length === history.length);
+
+  for (const cell of history.slice(0, -1)) {
+    const earlier = engine.getState().rawTargets.find(row => row.batch === cell.batch);
+    assert.equal(earlier.disposition, cell.disposition);
+    for (const field of ['depth_ppm', 'depth_err_ppm', 'event_bjd', 'period_days', 'tmag', 'loc', 'source_url']) {
+      assert.equal(earlier[field], latest[field], field);
+    }
+    engine.selectTarget(earlier.slug, earlier.batch);
+    assert.equal(engine.getState().activeTargetBatch, earlier.batch);
+  }
+});
+
+test('catalog history uses completed photometry when a later incomplete row shares the history', async (t) => {
+  const [sweep, finished, retry] = ['sweep-1000-v7-b01', 't2-triage-v7-b01', 't2-triage-v7-b02'];
+  const history = [{ batch: sweep, tier: 'T2', disposition: null }];
+  const completed = { ...target(finished), disposition: null, depth_ppm: 875, event_bjd: 2459723.25, history };
+  const incomplete = {
+    ...completed, batch: retry, tier: 'incomplete', disposition: 'incomplete_archive',
+    depth_ppm: 100, event_bjd: null,
+  };
+  const batches = [sweep, finished, retry].map(cycle => batch(cycle));
+  const { engine, connections } = harness(t, {
+    streamUrl: 'https://offline.test/events',
+    fetchFn: async () => Response.json({
+      schema: 'cygnus.live_targets/1', run: 'v7', utc: UTC, n_batches: batches.length,
+      batches, targets: [completed, incomplete],
+    }),
+  });
+  engine.start();
+  connections[0].sendDirect(1, { current_cycle: retry, n_batches: batches.length, recent_batches: batches });
+  await until(() => engine.getState().rawTargets.length === 3);
+
+  const rows = engine.getState().rawTargets;
+  const earlier = rows.find(row => row.batch === sweep);
+  assert.equal(earlier.depth_ppm, completed.depth_ppm);
+  assert.equal(earlier.event_bjd, completed.event_bjd);
+  assert.equal(rows.find(row => row.batch === retry).depth_ppm, incomplete.depth_ppm);
 });
 
 test('catalog reconstruction keeps eight display transitions and accounts for all forty batches', async (t) => {
@@ -1645,7 +1727,7 @@ async function mountConsole(t, {
     });
   }
 
-  return { window, clock, connections, paints, draw, byClass, send, destroy, resize, intervalClock, storage };
+  return { window, clock, connections, paints, draw, byClass, send, destroy, resize, intervalClock, storage, engine };
 }
 
 async function waitForArchiveOption(byClass, draw) {
@@ -1769,6 +1851,39 @@ test('Transitus Lucis keeps measurements on one line and exposes their full valu
     const dd = field.lastElementChild;
     assert.equal(dd.getAttribute('title'), dd.textContent);
   }
+});
+
+test('Transitus Lucis keeps both model captions in one footer with full titles', async (t) => {
+  const css = readFileSync(new URL('../../src/cygnus/publish/static/cygnus-live.css', import.meta.url), 'utf8');
+  const footer = css.match(/^\.cl-inspector-foot\s*\{([^}]+)\}/m)[1];
+  assert.match(footer, /display: flex; align-items: baseline;/);
+  assert.match(footer, /white-space: nowrap; overflow: hidden;/);
+  assert.match(css, /\.cl-inspector-foot\[hidden\]\s*\{\s*display:\s*none;/);
+  const {byClass, draw, send} = await mountConsole(t, {reduced: true});
+  draw();
+  const [foot] = byClass('cl-inspector-foot');
+  const [caption, starModel] = foot.children;
+  assert.equal(foot.parentElement.className, 'cl-inspector-readout');
+  assert.ok(foot.parentElement.parentElement.hasClass('cl-inspector'));
+  assert.equal(byClass('cl-measurements')[0].parentElement, foot.parentElement);
+  assert.equal(caption, byClass('cl-caption').find(item => item.parentElement === foot));
+  assert.equal(starModel, byClass('cl-star-model')[0]);
+  assert.equal(caption.textContent, 'NO TARGET');
+  assert.equal(starModel.hidden, true);
+
+  await send(1, {targets: [{...target(), disposition: null, tmag: 11.5, period_days: 10.75}]});
+  assert.equal(caption.hidden, false);
+  assert.equal(starModel.hidden, false);
+  assert.equal(foot.hidden, false);
+  assert.equal(caption.textContent, '√δ DISK MODEL');
+  assert.equal(starModel.textContent, 'Visual star model · K-type · Indicative companion');
+  assert.equal(starModel.title, starModel.textContent);
+  assert.equal(foot.title, `${caption.textContent} · ${starModel.textContent}`);
+
+  await send(2, {targets: [{...target(), disposition: 'closed_gap_artifact', tmag: 11.5}]});
+  assert.equal(caption.hidden, true);
+  assert.equal(starModel.hidden, false);
+  assert.equal(foot.title, starModel.textContent);
 });
 
 test('batch history opens from the cadence, switches metrics, and zooms on verified batches', async (t) => {
@@ -2774,6 +2889,8 @@ test('resolves a replay hash when its live batch and target arrive in separate f
   assert.equal(cells.find(cell => cell.dataset.key === 'cycle-2/toi-5633-01').getAttribute('aria-pressed'), 'true');
   assert.equal(cells.some(cell => cell.dataset.key === 'cycle-1/toi-5633-01'), false);
   assert.equal(byClass('cl-batch-button').find(button => button.title === 'cycle-2').getAttribute('aria-pressed'), 'true');
+  assert.equal(byClass('cl-rail-batch').find(button => button.dataset.key === 'cycle-2').getAttribute('aria-pressed'), 'true');
+  assert.equal(byClass('cl-ledger-clear-batch')[0].hidden, false);
 });
 
 test('a pending run link makes the matching automatic fallback an explicit archive selection', async (t) => {
@@ -3334,6 +3451,361 @@ test('formats Colab shard headers as C1/C2, fills remaining cells in partial nam
   assert.match(lanes[1].children[1].textContent, /TOI-427\.01.*64\.7°.*-17\.4°/);
 });
 
+test('Tabula Stellarum shares pipeline, outcome, batch and target filters across its views', async (t) => {
+  const {byClass, draw, send, window} = await mountConsole(t, {reduced: true});
+  const sweep = 'sweep-1000-v7-b25';
+  const colab = 'sweep-1000-v7-b170';
+  const recovery = 't1-recovery-v7-b16';
+  const triage19 = 't2-triage-v7-b19';
+  const triage20 = 't2-triage-v7-b20';
+  const click = control => {
+    control.dispatchEvent(new Event('click'));
+    draw();
+  };
+  const input = (control, value, type = 'input') => {
+    control.value = value;
+    control.dispatchEvent(new Event(type));
+    draw();
+  };
+  const make = (cycle, id, tier, disposition, depth_ppm, tmag) => ({
+    ...target(cycle, `toi-${id}-01`), name: `TOI-${id}.01`, tic: id * 100, tier, disposition, depth_ppm, tmag,
+  });
+  const rows = () => byClass('cl-ledger-row');
+  const names = () => rows().map(row => row.firstElementChild.textContent);
+  const segment = key => byClass('cl-outcome-segment').find(control => control.dataset.key === key);
+  const chip = key => byClass('cl-outcome-chip').find(control => control.dataset.key === key);
+  const rail = () => byClass('cl-rail-batch');
+  const modelData = [
+    make(sweep, 25, 'T0', null, 5_000, 14),
+    make(colab, 70, 'T3', null, 200, 12),
+    make(recovery, 16, 'T2', null, 1200, 9),
+    make(triage19, 191, 'T2', 't2_held_inconclusive', 650, 10),
+    make(triage19, 192, 'closed', 'closed_gap_artifact', 100, 13),
+    make(triage20, 201, 'T2', 't2_archival_ceiling', 800, 12),
+    make(triage20, 202, 'T2', 't2_archival_ceiling', 600, 8),
+    make(triage20, 203, 'closed', 'closed_scattered_light', 920, null),
+    make(triage20, 204, 'closed', 'closed_nonpositive_depth', -20, 13),
+    make(triage20, 205, 'closed', 'closed_known_ephemeris', 40, 13),
+  ];
+  await send(1, {
+    current_cycle: triage20,
+    recent_batches: [
+      {...batch(sweep), counts: {T0: 1}}, {...batch(colab), counts: {T3: 1}},
+      {...batch(recovery), counts: {T2: 1}}, {...batch(triage19), counts: {T2: 1, closed: 1}},
+      {...batch(triage20), counts: {T2: 2, closed: 3}},
+    ].map((entry, index) => ({...entry, finished_utc: utc(NOW + index * 1000)})),
+    targets: modelData.slice(0, 5),
+  });
+  await send(2, {current_cycle: triage20, recent_batches: [], targets: modelData.slice(5)});
+  const [deck] = byClass('cl-ledger-deck');
+  const [scroll] = byClass('cl-card-scroll');
+  const layer = scroll.parentElement.firstElementChild;
+  const canvasReads = t.mock.method(layer, 'getBoundingClientRect');
+  const [ledger, matrix] = byClass('cl-punch-view')[0].children;
+  assert.deepEqual([ledger.textContent, matrix.textContent], ['LEDGER', 'MATRIX']);
+  assert.equal(ledger.getAttribute('aria-pressed'), 'true');
+  assert.equal(deck.hidden, false);
+  assert.equal(scroll.hidden, true);
+  assert.equal(layer.hidden, true);
+  scroll.dispatchEvent(new Event('scroll'));
+  draw();
+  assert.equal(canvasReads.mock.callCount(), 0);
+  assert.equal(rail()[1].getAttribute('aria-pressed'), 'true');
+  click(rail()[0]);
+  assert.equal(byClass('cl-punch-cell').length, rows().length);
+  assert.deepEqual(rail().slice(1).map(control => control.firstElementChild.firstElementChild.textContent),
+    ['T20', 'T19', 'R16', 'C70', '25']);
+  assert.equal(rail()[0].textContent, 'ALL BATCHES');
+  assert.match(rail()[1].firstElementChild.textContent, /◈0◆2×3/);
+  assert.equal(rail()[1].lastElementChild.children[0].style['--cl-share'], 2);
+  assert.equal(names()[0], 'TOI-70.01');
+  assert.deepEqual(byClass('cl-outcome-segment').map(control => control.dataset.key), ['T3', 'T2', 'closed', 'T0']);
+
+  const [all, triage, r1, sweepTab] = byClass('cl-pipeline-tabs')[0].children;
+  assert.deepEqual([all, triage, r1, sweepTab].map(control => control.textContent),
+    ['ALL', 'T2 TRIAGE', 'R1 RECOVERY', 'SWEEP']);
+  click(triage);
+  assert.equal(triage.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(rail().map(control => control.dataset.key), ['', triage20, triage19]);
+  assert.equal(rows().length, 7);
+  assert.deepEqual(byClass('cl-outcome-segment').map(control => control.dataset.key), [
+    't2_archival_ceiling', 't2_held_inconclusive', 'closed_gap_artifact', 'closed_scattered_light',
+    'closed_nonpositive_depth', 'other_closed',
+  ]);
+  const ceiling = segment('t2_archival_ceiling');
+  assert.match(ceiling.title, /2 · 28\.6%$/);
+  assert.equal(ceiling.style['--cl-share'], 2);
+  click(ceiling);
+  assert.deepEqual(names(), ['TOI-201.01', 'TOI-202.01']);
+  assert.equal(chip('t2_archival_ceiling').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(byClass('cl-batch-button').map(control => control.textContent), ['TR20']);
+  click(chip('closed_gap_artifact'));
+  assert.deepEqual(names(), ['TOI-192.01']);
+  assert.equal(segment('closed_gap_artifact').getAttribute('aria-pressed'), 'true');
+  click(chip('closed_gap_artifact'));
+
+  const [search] = byClass('cl-ledger-search');
+  const [sort] = byClass('cl-ledger-sort');
+  const [batchRail] = byClass('cl-batch-rail');
+  assert.ok(dispatchTargetedEvent(batchRail, rail()[0], 'keydown', {key: 'ArrowDown'}).defaultPrevented);
+  assert.equal(document.activeElement, rail()[1]);
+  click(rail()[2]);
+  assert.equal(rail()[2].getAttribute('aria-pressed'), 'true');
+  assert.equal(parseDeepLink(window.location.hash).batch, triage19);
+  assert.match(search.getAttribute('aria-label'), /in T19$/);
+  assert.deepEqual(names(), ['TOI-191.01', 'TOI-192.01']);
+  input(search, 'TIC 20200 archival');
+  assert.deepEqual(names(), []);
+  click(rail()[0]);
+  assert.equal(rail()[0].getAttribute('aria-pressed'), 'true');
+  assert.equal(triage.getAttribute('aria-pressed'), 'true');
+  assert.match(search.getAttribute('aria-label'), /in T2 TRIAGE$/);
+  assert.deepEqual(names(), ['TOI-202.01']);
+  input(search, 'T20');
+  assert.equal(rows().length, 5);
+  input(search, '');
+  input(sort, 'depth', 'change');
+  assert.equal(names()[0], 'TOI-203.01');
+  assert.equal(rows()[0].children[4].lastElementChild.style['--cl-depth'], '100%');
+  input(sort, 'tmag', 'change');
+  assert.equal(names()[0], 'TOI-202.01');
+  assert.equal(names().at(-1), 'TOI-203.01');
+  input(sort, 'priority', 'change');
+  assert.deepEqual(names().slice(0, 3), ['TOI-201.01', 'TOI-202.01', 'TOI-191.01']);
+
+  click(rail()[1]);
+  const [first, second] = rows();
+  assert.ok(dispatchTargetedEvent(first.parentElement, first, 'keydown', {key: 'ArrowDown'}).defaultPrevented);
+  assert.equal(document.activeElement, second);
+  second.dispatchEvent(new Event('pointerenter'));
+  draw();
+  const [source] = byClass('cl-target-source');
+  assert.equal(source.dataset.selection, 'hover');
+  click(second);
+  assert.equal(second.getAttribute('aria-selected'), 'true');
+  assert.equal(second.hasClass('is-selected'), true);
+  assert.equal(first.getAttribute('aria-selected'), 'false');
+  assert.equal(source.dataset.selection, 'pinned');
+  assert.equal(byClass('cl-inspector-title-row')[0].firstElementChild.textContent, 'TOI-202.01');
+  const pinnedCell = byClass('cl-punch-cell').find(control => control.getAttribute('aria-pressed') === 'true');
+  click(matrix);
+  assert.equal(matrix.getAttribute('aria-pressed'), 'true');
+  assert.equal(deck.hidden, true);
+  assert.equal(scroll.hidden, false);
+  assert.equal(layer.hidden, false);
+  assert.ok(canvasReads.mock.callCount() > 0);
+  assert.equal(byClass('cl-punch-cell').find(control => control.getAttribute('aria-pressed') === 'true'), pinnedCell);
+  assert.deepEqual(byClass('cl-batch-button').map(control => control.textContent), ['TR20']);
+  click(ledger);
+  assert.equal(rail()[1].getAttribute('aria-pressed'), 'true');
+  assert.equal(second.getAttribute('aria-selected'), 'true');
+  assert.equal(source.dataset.selection, 'pinned');
+
+  const [hideT0] = byClass('cl-ledger-hide-t0');
+  click(all);
+  click(hideT0);
+  assert.equal(hideT0.getAttribute('aria-pressed'), 'true');
+  assert.equal(names().includes('TOI-25.01'), false);
+  assert.equal(byClass('cl-punch-cell').some(cell => cell.dataset.outcome === 'T0'), false);
+  click(sweepTab);
+  assert.deepEqual(names(), ['TOI-70.01']);
+  assert.deepEqual(byClass('cl-outcome-segment').map(control => control.dataset.key), ['T3', 'T0']);
+  click(r1);
+  assert.deepEqual(names(), ['TOI-16.01']);
+  click(byClass('cl-tier-filters')[0].children.find(control => control.getAttribute('data-tier') === 'T2'));
+  assert.deepEqual(names(), []);
+  assert.equal(byClass('cl-punch-cell').length, 0);
+});
+
+test('Analytics repaints a Matrix batch revealed by clearing filters without scrolling', async (t) => {
+  const {byClass, draw, send} = await mountConsole(t, {reduced: true});
+  const click = control => { control.dispatchEvent(new Event('click')); draw(); };
+  click(byClass('cl-xo-begin')[0]);
+  const first = 'sweep-1000-v7-b01';
+  const second = 't2-triage-v7-b02';
+  await send(1, {
+    current_cycle: second,
+    recent_batches: [batch(first), {...batch(second), finished_utc: utc(NOW + 1000)}],
+    targets: [{...target(first), disposition: null}, target(second, 'toi-2345-01')],
+  });
+  click(byClass('cl-punch-view')[0].lastElementChild);
+  click(byClass('cl-pipeline-tabs')[0].children[1]);
+  assert.deepEqual(byClass('cl-batch-button').map(header => header.parentElement.dataset.key), [second]);
+
+  const [scroll] = byClass('cl-card-scroll');
+  const layer = scroll.parentElement.firstElementChild;
+  const rect = Element.prototype.getBoundingClientRect;
+  t.mock.method(Element.prototype, 'getBoundingClientRect', function () {
+    const bounds = rect.call(this);
+    return this.hasClass('cl-punch-cell') ? {...bounds, top: 24, bottom: 48} : bounds;
+  });
+  const ctx = layer.getContext();
+  const paints = t.mock.method(ctx, 'fillText');
+  t.mock.method(layer, 'getContext', () => ctx);
+  click(byClass('cl-analytics-open')[0]);
+  const [chart] = byClass('cl-analytics-canvas');
+  dispatchTargetedEvent(chart, chart, 'keydown', {key: 'Enter'});
+  const header = byClass('cl-batch-button').find(control => control.title === first);
+  assert.equal(document.activeElement, header);
+  assert.deepEqual([scroll.scrollLeft, scroll.scrollTop], [0, 0]);
+  draw();
+  const glyph = header.parentElement.lastElementChild.firstElementChild.textContent;
+  assert.ok(paints.mock.calls.some(({arguments: [text]}) => text === glyph));
+  assert.equal(header.getAttribute('aria-pressed'), 'true');
+
+  const diagrams = readFileSync(new URL('../../src/cygnus/publish/static/cygnus-live-diagrams.js', import.meta.url), 'utf8');
+  assert.match(diagrams, /if \(!findHeader\(\)\) \{\s*ledger\.resetFilters\(\);\s*update\(view\.model, false\);\s*view\.requestPaint\(\);/);
+});
+
+test('Tabula Stellarum returns to All when an archive run has no batches for the selected pipeline', async (t) => {
+  const {byClass, draw, engine, send} = await mountConsole(t, {
+    reduced: true, fetchFn: historyFixture().fetchFn, streamClock: fakeClock(),
+  });
+  await waitForArchiveOption(byClass, draw);
+  const select = byClass('cl-run')[0].firstElementChild;
+  const [all, triage] = byClass('cl-pipeline-tabs')[0].children;
+  const cycle = 't2-triage-v7-b01';
+  await send(1, {current_cycle: cycle, recent_batches: [batch(cycle)], targets: [target(cycle)]});
+
+  for (const run of ['v6', 'pre-v6']) {
+    select.value = 'v7';
+    select.dispatchEvent(new Event('change'));
+    draw();
+    triage.dispatchEvent(new Event('click'));
+    draw();
+    assert.equal(triage.getAttribute('aria-pressed'), 'true');
+    select.value = run;
+    select.dispatchEvent(new Event('change'));
+    if (run === 'pre-v6') engine.selectBatch(null);
+    draw();
+    assert.equal(all.getAttribute('aria-pressed'), 'true');
+    assert.ok(byClass('cl-ledger-row').length > 0);
+    assert.ok(byClass('cl-batch-button').length > 0);
+    assert.ok(byClass('cl-outcome-chip').length > 0);
+  }
+});
+
+test('Ledger and Matrix synchronize batch selection and clearing with the engine, URL and Astrolabe', async (t) => {
+  const {byClass, draw, engine, send, window} = await mountConsole(t, {reduced: true, streamClock: fakeClock()});
+  const click = control => { control.dispatchEvent(new Event('click')); draw(); };
+  const sweep = 'sweep-1000-v7-b01';
+  const triage = 't2-triage-v7-b02';
+  const row = (cycle, slug) => ({...target(cycle, slug), disposition: null});
+  await send(1, {
+    current_cycle: sweep, recent_batches: [batch(sweep), batch(triage)],
+    targets: [row(sweep, 'toi-100-01'), row(triage, 'toi-200-01')],
+  });
+  await send(2, {current_cycle: '', recent_batches: []});
+
+  const [all, triageTab, , sweepTab] = byClass('cl-pipeline-tabs')[0].children;
+  const rail = cycle => byClass('cl-rail-batch').find(control => control.dataset.key === (cycle ?? ''));
+  const [clear] = byClass('cl-ledger-clear-batch');
+  const assertBatch = cycle => {
+    assert.equal(engine.getSnapshot().activeBatch, cycle);
+    assert.equal(parseDeepLink(window.location.hash).batch ?? null, cycle);
+    assert.equal(rail(cycle).getAttribute('aria-pressed'), 'true');
+    assert.equal(clear.hidden, cycle === null);
+    const active = byClass('cl-batch-button').filter(header => header.getAttribute('aria-pressed') === 'true');
+    assert.deepEqual(active.map(header => header.parentElement.dataset.key), cycle ? [cycle] : []);
+    assert.equal(byClass('cl-sky-select')[0].lastElementChild.children.length, cycle ? 1 : 2);
+    assert.equal(byClass('cl-ledger-row').length, cycle ? 1 : 2);
+  };
+
+  click(rail(sweep));
+  assertBatch(sweep);
+  click(byClass('cl-ledger-row')[0]);
+  assert.equal(parseDeepLink(window.location.hash).target, 'toi-100-01');
+  // Switching to Matrix and toggling the pinned batch off (or selecting another batch) clears the stale pin and URL.
+  click(byClass('cl-punch-view')[0].lastElementChild);
+  click(byClass('cl-batch-button').find(header => header.parentElement.dataset.key === sweep));
+  assertBatch(null);
+  assert.equal(parseDeepLink(window.location.hash).target, null);
+  click(byClass('cl-batch-button').find(header => header.parentElement.dataset.key === sweep));
+  click(byClass('cl-punch-cell').find(cell => cell.dataset.key === `${sweep}/toi-100-01`));
+  assert.equal(parseDeepLink(window.location.hash).target, 'toi-100-01');
+  click(byClass('cl-batch-button').find(header => header.parentElement.dataset.key === triage));
+  assertBatch(triage);
+  assert.equal(parseDeepLink(window.location.hash).target, null);
+  click(clear);
+  assertBatch(null);
+
+  click(sweepTab);
+  engine.selectBatch(triage);
+  draw();
+  assert.equal(all.getAttribute('aria-pressed'), 'true');
+  assert.equal(rail(triage).getAttribute('aria-pressed'), 'true');
+  assert.equal(triageTab.getAttribute('aria-pressed'), 'false');
+  click(byClass('cl-mode-switch')[0].firstElementChild);
+  assertBatch(null);
+});
+
+test('Outcome chips cap summary counts to materialized Matrix cells', async (t) => {
+  const {byClass, draw, send} = await mountConsole(t, {reduced: true});
+  await send(1, {
+    current_cycle: 'cycle-1',
+    recent_batches: [{...batch('cycle-1'), counts: {T2: 1000, T0: 1}}],
+    targets: [],
+  });
+  draw();
+  assert.equal(byClass('cl-outcome-chip').find(chip => chip.dataset.key === 'T0'), undefined);
+  assert.equal(byClass('cl-outcome-chip').find(chip => chip.dataset.key === 'T2')?.textContent, 'T2 1,000');
+});
+
+test('T0 outcome controls and Hide T0 keep the Ledger and Matrix filters compatible', async (t) => {
+  const {byClass, draw, send} = await mountConsole(t, {reduced: true});
+  const click = control => { control.dispatchEvent(new Event('click')); draw(); };
+  await send(1, {targets: [
+    {...target('cycle-1', 'baseline'), tier: 'T0', disposition: null},
+    {...target(), disposition: null},
+  ]});
+  const [hide] = byClass('cl-ledger-hide-t0');
+  const segment = byClass('cl-outcome-segment').find(control => control.dataset.key === 'T0');
+  const chip = byClass('cl-outcome-chip').find(control => control.dataset.key === 'T0');
+  const outcomes = () => byClass('cl-ledger-row').map(row => row.dataset.outcome);
+  click(hide);
+  assert.deepEqual(outcomes(), ['T2']);
+  click(segment);
+  assert.equal(hide.getAttribute('aria-pressed'), 'false');
+  assert.equal(chip.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(outcomes(), ['T0']);
+  click(hide);
+  assert.equal(segment.getAttribute('aria-pressed'), 'false');
+  assert.equal(chip.getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(outcomes(), ['T2']);
+  click(chip);
+  assert.equal(hide.getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(byClass('cl-punch-cell').map(cell => cell.dataset.outcome), ['T0']);
+});
+
+test('Astrolabe tier changes update named and summary counts in the Ledger and batch rail', async (t) => {
+  const {byClass, draw, send} = await mountConsole(t, {reduced: true});
+  const click = control => { control.dispatchEvent(new Event('click')); draw(); };
+  await send(1, {
+    recent_batches: [{...batch('cycle-1'), counts: {T0: 3, T2: 2}}],
+    targets: [
+      {...target('cycle-1', 'baseline'), tier: 'T0', disposition: null},
+      {...target(), disposition: null},
+    ],
+  });
+  const tiers = byClass('cl-tier-filters')[0].children;
+  const [all, t0] = tiers;
+  const chip = key => byClass('cl-outcome-chip').find(control => control.dataset.key === key);
+  const batchControl = byClass('cl-rail-batch')[1];
+  click(chip('T0'));
+  assert.equal(chip('T0').getAttribute('aria-pressed'), 'true');
+  click(t0);
+  assert.deepEqual(byClass('cl-outcome-chip').map(control => control.textContent), ['T2 2']);
+  assert.deepEqual(byClass('cl-outcome-segment').map(control => control.style['--cl-share']), [2]);
+  assert.deepEqual(batchControl.lastElementChild.children.map(bar => bar.getAttribute('data-outcome')), ['T2']);
+  assert.match(batchControl.title, /T0 0/);
+  click(chip('T2'));
+  assert.deepEqual(byClass('cl-ledger-row').map(row => row.dataset.outcome), ['T2']);
+  assert.deepEqual(byClass('cl-punch-summary').map(cell => cell.dataset.outcome), ['T2']);
+  click(all);
+  assert.equal(chip('T0').textContent, 'T0 3');
+  assert.match(batchControl.title, /T0 3/);
+});
+
 test('Tabula Stellarum keeps interleaved Cloud and Colab columns in place during selection', async (t) => {
   const { byClass, draw, send } = await mountConsole(t, { reduced: true });
   const cycles = ['09', '10', '101', '11', '12', '102', '13', '14', '15'].map(id => `sweep-1000-v7-b${id}`);
@@ -3346,6 +3818,8 @@ test('Tabula Stellarum keeps interleaved Cloud and Colab columns in place during
   });
   await send(2, { current_cycle: cycles.at(-1), recent_batches: [], targets: targets.slice(0, 4) });
   await send(3, { current_cycle: cycles.at(-1), recent_batches: [], targets: targets.slice(4) });
+  byClass('cl-punch-view')[0].lastElementChild.dispatchEvent(new Event('click'));
+  draw();
   const headers = byClass('cl-batch-button');
   const labels = ['09', '10', 'C1', '11', '12', 'C2', '13', '14', '15'];
   assert.deepEqual(headers.map(header => header.textContent), labels);
@@ -3389,6 +3863,8 @@ test('Tabula Stellarum keeps the sticky seam still through hover, pointer focus 
     recent_batches: [batch(namedBatch), { ...batch(summaryBatch), counts: { T0: 8 } }],
     targets: [{ ...target(namedBatch), name }],
   });
+  byClass('cl-punch-view')[0].lastElementChild.dispatchEvent(new Event('click'));
+  draw();
   const [header, summaryHeader] = byClass('cl-batch-button');
   const [cell] = byClass('cl-punch-cell');
   const [summary] = byClass('cl-punch-summary');
@@ -3483,6 +3959,8 @@ test('Tabula Stellarum remeasures its clip and canvas when DPR changes between p
   const { byClass, draw, send, window, intervalClock } = await mountConsole(t, { reduced: true });
   window.devicePixelRatio = 1.25;
   await send(1);
+  byClass('cl-punch-view')[0].lastElementChild.dispatchEvent(new Event('click'));
+  draw();
   const { scroll, layer } = punchCardViewport(t, byClass);
   const [header] = byClass('cl-batch-button');
   const ctx = layer.getContext();

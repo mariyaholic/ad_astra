@@ -65,7 +65,7 @@ class Element extends EventTarget {
   parentNode = null;
   attributes = new Map();
   dataset = {};
-  style = {};
+  style = {setProperty(name, value) { this[name] = value; }};
   clientLeft = 0;
   clientTop = 0;
   scrollLeft = 0;
@@ -508,14 +508,22 @@ async function runScenario(t, seed, overflow) {
   }
   function pin(row) {
     assert.ok(row);
-    expectedPin = {run: state().activeRun, name: row.name, key: keyOf(row)};
+    expectedPin = {run: state().activeRun, name: row.name, key: keyOf(row), batch: row.batch};
   }
   function punch(cell) {
     if (!cell) return;
     if (cell.matches('.cl-punch-summary')) {
-      expectedPin = {run: state().activeRun, name: 'Batch summary', summary: true};
+      expectedPin = {
+        run: state().activeRun, name: 'Batch summary', summary: true,
+        batch: cell.parentElement?.parentElement?.dataset.key ?? null,
+      };
     } else pin(state().targets.find(row => keyOf(row) === cell.dataset.key));
     click(cell);
+  }
+  function selectHeader(header) {
+    if (!header) return;
+    click(header);
+    if (expectedPin && expectedPin.batch !== state().activeBatch) expectedPin = null;
   }
   function dropdown(option) {
     if (!option) return;
@@ -671,7 +679,7 @@ async function runScenario(t, seed, overflow) {
   }));
   await step('a peer-only worker cycle has a selectable header', () => {
     assert.equal(state().activeBatch, local);
-    click(view(h).buttons.find(button => button.title === peerOnly));
+    selectHeader(view(h).buttons.find(button => button.title === peerOnly));
     assert.equal(state().activeBatch, peerOnly);
     assert.equal(state().cursorMode, 'PAUSED');
   });
@@ -760,7 +768,7 @@ async function runScenario(t, seed, overflow) {
     ['cards', () => punch(pick(view(h).cells))],
     ['new card', () => punch(view(h).cells.at(-1))],
     ['summary', () => punch(pick(view(h).summaries))],
-    ['header', () => click(pick(view(h).buttons))],
+    ['header', () => selectHeader(pick(view(h).buttons))],
     ['picker', () => dropdown(pick(view(h).options))],
     ['radar', () => radar(false)],
     ['focus radar', () => radar(true)],
