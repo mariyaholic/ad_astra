@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Cygnus Live: T2 Held-Out Depth Preservation, Single-Line Disk-Model Footer & United Tabula Stellarum
+
+From→To: gemini.tower → gemini.review   model: gemini-pro
+Done: Executed `/squad code codex` (2 parallel `gpt-6.2-sol xhigh fast` worktree workers, Flash Implicit State-Machine Auditor 18 checks, `gpt-6.2-sol` fix pass, `gpt-6.2-astra medium` re-verification, and targeted final fix pass) on `feat/live-tabula-depth-footer`: (1) preserved `depth_ppm`, `depth_err_ppm`, `event_bjd`, and `period_days` for held-out T2 triage targets from one authoritative catalog row (`lineage_row -> stage_source -> peer_row`) in `src/cygnus/t2_triage.py`, plus paired depth+epoch carry-forward in `src/cygnus/live_stream.py` and `src/cygnus/publish/static/cygnus-live-engine.js`; (2) placed `√δ DISK MODEL` and `Visual star model · …` on one single-line `.cl-inspector-foot` with width-tiered `@container` `block-size` on `.cl-inspector-readout` in `cygnus-live.css` (zero clipping and `0 px` 6-vs-8-cell height delta from `1440 px` down to `310 px` in headless Chrome); (3) united `Index + Matrix`, `Lane-Balanced Ledger`, and `Split Batch Rail` inside `Tabula Stellarum` (`createTargetLedger` in `cygnus-live-diagrams.js`, `cygnus-live.css`, `cygnus-live-xo.js`) with equal-weight pipeline tabs (`ALL` / `T2 TRIAGE` / `R1 RECOVERY` / `SWEEP`), clickable proportional outcome bar and chips, newest-first batch rail with mini outcome bars, searchable/sortable ledger with `Hide T0` and micro depth bars, and a synchronized `LEDGER | MATRIX` toggle.
+Next: Review and merge the `ad_astra` PR and its `mariyaholic.github.io` static mirror PR after CI passes, then rebuild and push `origin/site` via `tools/build_pages_bundle.py` + `tools/push_site_branch.py` when ready to deploy to Cloudflare Pages.
+Files: `src/cygnus/{t2_triage,live_stream}.py`, `src/cygnus/publish/static/{cygnus-live-engine,cygnus-live-diagrams,cygnus-live-xo}.js`, `src/cygnus/publish/static/cygnus-live.css`, `tests/{test_t2_triage,test_live_stream,test_publish_live}.py`, `tests/js/cygnus_live_{engine,fuzz}.test.mjs`, `LEARNINGS.md`, `WORKSTACK.md`.
+Verify: `pytest -q tests/test_live_stream.py tests/test_t2_triage.py tests/test_publish_live.py` (`267 passed, 2 skipped`), `pytest -q tests/test_publish.py` (`102 passed`), `node --test tests/js/*.test.mjs` (`277 passed, 0 failed`), `python -m cygnus.publish check` (`575 pages, 579 public files`), headless Chrome layout check (`1440 px`–`310 px`, `0 px` clip, `sameLine=true`, `0 px` deltaH), `gpt-6.2-astra` final re-verification (`PASS`), `git diff --check`, `uika session check`, `uika encore lint LEARNINGS.md`.
+Blockers: none.
+
 ## Batch Concurrency Unlocks: Shared Sweep Throttle & SPOC Index, Shared T2 ExoClock Cache, T2 BLAS Pinning & Colab Spool Delivery
 
 From→To: gemini.tower → gemini.review   model: gemini-pro

@@ -83,6 +83,8 @@ def _read(path: Path, default=None):
 
 
 def _number(value):
+    if isinstance(value, bool):
+        return None
     try:
         result = float(value)
         return result if math.isfinite(result) else None
@@ -238,8 +240,13 @@ def discover_targets(handbacks_dirs, *, peer_plans_dir: Path | None = None) -> l
                               "sky_record_sha256": sha256_file(stage / "sky_record.json"),
                               "vetting_sha256": sha256_file(stage / "vetting/vetting.json")})
             source_path = stage / "SOURCE_ROW.json"
-            source = {**peer.get(slug, {}), **lineage.get(slug, {}),
-                      **(_read(source_path, {}) if not source_path.is_symlink() else {})}
+            stage_source = _read(source_path, {}) if not source_path.is_symlink() else {}
+            lineage_row = lineage.get(slug, {})
+            peer_row = peer.get(slug, {})
+            source = {**peer_row, **lineage_row, **stage_source}
+            catalog_keys = ("depth_ppm", "t0_bjd", "period_days")
+            catalog = next((row for row in (lineage_row, stage_source, peer_row)
+                            if any(k in row for k in catalog_keys)), {})
             tic = _tic(source.get("tic") or position.get("tic"))
             name = position.get("name") or source.get("name") or slug
             targets.append({
@@ -249,6 +256,9 @@ def discover_targets(handbacks_dirs, *, peer_plans_dir: Path | None = None) -> l
                 "frame": position.get("frame"), "epoch": position.get("epoch"),
                 "position_source": position.get("position_source"),
                 "tmag": _number(source.get("tmag")), "source_row": source,
+                "catalog_depth_ppm": _number(catalog.get("depth_ppm")),
+                "catalog_t0_bjd": _number(catalog.get("t0_bjd")),
+                "catalog_period_days": _number(catalog.get("period_days")),
                 "handback": hid, "stage": str(stage.resolve()),
                 "packed_utc": handback.get("packed_utc") or handback.get("verified_utc"),
                 "handback_sha256": digest, "discovery_footprint": footprint,
@@ -2199,12 +2209,22 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
         else:
             disposition = "t2_held_inconclusive"
     transition = {"batch": cycle, "from_tier": "T2", "to_tier": tier, "disposition": disposition, "utc": finished}
+    # Frozen inventories retain the original catalog values in the source row.
+    source = target.get("source_row", {})
+    if event is None:
+        catalog_depth = _number(target.get("catalog_depth_ppm", source.get("depth_ppm")))
+        depth = catalog_depth if catalog_depth is not None and catalog_depth > 0 else None
+        error = None
+        mid = _number(target.get("catalog_t0_bjd", source.get("t0_bjd")))
+    else:
+        depth, error, mid = (event.get(key) for key in ("depth_ppm", "depth_err_ppm", "mid_bjd"))
+    period = _number(target.get("catalog_period_days", source.get("period_days")))
     summary = {
         **{key: target[key] for key in ("slug", "name", "tic", "ra_deg", "dec_deg", "frame", "epoch", "tmag")},
         "batch": cycle, "time_scale": "BJD_TDB", "loc": loc, "source_url": (
             f"https://exofop.ipac.caltech.edu/tess/target.php?id={target['tic']}" if target["tic"] else None),
-        "depth_ppm": (event or {}).get("depth_ppm"), "depth_err_ppm": (event or {}).get("depth_err_ppm"),
-        "event_bjd": (event or {}).get("mid_bjd"), "period_days": None, "tier": tier, "disposition": disposition,
+        "depth_ppm": depth, "depth_err_ppm": error, "event_bjd": mid, "period_days": period,
+        "tier": tier, "disposition": disposition,
         "prior_tier": "T2", "transitions": [transition] if tier != "incomplete" else [],
     }
     diagnostics = {

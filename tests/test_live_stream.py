@@ -1202,6 +1202,33 @@ def _history_cells(*rows):
     return [{key: row[key] for key in ("batch", "tier", "disposition")} for row in rows]
 
 
+@pytest.mark.parametrize("donor_epoch", [2459000.5, None])
+def test_catalog_carries_forward_photometry_from_completed_rows(donor_epoch):
+    sweep = dict(_target(), batch="sweep-1000-v7-b102", depth_ppm=1200, depth_err_ppm=35, event_bjd=2459000)
+    donor = dict(sweep, batch="t2-triage-v7-b17", depth_ppm=950, depth_err_ppm=None, event_bjd=donor_epoch,
+                 loc="inconclusive", tmag=None, source_url=None)
+    partial = dict(donor, batch="t2-triage-v7-b18", depth_ppm=None, depth_err_ppm=80, event_bjd=2459001,
+                   period_days=4.2)
+    winner = dict(partial, batch="t2-triage-v7-b19", disposition="t2_held_inconclusive", event_bjd=2459002,
+                  tmag=None, period_days=None, loc=None)
+    retry = dict(sweep, batch="t2-triage-v7-b20", tier="incomplete", depth_ppm=500, tmag=12, period_days=7)
+    targets = [partial, retry, winner, sweep, donor]
+    original = [row.copy() for row in targets]
+    batches = [dict(_batch(row["batch"]), counts={row["tier"]: 1}) for row in targets]
+
+    (target,), _ = live._catalog_targets(batches, targets)
+
+    assert target["batch"] == winner["batch"]
+    assert target["disposition"] == winner["disposition"]
+    assert (target["depth_ppm"], target["depth_err_ppm"], target["event_bjd"]) == (
+        donor["depth_ppm"], None, donor_epoch,
+    )
+    assert (target["period_days"], target["tmag"], target["loc"], target["source_url"]) == (
+        partial["period_days"], sweep["tmag"], donor["loc"], sweep["source_url"],
+    )
+    assert targets == original
+
+
 def test_targets_catalog_prefers_triage_then_recovery_by_tic_and_reports_flows(tmp_path):
     sweep, recovery = "sweep-1000-v7-b101", "t1-recovery-v7-b02"
     triage, retry = "t2-triage-v7-b01", "t2-triage-v7-b02"
