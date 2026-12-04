@@ -112,7 +112,7 @@ RUWE 1.060, IPD multi-peak 0%, `blended = 0` and 748 G CCD observations. The
 The `vari_planetary_transit`, `vari_eclipsing_binary`,
 `gaia_exoplanet_candidates` and `nss_two_body_orbit` queries answered with zero
 rows. The epoch photometry DataLink request returned HTTP 503 (upstream
-connection reset) on every attempt during this session, so **the DR4 alias test
+connection reset), and HTTP 500 on the last retry, on every attempt during this session, so **the DR4 alias test
 has not run on real photometry yet**. Synthetic controls cover the alias logic
 (`tests/test_triage_gaia_dr4.py`).
 
