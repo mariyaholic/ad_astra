@@ -84,14 +84,18 @@ def _write_worker_event(root, lane, cycle, stage, *, slug=None, row=None):
                 def acquire():
                     fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
 
-            for _ in range(8):
+            # Concurrent lanes hold the lock only for one small JSON rewrite. Wait up
+            # to 200 ms so a slow runner does not drop an event; the caller's 250 ms
+            # join still bounds the science thread.
+            deadline = time.monotonic() + 0.2
+            while True:
                 try:
                     acquire()
                     break
                 except OSError:
+                    if time.monotonic() >= deadline:
+                        return
                     time.sleep(0.005)
-            else:
-                return
 
             try:
                 state = json.loads(path.read_text(encoding="utf-8"))

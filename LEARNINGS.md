@@ -439,3 +439,12 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Rationale:** The replay script writes `SOURCE_ROW.json` from `SOURCE_SPEC.yaml targets[0]` and labels where it came from. Triage code is unchanged, because cloud capsules already contain `SOURCE_ROW.json`.
 - **Predicted vs observed:** The stage files were expected to be enough for discovery. Discovery read them, but identity came back empty.
 - **Provenance:** 2026-12-04, `reports/t3-gate-reachability-2026-12-04/run_gate_replay.py`.
+
+### Live worker telemetry dropped an event under lock contention in CI
+
+- **Area:** state-machines
+- **Problem cluster:** On PR #72, CI failed `test_worker_snapshot_merges_progress_and_transitions` with lanes `[0, 1, 2, 3, 4]` instead of `[0, 1, 2, 3, 4, 5]`. The same test passed locally in 60 runs, including runs on a single contended CPU, and it passed on the base commit's CI.
+- **Root cause:** `cloud._write_worker_event` tried the lane-table lock 8 times, 5 ms apart, and then returned without writing. When five lanes wrote at once on a slow runner, one writer waited more than about 40 ms and lost its event.
+- **Rationale:** Wait for the lock until a 200 ms deadline. The caller's 250 ms join still bounds the science thread, and holding the lock costs one small JSON rewrite. A deterministic test holds the lock for 100 ms and checks that the event is written.
+- **Predicted vs observed:** The PR diff touches neither `cloud.py` nor `live_stream.py`, so the failure looked unrelated. The new test failed before the change, which confirmed the drop, and passed after it.
+- **Provenance:** 2026-12-04, Actions job 145274818883, `tests/test_live_stream.py::test_worker_event_waits_out_a_brief_lock_holder`.
