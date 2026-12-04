@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## T2-to-T3 Gate Reachability: Triage Gate Re-Derivation, Gaia DR4 Alias Test & Evidence Ladder
+
+From→To: claude.impl → claude.review
+Done: Found four T2→T3 gates that triage could not pass: the event-time review (screen never returns `passed`), the frozen null, injection and crowding states, and the alias count, which held-out refutations never narrowed. Added `src/cygnus/triage_gates.py` (re-derivation and lift accounting), `src/cygnus/triage_gaia_dr4.py` (DR3→DR4 identity, DR4 context, TCB→TDB, alias window test with harmonic parsimony), gate conflicts (a triage measurement overrides a contradicted frozen pass), ExoFOP imaging and SG1 metadata parsing, and requeue stamps for parked `t2_archival_ceiling` targets. A replay of 13 committed T2 stages went from 114 to 101 to 102 unmet gates; 0 reached T3.
+Next: Review the PR. Run the v7 Colab triage on `Cygnus/colab_runs/t2_triage_state/` so the 134 parked targets requeue once. Retry DR4 epoch photometry when ESA DataLink recovers or through Gaia@AIP. Implement ladder rung 2 (gap-edge guard rerun, which blocks 13/13 replay events).
+Files: `src/cygnus/{triage_gates,triage_gaia_dr4,t2_triage,triage_external}.py`, `tests/{test_triage_gates,test_triage_gaia_dr4,test_t2_triage,test_triage_tesscut_and_external}.py`, `reports/t3-gate-reachability-2026-12-04/`, `DATA_SOURCES.md`, `docs/STATUS.md`, `LEARNINGS.md`, `WORKSTACK.md`.
+Verify: `pytest -q` (full suite; the simbad cone-order case in `tests/test_multi_verification.py` also fails on the base commit), `git diff --check`, live ESA TAP DR4 control for TOI-2648.01.
+Blockers: ESA DR4 DataLink HTTP 503, so the DR4 alias test has run only on synthetic controls. SIM entries were added for the DataLink outage and the export source-row gap.
+
 ## Cygnus Live: T2 Held-Out Depth Preservation, Single-Line Disk-Model Footer & United Tabula Stellarum
 
 From→To: gemini.tower → gemini.review   model: gemini-pro

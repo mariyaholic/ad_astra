@@ -464,6 +464,11 @@ def archive(tmp_path, monkeypatch):
         {"sector": 3, "product_id": _product(tic, 3)},
     ])
     monkeypatch.setattr(triage, "_query_hlsp", lambda *args: [])
+    # The triage crowding census is a live Gaia query; fixtures stay offline.
+    monkeypatch.setattr(triage, "_crowding_census", lambda target, event, out: {
+        "state": "not_tested", "note": "offline fixture"})
+    monkeypatch.setattr(triage, "_gaia_dr4_alias_check", lambda target, event, aliases, held, census: {
+        "state": "not_tested", "note": "offline fixture"})
     monkeypatch.setattr(triage.triage_external, "run_external_archive_checks", lambda target, event, cache_dir, **kw: {
         "exofop_target": {"state": "passed", "data": {"planet_parameters": []}},
         "exoclock": {"state": "passed", "matched": False},
@@ -2133,3 +2138,146 @@ def test_v5_watermarked_archival_ceiling_with_legacy_zero_cap_stays_parked():
     assert triage._triage_needs_retry(prior_entry, cap_new_sector) is True
     cap_new_inputs = {**cap_same, "inputs_sha256": "def456"}
     assert triage._triage_needs_retry(prior_entry, cap_new_inputs) is True
+
+
+def test_screen_no_overlap_review_is_superseded_by_complete_triage_timing(archive, monkeypatch):
+    # The broad screen never returns "passed"; its no-overlap branch defers to triage.
+    stage = archive["handbacks_dirs"][0] / "cloud-a/targets/toi-101-01/T2"
+    sky = _read(stage / "sky_record.json")
+    sky["checks"][0].update(state="inconclusive", note=(
+        "no 1-d published-ephemeris overlap in answered catalogue rows; missing ephemerides and TTVs remain untested"))
+    _json(stage / "sky_record.json", sky)
+    monkeypatch.setattr(triage, "_fetch_product", lambda *args: {"archive": "MAST", "sha256": "a" * 64})
+    monkeypatch.setattr(triage, "analyze_sector", lambda path, p, *args: _held_out_result(p, detected=True))
+    triage.run_batches(**archive, options=triage.Options(run_prf=False), max_batches=1, batch_size=1)
+    b, = _read(archive["progress_file"])["batches"]
+    diagnostics = b["diagnostics"]["tic:101"]
+    assert b["targets"][0]["tier"] == "T3"
+    assert "reviewed_event_time_prior_art" not in diagnostics["unmet_promotion_gates"]
+    assert diagnostics["gate_sources"]["reviewed_event_time_prior_art"].startswith("triage exact-TIC")
+
+
+def test_screen_overlap_review_stays_unmet_after_triage_timing(archive, monkeypatch):
+    stage = archive["handbacks_dirs"][0] / "cloud-a/targets/toi-101-01/T2"
+    sky = _read(stage / "sky_record.json")
+    sky["checks"][0].update(state="inconclusive", note="1 possible published-ephemeris overlap(s) within 1 d (TOI-9)")
+    _json(stage / "sky_record.json", sky)
+    monkeypatch.setattr(triage, "_fetch_product", lambda *args: {"archive": "MAST", "sha256": "a" * 64})
+    monkeypatch.setattr(triage, "analyze_sector", lambda path, p, *args: _held_out_result(p, detected=True))
+    triage.run_batches(**archive, options=triage.Options(run_prf=False), max_batches=1, batch_size=1)
+    b, = _read(archive["progress_file"])["batches"]
+    assert b["targets"][0]["tier"] == "T2"
+    assert b["diagnostics"]["tic:101"]["unmet_promotion_gates"] == ["reviewed_event_time_prior_art"]
+    assert b["diagnostics"]["tic:101"]["unmet_gate_routes"]["reviewed_event_time_prior_art"]["class"] == "logic"
+
+
+def test_parked_ceiling_target_is_requeued_once_for_gate_rederivation():
+    caps = {"stage_a": 2, "inputs_sha256": "x", "archival_ceiling": 1, "gate_rederivation": 1,
+            "available_tess_sectors": [1, 2]}
+    watermark = {"searched_tess_sectors": [1, 2], "searched_archives": ["ExoFOP-TESS"]}
+    old = {k: v for k, v in caps.items() if k != "gate_rederivation"}
+    entry = {"target": {"tier": "T2", "disposition": "t2_archival_ceiling"}, "capabilities": old,
+             "archival_watermark": watermark, "history": []}
+    assert triage._triage_needs_retry(entry, caps)
+    entry["capabilities"] = caps
+    assert not triage._triage_needs_retry(entry, caps)
+
+
+def _two_alias_stage(archive):
+    stage = archive["handbacks_dirs"][0] / "cloud-a/targets/toi-101-01/T2"
+    sky = _read(stage / "sky_record.json")
+    sky["checks"][0].update(state="inconclusive", note=(
+        "no 1-d published-ephemeris overlap in answered catalogue rows; missing ephemerides and TTVs remain untested"))
+    _json(stage / "sky_record.json", sky)
+    aliases = _read(stage / "period_aliases.json")
+    aliases["candidates"][0]["allowed_periods_days"].append(3.5)
+    _json(stage / "period_aliases.json", aliases)
+
+
+def _dr4_selects(period, selected_state):
+    return lambda target, event, aliases, held, census: {
+        "state": "passed", "alias_test": {"state": "passed", "selected_period_days": period,
+                                          "selected_state": selected_state}}
+
+
+def test_gaia_dr4_alias_selection_lifts_alias_gate_with_tess_repeat_at_that_alias(archive, monkeypatch):
+    _two_alias_stage(archive)
+    monkeypatch.setattr(triage, "_fetch_product", lambda *args: {"archive": "MAST", "sha256": "a" * 64})
+    monkeypatch.setattr(triage, "analyze_sector", lambda path, p, *args: _held_out_result(p, detected=True))
+    monkeypatch.setattr(triage, "_gaia_dr4_alias_check", _dr4_selects(PERIOD, "inconclusive"))
+    triage.run_batches(**archive, options=triage.Options(run_prf=False), max_batches=1, batch_size=1)
+    b, = _read(archive["progress_file"])["batches"]
+    diagnostics = b["diagnostics"]["tic:101"]
+    assert b["targets"][0]["tier"] == "T3"
+    assert diagnostics["gate_sources"]["one_preselected_alias"].startswith("Gaia DR4 epoch photometry")
+    assert diagnostics["gate_sources"]["guarded_independent_repeat"] == "TESS held-out repeat at the selected alias"
+
+
+def test_gaia_dr4_selection_of_another_alias_cancels_the_tess_repeat(archive, monkeypatch):
+    _two_alias_stage(archive)
+    monkeypatch.setattr(triage, "_fetch_product", lambda *args: {"archive": "MAST", "sha256": "a" * 64})
+    monkeypatch.setattr(triage, "analyze_sector", lambda path, p, *args: _held_out_result(p, detected=True))
+    monkeypatch.setattr(triage, "_gaia_dr4_alias_check", _dr4_selects(3.5, "inconclusive"))
+    triage.run_batches(**archive, options=triage.Options(run_prf=False), max_batches=1, batch_size=1)
+    b, = _read(archive["progress_file"])["batches"]
+    assert b["targets"][0]["tier"] == "T2"
+    assert b["diagnostics"]["tic:101"]["unmet_promotion_gates"] == ["guarded_independent_repeat"]
+
+
+def test_gaia_dr4_supported_dips_can_supply_the_repeat(archive, monkeypatch):
+    _two_alias_stage(archive)
+    monkeypatch.setattr(triage, "_fetch_product", lambda *args: {"archive": "MAST", "sha256": "a" * 64})
+    monkeypatch.setattr(triage, "analyze_sector", lambda path, p, *args: _held_out_result(p, detected=False))
+    monkeypatch.setattr(triage, "_gaia_dr4_alias_check", _dr4_selects(3.5, "supported"))
+    triage.run_batches(**archive, options=triage.Options(run_prf=False), max_batches=1, batch_size=1)
+    b, = _read(archive["progress_file"])["batches"]
+    assert b["targets"][0]["tier"] == "T3"
+    assert "Gaia DR4" in b["diagnostics"]["tic:101"]["gate_sources"]["guarded_independent_repeat"]
+
+
+def test_held_out_artifacts_bar_a_repeat_without_refuting_the_alias():
+    trial = {"period_days": 7.0, "state": "detected", "predicted_bjd_tdb": 10.0, "catalog_matches": [{"toi": "1"}],
+             "guards": _guards()}
+    result = {"independent": {"tested_epochs": [trial, {"period_days": 3.5, "state": "ruled_out"}]},
+              "variability": {"state": "passed"}, "sliding_dips": []}
+    clean, barred, refuted = triage._held_out_periods([result], {"duration_h": 2})
+    assert clean == set() and barred == {7.0, 3.5} and refuted == {3.5}
+
+
+def _followup_measures(monkeypatch, *, exceedances, recovered):
+    monkeypatch.setattr(triage, "_load_discovery_lc_cached", lambda *args: (object(), {"sha256": "b" * 64}))
+    monkeypatch.setattr(triage.triage_revet, "run_covered_local_null_and_injection", lambda *a, **k: {
+        "state": "passed", "covered_windows": 60, "exceedances": exceedances, "n_trials": 200,
+        "injected": 50, "recovered": recovered})
+
+
+def _upstream_injection_untested(archive):
+    stage = archive["handbacks_dirs"][0] / "cloud-a/targets/toi-101-01/T2"
+    nulls = _read(stage / "event_null.json")
+    nulls["events"][0]["injection"] = {"state": "not_tested"}
+    _json(stage / "event_null.json", nulls)
+
+
+def test_triage_null_exceedances_override_a_frozen_screen_null_pass(archive, monkeypatch):
+    _upstream_injection_untested(archive)
+    _followup_measures(monkeypatch, exceedances=5, recovered=50)
+    monkeypatch.setattr(triage, "_fetch_product", lambda *args: {"archive": "MAST", "sha256": "a" * 64})
+    monkeypatch.setattr(triage, "analyze_sector", lambda path, p, *args: _held_out_result(p, detected=True))
+    triage.run_batches(**archive, options=triage.Options(run_prf=False), max_batches=1, batch_size=1)
+    b, = _read(archive["progress_file"])["batches"]
+    diagnostics = b["diagnostics"]["tic:101"]
+    assert b["targets"][0]["tier"] == "T2"
+    assert diagnostics["unmet_promotion_gates"] == ["clean_discovery_null"]
+    assert "5/200" in diagnostics["gate_conflicts"]["clean_discovery_null"]
+    assert diagnostics["gate_sources"]["injection_recovery"] == "triage covered discovery follow-up"
+
+
+def test_clean_triage_follow_up_lifts_injection_without_conflict(archive, monkeypatch):
+    _upstream_injection_untested(archive)
+    _followup_measures(monkeypatch, exceedances=0, recovered=46)
+    monkeypatch.setattr(triage, "_fetch_product", lambda *args: {"archive": "MAST", "sha256": "a" * 64})
+    monkeypatch.setattr(triage, "analyze_sector", lambda path, p, *args: _held_out_result(p, detected=True))
+    triage.run_batches(**archive, options=triage.Options(run_prf=False), max_batches=1, batch_size=1)
+    b, = _read(archive["progress_file"])["batches"]
+    assert b["targets"][0]["tier"] == "T3"
+    assert b["diagnostics"]["tic:101"]["gate_conflicts"] == {}

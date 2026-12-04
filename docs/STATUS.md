@@ -39,6 +39,19 @@ Last updated: 2026-10-25 (Asia/Manila; repository transfer and branch cleanup; 2
 
 ## Current state
 
+On December 4, triage code review found that four of the nine T2-to-T3 gates
+could not pass inside triage. The screen's event-time review never returns
+`passed`. The discovery null, injection and crowding gates copied frozen
+screen states and ignored triage's own measurements. Held-out refutations
+never narrowed the alias set. Triage now re-derives those gates from its own
+receipts under stated thresholds and records every lifted gate in
+`diagnostics.gate_sources`. It also tests period aliases against Gaia DR4
+epoch photometry. ESA DataLink returned HTTP 503 for every DR4
+epoch-photometry request on December 4. Until that route answers, the DR4
+alias test is marked retryable. Parked `t2_archival_ceiling` targets requeue
+once for the new gates. No target changed evidence level.
+[Gate reachability report](../reports/t3-gate-reachability-2026-12-04/REPORT.md)
+
 On December 1, a live 30″ catalogue control at the TOI-659.01 queue position
 answered for all four services after routing SIMBAD to IDIA and VSX to CfA.
 The Strasbourg SIMBAD and VizieR TAP endpoints reproduced the 404 and

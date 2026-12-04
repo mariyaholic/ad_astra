@@ -421,3 +421,21 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Predicted vs observed:** The exact uv command stopped before pytest. The cached run passed all 243 tests. Direct Uika invocation reached the worktree and identified the two invalid area values.
 - **Provenance:** `fix/t1-simbad-api-config`, uv dependency resolution, `uika session check`, and `uika encore lint`.
 
+
+### Gaia DR4 epoch photometry DataLink returned HTTP 503 on release week
+
+- **Area:** data
+- **Problem cluster:** The new Gaia DR4 alias test could not fetch epoch photometry for its live control (Gaia DR3 4711001746964486528, TOI-2648.01). Every astroquery `Gaia.load_data(..., data_release="Gaia DR4", retrieval_type="EPOCH_PHOTOMETRY")` call returned HTTP 503 "upstream connect error or disconnect/reset before headers". During the same period, the ESA TAP identity and context queries for that source returned HTTP 200.
+- **Root cause:** The ESA DataLink data server was overloaded or failing two days after the 2026-12-02 release. The TAP service is a separate route and stayed up. Two client choices also failed: `data_structure="INDIVIDUAL"` is deprecated for DR4, and `format="csv"` returned an HTML 500 page.
+- **Rationale:** Triage treats the outage as retryable. It writes `archival_watermark.gaia_dr4 = "retryable"`, leaves the alias and repeat gates unmet, and requeues the parked target. A transport failure therefore cannot count as an alias veto.
+- **Predicted vs observed:** Votable with `DATAMODEL_STANDARD` was expected to work once the deprecated options were removed. It reached the server, which returned 503 on every scripted retry with growing back-off. The Gaia@AIP "Gaia Data Delivery" service is the documented alternative and has not been tried.
+- **Provenance:** 2026-12-04, [Gaia DR4 controls](DATA_SOURCES.md#gaia-dr4-and-exofop-controls-on-2026-12-04-utc), `src/cygnus/triage_gaia_dr4.py`, [report](reports/t3-gate-reachability-2026-12-04/REPORT.md).
+
+### Gate replay of the committed T2 export found no TIC
+
+- **Area:** data
+- **Problem cluster:** The first replay of `docs/handbacks/t2-p02-b02-2026-10-02-10deebcecc06` through T2 triage set every target to `missing_identity_or_discovery_footprint` with TIC `None`. Held-out light curves then failed the loader's TIC check.
+- **Root cause:** Triage reads the TIC from `SOURCE_ROW.json` or the stage sky record. The export keeps `SOURCE_RECORD.json` (the T1 sky record, without a TIC) and `SOURCE_SPEC.yaml`. Only the spec's first target block carries the TIC and catalogue ephemeris.
+- **Rationale:** The replay script writes `SOURCE_ROW.json` from `SOURCE_SPEC.yaml targets[0]` and labels where it came from. Triage code is unchanged, because cloud capsules already contain `SOURCE_ROW.json`.
+- **Predicted vs observed:** The stage files were expected to be enough for discovery. Discovery read them, but identity came back empty.
+- **Provenance:** 2026-12-04, `reports/t3-gate-reachability-2026-12-04/run_gate_replay.py`.
