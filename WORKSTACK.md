@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Near-T3 Review: SG1 Ephemeris Refit, Bucket Re-Derivation, Discovery Guard & DR4 Breaker
+
+From→To: claude.impl → claude.review
+Done: Reviewed the 10 held T2 targets with five or fewer unmet gates against ExoFOP SG1 photometry. TOI-2648.01's event E5 lies 18.6 min from its own SG1-refit transit (P 4.776047 d), so the lead is rejected. Built four triage rungs: bucket re-derivation (`triage_gates.rederive_bucket`), a DR4 DataLink breaker with an HTTP fallback, a discovery guard for unrun gap/scattered-light/background/red-noise checks, and `triage_sg1` (mid-time fits, same-TIC ephemeris refit, closure as `closed_known_ephemeris`, stale-ephemeris guard). Pending targets now run nearest-to-T3 first. Replay of 13: 114 → 99 unmet gates, 0 T3.
+Next: Merge, then re-run the Colab triage; `gate_rederivation` 2 and `sg1_ground` 1 requeue held targets once. Triage gap-guard failures stay held at T2 (decided 2026-12-05).
+Files: `src/cygnus/{triage_sg1,triage_gates,triage_gaia_dr4,triage_external,t2_triage,fileio}.py`, `tests/{test_triage_sg1,test_triage_gates,test_triage_gaia_dr4,test_t2_triage}.py`, `tests/conftest.py`, `reports/t3-near-targets-2026-12-05/`, `docs/{STATUS,T2_TRIAGE_V3}.md`, `DATA_SOURCES.md`, `LEARNINGS.md`, `WORKSTACK.md`.
+Verify: `pytest -q` (the SIMBAD cone-order case in `tests/test_multi_verification.py` also fails on main), `git diff --check`.
+Blockers: ESA DR4 DataLink empty replies; the HTTP loader has parsed no live response.
+
 ## T2 Triage Local Stage Mirror: Inventory and Triage Read from VM Disk
 
 From→To: claude.impl → claude.review

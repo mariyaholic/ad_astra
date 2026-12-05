@@ -36,3 +36,13 @@ def ledger_factory(monkeypatch, tmp_path):
     yield _make
     for led in created:
         led.close()
+
+
+@pytest.fixture(autouse=True)
+def _closed_gaia_datalink_breaker():
+    """The DR4 DataLink breaker is process state; each test starts with it closed."""
+    from cygnus import triage_gaia_dr4
+
+    triage_gaia_dr4.reset_breaker()
+    yield
+    triage_gaia_dr4.reset_breaker()

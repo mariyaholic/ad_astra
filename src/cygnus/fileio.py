@@ -38,6 +38,25 @@ def atomic_write_text(path: Path | str, text: str) -> Path:
     return target
 
 
+def atomic_write_bytes(path: Path | str, data: bytes) -> Path:
+    """Binary counterpart of ``atomic_write_text``."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile("wb", dir=target.parent, prefix=f".{target.name}.", suffix=".tmp",
+                                         delete=False) as s:
+            tmp = Path(s.name)
+            s.write(data)
+            s.flush()
+            os.fsync(s.fileno())
+        os.replace(tmp, target)
+    finally:
+        if tmp is not None and tmp.exists():
+            tmp.unlink()
+    return target
+
+
 def atomic_write_json(path: Path | str, payload, *, inputs: dict | None = None) -> Path:
     """Write JSON atomically. ``inputs`` maps a label to a file whose SHA-256 is linked in ``_provenance``."""
     if inputs:

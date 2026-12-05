@@ -39,6 +39,10 @@ Last updated: 2026-10-25 (Asia/Manila; repository transfer and branch cleanup; 2
 
 ## Current state
 
+Decided 2026-12-05: triage gap-guard failures stay held at T2 as unmet gates and filled checks. They do not close events as `closed_gap_artifact`. In the replay, the guard failed 8 of 11 events, 6 of them with no cadences on one flank.
+
+On December 5, ExoFOP SG1 ground photometry refit TOI-2648.01 to P = 4.776047 d. The nearest-to-T3 held event (E5, sector 96) lies 18.6 minutes from the refit transit, so it is the known planet's transit and the lead is rejected. Triage now re-derives the discovery bucket from its own measurements, runs the gap-edge, SAP/PDCSAP, scattered-light, background and red-noise guards on the discovery light curve, refits same-TIC TOI ephemerides from SG1 mid-times (closing a matching event as `closed_known_ephemeris`), holds events with a stale same-TIC TOI ephemeris, and keeps Gaia DR4 epoch photometry retryable behind a 30-minute breaker. ESA DataLink sent empty replies all day. A replay of 13 T2 stages went from 114 to 99 unmet gates; 0 reached T3. [Near-T3 review](../reports/t3-near-targets-2026-12-05/REPORT.md)
+
 On December 4, triage code review found that four of the nine T2-to-T3 gates
 could not pass inside triage. The screen's event-time review never returns
 `passed`. The discovery null, injection and crowding gates copied frozen
@@ -255,6 +259,8 @@ indexed in `storage/locations.jsonl`.
      verified review set is now in `docs/handbacks/`. It is not deleted automatically.
   4. Whether the Codex hosted environment, created before the transfer, follows the
      repository transfer or must be recreated; also the first hosted cycle run itself.
+
+- SG1 airmass cross-check threshold (2026-12-05). The mid-time cross-check uses statistic 2; at 3, the TOI-2648.01 refit loses one of its two times.
 
 Fleet recomputation, periodic campaign publication and survivor dossiers were
 already authorized and completed in the dated history; do not ask again or

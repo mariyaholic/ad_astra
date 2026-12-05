@@ -393,6 +393,8 @@ def test_cone_queries_are_nearest_first_in_a_fixed_order(monkeypatch, name, col,
     monkeypatch.setattr(adapter, "tap_csv", capture)
     if hasattr(adapter, "_tap"):
         monkeypatch.setattr(adapter, "_tap", lambda adql: capture(None, adql))
+    if hasattr(adapter, "query_catalogue"):   # CDS adapters route through the mirror-aware request_catalogue
+        monkeypatch.setattr(adapter, "query_catalogue", lambda adql, **o: (capture(None, adql), {"columns": []}))
     try:
         adapter.discover(base.Target(name="t", ra_deg=139.480865, dec_deg=-3.387525))
     except Exception:  # noqa: BLE001 - an empty cone may be reported as unavailable; only the query matters

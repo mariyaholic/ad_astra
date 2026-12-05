@@ -2331,3 +2331,61 @@ def test_discovery_mirrors_stage_files_byte_for_byte_to_local_disk(tmp_path):
     for name in (*triage.STAGE_FILES, "SOURCE_ROW.json", "event_census.json", "vetting/astro/E1.json"):
         assert triage.sha256_file(local / name) == triage.sha256_file(stage / name), name
     assert triage._source_inputs(local) == triage._source_inputs(stage)
+
+
+def test_discovery_guard_measures_untested_screen_checks_on_the_light_curve():
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    rng = np.random.default_rng(4)
+    t = 2459000.0 + np.arange(0, 25, 2 / 1440)
+    tmid, dur = 2459012.3, 3 / 24
+    pdc = 1 + rng.normal(0, 3e-4, t.size)
+    pdc[np.abs(t - tmid) <= dur / 2] -= 3e-3
+    sap = pdc * (1 + 1e-5 * (t - t[0]))
+    cols = {"PDCSAP_FLUX": pdc, "SAP_FLUX": sap, "PDCSAP_FLUX_ERR": np.full(t.size, 3e-4)}
+    for name in triage.ENGINEERING_SERIES:
+        cols[name] = rng.normal(0, 1, t.size)
+    lc = SimpleNamespace(t=t, q=np.zeros(t.size, int), ok=np.ones(t.size, bool), col=cols, pipeline="SPOC")
+    guard = triage._discovery_guard(lc, {"mid_bjd": tmid, "duration_h": 3.0})
+    assert guard["states"] == {"gap": "passed", "scattered_light": "passed", "background": "passed",
+                               "red_noise": "passed"}
+    assert set(guard["engineering_z"]) == set(triage.ENGINEERING_SERIES) and not guard["missing_series"]
+
+    shifted = dict(cols, MOM_CENTR1=cols["MOM_CENTR1"] + 40 * (np.abs(t - tmid) <= dur / 2))
+    lc_shift = SimpleNamespace(**{**vars(lc), "col": shifted})
+    assert triage._discovery_guard(lc_shift, {"mid_bjd": tmid, "duration_h": 3.0})["states"]["background"] == "failed"
+
+    edge = triage._discovery_guard(lc, {"mid_bjd": t[-1] - 0.02, "duration_h": 3.0})
+    assert edge["states"]["gap"] in ("failed", "inconclusive")
+
+
+@pytest.mark.parametrize(("refit_state", "tier", "disposition"), [
+    ("match", "closed", "closed_known_ephemeris"),
+    ("clear", "T2", None),
+])
+def test_sg1_refit_on_the_event_closes_it_as_a_known_transit(archive, monkeypatch, refit_state, tier, disposition):
+    target = next(t for t in triage.build_inventory(triage.discover_targets(archive["handbacks_dirs"]),
+                  triage._parse_exofop(CSV), spoc_db=archive["spoc_db"]) if t["tic"] == 101)
+    target["follow_held_out"] = False
+    calls = []
+
+    def fake_review(*, event, exofop_receipt, cache_dir, aliases=(), **kw):
+        calls.append((event["mid_bjd"], exofop_receipt["state"], list(aliases)))
+        return {"state": "passed", "observations": [], "errors": [], "ephemerides": [
+            {"toi": "TOI 101.01", "refit": {"state": "passed"}, "event": {"state": refit_state}}]}
+
+    monkeypatch.setattr(triage.triage_sg1, "review", fake_review)
+    out = archive["state_dir"] / "sg1-out"
+    out.mkdir()
+    options = triage.Options(revet_discovery=False, run_prf=False, use_tesscut=False, use_external_archives=True)
+    result = triage._triage_target(archive["root"], target, "t2-triage-v7-b01", out, out, options,
+                                   Event(), lambda _: None, {})
+    assert len(calls) == 1 and calls[0][1] == "passed"
+    assert result["target"]["tier"] == tier and "sg1" in result
+    if disposition:
+        assert result["disposition"] == disposition
+        assert result["exact_event_time_prior_art"]["sg1_refit_match"] == ["TOI 101.01"]
+    else:
+        assert result["diagnostics"]["sg1_identity"]["clear"] == ["TOI 101.01"]

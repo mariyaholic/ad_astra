@@ -1,0 +1,2412 @@
+{
+ "schema": "cygnus.near_t3_prior_art/1",
+ "generated_utc": "2026-12-05T12:59:24Z",
+ "ledger": "Drive Cygnus/colab_runs/t2_triage_state/t2_triage_ledger.json (read-only copy, 27-batch run)",
+ "max_unmet": 5,
+ "targets": [
+  {
+   "name": "TOI-2648.01",
+   "tic": 231833236,
+   "unmet": [
+    "reviewed_event_time_prior_art",
+    "one_preselected_alias",
+    "guarded_independent_repeat"
+   ],
+   "disposition": "t2_archival_ceiling",
+   "event_bjd_tdb": 2460916.8119312054,
+   "event_depth_ppm": 10697.044059319027,
+   "duration_assumption": "TOI catalogue duration used for the event (ledger summary has none)",
+   "exofop": {
+    "state": "passed",
+    "endpoint": "https://exofop.ipac.caltech.edu/tess/target.php?id=231833236&json",
+    "retrieved_utc": "2026-12-05T06:25:36Z",
+    "raw_sha256": "f22967f30710c3c2d5650b877e9c5076964fe44d90ab3907d30ebe6146c33d43",
+    "error": null
+   },
+   "catalogue_comparison": [
+    {
+     "toi": "TOI 2648.01",
+     "period_days": 4.77375103271402,
+     "cycle": 159,
+     "offset_h": 8.450160093605518,
+     "forecast_sigma_h": 1.9224627719999998,
+     "offset_over_sigma": 4.395486985068921,
+     "depth_ratio": 0.958830121312584,
+     "duration_h": 1.71070744289841
+    }
+   ],
+   "sg1": {
+    "schema": "cygnus.t2_sg1_review/1",
+    "state": "passed",
+    "retrieved_utc": "2026-12-05T12:59:20Z",
+    "observations": [
+     {
+      "fid": "241478",
+      "fname": "TIC231833236_20211113_El_Sauce_Rc-filter_measurements.txt",
+      "fdesc": "AIJ measurements table",
+      "ftoi": "TOI 2648.01",
+      "ftag": "102004",
+      "fdate": "2021-11-14 18:52:55",
+      "fuser": "pevans",
+      "fgroup": "tfopwg",
+      "fext": "txt",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=241478",
+      "sha256": "34324d46a165b5f5834f627246a6b76181ab8e6b581e2944bcdfab3b668a4ba8",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 66,
+      "span_days": [
+       2459531.699901,
+       2459531.840855
+      ]
+     },
+     {
+      "fid": "258789",
+      "fname": "TIC_231833236_20211025_TRAPPIST-South_I+z_measurements.dat",
+      "fdesc": "Measurements",
+      "ftoi": "TOI 2648.01",
+      "ftag": "108221",
+      "fdate": "2022-02-18 12:32:24",
+      "fuser": "barkaoui",
+      "fgroup": "tfopwg",
+      "fext": "dat",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=258789",
+      "sha256": "a022354918c685a1cc75a470cebbf4d62cdc184290c5120d279d2c19e5fb25a7",
+      "state": "passed",
+      "format": "commented whitespace table",
+      "time_column": "BJD",
+      "time_scale": "BJD (scale unstated)",
+      "n_points": 162,
+      "span_days": [
+       2459512.59743,
+       2459512.75819
+      ]
+     },
+     {
+      "fid": "940801",
+      "fname": "TIC231833236-01_20230927_El_Sauce_B-filter_measurements.txt",
+      "fdesc": "AIJ measurements table",
+      "ftoi": "TOI 2648.01",
+      "ftag": "431985",
+      "fdate": "2023-09-27 14:19:14",
+      "fuser": "pevans",
+      "fgroup": "tfopwg",
+      "fext": "txt",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=940801",
+      "sha256": "73999c59837001c76fda0bdd7cc3a14e933c2e00bae62895f2a403a8b681de1f",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 97,
+      "span_days": [
+       2460214.6410417855,
+       2460214.8429006054
+      ]
+     }
+    ],
+    "ephemerides": [
+     {
+      "toi": "TOI 2648.01",
+      "duration_h": 1.71070744289841,
+      "mid_time_fits": [
+       {
+        "fid": "241478",
+        "state": "measured",
+        "tc_bjd": 2459531.7742065513,
+        "tc_sigma_days": 0.00486111082136631,
+        "depth_ppm": 6738.457648118899,
+        "depth_err_ppm": 840.3683394337824,
+        "snr": 8.018457302495582,
+        "beta": 1.2485243272772162,
+        "n_in": 33,
+        "rms_ppm": 2730.68136745929,
+        "at_search_edge": false,
+        "covered_positions": 145,
+        "requested_positions": 407,
+        "regressors": [],
+        "duration_days": 0.07127947678743375,
+        "max_depth_upper_ppm": 9730.349209522168,
+        "airmass_check": {
+         "state": "measured",
+         "tc_bjd": 2459531.765525996,
+         "tc_sigma_days": 0.005902777425944805,
+         "depth_ppm": 4429.831009867052,
+         "snr": 2.954755413704426,
+         "agrees": true
+        },
+        "usable_mid_time": true
+       },
+       {
+        "fid": "258789",
+        "state": "measured",
+        "tc_bjd": 2459512.666527218,
+        "tc_sigma_days": 0.0022569443099200726,
+        "depth_ppm": 6891.097621673594,
+        "depth_err_ppm": 955.0367412531308,
+        "snr": 7.215531428279492,
+        "beta": 1.5483352093898177,
+        "n_in": 69,
+        "rms_ppm": 3806.7538172701006,
+        "at_search_edge": false,
+        "covered_positions": 236,
+        "requested_positions": 464,
+        "regressors": [],
+        "duration_days": 0.07127947678743375,
+        "max_depth_upper_ppm": 9830.521859344604,
+        "airmass_check": {
+         "state": "measured",
+         "tc_bjd": 2459512.666527218,
+         "tc_sigma_days": 0.0022569443099200726,
+         "depth_ppm": 6678.642278715703,
+         "snr": 4.623223384307234,
+         "agrees": true
+        },
+        "usable_mid_time": true
+       },
+       {
+        "fid": "940801",
+        "state": "measured",
+        "tc_bjd": 2460214.740000113,
+        "tc_sigma_days": 0.00416666641831398,
+        "depth_ppm": 6165.669297732176,
+        "depth_err_ppm": 952.9032589906914,
+        "snr": 6.470404250965425,
+        "beta": 1.0,
+        "n_in": 34,
+        "rms_ppm": 4486.218283564556,
+        "at_search_edge": false,
+        "covered_positions": 328,
+        "requested_positions": 582,
+        "regressors": [],
+        "duration_days": 0.07127947678743375,
+        "max_depth_upper_ppm": 9082.839478822983,
+        "airmass_check": {
+         "state": "measured",
+         "tc_bjd": 2460214.69381956,
+         "tc_sigma_days": 0.0008680555038154125,
+         "depth_ppm": -5118.639020148166,
+         "snr": -4.133657384161479,
+         "agrees": false
+        },
+        "usable_mid_time": false
+       }
+      ],
+      "refit": {
+       "state": "passed",
+       "p_value": 0.5145855316994763,
+       "t0_bjd": 2460157.433438037,
+       "period_days": 4.776046715995391,
+       "t0_err_days": 0.0017457115434144886,
+       "period_err_days": 2.0031963305718446e-05,
+       "cov_t0_period": 2.2690441547370546e-08,
+       "chi2": 0.4247314563954986,
+       "dof": 1,
+       "cov_scale": 1.0,
+       "points": [
+        {
+         "cycle": 0,
+         "bjd": 2460157.433427,
+         "sigma_days": 0.0017457937,
+         "source": "catalogue epoch",
+         "residual_min": -0.01589342951774597
+        },
+        {
+         "cycle": -135,
+         "bjd": 2459512.666527218,
+         "sigma_days": 0.0022569443099200726,
+         "source": "SG1",
+         "residual_min": -0.8699899166822433
+        },
+        {
+         "cycle": -131,
+         "bjd": 2459531.7742065513,
+         "sigma_days": 0.00486111082136631,
+         "source": "SG1",
+         "residual_min": 4.159166067838669
+        }
+       ],
+       "catalogue": {
+        "t0_bjd": 2460157.433427,
+        "t0_err_days": 0.0017457937,
+        "period_days": 4.77375103271402,
+        "period_err_days": 0.0004928102
+       }
+      },
+      "event": {
+       "state": "match",
+       "reason": "refit ephemeris places a transit inside the event",
+       "cycle": 159,
+       "predicted_bjd": 2460916.8248658804,
+       "residual_days": -0.012934674974530935,
+       "forecast_sigma_days": 0.004517501256951284
+      }
+     }
+    ],
+    "errors": []
+   },
+   "sg1_identity": {
+    "matches": [
+     "TOI 2648.01"
+    ],
+    "uncertain": [],
+    "clear": []
+   }
+  },
+  {
+   "name": "TOI-4031.01",
+   "tic": 389968080,
+   "unmet": [
+    "admissible_discovery_bucket",
+    "localization",
+    "crowding",
+    "guarded_independent_repeat"
+   ],
+   "disposition": "t2_held_inconclusive",
+   "event_bjd_tdb": 2459695.928760175,
+   "event_depth_ppm": 4242.682444151552,
+   "duration_assumption": "TOI catalogue duration used for the event (ledger summary has none)",
+   "exofop": {
+    "state": "passed",
+    "endpoint": "https://exofop.ipac.caltech.edu/tess/target.php?id=389968080&json",
+    "retrieved_utc": "2026-12-05T06:25:41Z",
+    "raw_sha256": "368f148219dce8aed48a20d347f646ec26322af95c533529d569d07d55898d1a",
+    "error": null
+   },
+   "catalogue_comparison": [
+    {
+     "toi": "TOI 4031.01",
+     "period_days": 10.0462595513481,
+     "cycle": 11,
+     "offset_h": -68.03678134828806,
+     "forecast_sigma_h": 0.033633413855999994,
+     "offset_over_sigma": 2022.8925210977568,
+     "depth_ratio": 0.23293206903229172,
+     "duration_h": 2.17887117504089
+    }
+   ],
+   "sg1": {
+    "schema": "cygnus.t2_sg1_review/1",
+    "state": "passed",
+    "retrieved_utc": "2026-12-05T12:59:21Z",
+    "observations": [
+     {
+      "fid": "228976",
+      "fname": "TIC389968080-01_20210910_KeplerCam_ip_measurements.tbl",
+      "fdesc": "AstroImageJ Full Photometry Measurements Table",
+      "ftoi": "TOI 4031.01",
+      "ftag": "99833",
+      "fdate": "2021-09-10 19:29:27",
+      "fuser": "bieryla",
+      "fgroup": "tfopwg",
+      "fext": "tbl",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=228976",
+      "sha256": "85c59333b6e30d48a97d4769a4fb6d989a26d9c91829101b5d1508f3f8c77f2e",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 267,
+      "span_days": [
+       2459467.609625,
+       2459467.786439
+      ]
+     },
+     {
+      "fid": "989111",
+      "fname": "TIC389968080-01_20240710_CMO-0.3m_R_measurements.tbl",
+      "fdesc": "AstroImageJ Full Photometry Measurements Table",
+      "ftoi": "TOI 4031.01",
+      "ftag": "441692",
+      "fdate": "2024-07-15 12:38:43",
+      "fuser": "zambelli",
+      "fgroup": "tfopwg",
+      "fext": "tbl",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=989111",
+      "sha256": "94b4157886fbeb063600edd2cb7704398b3a01f26f0393937c9c4fce0886d01b",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 37,
+      "span_days": [
+       2460502.3971829936,
+       2460502.610268868
+      ]
+     },
+     {
+      "fid": "990940",
+      "fname": "TIC389968080-01_20240720_RFAC_B_measurements.tbl",
+      "fdesc": "AIJ Measurements Table",
+      "ftoi": "TOI 4031.01",
+      "ftag": "441937",
+      "fdate": "2024-07-23 20:50:38",
+      "fuser": "frfrustaglia",
+      "fgroup": "tfopwg",
+      "fext": "tbl",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=990940",
+      "sha256": "4422ec9a13321b553ff50c07fdd4a640b4f79ca69b4732747b1ffc8a1adfbf60",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 86,
+      "span_days": [
+       2460512.415694596,
+       2460512.6167369494
+      ]
+     }
+    ],
+    "ephemerides": [
+     {
+      "toi": "TOI 4031.01",
+      "duration_h": 2.17887117504089,
+      "mid_time_fits": [
+       {
+        "fid": "228976",
+        "state": "measured",
+        "tc_bjd": 2459467.7099722163,
+        "tc_sigma_days": 0.003819444216787815,
+        "depth_ppm": 13694.501026284623,
+        "depth_err_ppm": 2145.149133147496,
+        "snr": 6.383938913464353,
+        "beta": 3.000376469752031,
+        "n_in": 136,
+        "rms_ppm": 5702.902834265335,
+        "at_search_edge": false,
+        "covered_positions": 232,
+        "requested_positions": 510,
+        "regressors": [],
+        "duration_days": 0.09078629896003708,
+        "max_depth_upper_ppm": 25101.862948742408,
+        "airmass_check": {
+         "state": "measured",
+         "tc_bjd": 2459467.716569438,
+         "tc_sigma_days": 0.00416666641831398,
+         "depth_ppm": 7892.361364067468,
+         "snr": 2.3349778656393987,
+         "agrees": true
+        },
+        "usable_mid_time": true
+       },
+       {
+        "fid": "989111",
+        "state": "measured",
+        "tc_bjd": 2460502.4662802117,
+        "tc_sigma_days": 0.00277777761220932,
+        "depth_ppm": 13554.72860813756,
+        "depth_err_ppm": 3254.099173537352,
+        "snr": 4.165431932242852,
+        "beta": 1.1193675054263188,
+        "n_in": 15,
+        "rms_ppm": 7712.422130219727,
+        "at_search_edge": true,
+        "covered_positions": 216,
+        "requested_positions": 615,
+        "regressors": [],
+        "duration_days": 0.09078629896003708,
+        "max_depth_upper_ppm": 23317.026128749618,
+        "usable_mid_time": false
+       },
+       {
+        "fid": "990940",
+        "state": "measured",
+        "tc_bjd": 2460512.505972368,
+        "tc_sigma_days": 0.00208333320915699,
+        "depth_ppm": 12926.946317049227,
+        "depth_err_ppm": 1340.9569089290815,
+        "snr": 9.64009076725141,
+        "beta": 1.2067922519928649,
+        "n_in": 30,
+        "rms_ppm": 4917.328260981374,
+        "at_search_edge": false,
+        "covered_positions": 272,
+        "requested_positions": 580,
+        "regressors": [],
+        "duration_days": 0.09078629896003708,
+        "max_depth_upper_ppm": 16980.92427770557,
+        "airmass_check": {
+         "state": "measured",
+         "tc_bjd": 2460512.505972368,
+         "tc_sigma_days": 0.00208333320915699,
+         "depth_ppm": 12160.54660189334,
+         "snr": 5.709655712740817,
+         "agrees": true
+        },
+        "usable_mid_time": true
+       }
+      ],
+      "refit": {
+       "state": "passed",
+       "p_value": 0.014660534499918528,
+       "t0_bjd": 2459588.2553964895,
+       "period_days": 10.046198135064005,
+       "t0_err_days": 0.0022313958642213214,
+       "period_err_days": 5.981022959360125e-05,
+       "cov_t0_period": -5.1758685550810864e-08,
+       "chi2": 5.956811083410386,
+       "dof": 1,
+       "cov_scale": 5.956811083410386,
+       "points": [
+        {
+         "cycle": 0,
+         "bjd": 2459588.254771,
+         "sigma_days": 0.0009495001,
+         "source": "catalogue epoch",
+         "residual_min": -0.9007052332162857
+        },
+        {
+         "cycle": -12,
+         "bjd": 2459467.7099722163,
+         "sigma_days": 0.003819444216787815,
+         "source": "SG1",
+         "residual_min": 12.892820164561272
+        },
+        {
+         "cycle": 92,
+         "bjd": 2460512.505972368,
+         "sigma_days": 0.00208333320915699,
+         "source": "SG1",
+         "residual_min": 0.5003318935632706
+        }
+       ],
+       "catalogue": {
+        "t0_bjd": 2459588.254771,
+        "t0_err_days": 0.0009495001,
+        "period_days": 10.0462595513481,
+        "period_err_days": 4.1081104e-05
+       }
+      },
+      "event": {
+       "state": "clear",
+       "reason": "refit ephemeris transit does not overlap the event",
+       "cycle": 11,
+       "predicted_bjd": 2459698.7635759753,
+       "residual_days": -2.834815800189972,
+       "forecast_sigma_days": 0.0020671926160846584
+      }
+     }
+    ],
+    "errors": []
+   },
+   "sg1_identity": {
+    "matches": [],
+    "uncertain": [],
+    "clear": [
+     "TOI 4031.01"
+    ]
+   }
+  },
+  {
+   "name": "TOI-2627.01",
+   "tic": 262829328,
+   "unmet": [
+    "admissible_discovery_bucket",
+    "reviewed_event_time_prior_art",
+    "crowding",
+    "one_preselected_alias",
+    "guarded_independent_repeat"
+   ],
+   "disposition": "t2_archival_ceiling",
+   "event_bjd_tdb": 2461175.9134856565,
+   "event_depth_ppm": 17541.23758632618,
+   "duration_assumption": "TOI catalogue duration used for the event (ledger summary has none)",
+   "exofop": {
+    "state": "passed",
+    "endpoint": "https://exofop.ipac.caltech.edu/tess/target.php?id=262829328&json",
+    "retrieved_utc": "2026-12-05T06:25:47Z",
+    "raw_sha256": "8ac4dd9c872c29457c51d5f3fc511438196b02f0ed9dc4cb3015ea1d6d5b8106",
+    "error": null
+   },
+   "catalogue_comparison": [
+    {
+     "toi": "TOI 2627.01",
+     "period_days": 1.0649771,
+     "cycle": 276,
+     "offset_h": -10.14427064359188,
+     "forecast_sigma_h": 0.0363571032,
+     "offset_over_sigma": 279.01757155371723,
+     "depth_ratio": 1.0756509921800987,
+     "duration_h": 1.5097493780205566
+    }
+   ],
+   "sg1": {
+    "schema": "cygnus.t2_sg1_review/1",
+    "state": "passed",
+    "retrieved_utc": "2026-12-05T12:59:22Z",
+    "observations": [
+     {
+      "fid": "214568",
+      "fname": "TIC262829328-01_20210609_LCO-CTIO-1m0_ip_measurements.tbl",
+      "fdesc": "AIJ Photometry Measurement Table",
+      "ftoi": "TOI 2627.01",
+      "ftag": "97569",
+      "fdate": "2021-06-09 11:37:56",
+      "fuser": "schwarz",
+      "fgroup": "tfopwg",
+      "fext": "tbl",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=214568",
+      "sha256": "e9e816fba77d494ee0308a00b87741ad4480e085a63175cafb4e1b24fb1f8b5e",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 67,
+      "span_days": [
+       2459374.814201,
+       2459374.941983
+      ]
+     },
+     {
+      "fid": "215248",
+      "fname": "TIC262829328-01_22052021_TRAPPIST-South_I+z_measurements.xls",
+      "fdesc": "AIJ Photometry Measurement Table",
+      "ftoi": "TOI 2627.01",
+      "ftag": "33580",
+      "fdate": "2021-06-15 04:06:05",
+      "fuser": "ghachoui",
+      "fgroup": "tfopwg",
+      "fext": "xls",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=215248",
+      "sha256": "2ddccb1cae85ed77a58b5ae03466706eefb8755e685c29518f0fa5c4106c8b5f",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 178,
+      "span_days": [
+       2459357.753343,
+       2459357.939241
+      ]
+     },
+     {
+      "fid": "221386",
+      "fname": "TIC262829328-01_20210729_LCO-SAAO-1m0_ip_measurements.tbl",
+      "fdesc": "AstroImageJ Photometry Measurement Table",
+      "ftoi": "TOI 2627.01",
+      "ftag": "98589",
+      "fdate": "2021-07-30 05:16:39",
+      "fuser": "srdoc",
+      "fgroup": "tfopwg",
+      "fext": "tbl",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=221386",
+      "sha256": "73f03062adb345aaa790aadcbc8a780e1d1873050005525ef88d049208f76141",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 72,
+      "span_days": [
+       2459425.420739,
+       2459425.560298
+      ]
+     },
+     {
+      "fid": "867053",
+      "fname": "TIC262829328-01_20220630_LCO-SAAO-1m0_gp_measurements.tbl",
+      "fdesc": "AIJ Photometry Measurement Table",
+      "ftoi": "TOI 2627.01",
+      "ftag": "416717",
+      "fdate": "2022-07-01 16:16:36",
+      "fuser": "schwarz",
+      "fgroup": "tfopwg",
+      "fext": "tbl",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=867053",
+      "sha256": "af2bc57a5a85eb0288a704a55e062e33910372ea850031c915b92b4de796c0ec",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 53,
+      "span_days": [
+       2459761.466579517,
+       2459761.607815451
+      ]
+     },
+     {
+      "fid": "890765",
+      "fname": "TICX262829328-01_20220702_LCO-SAAO-1m0_gp_measurements.tbl",
+      "fdesc": "AstroImageJ Full Photometry Measurements Table",
+      "ftoi": "TOI 2627.01",
+      "ftag": "421948",
+      "fdate": "2022-11-04 16:20:50",
+      "fuser": "massey",
+      "fgroup": "tfopwg",
+      "fext": "tbl",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=890765",
+      "sha256": "6ab4f9ae577354e0aba9ae8baacca1b755ac02b2a99f7a854cadae5fc5cc1713",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 53,
+      "span_days": [
+       2459762.530622,
+       2459762.671816
+      ]
+     }
+    ],
+    "ephemerides": [
+     {
+      "toi": "TOI 2627.01",
+      "duration_h": 1.5097493780205566,
+      "mid_time_fits": [
+       {
+        "fid": "214568",
+        "state": "measured",
+        "tc_bjd": 2459374.8582982197,
+        "tc_sigma_days": 0.00069444440305233,
+        "depth_ppm": 1156.7393463776486,
+        "depth_err_ppm": 634.703751667779,
+        "snr": 1.8224870159316737,
+        "beta": 1.0,
+        "n_in": 33,
+        "rms_ppm": 2236.280364200675,
+        "at_search_edge": false,
+        "covered_positions": 143,
+        "requested_positions": 369,
+        "regressors": [],
+        "duration_days": 0.06290622408418986,
+        "max_depth_upper_ppm": 3108.1378012688347,
+        "usable_mid_time": false
+       },
+       {
+        "fid": "215248",
+        "state": "measured",
+        "tc_bjd": 2459357.806467997,
+        "tc_sigma_days": 0.0008680555038154125,
+        "depth_ppm": 2777.1998201129704,
+        "depth_err_ppm": 731.0248940390358,
+        "snr": 3.799049584711778,
+        "beta": 1.0,
+        "n_in": 59,
+        "rms_ppm": 3931.29619670484,
+        "at_search_edge": false,
+        "covered_positions": 330,
+        "requested_positions": 536,
+        "regressors": [],
+        "duration_days": 0.06290622408418986,
+        "max_depth_upper_ppm": 4992.36706675211,
+        "usable_mid_time": false
+       },
+       {
+        "fid": "221386",
+        "state": "measured",
+        "tc_bjd": 2459425.4950445513,
+        "tc_sigma_days": 0.00416666641831398,
+        "depth_ppm": 13053.637240059714,
+        "depth_err_ppm": 2044.1414840193959,
+        "snr": 6.385877563813413,
+        "beta": 1.9588842072402672,
+        "n_in": 31,
+        "rms_ppm": 4369.0632459026665,
+        "at_search_edge": false,
+        "covered_positions": 177,
+        "requested_positions": 403,
+        "regressors": [],
+        "duration_days": 0.06290622408418986,
+        "max_depth_upper_ppm": 20208.65242482308,
+        "airmass_check": {
+         "state": "measured",
+         "tc_bjd": 2459425.4971278845,
+         "tc_sigma_days": 0.005208333022892475,
+         "depth_ppm": 10866.00689829219,
+         "snr": 3.3239326132504203,
+         "agrees": true
+        },
+        "usable_mid_time": true
+       },
+       {
+        "fid": "867053",
+        "state": "measured",
+        "tc_bjd": 2459761.5363711794,
+        "tc_sigma_days": 0.0036458331160247326,
+        "depth_ppm": 13184.511682291628,
+        "depth_err_ppm": 1961.4222775517594,
+        "snr": 6.721913905632035,
+        "beta": 1.5638127451070243,
+        "n_in": 23,
+        "rms_ppm": 4532.256619452493,
+        "at_search_edge": false,
+        "covered_positions": 163,
+        "requested_positions": 408,
+        "regressors": [],
+        "duration_days": 0.06290622408418986,
+        "max_depth_upper_ppm": 19926.85660154768,
+        "airmass_check": {
+         "state": "measured",
+         "tc_bjd": 2459761.5363711794,
+         "tc_sigma_days": 0.0036458331160247326,
+         "depth_ppm": 11312.10809887347,
+         "snr": 3.4458454249051536,
+         "agrees": true
+        },
+        "usable_mid_time": true
+       },
+       {
+        "fid": "890765",
+        "state": "measured",
+        "tc_bjd": 2459762.594858107,
+        "tc_sigma_days": 0.006423610728234053,
+        "depth_ppm": 11146.64321045358,
+        "depth_err_ppm": 1896.1303489283769,
+        "snr": 5.878627076853262,
+        "beta": 1.6110038103060875,
+        "n_in": 23,
+        "rms_ppm": 4224.414440985654,
+        "at_search_edge": false,
+        "covered_positions": 163,
+        "requested_positions": 408,
+        "regressors": [],
+        "duration_days": 0.06290622408418986,
+        "max_depth_upper_ppm": 17144.296645446462,
+        "airmass_check": {
+         "state": "measured",
+         "tc_bjd": 2459762.594858107,
+         "tc_sigma_days": 0.006423610728234053,
+         "depth_ppm": 9646.824796958901,
+         "snr": 3.030094643325786,
+         "agrees": true
+        },
+        "usable_mid_time": true
+       }
+      ],
+      "refit": {
+       "state": "inconsistent",
+       "p_value": 0.0,
+       "t0_bjd": 2460882.3978312863,
+       "period_days": 1.0652257683104787,
+       "t0_err_days": 0.07067162187130314,
+       "period_err_days": 0.00017729006494384073,
+       "cov_t0_period": 4.205452865647639e-06,
+       "chi2": 12150.536511139197,
+       "dof": 2,
+       "cov_scale": 6075.268255569598,
+       "points": [
+        {
+         "cycle": 0,
+         "bjd": 2460882.402484,
+         "sigma_days": 0.0009076793,
+         "source": "catalogue epoch",
+         "residual_min": 6.699908003211021
+        },
+        {
+         "cycle": -1368,
+         "bjd": 2459425.4950445513,
+         "sigma_days": 0.00416666641831398,
+         "source": "SG1",
+         "residual_min": 469.5326118171215
+        },
+        {
+         "cycle": -1052,
+         "bjd": 2459761.5363711794,
+         "sigma_days": 0.0036458331160247326,
+         "source": "SG1",
+         "residual_min": -351.2906561046839
+        },
+        {
+         "cycle": -1051,
+         "bjd": 2459762.594858107,
+         "sigma_days": 0.006423610728234053,
+         "source": "SG1",
+         "residual_min": -360.9945859014988
+        }
+       ],
+       "catalogue": {
+        "t0_bjd": 2460882.402484,
+        "t0_err_days": 0.0009076793,
+        "period_days": 1.0649771,
+        "period_err_days": 2.2e-06
+       }
+      },
+      "event": {
+       "state": "uncertain",
+       "reason": "SG1 mid-times are inconsistent with a linear ephemeris (chi2 12150.5 on 2 dof)"
+      }
+     }
+    ],
+    "errors": []
+   },
+   "sg1_identity": {
+    "matches": [],
+    "uncertain": [
+     "TOI 2627.01"
+    ],
+    "clear": []
+   }
+  },
+  {
+   "name": "TOI-3346.01",
+   "tic": 6404965,
+   "unmet": [
+    "admissible_discovery_bucket",
+    "reviewed_event_time_prior_art",
+    "crowding",
+    "one_preselected_alias",
+    "guarded_independent_repeat"
+   ],
+   "disposition": "t2_archival_ceiling",
+   "event_bjd_tdb": 2461186.69068942,
+   "event_depth_ppm": 5065.555082349223,
+   "duration_assumption": "TOI catalogue duration used for the event (ledger summary has none)",
+   "exofop": {
+    "state": "passed",
+    "endpoint": "https://exofop.ipac.caltech.edu/tess/target.php?id=6404965&json",
+    "retrieved_utc": "2026-12-05T06:25:55Z",
+    "raw_sha256": "c13c1b0b70210f4b822986e8daef48c815998f58dc28abd3ebfc21863435f7c2",
+    "error": null
+   },
+   "catalogue_comparison": [
+    {
+     "toi": "TOI 3346.01",
+     "period_days": 4.8692603,
+     "cycle": 515,
+     "offset_h": -56.631289914250374,
+     "forecast_sigma_h": 17.096167199999996,
+     "offset_over_sigma": 3.3125138080218575,
+     "depth_ratio": 0.9193384904445051,
+     "duration_h": 2.538
+    }
+   ],
+   "sg1": {
+    "schema": "cygnus.t2_sg1_review/1",
+    "state": "passed",
+    "retrieved_utc": "2026-12-05T12:59:22Z",
+    "observations": [
+     {
+      "fid": "216302",
+      "fname": "TIC_6404965-01_20210611_LCO-CTIO-1m0_ip_measurements.xls",
+      "fdesc": "Measurements",
+      "ftoi": "TOI 3346.01",
+      "ftag": "97895",
+      "fdate": "2021-06-22 05:56:11",
+      "fuser": "barkaoui",
+      "fgroup": "tfopwg",
+      "fext": "xls",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=216302",
+      "sha256": "247b544f7404d6605a626c16d6a1dafdd1db9846c890159b8ba22b19ac39244b",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 159,
+      "span_days": [
+       2459377.578943,
+       2459377.947021
+      ]
+     },
+     {
+      "fid": "1062208",
+      "fname": "TIC6404965-01_20250718_LCO-SAAO-1m0_gp_11px_Measurements.tbl",
+      "fdesc": "AIJ Measurements Table",
+      "ftoi": "TOI 3346.01",
+      "ftag": "456940",
+      "fdate": "2025-08-06 21:38:44",
+      "fuser": "stockdale",
+      "fgroup": "tfopwg",
+      "fext": "tbl",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=1062208",
+      "sha256": "50f1159652b0d4dda268afe5e5e25fe6dc6314500782c83df5fc8c3aa37b1f0c",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 80,
+      "span_days": [
+       2460875.2799870935,
+       2460875.473330273
+      ]
+     },
+     {
+      "fid": "1062217",
+      "fname": "TIC6404965-01_20250718_LCO-SAAO-1m0_ip_11px_Measurements.tbl",
+      "fdesc": "AIJ Measurements Table",
+      "ftoi": "TOI 3346.01",
+      "ftag": "456940",
+      "fdate": "2025-08-06 21:39:50",
+      "fuser": "stockdale",
+      "fgroup": "tfopwg",
+      "fext": "tbl",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=1062217",
+      "sha256": "133d9152fc3337af3038564780781866b7db6f4d2da35f3e10e2b94e44410ca1",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 85,
+      "span_days": [
+       2460875.2811262677,
+       2460875.4745709025
+      ]
+     }
+    ],
+    "ephemerides": [
+     {
+      "toi": "TOI 3346.01",
+      "duration_h": 2.538,
+      "mid_time_fits": [
+       {
+        "fid": "216302",
+        "state": "measured",
+        "tc_bjd": 2459377.6917902157,
+        "tc_sigma_days": 0.00138888880610466,
+        "depth_ppm": -766.6335520203104,
+        "depth_err_ppm": 297.07373578232904,
+        "snr": -2.5806170646537256,
+        "beta": 1.06977727355721,
+        "n_in": 46,
+        "rms_ppm": 1437.7927685948412,
+        "at_search_edge": false,
+        "covered_positions": 701,
+        "requested_positions": 1061,
+        "regressors": [],
+        "duration_days": 0.10575,
+        "max_depth_upper_ppm": 1447.776103082281,
+        "usable_mid_time": false
+       },
+       {
+        "fid": "1062208",
+        "state": "measured",
+        "tc_bjd": 2460875.360195422,
+        "tc_sigma_days": 0.0015624999068677425,
+        "depth_ppm": 3871.6293949438664,
+        "depth_err_ppm": 701.9777495409647,
+        "snr": 5.515316400663114,
+        "beta": 1.835325303495459,
+        "n_in": 43,
+        "rms_ppm": 1648.902433130903,
+        "at_search_edge": false,
+        "covered_positions": 193,
+        "requested_positions": 558,
+        "regressors": [],
+        "duration_days": 0.10575,
+        "max_depth_upper_ppm": 7211.637115297354,
+        "airmass_check": {
+         "state": "measured",
+         "tc_bjd": 2460875.408112086,
+         "tc_sigma_days": 0.00034722222222222224,
+         "depth_ppm": -3306.05322712112,
+         "snr": -4.0946068826407505,
+         "agrees": false
+        },
+        "usable_mid_time": false
+       },
+       {
+        "fid": "1062217",
+        "state": "measured",
+        "tc_bjd": 2460875.352306819,
+        "tc_sigma_days": 0.005034721922129393,
+        "depth_ppm": 3616.3970362132627,
+        "depth_err_ppm": 928.70627970375,
+        "snr": 3.8940159178926463,
+        "beta": 1.893990484958794,
+        "n_in": 46,
+        "rms_ppm": 1988.9440616791985,
+        "at_search_edge": false,
+        "covered_positions": 200,
+        "requested_positions": 558,
+        "regressors": [],
+        "duration_days": 0.10575,
+        "max_depth_upper_ppm": 7297.379312692494,
+        "usable_mid_time": false
+       }
+      ],
+      "refit": {
+       "state": "not_tested",
+       "note": "Fewer than two SG1 mid-times."
+      },
+      "event": {
+       "state": "uncertain",
+       "reason": "no refit ephemeris"
+      }
+     }
+    ],
+    "errors": []
+   },
+   "sg1_identity": {
+    "matches": [],
+    "uncertain": [],
+    "clear": []
+   }
+  },
+  {
+   "name": "TOI-4187.01",
+   "tic": 176780257,
+   "unmet": [
+    "admissible_discovery_bucket",
+    "reviewed_event_time_prior_art",
+    "localization",
+    "one_preselected_alias",
+    "guarded_independent_repeat"
+   ],
+   "disposition": "t2_archival_ceiling",
+   "event_bjd_tdb": 2461222.2400000514,
+   "event_depth_ppm": 721.4914979888879,
+   "duration_assumption": "TOI catalogue duration used for the event (ledger summary has none)",
+   "exofop": {
+    "state": "passed",
+    "endpoint": "https://exofop.ipac.caltech.edu/tess/target.php?id=176780257&json",
+    "retrieved_utc": "2026-12-05T06:26:03Z",
+    "raw_sha256": "d3962ceba6ec92b608720da43742cf920c46c272eaeb34ef0c1b7539105a3f02",
+    "error": null
+   },
+   "catalogue_comparison": [
+    {
+     "toi": "TOI 4187.01",
+     "period_days": 30.8812601370476,
+     "cycle": 91,
+     "offset_h": -316.6560580730438,
+     "forecast_sigma_h": 1.1806934191199998,
+     "offset_over_sigma": 268.19498859327547,
+     "depth_ratio": 1.6969893859512635,
+     "duration_h": 10.7723374291207
+    }
+   ],
+   "sg1": {
+    "schema": "cygnus.t2_sg1_review/1",
+    "state": "not_tested",
+    "retrieved_utc": "2026-12-05T12:59:23Z",
+    "observations": [],
+    "ephemerides": [],
+    "errors": [],
+    "note": "No SG1 measurement tables on ExoFOP for this TIC."
+   },
+   "sg1_identity": {
+    "matches": [],
+    "uncertain": [],
+    "clear": []
+   }
+  },
+  {
+   "name": "TOI-4650.01",
+   "tic": 60646268,
+   "unmet": [
+    "admissible_discovery_bucket",
+    "reviewed_event_time_prior_art",
+    "crowding",
+    "one_preselected_alias",
+    "guarded_independent_repeat"
+   ],
+   "disposition": "t2_archival_ceiling",
+   "event_bjd_tdb": 2460176.8098983825,
+   "event_depth_ppm": 11405.823382813993,
+   "duration_assumption": "TOI catalogue duration used for the event (ledger summary has none)",
+   "exofop": {
+    "state": "passed",
+    "endpoint": "https://exofop.ipac.caltech.edu/tess/target.php?id=60646268&json",
+    "retrieved_utc": "2026-12-05T06:26:06Z",
+    "raw_sha256": "6da45016446139a7811bf650802f6e93559d4c2b31ce87f7922c3ffeac6e9b9d",
+    "error": null
+   },
+   "catalogue_comparison": [
+    {
+     "toi": "TOI 4650.01",
+     "period_days": 2.6672418,
+     "cycle": 410,
+     "offset_h": -31.08819881826639,
+     "forecast_sigma_h": 0.18666,
+     "offset_over_sigma": 166.54987045037177,
+     "depth_ratio": 1.022943801149237,
+     "duration_h": 2.858
+    }
+   ],
+   "sg1": {
+    "schema": "cygnus.t2_sg1_review/1",
+    "state": "passed",
+    "retrieved_utc": "2026-12-05T12:59:23Z",
+    "observations": [
+     {
+      "fid": "878365",
+      "fname": "TIC60646268-01_20220829_El_Sauce_Rc-filter_measurements.txt",
+      "fdesc": "AIJ measurements table",
+      "ftoi": "TOI 4650.01",
+      "ftag": "418731",
+      "fdate": "2022-08-29 12:38:46",
+      "fuser": "pevans",
+      "fgroup": "tfopwg",
+      "fext": "txt",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=878365",
+      "sha256": "cfc64d308ff3958d847a02bd92b5818c6ecad4f0fd84fe17d5e3b189846453fb",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 175,
+      "span_days": [
+       2459820.562443,
+       2459820.929067
+      ]
+     },
+     {
+      "fid": "880196",
+      "fname": "TIC60646268-01_20220914_El_Sauce_Rc-filter_measurements.txt",
+      "fdesc": "AIJ measurements table",
+      "ftoi": "TOI 4650.01",
+      "ftag": "419008",
+      "fdate": "2022-09-14 20:28:29",
+      "fuser": "pevans",
+      "fgroup": "tfopwg",
+      "fext": "txt",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=880196",
+      "sha256": "e36c021f791a7d1a17919cb9628dc407f1f30b3f2c1b7601507c3edf3ef85863",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 97,
+      "span_days": [
+       2459836.563043,
+       2459836.770002
+      ]
+     },
+     {
+      "fid": "883549",
+      "fname": "TIC60646268-01_20220930_El_Sauce_Rc-filter_measurements.txt",
+      "fdesc": "AIJ measurements table",
+      "ftoi": "TOI 4650.01",
+      "ftag": "420226",
+      "fdate": "2022-09-30 19:10:45",
+      "fuser": "pevans",
+      "fgroup": "tfopwg",
+      "fext": "txt",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=883549",
+      "sha256": "fa11ad99680859addb290da616f36f8a58ae898145109559f0243b1abec6fb43",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 120,
+      "span_days": [
+       2459852.510062,
+       2459852.762395
+      ]
+     },
+     {
+      "fid": "889335",
+      "fname": "TIC60646268-01_20221023_LCO-CTIO-0m4_gp_measurements.tbl",
+      "fdesc": "AstroImageJ Full Photometry Measurements Table",
+      "ftoi": "TOI 4650.01",
+      "ftag": "421742",
+      "fdate": "2022-10-25 07:30:08",
+      "fuser": "schwarz",
+      "fgroup": "tfopwg",
+      "fext": "tbl",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=889335",
+      "sha256": "fca7c62fe800bb058cb2d5ca285c5779b00d198c13d9d2239793ebb70603b127",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 21,
+      "span_days": [
+       2459876.509014,
+       2459876.659228
+      ]
+     },
+     {
+      "fid": "921548",
+      "fname": "TIC60646268-01_20230618_El_Sauce_Rc-filter_measurements.txt",
+      "fdesc": "AIJ measurements table",
+      "ftoi": "TOI 4650.01",
+      "ftag": "429490",
+      "fdate": "2023-06-18 19:33:29",
+      "fuser": "pevans",
+      "fgroup": "tfopwg",
+      "fext": "txt",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=921548",
+      "sha256": "5d98ac6c0783cdff9cbc2e45a6c417f221aa0fd45f3f1edae4390e16b12d18eb",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 133,
+      "span_days": [
+       2460113.661414,
+       2460113.939283
+      ]
+     },
+     {
+      "fid": "940156",
+      "fname": "TIC60646268-01_20230918_LCO-SSO-0m4_ip_measurements.tbl",
+      "fdesc": "AstroImageJ measurements.tbl",
+      "ftoi": "TOI 4650.01",
+      "ftag": "431848",
+      "fdate": "2023-09-21 11:24:19",
+      "fuser": "relles",
+      "fgroup": "tfopwg",
+      "fext": "tbl",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=940156",
+      "sha256": "5348931062a18c95bab6a65bd833dd65dfeb5671e8d3d5fb9736a0bc84fbf912",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 43,
+      "span_days": [
+       2460206.04553568,
+       2460206.212724647
+      ]
+     },
+     {
+      "fid": "942267",
+      "fname": "TIC60646268-01_20231007_El_Sauce_Rc-filter_measurements.txt",
+      "fdesc": "AIJ measurements table",
+      "ftoi": "TOI 4650.01",
+      "ftag": "432462",
+      "fdate": "2023-10-07 12:49:53",
+      "fuser": "pevans",
+      "fgroup": "tfopwg",
+      "fext": "txt",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=942267",
+      "sha256": "c2eb079c4df29f05e8564eadc2d2b209ca4513365f353f97534295712a0a697b",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 145,
+      "span_days": [
+       2460224.5053572487,
+       2460224.8082522773
+      ]
+     },
+     {
+      "fid": "943632",
+      "fname": "TIC60646268-01_20231015_El_Sauce_Rc-filter_measurements.txt",
+      "fdesc": "AIJ measurements table",
+      "ftoi": "TOI 4650.01",
+      "ftag": "432966",
+      "fdate": "2023-10-15 14:11:17",
+      "fuser": "pevans",
+      "fgroup": "tfopwg",
+      "fext": "txt",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=943632",
+      "sha256": "bb330bbe13f3d296b777b51dde1c46e9fb692e155a83189169c9f6461ec13a24",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 132,
+      "span_days": [
+       2460232.50544946,
+       2460232.781110508
+      ]
+     },
+     {
+      "fid": "947174",
+      "fname": "TOI-4650.01_2023_9_29_TRAPPIST-South_I+z_measurments.txt",
+      "fdesc": "measurements",
+      "ftoi": "TOI 4650.01",
+      "ftag": "433602",
+      "fdate": "2023-11-04 06:24:13",
+      "fuser": "barkaoui",
+      "fgroup": "tfopwg",
+      "fext": "txt",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=947174",
+      "sha256": "b0ca6f5ed4c4ad68febcd15d82d5b388506533a98c4f5ca7b3f8d5d6899b87b3",
+      "state": "passed",
+      "format": "commented whitespace table",
+      "time_column": "BJD-TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 240,
+      "span_days": [
+       2460216.5699930754,
+       2460216.79664837
+      ]
+     },
+     {
+      "fid": "947814",
+      "fname": "TOI-4650.01_2023107_TRAPPIST-South_I+z_measurments.dat",
+      "fdesc": "measurements",
+      "ftoi": "TOI 4650.01",
+      "ftag": "433638",
+      "fdate": "2023-11-07 03:20:30",
+      "fuser": "barkaoui",
+      "fgroup": "tfopwg",
+      "fext": "dat",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=947814",
+      "sha256": "1b777574e91fd1372ba6278a0197b2942744d3202f74567e9000f8ed22e645a7",
+      "state": "passed",
+      "format": "commented whitespace table",
+      "time_column": "BJD-TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 262,
+      "span_days": [
+       2460224.5483679287,
+       2460224.79635402
+      ]
+     },
+     {
+      "fid": "950174",
+      "fname": "TIC_60646268-01_20231123_TRAPPIST-South-0m6_I+z_7pix_measurements.tbl",
+      "fdesc": "AIJ Measurements Table",
+      "ftoi": "TOI 4650.01",
+      "ftag": "434078",
+      "fdate": "2023-11-24 08:16:37",
+      "fuser": "barkaoui",
+      "fgroup": "tfopwg",
+      "fext": "tbl",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=950174",
+      "sha256": "3abd700d1f528444a81c37a9486ad0543adc1f8440421e02dcaea6f33411aa88",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 161,
+      "span_days": [
+       2460272.515333379,
+       2460272.6666854885
+      ]
+     },
+     {
+      "fid": "994595",
+      "fname": "TIC60646268-01_20240811_LCO-CTIO-1m0_ip_measurements.tbl",
+      "fdesc": "AstroImageJ Full Photometry Measurements Table",
+      "ftoi": "TOI 4650.01",
+      "ftag": "442142",
+      "fdate": "2024-08-13 07:02:44",
+      "fuser": "papini",
+      "fgroup": "tfopwg",
+      "fext": "tbl",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=994595",
+      "sha256": "378a9828aa7fdaa2296bbe786c85f96e44ba3784647753fe75c0f845d43a16fa",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 133,
+      "span_days": [
+       2460533.5539386263,
+       2460533.831220011
+      ]
+     }
+    ],
+    "ephemerides": [
+     {
+      "toi": "TOI 4650.01",
+      "duration_h": 2.858,
+      "mid_time_fits": [
+       {
+        "fid": "878365",
+        "state": "measured",
+        "tc_bjd": 2459820.6600124384,
+        "tc_sigma_days": 0.0029513887129724026,
+        "depth_ppm": 14689.185409525417,
+        "depth_err_ppm": 2348.3368740653777,
+        "snr": 6.2551440433228365,
+        "beta": 2.0080018315273036,
+        "n_in": 56,
+        "rms_ppm": 6041.003021604112,
+        "at_search_edge": false,
+        "covered_positions": 665,
+        "requested_positions": 1057,
+        "regressors": [],
+        "duration_days": 0.11908333333333333,
+        "max_depth_upper_ppm": 22627.296732530856,
+        "airmass_check": {
+         "state": "measured",
+         "tc_bjd": 2459820.6704291045,
+         "tc_sigma_days": 0.008854166138917208,
+         "depth_ppm": 14597.128272470107,
+         "snr": 6.994996039609701,
+         "agrees": true
+        },
+        "usable_mid_time": true
+       },
+       {
+        "fid": "880196",
+        "state": "measured",
+        "tc_bjd": 2459836.64186244,
+        "tc_sigma_days": 0.008680555038154125,
+        "depth_ppm": 10288.153770233692,
+        "depth_err_ppm": 3763.466446950383,
+        "snr": 2.733690844665402,
+        "beta": 2.2537980477607964,
+        "n_in": 54,
+        "rms_ppm": 7241.66550155868,
+        "at_search_edge": false,
+        "covered_positions": 204,
+        "requested_positions": 597,
+        "regressors": [],
+        "duration_days": 0.11908333333333333,
+        "max_depth_upper_ppm": 25338.085209817673,
+        "usable_mid_time": false
+       },
+       {
+        "fid": "883549",
+        "state": "measured",
+        "tc_bjd": 2459852.6711731013,
+        "tc_sigma_days": 0.04513888619840145,
+        "depth_ppm": -8728.951954546452,
+        "depth_err_ppm": 3088.9526376388885,
+        "snr": -2.8258613771490606,
+        "beta": 2.251721966983911,
+        "n_in": 57,
+        "rms_ppm": 6633.239925137308,
+        "at_search_edge": false,
+        "covered_positions": 334,
+        "requested_positions": 728,
+        "regressors": [],
+        "duration_days": 0.11908333333333333,
+        "max_depth_upper_ppm": 22692.076138828455,
+        "usable_mid_time": false
+       },
+       {
+        "fid": "889335",
+        "state": "not_tested",
+        "note": "No fully covered transit position in the requested range.",
+        "covered_positions": 0,
+        "requested_positions": 434,
+        "usable_mid_time": false
+       },
+       {
+        "fid": "921548",
+        "state": "measured",
+        "tc_bjd": 2460113.771483438,
+        "tc_sigma_days": 0.013541665859520435,
+        "depth_ppm": -2264.3557850430157,
+        "depth_err_ppm": 781.842937352612,
+        "snr": -2.8961773226606367,
+        "beta": 1.0324882876305155,
+        "n_in": 56,
+        "rms_ppm": 4106.620866220917,
+        "at_search_edge": false,
+        "covered_positions": 409,
+        "requested_positions": 801,
+        "regressors": [],
+        "duration_days": 0.11908333333333333,
+        "max_depth_upper_ppm": 4999.906720467745,
+        "usable_mid_time": false
+       },
+       {
+        "fid": "940156",
+        "state": "measured",
+        "tc_bjd": 2460206.1201884532,
+        "tc_sigma_days": 0.0015624999068677425,
+        "depth_ppm": -7095.346747413063,
+        "depth_err_ppm": 1536.2942702389944,
+        "snr": -4.618481553217842,
+        "beta": 1.0,
+        "n_in": 29,
+        "rms_ppm": 4584.850978796074,
+        "at_search_edge": true,
+        "covered_positions": 53,
+        "requested_positions": 483,
+        "regressors": [],
+        "duration_days": 0.11908333333333333,
+        "max_depth_upper_ppm": -197.22004042729054,
+        "usable_mid_time": false
+       },
+       {
+        "fid": "942267",
+        "state": "measured",
+        "tc_bjd": 2460224.626190575,
+        "tc_sigma_days": 0.0012152777053415775,
+        "depth_ppm": 13379.443060490259,
+        "depth_err_ppm": 2435.261182838659,
+        "snr": 5.4940485048484735,
+        "beta": 2.1735583858158467,
+        "n_in": 56,
+        "rms_ppm": 6324.51376419225,
+        "at_search_edge": false,
+        "covered_positions": 481,
+        "requested_positions": 873,
+        "regressors": [],
+        "duration_days": 0.11908333333333333,
+        "max_depth_upper_ppm": 20845.803465210465,
+        "airmass_check": {
+         "state": "measured",
+         "tc_bjd": 2460224.7397322347,
+         "tc_sigma_days": 0.0012152777053415775,
+         "depth_ppm": -17309.232618484824,
+         "snr": -5.713889425025389,
+         "agrees": false
+        },
+        "usable_mid_time": false
+       },
+       {
+        "fid": "943632",
+        "state": "measured",
+        "tc_bjd": 2460232.6009355653,
+        "tc_sigma_days": 0.0032986109144985676,
+        "depth_ppm": 12104.434262681601,
+        "depth_err_ppm": 2616.3739548846715,
+        "snr": 4.626415975469821,
+        "beta": 2.155409743753588,
+        "n_in": 56,
+        "rms_ppm": 6168.729508983156,
+        "at_search_edge": false,
+        "covered_positions": 403,
+        "requested_positions": 795,
+        "regressors": [],
+        "duration_days": 0.11908333333333333,
+        "max_depth_upper_ppm": 22706.194206994314,
+        "usable_mid_time": false
+       },
+       {
+        "fid": "947174",
+        "state": "measured",
+        "tc_bjd": 2460216.6599236256,
+        "tc_sigma_days": 0.003819444216787815,
+        "depth_ppm": 19833.96566474065,
+        "depth_err_ppm": 2799.2263362435456,
+        "snr": 7.0855169544300125,
+        "beta": 2.936115719334004,
+        "n_in": 124,
+        "rms_ppm": 6942.571279893926,
+        "at_search_edge": false,
+        "covered_positions": 288,
+        "requested_positions": 654,
+        "regressors": [],
+        "duration_days": 0.11908333333333333,
+        "max_depth_upper_ppm": 38744.1227801165,
+        "airmass_check": {
+         "state": "measured",
+         "tc_bjd": 2460216.653673626,
+         "tc_sigma_days": 0.00555555522441864,
+         "depth_ppm": 16777.35744089801,
+         "snr": 4.768503501273694,
+         "agrees": true
+        },
+        "usable_mid_time": true
+       },
+       {
+        "fid": "947814",
+        "state": "measured",
+        "tc_bjd": 2460224.659131811,
+        "tc_sigma_days": 0.0022569443099200726,
+        "depth_ppm": 14652.763364573437,
+        "depth_err_ppm": 2528.16250344004,
+        "snr": 5.795815476511339,
+        "beta": 3.0863450022067718,
+        "n_in": 126,
+        "rms_ppm": 6534.941537666582,
+        "at_search_edge": false,
+        "covered_positions": 349,
+        "requested_positions": 715,
+        "regressors": [],
+        "duration_days": 0.11908333333333333,
+        "max_depth_upper_ppm": 33093.53248951066,
+        "airmass_check": {
+         "state": "measured",
+         "tc_bjd": 2460224.7327429177,
+         "tc_sigma_days": 0.00034722222222222224,
+         "depth_ppm": -21490.217738961404,
+         "snr": -5.782319659271846,
+         "agrees": false
+        },
+        "usable_mid_time": false
+       },
+       {
+        "fid": "950174",
+        "state": "measured",
+        "tc_bjd": 2460272.580611153,
+        "tc_sigma_days": 0.0026041665114462376,
+        "depth_ppm": -3466.507611958493,
+        "depth_err_ppm": 1348.7218974192629,
+        "snr": -2.570216750088767,
+        "beta": 1.4873513440743775,
+        "n_in": 125,
+        "rms_ppm": 4288.667010279164,
+        "at_search_edge": false,
+        "covered_positions": 71,
+        "requested_positions": 437,
+        "regressors": [],
+        "duration_days": 0.11908333333333333,
+        "max_depth_upper_ppm": 1753.5740970043207,
+        "usable_mid_time": false
+       },
+       {
+        "fid": "994595",
+        "state": "measured",
+        "tc_bjd": 2460533.7004663954,
+        "tc_sigma_days": 0.005902777425944805,
+        "depth_ppm": 1004.0266281724623,
+        "depth_err_ppm": 239.24972835763847,
+        "snr": 4.1965632941978095,
+        "beta": 1.0,
+        "n_in": 57,
+        "rms_ppm": 1360.5043131776642,
+        "at_search_edge": false,
+        "covered_positions": 407,
+        "requested_positions": 800,
+        "regressors": [],
+        "duration_days": 0.11908333333333333,
+        "max_depth_upper_ppm": 1815.0079440350432,
+        "usable_mid_time": false
+       }
+      ],
+      "refit": {
+       "state": "inconsistent",
+       "p_value": 0.0,
+       "t0_bjd": 2459084.4326838925,
+       "period_days": 2.6691614059281874,
+       "t0_err_days": 0.4833432658425699,
+       "period_err_days": 0.0020036883497576022,
+       "cov_t0_period": -0.0006736313961688645,
+       "chi2": 43662.24239106898,
+       "dof": 1,
+       "cov_scale": 43662.24239106898,
+       "points": [
+        {
+         "cycle": 0,
+         "bjd": 2459084.536102,
+         "sigma_days": 0.0023655,
+         "source": "catalogue epoch",
+         "residual_min": 148.92207495868206
+        },
+        {
+         "cycle": 276,
+         "bjd": 2459820.6600124384,
+         "sigma_days": 0.0029513887129724026,
+         "source": "SG1",
+         "residual_min": -664.1560663282871
+        },
+        {
+         "cycle": 424,
+         "bjd": 2460216.6599236256,
+         "sigma_days": 0.003819444216787815,
+         "source": "SG1",
+         "residual_min": 724.0372120589018
+        }
+       ],
+       "catalogue": {
+        "t0_bjd": 2459084.536102,
+        "t0_err_days": 0.0023655,
+        "period_days": 2.6672418,
+        "period_err_days": 1.32e-05
+       }
+      },
+      "event": {
+       "state": "uncertain",
+       "reason": "SG1 mid-times are inconsistent with a linear ephemeris (chi2 43662.2 on 1 dof)"
+      }
+     }
+    ],
+    "errors": []
+   },
+   "sg1_identity": {
+    "matches": [],
+    "uncertain": [
+     "TOI 4650.01"
+    ],
+    "clear": []
+   }
+  },
+  {
+   "name": "TOI-5175.01",
+   "tic": 55266835,
+   "unmet": [
+    "admissible_discovery_bucket",
+    "reviewed_event_time_prior_art",
+    "localization",
+    "one_preselected_alias",
+    "guarded_independent_repeat"
+   ],
+   "disposition": "t2_archival_ceiling",
+   "event_bjd_tdb": 2459556.9952801955,
+   "event_depth_ppm": 5785.735767366104,
+   "duration_assumption": "TOI catalogue duration used for the event (ledger summary has none)",
+   "exofop": {
+    "state": "passed",
+    "endpoint": "https://exofop.ipac.caltech.edu/tess/target.php?id=55266835&json",
+    "retrieved_utc": "2026-12-05T06:26:22Z",
+    "raw_sha256": "53e66b18ce8ddd2518fad2d4409f45ca9bdf5068cc96c388c9832a432cccd407",
+    "error": null
+   },
+   "catalogue_comparison": [
+    {
+     "toi": "TOI 5175.01",
+     "period_days": 6.85484645911496,
+     "cycle": 0,
+     "offset_h": 48.425452686846256,
+     "forecast_sigma_h": 0.035277576,
+     "offset_over_sigma": 1372.697848821763,
+     "depth_ratio": 0.3554703658291143,
+     "duration_h": 1.5226064012698
+    }
+   ],
+   "sg1": {
+    "schema": "cygnus.t2_sg1_review/1",
+    "state": "passed",
+    "retrieved_utc": "2026-12-05T12:59:23Z",
+    "observations": [
+     {
+      "fid": "904114",
+      "fname": "TIC55266835-01_20230211_El_Sauce_Rc-filter_measurements.txt",
+      "fdesc": "AIJ measurements table",
+      "ftoi": "TOI 5175.01",
+      "ftag": "426132",
+      "fdate": "2023-02-11 13:43:20",
+      "fuser": "pevans",
+      "fgroup": "tfopwg",
+      "fext": "txt",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=904114",
+      "sha256": "f6ebfa97ed64830e5d149787682a497bcba8e03a7aceacc610e7554a234ca6b8",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 86,
+      "span_days": [
+       2459986.597549986,
+       2459986.844624643
+      ]
+     },
+     {
+      "fid": "911853",
+      "fname": "TIC55266835-01_20230413_TRAPPIST-North_I+z_measurements.xls",
+      "fdesc": "AIJ measurement table file",
+      "ftoi": "TOI 5175.01",
+      "ftag": "33580",
+      "fdate": "2023-04-15 15:41:16",
+      "fuser": "ghachoui",
+      "fgroup": "tfopwg",
+      "fext": "xls",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=911853",
+      "sha256": "517a895811eb60682e7e2afa34c251dc0aa64df84befaf74d6a78e6d2d9daaaf",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 177,
+      "span_days": [
+       2460048.425603535,
+       2460048.55522226
+      ]
+     },
+     {
+      "fid": "1049399",
+      "fname": "TIC55266835-01_20250506_LCO-CTIO-1m0_ip_measurements.tbl",
+      "fdesc": "AstroImageJ Full Photometry Measurements Table",
+      "ftoi": "TOI 5175.01",
+      "ftag": "453714",
+      "fdate": "2025-05-07 12:37:45",
+      "fuser": "schwarz",
+      "fgroup": "tfopwg",
+      "fext": "tbl",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=1049399",
+      "sha256": "a8d0b7228b38b4daec68dd65bef587dd0c4a1430194a5392569df30962ce5c33",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 101,
+      "span_days": [
+       2460802.460981308,
+       2460802.6096147634
+      ]
+     }
+    ],
+    "ephemerides": [
+     {
+      "toi": "TOI 5175.01",
+      "duration_h": 1.5226064012698,
+      "mid_time_fits": [
+       {
+        "fid": "904114",
+        "state": "measured",
+        "tc_bjd": 2459986.77636942,
+        "tc_sigma_days": 0.003124999813735485,
+        "depth_ppm": -7702.214267382762,
+        "depth_err_ppm": 2250.662472470716,
+        "snr": -3.4221987355249595,
+        "beta": 1.7373206245610748,
+        "n_in": 21,
+        "rms_ppm": 4763.7114400175205,
+        "at_search_edge": false,
+        "covered_positions": 479,
+        "requested_positions": 713,
+        "regressors": [],
+        "duration_days": 0.06344193338624167,
+        "max_depth_upper_ppm": 13529.3378108731,
+        "usable_mid_time": false
+       },
+       {
+        "fid": "911853",
+        "state": "measured",
+        "tc_bjd": 2460048.4815063095,
+        "tc_sigma_days": 0.001736111007630825,
+        "depth_ppm": -5910.440480800974,
+        "depth_err_ppm": 1005.2807999766335,
+        "snr": -5.879392584577717,
+        "beta": 1.8391065723621136,
+        "n_in": 87,
+        "rms_ppm": 3516.971506905569,
+        "at_search_edge": false,
+        "covered_positions": 174,
+        "requested_positions": 374,
+        "regressors": [],
+        "duration_days": 0.06344193338624167,
+        "max_depth_upper_ppm": 9937.110861713352,
+        "usable_mid_time": false
+       },
+       {
+        "fid": "1049399",
+        "state": "measured",
+        "tc_bjd": 2460802.5700090793,
+        "tc_sigma_days": 0.005208333022892475,
+        "depth_ppm": 7493.123536822212,
+        "depth_err_ppm": 1857.3455152539668,
+        "snr": 4.034318588158666,
+        "beta": 1.8815618812814812,
+        "n_in": 39,
+        "rms_ppm": 3571.7438059652995,
+        "at_search_edge": false,
+        "covered_positions": 213,
+        "requested_positions": 429,
+        "regressors": [],
+        "duration_days": 0.06344193338624167,
+        "max_depth_upper_ppm": 13509.005528210357,
+        "usable_mid_time": false
+       }
+      ],
+      "refit": {
+       "state": "not_tested",
+       "note": "Fewer than two SG1 mid-times."
+      },
+      "event": {
+       "state": "uncertain",
+       "reason": "no refit ephemeris"
+      }
+     }
+    ],
+    "errors": []
+   },
+   "sg1_identity": {
+    "matches": [],
+    "uncertain": [],
+    "clear": []
+   }
+  },
+  {
+   "name": "TOI-5677.01",
+   "tic": 287959034,
+   "unmet": [
+    "admissible_discovery_bucket",
+    "reviewed_event_time_prior_art",
+    "localization",
+    "one_preselected_alias",
+    "guarded_independent_repeat"
+   ],
+   "disposition": "t2_archival_ceiling",
+   "event_bjd_tdb": 2459716.8296695,
+   "event_depth_ppm": 3328.5865948515793,
+   "duration_assumption": "TOI catalogue duration used for the event (ledger summary has none)",
+   "exofop": {
+    "state": "passed",
+    "endpoint": "https://exofop.ipac.caltech.edu/tess/target.php?id=287959034&json",
+    "retrieved_utc": "2026-12-05T06:26:28Z",
+    "raw_sha256": "e8bccfa449e55a7d0c43383bcc6e7809e4aa3d8178f55667f8c1e5ac27dd9307",
+    "error": null
+   },
+   "catalogue_comparison": [
+    {
+     "toi": "TOI 5677.01",
+     "period_days": 3.8480524247354935,
+     "cycle": -275,
+     "offset_h": -25.841320753097534,
+     "forecast_sigma_h": 1.7670963095999999,
+     "offset_over_sigma": 14.623606315462782,
+     "depth_ratio": 1.2946075441788552,
+     "duration_h": 1.0142568672138603
+    }
+   ],
+   "sg1": {
+    "schema": "cygnus.t2_sg1_review/1",
+    "state": "not_tested",
+    "retrieved_utc": "2026-12-05T12:59:23Z",
+    "observations": [],
+    "ephemerides": [],
+    "errors": [],
+    "note": "No SG1 measurement tables on ExoFOP for this TIC."
+   },
+   "sg1_identity": {
+    "matches": [],
+    "uncertain": [],
+    "clear": []
+   }
+  },
+  {
+   "name": "TOI-666.01",
+   "tic": 82128636,
+   "unmet": [
+    "admissible_discovery_bucket",
+    "clean_discovery_null",
+    "crowding",
+    "one_preselected_alias",
+    "guarded_independent_repeat"
+   ],
+   "disposition": "t2_archival_ceiling",
+   "event_bjd_tdb": 2459252.6506665107,
+   "event_depth_ppm": 459.8659435231379,
+   "duration_assumption": "TOI catalogue duration used for the event (ledger summary has none)",
+   "exofop": {
+    "state": "passed",
+    "endpoint": "https://exofop.ipac.caltech.edu/tess/target.php?id=82128636&json",
+    "retrieved_utc": "2026-12-05T06:26:31Z",
+    "raw_sha256": "91406abccf54b25f9141e918dd05016dba4e32c23d8d0863f6ba43515530fc92",
+    "error": null
+   },
+   "catalogue_comparison": [
+    {
+     "toi": "TOI 666.01",
+     "period_days": 7.4760688730521,
+     "cycle": 98,
+     "offset_h": -36.19800116121769,
+     "forecast_sigma_h": 0.028794812942399998,
+     "offset_over_sigma": 1257.1014520436975,
+     "depth_ratio": 0.3186806679033217,
+     "duration_h": 1.5699592020973954
+    }
+   ],
+   "sg1": {
+    "schema": "cygnus.t2_sg1_review/1",
+    "state": "passed",
+    "retrieved_utc": "2026-12-05T12:59:23Z",
+    "observations": [
+     {
+      "fid": "66172",
+      "fname": "TIC82128636-01_20200515_Hazelwood_ip_7px_Measurements.tbl",
+      "fdesc": "AIJ Measurements Table",
+      "ftoi": "TOI 666.01",
+      "ftag": "19213",
+      "fdate": "2020-05-21 06:01:58",
+      "fuser": "stockdale",
+      "fgroup": "tfopwg",
+      "fext": "tbl",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=66172",
+      "sha256": "91e6b698bf9e876895a056b181a2da6e2936dc8f2cda6f7419ba7e24488e0ffd",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 396,
+      "span_days": [
+       2458984.844257,
+       2458985.021482
+      ]
+     },
+     {
+      "fid": "66173",
+      "fname": "TIC82128636-01_20200515_Hazelwood_ip_13px_Measurements.tbl",
+      "fdesc": "AIJ Measurements Table",
+      "ftoi": "TOI 666.01",
+      "ftag": "19213",
+      "fdate": "2020-05-21 06:02:41",
+      "fuser": "stockdale",
+      "fgroup": "tfopwg",
+      "fext": "tbl",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=66173",
+      "sha256": "998266895baefece45e7d35fce71a286c7db85f692b40411ad152dc9aa3ea98a",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 401,
+      "span_days": [
+       2458984.844257,
+       2458985.022251
+      ]
+     },
+     {
+      "fid": "196455",
+      "fname": "TIC82128636-01_20201118_CTIO-1m_zs_measurements.tbl",
+      "fdesc": "AstroImageJ Full Photometry Measurements Table",
+      "ftoi": "TOI 666.01",
+      "ftag": "93888",
+      "fdate": "2021-02-06 00:47:36",
+      "fuser": "girardin",
+      "fgroup": "tfopwg",
+      "fext": "tbl",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=196455",
+      "sha256": "c92f16c4d67b16ef36ce2f85ca486b6beddaeec74b7026bb34438f51de814c31",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 105,
+      "span_days": [
+       2459171.692416,
+       2459171.857794
+      ]
+     },
+     {
+      "fid": "196467",
+      "fname": "TIC82128636-01_20201118_CTIO-1m_B_measurements.tbl",
+      "fdesc": "AstroImageJ Full Photometry Measurements Table",
+      "ftoi": "TOI 666.01",
+      "ftag": "93888",
+      "fdate": "2021-02-06 00:56:08",
+      "fuser": "girardin",
+      "fgroup": "tfopwg",
+      "fext": "tbl",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=196467",
+      "sha256": "7f611db668991764f3986c8601c3c222a5fc3d9475deb733be97dc0585df7ad4",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 105,
+      "span_days": [
+       2459171.691649,
+       2459171.85698
+      ]
+     },
+     {
+      "fid": "196772",
+      "fname": "TIC82128636-01_20201118_LCO-CTIO-1m0_B_25px_measurements.tbl",
+      "fdesc": "AstroImageJ Full Photometry Measurements Table",
+      "ftoi": "TOI 666.01",
+      "ftag": "93929",
+      "fdate": "2021-02-08 05:46:28",
+      "fuser": "collins",
+      "fgroup": "tfopwg",
+      "fext": "tbl",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=196772",
+      "sha256": "fdf837a11cb8b50f0347d437774b10ea48fb7e573b2df20382110f821a357286",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 102,
+      "span_days": [
+       2459171.691649,
+       2459171.85698
+      ]
+     },
+     {
+      "fid": "196778",
+      "fname": "TIC82128636-01_20201118_LCO-CTIO-1m0_zs_25px_measurements.tbl",
+      "fdesc": "AstroImageJ Full Photometry Measurements Table",
+      "ftoi": "TOI 666.01",
+      "ftag": "93929",
+      "fdate": "2021-02-08 05:46:34",
+      "fuser": "collins",
+      "fgroup": "tfopwg",
+      "fext": "tbl",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=196778",
+      "sha256": "d0c76a4b5244e9a6634edf1c742156b0fbfdc575d70598db3fc98c427119d2fb",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 100,
+      "span_days": [
+       2459171.697103,
+       2459171.857794
+      ]
+     }
+    ],
+    "ephemerides": [
+     {
+      "toi": "TOI 666.01",
+      "duration_h": 1.5699592020973954,
+      "mid_time_fits": [
+       {
+        "fid": "66172",
+        "state": "measured",
+        "tc_bjd": 2458984.8970347745,
+        "tc_sigma_days": 0.0032986109144985676,
+        "depth_ppm": 3326.2766292061137,
+        "depth_err_ppm": 664.0104405926523,
+        "snr": 5.009373988513338,
+        "beta": 1.245218203662276,
+        "n_in": 151,
+        "rms_ppm": 4244.328632544445,
+        "at_search_edge": false,
+        "covered_positions": 308,
+        "requested_positions": 511,
+        "regressors": [],
+        "duration_days": 0.06541496675405814,
+        "max_depth_upper_ppm": 5475.597772049488,
+        "airmass_check": {
+         "state": "measured",
+         "tc_bjd": 2458984.895993108,
+         "tc_sigma_days": 0.028993053827434778,
+         "depth_ppm": 3287.5268735986397,
+         "snr": 4.695134619702379,
+         "agrees": true
+        },
+        "usable_mid_time": true
+       },
+       {
+        "fid": "66173",
+        "state": "measured",
+        "tc_bjd": 2458984.9484236604,
+        "tc_sigma_days": 0.005034721922129393,
+        "depth_ppm": -1349.9747791989842,
+        "depth_err_ppm": 465.88908194941047,
+        "snr": -2.897631285005245,
+        "beta": 1.1170601088784609,
+        "n_in": 145,
+        "rms_ppm": 3892.6952726760205,
+        "at_search_edge": false,
+        "covered_positions": 311,
+        "requested_positions": 514,
+        "regressors": [],
+        "duration_days": 0.06541496675405814,
+        "max_depth_upper_ppm": 3603.7661393994367,
+        "usable_mid_time": false
+       },
+       {
+        "fid": "196455",
+        "state": "measured",
+        "tc_bjd": 2459171.73651322,
+        "tc_sigma_days": 0.0015624999068677425,
+        "depth_ppm": 2186.7905905052176,
+        "depth_err_ppm": 577.7547712715946,
+        "snr": 3.7849805821460496,
+        "beta": 1.0,
+        "n_in": 41,
+        "rms_ppm": 2237.0627507061613,
+        "at_search_edge": false,
+        "covered_positions": 251,
+        "requested_positions": 477,
+        "regressors": [],
+        "duration_days": 0.06541496675405814,
+        "max_depth_upper_ppm": 3987.794843641788,
+        "usable_mid_time": false
+       },
+       {
+        "fid": "196467",
+        "state": "measured",
+        "tc_bjd": 2459171.7610934405,
+        "tc_sigma_days": 0.0005208333022892475,
+        "depth_ppm": 2308.249921529823,
+        "depth_err_ppm": 419.39223440636744,
+        "snr": 5.503797476834678,
+        "beta": 1.0,
+        "n_in": 41,
+        "rms_ppm": 2052.7411668497984,
+        "at_search_edge": false,
+        "covered_positions": 251,
+        "requested_positions": 477,
+        "regressors": [],
+        "duration_days": 0.06541496675405814,
+        "max_depth_upper_ppm": 3633.02348929472,
+        "airmass_check": {
+         "state": "measured",
+         "tc_bjd": 2459171.7610934405,
+         "tc_sigma_days": 0.004513888619840145,
+         "depth_ppm": 1425.468764399292,
+         "snr": 2.2916990783327478,
+         "agrees": true
+        },
+        "usable_mid_time": true
+       },
+       {
+        "fid": "196772",
+        "state": "measured",
+        "tc_bjd": 2459171.7610934405,
+        "tc_sigma_days": 0.00138888880610466,
+        "depth_ppm": 1382.8281936883154,
+        "depth_err_ppm": 304.0339165614668,
+        "snr": 4.5482695132427695,
+        "beta": 1.0,
+        "n_in": 38,
+        "rms_ppm": 1458.2627091670797,
+        "at_search_edge": false,
+        "covered_positions": 251,
+        "requested_positions": 477,
+        "regressors": [],
+        "duration_days": 0.06541496675405814,
+        "max_depth_upper_ppm": 2431.491115377785,
+        "usable_mid_time": false
+       },
+       {
+        "fid": "196778",
+        "state": "measured",
+        "tc_bjd": 2459171.7412002194,
+        "tc_sigma_days": 0.01180555485188961,
+        "depth_ppm": 1153.303722742619,
+        "depth_err_ppm": 436.1102252857263,
+        "snr": 2.6445234619000484,
+        "beta": 1.0,
+        "n_in": 40,
+        "rms_ppm": 1657.0970620137207,
+        "at_search_edge": false,
+        "covered_positions": 238,
+        "requested_positions": 464,
+        "regressors": [],
+        "duration_days": 0.06541496675405814,
+        "max_depth_upper_ppm": 2557.479582516572,
+        "usable_mid_time": false
+       }
+      ],
+      "refit": {
+       "state": "passed",
+       "p_value": 0.00950959729057128,
+       "t0_bjd": 2458521.504082178,
+       "period_days": 7.4742167868388965,
+       "t0_err_days": 0.0015928874979795598,
+       "period_err_days": 2.4012470370980308e-05,
+       "cov_t0_period": -2.9311292689635158e-08,
+       "chi2": 6.724526501893577,
+       "dof": 1,
+       "cov_scale": 6.724526501893577,
+       "points": [
+        {
+         "cycle": 0,
+         "bjd": 2458521.504167,
+         "sigma_days": 0.00061513315,
+         "source": "catalogue epoch",
+         "residual_min": 0.12214310467243195
+        },
+        {
+         "cycle": 62,
+         "bjd": 2458984.8970347745,
+         "sigma_days": 0.0032986109144985676,
+         "source": "SG1",
+         "residual_min": -12.222990095615387
+        },
+        {
+         "cycle": 87,
+         "bjd": 2459171.7610934405,
+         "sigma_days": 0.0005208333022892475,
+         "source": "SG1",
+         "residual_min": 0.2171623706817627
+        }
+       ],
+       "catalogue": {
+        "t0_bjd": 2458521.504167,
+        "t0_err_days": 0.00061513315,
+        "period_days": 7.4760688730521,
+        "period_err_days": 5.9658237e-06
+       }
+      },
+      "event": {
+       "state": "clear",
+       "reason": "refit ephemeris transit does not overlap the event",
+       "cycle": 98,
+       "predicted_bjd": 2459253.9773272886,
+       "residual_days": -1.3266607779078186,
+       "forecast_sigma_days": 0.001526411297399737
+      }
+     }
+    ],
+    "errors": []
+   },
+   "sg1_identity": {
+    "matches": [],
+    "uncertain": [],
+    "clear": [
+     "TOI 666.01"
+    ]
+   }
+  },
+  {
+   "name": "TOI-877.01",
+   "tic": 255704097,
+   "unmet": [
+    "admissible_discovery_bucket",
+    "reviewed_event_time_prior_art",
+    "localization",
+    "crowding",
+    "guarded_independent_repeat"
+   ],
+   "disposition": "t2_archival_ceiling",
+   "event_bjd_tdb": 2459279.187957906,
+   "event_depth_ppm": 2558.4911745522363,
+   "duration_assumption": "TOI catalogue duration used for the event (ledger summary has none)",
+   "exofop": {
+    "state": "passed",
+    "endpoint": "https://exofop.ipac.caltech.edu/tess/target.php?id=255704097&json",
+    "retrieved_utc": "2026-12-05T06:26:43Z",
+    "raw_sha256": "aa9924873f8e7872abdb6d465c4ce8a507c997dbefe75b2fa61bd190763d8d3b",
+    "error": null
+   },
+   "catalogue_comparison": [
+    {
+     "toi": "TOI 877.01",
+     "period_days": 6.01580197427529,
+     "cycle": 17,
+     "offset_h": 50.23088024184108,
+     "forecast_sigma_h": 0.07839699695999999,
+     "offset_over_sigma": 640.7245454500006,
+     "depth_ratio": 0.4789675437840764,
+     "duration_h": 1.87752136155108
+    }
+   ],
+   "sg1": {
+    "schema": "cygnus.t2_sg1_review/1",
+    "state": "passed",
+    "retrieved_utc": "2026-12-05T12:59:24Z",
+    "observations": [
+     {
+      "fid": "28042",
+      "fname": "TIC255704097-01_20191021_El_Sauce_Rc-filter_measurements.txt",
+      "fdesc": "AIJ measurements table",
+      "ftoi": "TOI 877.01",
+      "ftag": "6371",
+      "fdate": "2019-10-23 19:31:11",
+      "fuser": "pevans",
+      "fgroup": "tfopwg",
+      "fext": "txt",
+      "endpoint": "https://exofop.ipac.caltech.edu/tess/get_file.php?id=28042",
+      "sha256": "dbf3a06d83c9f291c09b15a50984e8ce65475f9d335494557f452dd2f541eaba",
+      "state": "passed",
+      "format": "AstroImageJ measurements",
+      "time_column": "BJD_TDB",
+      "time_scale": "BJD_TDB",
+      "n_points": 424,
+      "span_days": [
+       2458777.670019,
+       2458777.841366
+      ]
+     }
+    ],
+    "ephemerides": [
+     {
+      "toi": "TOI 877.01",
+      "duration_h": 1.87752136155108,
+      "mid_time_fits": [
+       {
+        "fid": "28042",
+        "state": "measured",
+        "tc_bjd": 2458777.76307455,
+        "tc_sigma_days": 0.002430555410683155,
+        "depth_ppm": 7722.589033575137,
+        "depth_err_ppm": 1102.4866346424192,
+        "snr": 7.004700819869698,
+        "beta": 2.2657683660678187,
+        "n_in": 193,
+        "rms_ppm": 4959.266781524207,
+        "at_search_edge": false,
+        "covered_positions": 259,
+        "requested_positions": 494,
+        "regressors": [],
+        "duration_days": 0.078230056731295,
+        "max_depth_upper_ppm": 12328.613370091694,
+        "airmass_check": {
+         "state": "measured",
+         "tc_bjd": 2458777.7276578853,
+         "tc_sigma_days": 0.00138888880610466,
+         "depth_ppm": -6738.525553991976,
+         "snr": -5.101525523452924,
+         "agrees": false
+        },
+        "usable_mid_time": false
+       }
+      ],
+      "refit": {
+       "state": "not_tested",
+       "note": "Fewer than two SG1 mid-times."
+      },
+      "event": {
+       "state": "uncertain",
+       "reason": "no refit ephemeris"
+      }
+     }
+    ],
+    "errors": []
+   },
+   "sg1_identity": {
+    "matches": [],
+    "uncertain": [],
+    "clear": []
+   }
+  }
+ ]
+}

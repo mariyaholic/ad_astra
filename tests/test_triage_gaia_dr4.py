@@ -95,6 +95,7 @@ def test_fetch_wraps_loader_failures_as_retryable():
         raise OSError("503")
     out = dr4.fetch_epoch_photometry("123", loader=failing)
     assert out["state"] == "inconclusive" and out["retryable"]
+    dr4.reset_breaker()
     ok = dr4.fetch_epoch_photometry("123", loader=lambda _: {"x.xml": [_Table(
         g_transit_time=[1000.0, 1000.1], g_transit_flux=[1.0, 1.0])]})
     assert ok["state"] == "passed" and ok["n_points"] == 2 and ok["n_visits"] == 1
@@ -140,3 +141,18 @@ def test_stalled_datalink_request_is_retryable_after_the_timeout():
         release.set()
     assert result["state"] == "inconclusive" and result["retryable"] is True
     assert "TimeoutError" in result["error"]
+
+
+def test_datalink_breaker_skips_later_targets_and_ignores_malformed_tables():
+    calls = []
+
+    def down(_):
+        calls.append(1)
+        raise OSError("Empty reply from server")
+    first = dr4.fetch_epoch_photometry("123", loader=down)
+    second = dr4.fetch_epoch_photometry("456", loader=down)
+    assert first["state"] == second["state"] == "inconclusive" and second["retryable"]
+    assert len(calls) == 1 and "skipped" in second["note"] and dr4.breaker_state()["open"]
+    dr4.reset_breaker()
+    malformed = dr4.fetch_epoch_photometry("123", loader=lambda _: {"x": [_Table(time=[1.0], flux=[1.0])]})
+    assert malformed["state"] == "inconclusive" and not dr4.breaker_state()["open"]

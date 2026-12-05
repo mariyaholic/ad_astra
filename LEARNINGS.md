@@ -466,3 +466,39 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Rationale:** Discovery already reads the sky record, vetting record and source row. It now copies exactly the files triage reads (the four stage files, `SOURCE_ROW.json`, `event_census.json` and the declared astrometry JSON files of 64 KiB or less) byte for byte into `state_dir/stage_mirror/` on the VM, and points `target["stage"]` there. The Drive path stays in `source_stage`. Hashes and inputs are unchanged, and the Drive sync copies named files only, so the mirror stays local.
 - **Predicted vs observed:** The discovery fix removed the path-lookup cost but kept the repeated reads. Discovery progress lines appeared as predicted, and the next silent step was the inventory.
 - **Provenance:** 2026-12-05, Colab `MODE = "t2_triage"` on main a6b28aa, `tests/test_t2_triage.py::test_discovery_mirrors_stage_files_byte_for_byte_to_local_disk`.
+
+### SG1 regressor fits absorbed or inverted the transit
+
+- **Area:** data
+- **Problem cluster:** Fitting the ExoFOP SG1 nights of TOI-2648.01 with airmass, FWHM and sky regressors at once gave mid-times with the dip absorbed or its sign flipped.
+- **Root cause:** On a five-hour night, airmass and sky both curve smoothly across the transit, so a free regressor fit can trade baseline against depth.
+- **Rationale:** Fit a box on a linear time baseline and use an airmass-detrended fit only as a cross-check (statistic ≥ 2, mid-time within 3 combined sigma). The B-band night whose airmass fit inverts the dip is excluded.
+- **Predicted vs observed:** The regressor model was expected to tighten the mid-times. It moved them or erased the dip; the linear baseline gave two usable times and a χ² of 0.42 on the refit. A cross-check cut of 3 would drop one of those two times, and the report states that sensitivity.
+- **Provenance:** 2026-12-05, `src/cygnus/triage_sg1.py`, [report](reports/t3-near-targets-2026-12-05/REPORT.md).
+
+### New triage emit stage names were rejected by the live relay
+
+- **Area:** state-machines
+- **Problem cluster:** Adding `emit("sg1", …)` and `emit("discovery_guard", …)` in `_triage_target` failed the live-stream tests: the worker stage validator raised on the unknown names.
+- **Root cause:** `live_stream._STAGES` is a closed list shared with the published dashboard, so a new stage name needs a coordinated front-end change.
+- **Rationale:** Run the SG1 review and the discovery guard inside the existing stages and report them in the receipt and diagnostics. The stage list test is unchanged.
+- **Predicted vs observed:** The new stages were expected to show as extra progress lines. They broke the relay contract; after removal the suite passed.
+- **Provenance:** 2026-12-05, `src/cygnus/t2_triage.py`, `src/cygnus/live_stream.py`.
+
+### Gaia DR4 DataLink breaker state leaked between tests
+
+- **Area:** state-machines
+- **Problem cluster:** After adding a module-level breaker to `triage_gaia_dr4`, the epoch-photometry fetch test failed only when run after the breaker test: the fetch was skipped as "breaker open".
+- **Root cause:** The breaker is process-wide state, which is what a Colab run needs, and pytest runs all tests in one process.
+- **Rationale:** An autouse fixture in `tests/conftest.py` resets the breaker around every test, and the fetch test resets it explicitly.
+- **Predicted vs observed:** Test order was expected not to matter. It did until the fixture was added.
+- **Provenance:** 2026-12-05, `tests/conftest.py`, `tests/test_triage_gaia_dr4.py`.
+
+### Gaia DR4 DataLink returned empty replies on 2026-12-05
+
+- **Area:** data
+- **Problem cluster:** Every DR4 `EPOCH_PHOTOMETRY` request to `gea.esac.esa.int/data-server/data`, through astroquery and through a direct POST, connected over TLS and then got an empty reply. TAP on the same host and the AIP mirror answered.
+- **Root cause:** The DataLink data server was failing three days after release, after returning HTTP 503 on 2026-12-04. The cause sits on the server side.
+- **Rationale:** One failure opens a 30-minute breaker, so later targets skip the call with a retryable note instead of each waiting out the timeout. Malformed payloads (`ValueError`, `KeyError`) do not trip it. A direct HTTP loader serves environments without astroquery.
+- **Predicted vs observed:** The 503 was expected to clear within a day. The failure changed form, and no epoch photometry was retrieved. The HTTP loader is tested only on synthetic payloads.
+- **Provenance:** 2026-12-05, `src/cygnus/triage_gaia_dr4.py`, [DATA_SOURCES](DATA_SOURCES.md#exofop-sg1-files-and-gaia-dr4-datalink-on-2026-12-05-utc).

@@ -1,5 +1,13 @@
 # CYGNUS DATA SOURCES — Data-Gathering Reference
 
+## ExoFOP SG1 files and Gaia DR4 DataLink on 2026-12-05 UTC
+
+| Route | Request | Result |
+| --- | --- | --- |
+| ExoFOP file download `https://exofop.ipac.caltech.edu/tess/get_file.php?id=<fid>` | 36 SG1 measurement tables for 8 TICs, file ids from the target JSON `files` section | Anonymous, answered for every id. Formats: AstroImageJ tab tables (`BJD_TDB`, `rel_flux_T1`, `AIRMASS`) and TRAPPIST `# BJD Flux, error, …` tables whose time scale is unstated. `cygnus.triage_sg1` caps each file at 8 MiB and caches it by SHA-256. |
+| ExoFOP TOI table `https://exofop.ipac.caltech.edu/tess/download_toi.php?sort=toi&output=csv` | Full TOI table for the same-TIC stale-ephemeris scan | Answered. |
+| ESA DataLink `https://gea.esac.esa.int/data-server/data` | DR4 `EPOCH_PHOTOMETRY`, `DATAMODEL_STANDARD`, by astroquery and by direct POST | TLS connected, then the server closed with an empty reply on every attempt. TAP on the same host and the AIP mirror answered. `triage_gaia_dr4` opens a 30-minute breaker on the first failure and keeps targets retryable. |
+
 ## Gaia DR4 and ExoFOP controls on 2026-12-04 UTC
 
 Gaia DR4 was released on 2026-12-02. It covers 2014-07-25 to 2020-01-20
