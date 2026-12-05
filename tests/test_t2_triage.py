@@ -2281,3 +2281,33 @@ def test_clean_triage_follow_up_lifts_injection_without_conflict(archive, monkey
     b, = _read(archive["progress_file"])["batches"]
     assert b["targets"][0]["tier"] == "T3"
     assert b["diagnostics"]["tic:101"]["gate_conflicts"] == {}
+
+
+def test_discovery_lists_stage_folders_without_resolving_each_file(tmp_path, monkeypatch):
+    """On a Colab Drive mount, resolving every stage file cost one lookup per path component."""
+    capsule = tmp_path / "cloud-a"
+    slug, _ = _stage(capsule, 101)
+    _handback(capsule, [(slug, "completed", "T2")])
+    original, resolved = triage.Path.resolve, []
+    monkeypatch.setattr(triage.Path, "resolve", lambda self, strict=False: resolved.append(self) or original(self))
+    seen = []
+    row, = triage.discover_targets([capsule], progress=seen.append)
+    assert resolved == [capsule]  # once per capsule, never per stage file
+    assert row["tic"] == 101
+    assert row["discovery_footprints"][0]["sky_record_sha256"] == triage.sha256_file(
+        capsule / "targets" / slug / "T2" / "sky_record.json")
+    assert seen[-1] == "Discovered 1 T2 stage(s) in 1 handback capsule(s)."
+
+
+def test_discovery_skips_stages_reached_through_symlinks(tmp_path):
+    outside = tmp_path / "outside"
+    _stage(outside, 202)
+    capsule = tmp_path / "cloud-b"
+    slug, stage = _stage(capsule, 101)
+    linked = capsule / "targets" / "toi-202-01"
+    linked.symlink_to(outside / "targets" / "toi-202-01", target_is_directory=True)
+    vetting = stage / "vetting" / "vetting.json"
+    vetting.rename(tmp_path / "vetting.json")
+    vetting.symlink_to(tmp_path / "vetting.json")
+    _handback(capsule, [(slug, "completed", "T2"), ("toi-202-01", "completed", "T2")])
+    assert triage.discover_targets([capsule]) == []

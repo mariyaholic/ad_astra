@@ -448,3 +448,12 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Rationale:** Wait for the lock until a 200 ms deadline. The caller's 250 ms join still bounds the science thread, and holding the lock costs one small JSON rewrite. A deterministic test holds the lock for 100 ms and checks that the event is written.
 - **Predicted vs observed:** The PR diff touches neither `cloud.py` nor `live_stream.py`, so the failure looked unrelated. The new test failed before the change, which confirmed the drop, and passed after it.
 - **Provenance:** 2026-12-04, Actions job 145274818883, `tests/test_live_stream.py::test_worker_event_waits_out_a_brief_lock_holder`.
+
+### T2 triage startup stalled on Drive path lookups before any worker started
+
+- **Area:** data
+- **Problem cluster:** After the T2-to-T3 gate merge, a Colab T2 triage run printed only the live-relay line, and the dashboard showed no active workers after 18 minutes. `py-spy dump` showed the main thread in `Path.stat` under `discover_targets` (`t2_triage.py:232-233`).
+- **Root cause:** Before any target starts, discovery checked each of four stage files with `is_file()` and `resolve().is_relative_to(...)`, and resolved the stage folder again for each target. `resolve()` looks up every path component, and `/content/drive/MyDrive/...` has about 12 components, each a slow call on the Drive mount. That added up to about 60 lookups per T2 stage, across 40 or more handback folders. The run also printed nothing until the first target finished.
+- **Rationale:** Check the three stage folders with one `lstat` each, list each stage folder once, resolve each capsule once, and read each JSON file once with its hash. Discovery now prints how many capsules it has read. The rule against symlinks under the capsule is unchanged.
+- **Predicted vs observed:** The first guess was a Gaia DR4 DataLink hang. A live request failed in about 15 s, and `py-spy` placed the stall in discovery. The DR4 call also received a 60 s cap because astroquery's DataLink request has no timeout.
+- **Provenance:** 2026-12-05, a Colab `MODE = "t2_triage"` run on main 16eefb1, `tests/test_t2_triage.py::test_discovery_lists_stage_folders_without_resolving_each_file`.
