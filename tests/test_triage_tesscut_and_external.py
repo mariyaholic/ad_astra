@@ -702,3 +702,22 @@ def test_run_t2_triage_pins_single_threaded_blas_env_by_default():
         cwd=root, env=env, check=True, capture_output=True, text=True,
     )
     assert proc.stdout.strip() == "1 1 1 1"
+
+
+def test_exofop_imaging_contrast_bounds_companions_beyond_its_separation():
+    from cygnus import triage_external as ext
+
+    assert ext.parse_contrast('delta 5.07 mag @ 0.5"') == (5.07, 0.5)
+    assert ext.parse_contrast("no contrast") == (None, None)
+    rows = ext._imaging_rows([{"itel": "Gemini (8 m)", "iinst": "Zorro", "itype": "Speckle",
+                               "icont": 'delta 5.07 mag @ 0.5"', "idate": "2022-10-07"}, "bad"])
+    assert rows[0]["delta_mag"] == 5.07 and len(rows) == 1
+    # 10,697 ppm needs delta 4.93 mag; 5.07 mag at 0.5 arcsec excludes wider companions.
+    assert ext.imaging_companion_limit(rows, 10_697)["state"] == "passed"
+    assert ext.imaging_companion_limit(rows, 2_000)["state"] == "inconclusive"
+    assert ext.imaging_companion_limit([], 10_697)["state"] == "not_tested"
+    series = ext._time_series_rows([{"tstoi": "TOI 2648.01", "tstel": "CDK20 (0.51 m)", "tsdate": "2023-09-27",
+                                     "tsdur": "291", "tstcov": "Full"}])
+    assert series == [{"toi": "TOI 2648.01", "telescope": "CDK20 (0.51 m)", "filter": None, "date": "2023-09-27",
+                       "coverage": "Full", "duration_min": 291.0, "aperture_arcsec": None, "group": None,
+                       "notes": None}]

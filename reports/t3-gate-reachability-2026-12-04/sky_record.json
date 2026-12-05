@@ -1,0 +1,180 @@
+{
+  "schema": "cygnus.sky_record/1",
+  "id": "t3-gate-reachability-2026-12-04",
+  "title": "T2-to-T3 gate reachability and evidence ladder",
+  "kind": "pipeline gate audit and archival replay",
+  "status": "completed",
+  "outcome": "pipeline_check",
+  "evidence": null,
+  "date": "2026-12-04",
+  "summary": "Four of nine T2-to-T3 gates could not pass inside triage. Re-deriving them from triage measurements and replaying 13 committed T2 stages lowered unmet gates from 114 to 102 (13 lifted, 1 lowered by a triage null that contradicted the frozen screen pass); 0 targets reached T3. Gaia DR4 identity and context answered for the TOI-2648.01 control; DR4 epoch photometry returned HTTP 503.",
+  "spec": null,
+  "report": "reports/t3-gate-reachability-2026-12-04/REPORT.md",
+  "search_log": "reports/t3-gate-reachability-2026-12-04/SEARCH_LOG.md",
+  "targets": [
+    {
+      "name": "TOI-1938.01",
+      "ra_deg": 219.389377,
+      "dec_deg": -42.0294,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+    },
+    {
+      "name": "TOI-6614.01",
+      "ra_deg": 81.700204,
+      "dec_deg": -65.289713,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+    },
+    {
+      "name": "TOI-5937.01",
+      "ra_deg": 287.542561,
+      "dec_deg": 42.667453,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+    },
+    {
+      "name": "TOI-3100.01",
+      "ra_deg": 170.330028,
+      "dec_deg": -44.30802,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+    },
+    {
+      "name": "TOI-917.01",
+      "ra_deg": 49.816476,
+      "dec_deg": -59.400109,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+    },
+    {
+      "name": "TOI-5699.01",
+      "ra_deg": 251.226157,
+      "dec_deg": 31.21077,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+    },
+    {
+      "name": "TOI-5615.01",
+      "ra_deg": 252.934906,
+      "dec_deg": 80.123028,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+    },
+    {
+      "name": "TOI-5263.01",
+      "ra_deg": 304.702586,
+      "dec_deg": 41.970517,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+    },
+    {
+      "name": "TOI-6609.01",
+      "ra_deg": 217.985495,
+      "dec_deg": -54.400652,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+    },
+    {
+      "name": "TOI-2952.01",
+      "ra_deg": 134.192664,
+      "dec_deg": -68.510453,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+    },
+    {
+      "name": "TOI-3533.01",
+      "ra_deg": 308.562722,
+      "dec_deg": 35.395056,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+    },
+    {
+      "name": "TOI-2995.01",
+      "ra_deg": 150.061473,
+      "dec_deg": -44.016324,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+    },
+    {
+      "name": "TOI-6374.01",
+      "ra_deg": 13.872298,
+      "dec_deg": 73.464164,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+    }
+  ],
+  "products": [
+    {
+      "id": "docs/handbacks/t2-p02-b02-2026-10-02-10deebcecc06",
+      "archive": "Cygnus committed T2 export"
+    },
+    {
+      "id": "Gaia DR4 4711001746964486528 (gaiadr4.gaia_source, dr3_neighbourhood, vari_classifier_result)",
+      "archive": "ESA Gaia TAP"
+    },
+    {
+      "id": "ExoFOP target JSON TIC 231833236",
+      "archive": "ExoFOP-TESS"
+    },
+    {
+      "id": "TESS SPOC 120-s light-curve manifests, 79 sectors",
+      "archive": "MAST"
+    }
+  ],
+  "checks": [
+    {
+      "name": "Event-time review gate reachable inside triage",
+      "state": "passed",
+      "note": "Re-derived from exact-TIC, external-ephemeris and repeat-window reviews; lifted on 7 of 13 replay targets."
+    },
+    {
+      "name": "Covered null and injection read under campaign thresholds",
+      "state": "passed",
+      "note": "Null lifted on 2, injection on 3; one frozen null pass lowered by 42/200 triage exceedances (TOI-1938.01)."
+    },
+    {
+      "name": "Crowding census at event depth",
+      "state": "inconclusive",
+      "note": "Passed for 1 of 13 (TOI-5699.01); 5 had Gaia neighbours able to produce the depth; 5 census cones hit the 100-row cap or failed the identity check; 2 had no positive event to test."
+    },
+    {
+      "name": "Gaia DR4 identity and context (TOI-2648.01 control)",
+      "state": "passed",
+      "note": "Exact DR3-to-DR4 match; RUWE 1.060; no EB, NSS, transit or exoplanet-candidate rows."
+    },
+    {
+      "name": "Gaia DR4 epoch-photometry alias test on real data",
+      "state": "not_tested",
+      "note": "DataLink returned HTTP 503 on every attempt; synthetic controls only."
+    },
+    {
+      "name": "Discovery artifact guards",
+      "state": "inconclusive",
+      "note": "Gap-edge check not_tested on all 13 discovery events in this export."
+    },
+    {
+      "name": "Localization (PRF)",
+      "state": "not_tested",
+      "note": "Replay ran with run_prf off."
+    },
+    {
+      "name": "Promotion to T3",
+      "state": "failed",
+      "note": "0 of 13 replay targets met all nine gates; the nearest has six unmet."
+    }
+  ]
+}

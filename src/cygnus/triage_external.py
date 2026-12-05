@@ -5,6 +5,8 @@ import csv
 import hashlib
 import io
 import json
+import math
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 import threading
@@ -65,6 +67,67 @@ def _read_verified_cache(cache_file: Path, receipt_file: Path, *, max_age_hours:
         return receipt, cache_file.read_bytes()
     except (OSError, ValueError):
         return None, None
+
+
+_CONTRAST = re.compile(r"delta\s*([0-9]+(?:\.[0-9]+)?)\s*mag\s*@\s*([0-9]+(?:\.[0-9]+)?)\s*(?:\"|arcsec)", re.IGNORECASE)
+
+
+def parse_contrast(text):
+    """Read an ExoFOP contrast note such as 'delta 5.07 mag @ 0.5\"' as (delta_mag, sep_arcsec)."""
+    match = _CONTRAST.search(str(text or ""))
+    return (float(match[1]), float(match[2])) if match else (None, None)
+
+
+def _imaging_rows(rows):
+    """Keep high-resolution imaging rows with their stated contrast at a separation."""
+    out = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        dmag, sep = parse_contrast(row.get("icont"))
+        out.append({"telescope": row.get("itel"), "instrument": row.get("iinst"), "type": row.get("itype"),
+                    "filter": row.get("ifilt"), "date": row.get("idate"), "contrast_note": row.get("icont"),
+                    "delta_mag": dmag, "contrast_sep_arcsec": sep, "group": row.get("igroup")})
+    return out
+
+
+def _time_series_rows(rows):
+    """Keep ground-based time-series observation metadata; the photometry itself is not fetched here."""
+    out = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        out.append({"toi": row.get("tstoi"), "telescope": row.get("tstel"), "filter": row.get("tsfilt"),
+                    "date": row.get("tsdate"), "coverage": row.get("tstcov"), "duration_min": _finite(row.get("tsdur")),
+                    "aperture_arcsec": _finite(row.get("tspar")), "group": row.get("tsgroup"),
+                    "notes": row.get("tsnotes")})
+    return out
+
+
+def imaging_companion_limit(imaging_rows, depth_ppm, *, sep_arcsec=0.5):
+    """Report whether any imaging row excludes companions able to mimic the depth beyond ``sep_arcsec``.
+
+    A companion ``dm`` magnitudes fainter can produce at most ``10**(-0.4 dm)``
+    of fractional depth. A contrast of at least ``-2.5 log10(depth)`` at or
+    inside ``sep_arcsec`` excludes such companions outside that separation in
+    the imaging band. TESS-band contrast and smaller separations stay open.
+    """
+    depth = _finite(depth_ppm)
+    if depth is None or depth <= 0:
+        return {"state": "not_tested", "note": "Nonpositive or missing depth."}
+    needed = -2.5 * math.log10(depth * 1e-6)
+    usable = [row for row in imaging_rows or [] if row.get("delta_mag") is not None
+              and row.get("contrast_sep_arcsec") is not None and row["contrast_sep_arcsec"] <= sep_arcsec]
+    if not usable:
+        return {"state": "not_tested", "needed_delta_mag": round(needed, 3),
+                "note": f"No imaging contrast stated at or inside {sep_arcsec} arcsec."}
+    best = max(usable, key=lambda row: row["delta_mag"])
+    state = "passed" if best["delta_mag"] >= needed else "inconclusive"
+    return {"state": state, "needed_delta_mag": round(needed, 3), "best": best,
+            "note": (f"{best['instrument']} {best['type']} reaches delta {best['delta_mag']} mag at "
+                     f"{best['contrast_sep_arcsec']} arcsec; {needed:.2f} mag excludes companions able to mimic "
+                     f"{depth:,.0f} ppm beyond that separation in the imaging band. Closer or unresolved "
+                     "companions remain possible.")}
 
 
 def query_exofop_target(tic, cache_dir, *, max_age_hours=24, opener=None):
@@ -170,6 +233,8 @@ def query_exofop_target(tic, cache_dir, *, max_age_hours=24, opener=None):
             "planet_parameters": planet_parameters,
             "time_series_count": len(payload.get("time_series", [])),
             "files_count": len(payload.get("files", [])),
+            "imaging": _imaging_rows(payload.get("imaging")),
+            "time_series": _time_series_rows(payload.get("time_series")),
         }
 
         atomic_write_text(cache_file, json.dumps(parsed_data, indent=2, allow_nan=False))

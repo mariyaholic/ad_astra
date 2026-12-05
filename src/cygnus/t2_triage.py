@@ -17,7 +17,8 @@ from threading import Event, Lock
 from urllib.parse import quote
 from urllib.request import urlopen
 
-from . import spoc_index, t3_packets, triage_ephemeris, triage_external, triage_forensics, triage_revet, triage_tesscut
+from . import (spoc_index, t3_packets, triage_ephemeris, triage_external, triage_forensics, triage_gaia_dr4,
+               triage_gates, triage_revet, triage_tesscut)
 from .coordinates import sep_arcsec
 from .fileio import atomic_write_json, atomic_write_text, sha256_file
 from .ledger import now_utc
@@ -69,6 +70,8 @@ class Options:
     revet_discovery: bool = True
     use_tesscut: bool = True
     use_external_archives: bool = True
+    rederive_gates: bool = True
+    use_gaia_dr4: bool = True
 
 
 class Interrupted(Exception):
@@ -1203,7 +1206,20 @@ def _held_out_decision(results, event):
            for result in results for row in result.get("catalog_recovery", [])):
         # A coherent catalog-phase sequence leaves the discovery identity unresolved.
         return None, False
+    clean, vetoed, _ = _held_out_periods(results, event)
+    # A catalog collision in a repeat window alone does not identify the discovery dip.
+    return None, bool(clean - vetoed)
+
+
+def _held_out_periods(results, event):
+    """Guarded held-out repeats, periods barred from repeating, and periods the data refute.
+
+    ``vetoed`` also holds aliases whose only replication was an artifact or a
+    truncated prediction; those bar a repeat but do not refute the alias.
+    ``refuted`` holds only measured ruled-out or inconsistent windows.
+    """
     vetoed = set()
+    refuted = set()
     clean = set()
     for result in results:
         independent = result.get("independent", {})
@@ -1213,6 +1229,7 @@ def _held_out_decision(results, event):
             period = trial["period_days"]
             if trial["state"] in {"ruled_out", "inconsistent_dip"}:
                 vetoed.add(period)
+                refuted.add(period)
             if trial["state"] != "detected":
                 continue
             guard = trial["guards"]
@@ -1225,8 +1242,7 @@ def _held_out_decision(results, event):
             if any(abs(dip["mid_bjd"] - trial["predicted_bjd_tdb"]) <= duration / 2 and _clean_guards(dip)
                    for dip in result["sliding_dips"]):
                 clean.add(period)
-    # A catalog collision in a repeat window alone does not identify the discovery dip.
-    return None, bool(clean - vetoed)
+    return clean, vetoed, refuted
 
 
 def _gaia_field(target, event, out):
@@ -1316,6 +1332,50 @@ def _gaia_field(target, event, out):
             attempt.update(status="error", error=f"{type(exc).__name__}: {exc}")
             atomic_write_json(receipt_path, record)
     raise OSError("Gaia DR3 census unavailable from both ESA and GAVO; see gaia_dr3.receipt.json")
+
+
+def _gaia_dr4_alias_check(target, event, aliases, held, census):
+    """Map the target to Gaia DR4, record catalogue context and test surviving aliases on DR4 epochs."""
+    dr3 = (str(target.get("source_row", {}).get("gaia_dr3_id") or "").strip()
+           or str((census or {}).get("target_gaia") or (event.get("gaia_neighbours") or {}).get("target_gaia") or ""))
+    identity = triage_gaia_dr4.dr4_identity(dr3)
+    record = {"identity": identity, "state": identity["state"]}
+    if identity["state"] != "passed":
+        record["retryable"] = bool(identity.get("retryable"))
+        return record
+    record["context"] = triage_gaia_dr4.dr4_context(identity["dr4_source_id"])
+    _, _, refuted = _held_out_periods(held, event) if held else (set(), set(), set())
+    rows = [row for row in triage_gaia_dr4.alias_rows_for_event(
+                aliases, event["product"], event["mid_bjd"], event["duration_h"] / 24)
+            if row["period_days"] not in refuted]
+    record["tess_refuted_periods"] = sorted(refuted)
+    if not rows:
+        record.update(state="not_tested", note="No allowed alias with a divisor survives the TESS checks.")
+        return record
+    photometry = triage_gaia_dr4.fetch_epoch_photometry(identity["dr4_source_id"])
+    record["photometry"] = {k: v for k, v in photometry.items() if k not in ("time_bjd_tdb", "flux")}
+    if photometry["state"] != "passed":
+        record.update(state=photometry["state"], retryable=bool(photometry.get("retryable")))
+        return record
+    test = triage_gaia_dr4.alias_window_test(
+        photometry["time_bjd_tdb"], photometry["flux"], event_bjd=event["mid_bjd"],
+        duration_days=event["duration_h"] / 24, depth_ppm=event["depth_ppm"], aliases=rows)
+    record.update(alias_test=test, state=test["state"])
+    return record
+
+
+def _crowding_census(target, event, out):
+    """Reuse the PRF Gaia census or fetch one, then count sources able to mimic the event depth."""
+    field = out / "gaia_dr3.csv"
+    census = dict(event.get("gaia_neighbours") or {})
+    if not (field.is_file() and census.get("target_gaia")):
+        census_event = {}
+        if _gaia_field(target, census_event, out) is None:
+            return {"state": "inconclusive", "note": "Gaia census identity or row-count check failed; see gaia_dr3.receipt.json."}
+        census = census_event.get("gaia_neighbours") or {}
+    result = triage_gates.crowding_from_census(field, census.get("target_gaia"), event.get("depth_ppm"))
+    result.update(source_file=field.name, source_sha256=sha256_file(field), target_gaia=census.get("target_gaia"))
+    return result
 
 
 def _validated_wcs_bound(stage, vetted, product_id, event_bjd, product_sha256):
@@ -2093,6 +2153,27 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
                 ext_receipt["error"] = f"{type(exc).__name__}: {exc}"
         tesscut_sectors_receipt = search.get("tesscut_sectors") or triage_tesscut.query_tesscut_sectors(target["ra_deg"], target["dec_deg"])
 
+    crowding_census = None
+    if (not disposition and options.rederive_gates and event is not None and event["depth_ppm"] > 0
+            and event["checks"].get("crowding") != "passed"):
+        try:
+            crowding_census = _crowding_census(target, event, out)
+        except (OSError, RuntimeError, ValueError) as exc:
+            crowding_census = {"state": "not_tested", "note": f"{type(exc).__name__}: {exc}"}
+        imaging = (((external_checks or {}).get("exofop_target") or {}).get("data") or {}).get("imaging")
+        if imaging is not None:
+            # Context for companions inside Gaia resolution; the crowding gate stays the Gaia census.
+            crowding_census["high_resolution_imaging"] = triage_external.imaging_companion_limit(
+                imaging, event["depth_ppm"])
+
+    gaia_dr4 = None
+    if (not disposition and options.use_gaia_dr4 and event is not None and event["depth_ppm"] > 0
+            and event.get("period_eligible", True) and len(periods) > 0):
+        try:
+            gaia_dr4 = _gaia_dr4_alias_check(target, event, stage_b_aliases, held, crowding_census)
+        except (OSError, RuntimeError, ValueError, KeyError) as exc:
+            gaia_dr4 = {"state": "inconclusive", "retryable": True, "note": f"{type(exc).__name__}: {exc}"}
+
     emit("dispose")
     errors = [item["error"] for item in held if "error" in item]
     errors.extend(err for item in held for err in item.get("independent", {}).get("archive_errors", []))
@@ -2138,6 +2219,17 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
     timing["held_out_windows"] = repeat_timing
     reviewed = (target["event_time_prior_art"] == "passed" and timing["state"] == "passed"
                 and all(r["state"] == "passed" for r in repeat_timing))
+    gate_sources = {}
+    time_review = followup_gate = None
+    if options.rederive_gates and event is not None:
+        # The screen review never returns "passed"; triage examines the items it defers.
+        time_review = triage_gates.triage_time_review(
+            upstream_state=target["event_time_prior_art"], upstream_note=target.get("event_time_prior_art_note"),
+            timing=timing, repeat_timing=repeat_timing, event=event)
+        if not reviewed and time_review["reviewed"]:
+            reviewed = True
+            gate_sources["reviewed_event_time_prior_art"] = "triage exact-TIC, external-ephemeris and repeat-window review"
+        followup_gate = triage_gates.followup_null_gate(discovery_followup)
     review_state = "not_tested" if timing["state"] == "not_tested" else "inconclusive"
     if reviewed:
         review_state = "passed"
@@ -2145,16 +2237,51 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
         review_state = "failed"
     gates = {
         "admissible_discovery_bucket": target["bucket"] in BUCKETS[:2],
-        "clean_discovery_null": bool(event and event["clean_null"]),
-        "injection_recovery": bool(event and event["injection"] == "passed"),
+        "clean_discovery_null": bool(event and (event["clean_null"] or (followup_gate or {}).get("clean_null"))),
+        "injection_recovery": bool(event and (event["injection"] == "passed"
+                                              or (followup_gate or {}).get("injection") == "passed")),
         "reviewed_event_time_prior_art": reviewed,
         "discovery_artifact_guards": bool(event and event["checks"]["gap"] == event["checks"]["scattered_light"] == "passed"),
         "localization": loc == "passed" or (loc != "failed" and prf_on_target),
         # A relative PRF preference does not certify census completeness or flux dilution.
-        "crowding": bool(event and event["checks"]["crowding"] == "passed"),
+        "crowding": bool(event and (event["checks"]["crowding"] == "passed"
+                                    or (crowding_census or {}).get("state") == "passed")),
         "one_preselected_alias": len(periods) == 1,
         "guarded_independent_repeat": repeated,
     }
+    alias_test = (gaia_dr4 or {}).get("alias_test") or {}
+    if len(periods) > 1 and alias_test.get("state") == "passed":
+        selected = alias_test["selected_period_days"]
+        gates["one_preselected_alias"] = True
+        gate_sources["one_preselected_alias"] = (
+            f"Gaia DR4 epoch photometry and TESS held-out vetoes leave one alias ({selected:.6g} d)")
+        clean, barred, _ = _held_out_periods(held, event) if held else (set(), set(), set())
+        clean -= barred
+        # With the alias chosen from data, a TESS repeat must be at that alias.
+        gates["guarded_independent_repeat"] = selected in clean or alias_test.get("selected_state") == "supported"
+        if gates["guarded_independent_repeat"]:
+            gate_sources["guarded_independent_repeat"] = (
+                "TESS held-out repeat at the selected alias" if selected in clean
+                else "Gaia DR4 epoch photometry dip at the selected alias in at least two visits")
+    # A frozen screen pass does not stand against triage's own measurement of the same event.
+    gate_conflicts = {}
+    measured = followup_gate or {}
+    if event is not None and event["clean_null"] and measured.get("exceedances"):
+        gates["clean_discovery_null"] = False
+        gate_conflicts["clean_discovery_null"] = (
+            f"screen null passed; triage covered null has {measured['exceedances']}/{measured['n_trials']} "
+            "trial exceedances")
+    if event is not None and event["injection"] == "passed" and measured.get("injection") == "failed":
+        gates["injection_recovery"] = False
+        gate_conflicts["injection_recovery"] = (
+            f"screen injection passed; triage recovered {measured['recovered']}/{measured['injected']} "
+            f"(< {triage_gates.MIN_RECOVERY:.0%})")
+    if event is not None and not event["clean_null"] and gates["clean_discovery_null"]:
+        gate_sources["clean_discovery_null"] = followup_gate["source"]
+    if event is not None and event["injection"] != "passed" and gates["injection_recovery"]:
+        gate_sources["injection_recovery"] = followup_gate["source"]
+    if event is not None and event["checks"]["crowding"] != "passed" and gates["crowding"]:
+        gate_sources["crowding"] = "triage Gaia census at the event depth"
     finished = now_utc()
     archival_watermark = None
     if disposition:
@@ -2205,6 +2332,7 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
                 "latest_available_tess_sector": max(available_sectors) if available_sectors else None,
                 "searched_archives": external_checks.get("searched_archives", []),
                 "recorded_utc": finished,
+                "gaia_dr4": ("retryable" if (gaia_dr4 or {}).get("retryable") else (gaia_dr4 or {}).get("state")),
             }
         else:
             disposition = "t2_held_inconclusive"
@@ -2239,6 +2367,9 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
         "reviewed_event_time_prior_art": review_state, "event_disposition": event_disposition,
         "variability_period_agreement": bool(held and _supports_variability(held, event)),
         "unmet_promotion_gates": [key for key, passed in gates.items() if not passed],
+        "unmet_gate_routes": triage_gates.classify_unmet(gates),
+        "gate_sources": gate_sources,
+        "gate_conflicts": gate_conflicts,
     }
     if archival_watermark is not None:
         diagnostics["archival_watermark"] = archival_watermark
@@ -2263,6 +2394,15 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
         result_doc["tesscut_sectors"] = tesscut_sectors_receipt
     if archival_watermark is not None:
         result_doc["archival_watermark"] = archival_watermark
+    if time_review is not None:
+        result_doc["triage_time_review"] = time_review
+    if followup_gate is not None:
+        result_doc["followup_null_gate"] = followup_gate
+    if crowding_census is not None:
+        result_doc["crowding_census"] = crowding_census
+    if gaia_dr4 is not None:
+        result_doc["gaia_dr4"] = gaia_dr4
+        diagnostics["gaia_dr4_state"] = gaia_dr4.get("state")
     return result_doc
 
 
@@ -2540,6 +2680,8 @@ def _triage_capabilities(target, options):
         "tesscut_lc": 1 if (follow and options.use_tesscut) else 0,
         "external_archives": 4 if (dip_or_revet and options.use_external_archives) else 0,
         "archival_ceiling": 1 if (options.exhaustive and follow and options.use_hlsp and options.use_external_archives) else 0,
+        "gate_rederivation": 1 if (dip_or_revet and options.rederive_gates) else 0,
+        "gaia_dr4": 1 if (dip_or_revet and options.use_gaia_dr4) else 0,
         "available_tess_sectors": available_sectors,
     }
 
@@ -2574,6 +2716,9 @@ def _triage_needs_retry(entry, capabilities):
         has_verified_watermark = bool(searched and watermark.get("searched_archives"))
         if (not (avail - searched)) and any(
             s.get("inputs_sha256") == capabilities.get("inputs_sha256")
+            and s.get("gate_rederivation", 0) >= capabilities.get("gate_rederivation", 0)
+            and s.get("gaia_dr4", 0) >= capabilities.get("gaia_dr4", 0)
+            and watermark.get("gaia_dr4") != "retryable"
             and (
                 (s.get("archival_ceiling", 0) >= capabilities.get("archival_ceiling", 0)
                  and s.get("archival_ceiling", 0) >= 1)

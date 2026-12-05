@@ -1568,3 +1568,24 @@ def test_v3_triage_closure_is_preserved_in_public_progress(disposition):
     assert live._progress_target(target)["disposition"] == disposition
     with pytest.raises(ValueError, match="closed target tier"):
         live._progress_target(dict(target, tier="T2"))
+
+
+def test_worker_event_waits_out_a_brief_lock_holder(tmp_path, monkeypatch):
+    """A concurrent lane writer held the lock past 40 ms on a slow runner and the event was dropped."""
+    import fcntl
+    import threading
+
+    from cygnus import cloud
+
+    worker_path = tmp_path / "workers.json"
+    monkeypatch.setenv("CYGNUS_LIVE_WORKERS_PATH", str(worker_path))
+    lock = worker_path.with_suffix(".json.lock").open("a+b")
+    fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+    releaser = threading.Timer(0.1, lambda: fcntl.flock(lock.fileno(), fcntl.LOCK_UN))
+    releaser.start()
+    try:
+        cloud._write_worker_event(tmp_path, 3, "sweep-1000-v7-b02", "null", slug="toi-3", row={"name": "TOI-3"})
+    finally:
+        releaser.join()
+        lock.close()
+    assert [w["lane"] for w in json.loads(worker_path.read_text())["workers"]] == [3]

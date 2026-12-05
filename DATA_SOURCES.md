@@ -1,5 +1,26 @@
 # CYGNUS DATA SOURCES — Data-Gathering Reference
 
+## Gaia DR4 and ExoFOP controls on 2026-12-04 UTC
+
+Gaia DR4 was released on 2026-12-02. It covers 2014-07-25 to 2020-01-20
+(JD_TCB 2456863.5 to 2458868.5), which overlaps TESS sectors 1 to 20.
+Epoch times are BJD(TCB) − 2455197.5. `cygnus.triage_gaia_dr4` converts
+them to BJD_TDB using IAU 2006 Resolution B3.
+
+| Route | Request | Result |
+| --- | --- | --- |
+| ESA TAP `https://gea.esac.esa.int/tap-server/tap/sync` | `gaiadr4.dr3_neighbourhood` exact DR3 → DR4 match; `gaiadr4.gaia_source` (RUWE, `ipd_frac_multi_peak`, `blended`); `vari_classifier_result`, `vari_eclipsing_binary`, `vari_planetary_transit`, `nss_two_body_orbit`, `gaia_exoplanet_candidates` for Gaia DR3 4711001746964486528 (TOI-2648.01) | HTTP 200 CSV for every query. The schema listed 121 `gaiadr4` tables. |
+| ESA DataLink (epoch photometry) | astroquery 0.4.12 `Gaia.load_data(ids=[…], data_release="Gaia DR4", retrieval_type="EPOCH_PHOTOMETRY", data_structure="DATAMODEL_STANDARD", format="votable")` | HTTP 503 "upstream connect error or disconnect/reset before headers", and on the last retry HTTP 500, on every attempt this session (attempt log in the search log). The `INDIVIDUAL` data structure is deprecated, and `format="csv"` returned an HTML 500 page. |
+| ARI Heidelberg TAP `https://gaia.ari.uni-heidelberg.de/tap/sync` | Second route for the DR4 identity and context queries | Coded as failover. Not exercised live because ESA answered. |
+| Gaia@AIP | DR4 catalogue tables. Epoch photometry only through the "Gaia Data Delivery" service | Not queried. This is the documented alternative to ESA DataLink. |
+| ExoFOP target JSON `https://exofop.ipac.caltech.edu/tess/target.php?id=231833236&json` | Imaging and time-series sections for TIC 231833236 | Answered in about 3 s. It listed Gemini Zorro speckle at 562 and 832 nm (2022-10-07; Δ4.76 and Δ5.07 mag at 0.5″) and three TFOP SG1 time series (2021-10-25, 2021-11-13, 2023-09-27). `triage_external` now parses these rows as context. |
+
+The DR4 known-issues page says epoch photometry errors need renormalisation.
+The alias test uses the robust out-of-window scatter in place of the quoted
+errors. [Gaia DR4](https://www.cosmos.esa.int/web/gaia/dr4) ·
+[Gaia@AIP DR4](https://gaia.aip.de/cms/data/gdr4/) ·
+[Run receipts](reports/t3-gate-reachability-2026-12-04/SEARCH_LOG.md)
+
 ## CDS catalogue controls on 2026-12-01 UTC
 
 CDS reported degraded Strasbourg access after taking some servers offline on
