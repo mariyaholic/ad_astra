@@ -95,6 +95,7 @@ def test_fetch_wraps_loader_failures_as_retryable():
         raise OSError("503")
     out = dr4.fetch_epoch_photometry("123", loader=failing)
     assert out["state"] == "inconclusive" and out["retryable"]
+    dr4.reset_breaker()
     ok = dr4.fetch_epoch_photometry("123", loader=lambda _: {"x.xml": [_Table(
         g_transit_time=[1000.0, 1000.1], g_transit_flux=[1.0, 1.0])]})
     assert ok["state"] == "passed" and ok["n_points"] == 2 and ok["n_visits"] == 1

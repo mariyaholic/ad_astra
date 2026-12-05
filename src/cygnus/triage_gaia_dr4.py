@@ -19,6 +19,8 @@ import csv
 import hashlib
 import io
 import math
+import threading
+import time
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
@@ -335,6 +337,57 @@ def epoch_series_from_table(table) -> dict:
 
 
 EPOCH_TIMEOUT_S = 60.0
+# After one DataLink failure, later targets in the same run skip the call for
+# this long instead of each waiting out the timeout. They stay retryable.
+BREAKER_S = 1800.0
+DATALINK_URL = "https://gea.esac.esa.int/data-server/data"
+DATALINK_BYTE_CAP = 16 * 1024 * 1024
+
+_BREAKER = {"open_until": 0.0, "reason": None, "opened_utc": None}
+_BREAKER_LOCK = threading.Lock()
+
+
+def reset_breaker() -> None:
+    with _BREAKER_LOCK:
+        _BREAKER.update(open_until=0.0, reason=None, opened_utc=None)
+
+
+def breaker_state() -> dict:
+    with _BREAKER_LOCK:
+        return {"open": time.monotonic() < _BREAKER["open_until"], "reason": _BREAKER["reason"],
+                "opened_utc": _BREAKER["opened_utc"]}
+
+
+def _trip(reason: str) -> None:
+    with _BREAKER_LOCK:
+        _BREAKER.update(open_until=time.monotonic() + BREAKER_S, reason=reason, opened_utc=now_utc())
+
+
+def _http_loader(source):
+    """Direct DataLink request for environments without astroquery.
+
+    Mirrors astroquery's ``Gaia.load_data`` parameters. The response is a
+    VOTable or a zip of VOTables. Written while the ESA data server returned
+    empty replies (2026-12-05), so no live response has been parsed yet.
+    """
+    import io
+    import zipfile
+    from urllib.parse import urlencode
+    from urllib.request import Request, urlopen as _urlopen
+
+    from astropy.io.votable import parse
+
+    body = urlencode({"RETRIEVAL_TYPE": "EPOCH_PHOTOMETRY", "DATA_STRUCTURE": "DATAMODEL_STANDARD", "ID": str(source),
+                      "RELEASE": "Gaia DR4", "FORMAT": "votable", "USE_ZIP_ALWAYS": "true"}).encode()
+    with _urlopen(Request(DATALINK_URL, data=body, method="POST"), timeout=EPOCH_TIMEOUT_S) as response:
+        raw = response.read(DATALINK_BYTE_CAP + 1)
+    if len(raw) > DATALINK_BYTE_CAP:
+        raise ValueError("DataLink response exceeds the byte cap")
+    if not raw:
+        raise OSError("DataLink returned an empty response")
+    blobs = ([zipfile.ZipFile(io.BytesIO(raw)).read(name) for name in zipfile.ZipFile(io.BytesIO(raw)).namelist()]
+             if raw[:2] == b"PK" else [raw])
+    return {"http": [parse(io.BytesIO(blob)).get_first_table() for blob in blobs]}
 
 
 def _call_with_timeout(function, argument, timeout):
@@ -366,14 +419,23 @@ def fetch_epoch_photometry(dr4_source_id, *, loader=None, timeout=EPOCH_TIMEOUT_
         return {"state": "not_tested", "note": "No DR4 source identifier."}
     receipt = {"dr4_source_id": sid, "service": "Gaia archive DataLink (EPOCH_PHOTOMETRY, Gaia DR4)",
                "retrieved_utc": now_utc()}
+    breaker = breaker_state()
+    if breaker["open"]:
+        return {**receipt, "state": "inconclusive", "retryable": True,
+                "note": f"DataLink skipped: it failed at {breaker['opened_utc']} ({breaker['reason']}); "
+                        "the call is retried on a later run."}
     try:
         if loader is None:
-            from astroquery.gaia import Gaia
-
-            def loader(source):
-                return Gaia.load_data(ids=[int(source)], data_release="Gaia DR4", retrieval_type="EPOCH_PHOTOMETRY",
-                                      data_structure="DATAMODEL_STANDARD", format="votable",
-                                      dump_to_file=False, verbose=False)
+            try:
+                from astroquery.gaia import Gaia
+            except ImportError:
+                loader = _http_loader
+                receipt["route"] = "direct DataLink POST (astroquery unavailable)"
+            else:
+                def loader(source):
+                    return Gaia.load_data(ids=[int(source)], data_release="Gaia DR4",
+                                          retrieval_type="EPOCH_PHOTOMETRY", data_structure="DATAMODEL_STANDARD",
+                                          format="votable", dump_to_file=False, verbose=False)
         products = _call_with_timeout(loader, sid, timeout)
         tables = [t.to_table() if hasattr(t, "to_table") else t for value in (products or {}).values() for t in value]
         if len(tables) != 1:
@@ -381,7 +443,11 @@ def fetch_epoch_photometry(dr4_source_id, *, loader=None, timeout=EPOCH_TIMEOUT_
         series = epoch_series_from_table(tables[0])
     except ImportError as exc:
         return {**receipt, "state": "not_tested", "note": f"{type(exc).__name__}: {exc}"}
-    except (OSError, RuntimeError, ValueError, KeyError) as exc:
+    except (OSError, RuntimeError) as exc:
+        # Service and network failures open the breaker; a malformed table below does not.
+        _trip(f"{type(exc).__name__}: {str(exc)[:120]}")
+        return {**receipt, "state": "inconclusive", "retryable": True, "error": f"{type(exc).__name__}: {str(exc)[:300]}"}
+    except (ValueError, KeyError) as exc:
         return {**receipt, "state": "inconclusive", "retryable": True, "error": f"{type(exc).__name__}: {str(exc)[:300]}"}
     digest = hashlib.sha256(repr((series["time_bjd_tdb"], series["flux"])).encode()).hexdigest()
     return {**receipt, "state": "passed", "series_sha256": digest, "n_points": len(series["flux"]),

@@ -18,7 +18,7 @@ from urllib.parse import quote
 from urllib.request import urlopen
 
 from . import (spoc_index, t3_packets, triage_ephemeris, triage_external, triage_forensics, triage_gaia_dr4,
-               triage_gates, triage_revet, triage_tesscut)
+               triage_gates, triage_revet, triage_sg1, triage_tesscut)
 from .coordinates import sep_arcsec
 from .fileio import atomic_write_json, atomic_write_text, sha256_file
 from .ledger import now_utc
@@ -993,7 +993,9 @@ def _load_spoc(path, target, sector):
         else:
             cols = {"SAP_FLUX": np.asarray(tab["SAP_FLUX"], float),
                     "PDCSAP_FLUX": np.asarray(tab[corrected], float)}
-            for key, source in (("PDCSAP_FLUX_ERR", corrected + "_ERR"), ("SAP_BKG", "SAP_BKG")):
+            for key, source in (("PDCSAP_FLUX_ERR", corrected + "_ERR"), ("SAP_BKG", "SAP_BKG"),
+                                ("MOM_CENTR1", "MOM_CENTR1"), ("MOM_CENTR2", "MOM_CENTR2"),
+                                ("POS_CORR1", "POS_CORR1"), ("POS_CORR2", "POS_CORR2")):
                 if source in tab.names:
                     cols[key] = np.asarray(tab[source], float)
         meta = {key: primary.get(key) for key in ("ORIGIN", "PROCVER", "DATA_REL", "CAMERA", "CCD", "DATE-OBS", "DATE-END")}
@@ -1064,6 +1066,49 @@ def _event_guards(lc, tmid, duration, measure):
         state = "not_tested"  # CDIPS IRQ flags do not include TESS cadence-quality flags.
     return {"gap_sap": gap, "scattered_light": {"state": state, "flagged": scatter, "background_z": z},
             "sap_depth_ppm": sap.get("depth_ppm")}
+
+
+GUARD_CHECKS = ("gap", "scattered_light", "background", "red_noise")
+ENGINEERING_SERIES = ("SAP_BKG", "MOM_CENTR1", "MOM_CENTR2", "POS_CORR1", "POS_CORR2")
+
+
+def _discovery_guard(lc, event, *, seed=0):
+    """Measure the screen's artifact checks on the discovery event with the screen's own rules.
+
+    Gap-edge and SAP/PDCSAP consistency and scattered light come from the same
+    guard triage applies to held-out windows. Background, centroid and pointing
+    use ``campaign.vet.empirical``: each engineering series' in-box shift at the
+    event against random epochs of the same light curve, passed below 3 robust
+    sigma, failed at 5 or more. Red-noise significance uses the screen's PDCSAP
+    rule (passed at 7, failed below 4). States are local to this light curve.
+    """
+    from .campaign.vet import empirical
+
+    tmid = float(event["mid_bjd"])
+    duration = float(event["duration_h"]) / 24
+    guards = _event_guards(lc, tmid, duration, t3_packets._measure_window)
+    series = {"PDCSAP": lc.col["PDCSAP_FLUX"]}
+    series.update({name: lc.col[name] for name in ENGINEERING_SERIES if name in lc.col})
+    half_window = max(1.5 * duration, duration / 2 + 0.6)
+    emp = empirical(lc, series, tmid, duration, half_window, [tmid], seed=seed)
+    engineering = {name: row["z"] for name, row in emp.items()
+                   if name in ENGINEERING_SERIES and row.get("z") is not None}
+    worst = max(engineering.values(), key=abs) if engineering else None
+    background = ("not_tested" if worst is None else "passed" if abs(worst) < 3
+                  else "inconclusive" if abs(worst) < 5 else "failed")
+    zf = emp.get("PDCSAP", {}).get("z")
+    red_noise = "not_tested" if zf is None else "passed" if -zf >= 7 else "inconclusive" if -zf >= 4 else "failed"
+    return {
+        "states": {"gap": guards["gap_sap"]["state"], "scattered_light": guards["scattered_light"]["state"],
+                   "background": background, "red_noise": red_noise},
+        "gap_sap": guards["gap_sap"], "scattered_light": guards["scattered_light"],
+        "sap_depth_ppm": guards.get("sap_depth_ppm"),
+        "engineering_z": engineering, "pdcsap_z": zf,
+        "n_random_epochs": emp.get("PDCSAP", {}).get("n_random"),
+        "missing_series": [name for name in ENGINEERING_SERIES if name not in lc.col],
+        "note": "Local tests on the discovery light curve; z values are against random epochs of the same light "
+                "curve, not Gaussian significances.",
+    }
 
 
 def _nearest_catalog(mid, duration_h, siblings):
@@ -2204,6 +2249,22 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
             except (OSError, RuntimeError, ValueError) as exc:
                 discovery_followup = {"product_id": prod_id, "state": "not_tested", "error": f"{type(exc).__name__}: {exc}"}
 
+    discovery_guard = None
+    # The guard fills checks the screen never ran; it does not re-run checks the screen passed.
+    if (not disposition and options.rederive_gates and event is not None and event.get("depth_ppm", 0) > 0
+            and event.get("product") and event.get("duration_h")
+            and any(event.get("checks", {}).get(key) in (None, "not_tested") for key in GUARD_CHECKS)):
+        try:
+            loaded = _lc_loader(event["product"], _sector(event["product"]), target)
+            if loaded is None:
+                discovery_guard = {"states": {}, "note": "Discovery light curve unavailable for this product."}
+            else:
+                discovery_guard = _discovery_guard(loaded[0], event, seed=int(target.get("tic") or 0) % 2**31)
+                discovery_guard.update(product_id=event["product"], sha256=loaded[1].get("sha256"))
+        except (OSError, RuntimeError, ValueError) as exc:
+            discovery_guard = {"states": {}, "error": f"{type(exc).__name__}: {exc}"}
+    _checkpoint(stop)
+
     loc = event["localization"] if event else "not_tested"
     # Every surviving positive-depth event is eligible for a calibrated PRF attempt.
     want_prf = options.run_prf and event is not None and event["depth_ppm"] > 0
@@ -2235,6 +2296,22 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
             external_checks.get("exofop_target"),
             external_checks.get("exoclock"),
         )
+    sg1 = sg1_identity = None
+    if (not disposition and options.rederive_gates and external_checks is not None
+            and (external_checks.get("exofop_target") or {}).get("state") == "passed"):
+        # Alias periods carry no uncertainty, so their repeat tests report not_tested.
+        alias_rows = [{"period_days": period, "period_err_days": None} for period in periods]
+        try:
+            sg1 = triage_sg1.review(event=event, exofop_receipt=external_checks["exofop_target"],
+                                    cache_dir=(shared_external_cache or scratch / "external_cache") / "sg1",
+                                    aliases=alias_rows)
+        except (OSError, RuntimeError, ValueError) as exc:
+            sg1 = {"state": "not_tested", "error": f"{type(exc).__name__}: {exc}"}
+        sg1_identity = triage_sg1.event_identity(sg1)
+        if sg1_identity["matches"] and event.get("period_eligible", True):
+            disposition = "closed_known_ephemeris"
+            timing["sg1_refit_match"] = sg1_identity["matches"]
+    _checkpoint(stop)
     if (not disposition and options.use_tesscut and not held
             and search.get("reason") == "no_unused_sector_in_sources_searched"
             and _number(target.get("ra_deg")) is not None and _number(target.get("dec_deg")) is not None):
@@ -2324,11 +2401,19 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
                 and all(r["state"] == "passed" for r in repeat_timing))
     gate_sources = {}
     time_review = followup_gate = None
+    gate_conflicts_pending = {}
     if options.rederive_gates and event is not None:
         # The screen review never returns "passed"; triage examines the items it defers.
+        stale_twins = triage_gates.stale_ephemeris_twins(event, target.get("catalog_tois"))
         time_review = triage_gates.triage_time_review(
             upstream_state=target["event_time_prior_art"], upstream_note=target.get("event_time_prior_art_note"),
-            timing=timing, repeat_timing=repeat_timing, event=event)
+            timing=timing, repeat_timing=repeat_timing, event=event,
+            stale_twins=stale_twins, sg1_identity=sg1_identity)
+        time_review["stale_ephemeris_twins"] = stale_twins
+        if reviewed and not time_review["reviewed"] and (stale_twins or (sg1_identity or {}).get("uncertain")):
+            # A frozen pass does not stand against an open same-TIC ephemeris question.
+            reviewed = False
+            gate_conflicts_pending = {"reviewed_event_time_prior_art": time_review["note"]}
         if not reviewed and time_review["reviewed"]:
             reviewed = True
             gate_sources["reviewed_event_time_prior_art"] = "triage exact-TIC, external-ephemeris and repeat-window review"
@@ -2338,13 +2423,24 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
         review_state = "passed"
     elif timing["state"] == "failed" or any(row["state"] == "failed" for row in repeat_timing):
         review_state = "failed"
+    frozen_checks = dict(event["checks"]) if event else {}
+    merged_checks, filled_checks, check_conflicts = triage_gates.merge_check_states(
+        frozen_checks, (discovery_guard or {}).get("states") if options.rederive_gates else None)
+    loc_for_bucket = "passed" if (loc == "passed" or (loc != "failed" and prf_on_target)) else loc
+    bucket = target["bucket"]
+    if options.rederive_gates and event is not None:
+        null_k, null_n = triage_gates.bucket_null_counts(followup_gate, event)
+        bucket = triage_gates.rederive_bucket(
+            frozen_bucket=target["bucket"], snr=event.get("snr"), localization=loc_for_bucket, checks=merged_checks,
+            null_exceed=null_k, null_covered=null_n)
     gates = {
-        "admissible_discovery_bucket": target["bucket"] in BUCKETS[:2],
+        "admissible_discovery_bucket": bucket in BUCKETS[:2],
         "clean_discovery_null": bool(event and (event["clean_null"] or (followup_gate or {}).get("clean_null"))),
         "injection_recovery": bool(event and (event["injection"] == "passed"
                                               or (followup_gate or {}).get("injection") == "passed")),
         "reviewed_event_time_prior_art": reviewed,
-        "discovery_artifact_guards": bool(event and event["checks"]["gap"] == event["checks"]["scattered_light"] == "passed"),
+        "discovery_artifact_guards": bool(event and merged_checks.get("gap") == merged_checks.get("scattered_light")
+                                          == "passed"),
         "localization": loc == "passed" or (loc != "failed" and prf_on_target),
         # A relative PRF preference does not certify census completeness or flux dilution.
         "crowding": bool(event and (event["checks"]["crowding"] == "passed"
@@ -2367,7 +2463,18 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
                 "TESS held-out repeat at the selected alias" if selected in clean
                 else "Gaia DR4 epoch photometry dip at the selected alias in at least two visits")
     # A frozen screen pass does not stand against triage's own measurement of the same event.
-    gate_conflicts = {}
+    gate_conflicts = dict(gate_conflicts_pending)
+    for key, note in check_conflicts.items():
+        gate_conflicts[f"check:{key}"] = note
+    if target["bucket"] in BUCKETS[:2] and bucket not in BUCKETS[:2]:
+        gate_conflicts["admissible_discovery_bucket"] = (
+            f"inventory bucket {target['bucket']}; triage-measured checks give {bucket}")
+    if target["bucket"] not in BUCKETS[:2] and bucket in BUCKETS[:2]:
+        gate_sources["admissible_discovery_bucket"] = (
+            f"bucket rule on triage-measured checks ({target['bucket']} -> {bucket})")
+    if (event is not None and not (frozen_checks.get("gap") == frozen_checks.get("scattered_light") == "passed")
+            and gates["discovery_artifact_guards"]):
+        gate_sources["discovery_artifact_guards"] = "triage gap-edge, SAP/PDCSAP and scattered-light guard"
     measured = followup_gate or {}
     if event is not None and event["clean_null"] and measured.get("exceedances"):
         gates["clean_discovery_null"] = False
@@ -2473,6 +2580,8 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
         "unmet_gate_routes": triage_gates.classify_unmet(gates),
         "gate_sources": gate_sources,
         "gate_conflicts": gate_conflicts,
+        "rederived_bucket": bucket,
+        "filled_checks": filled_checks,
     }
     if archival_watermark is not None:
         diagnostics["archival_watermark"] = archival_watermark
@@ -2506,6 +2615,14 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
     if gaia_dr4 is not None:
         result_doc["gaia_dr4"] = gaia_dr4
         diagnostics["gaia_dr4_state"] = gaia_dr4.get("state")
+    if discovery_guard is not None:
+        result_doc["discovery_guard"] = discovery_guard
+    if sg1 is not None:
+        result_doc["sg1"] = sg1
+        diagnostics["sg1_state"] = sg1.get("state")
+        diagnostics["sg1_identity"] = sg1_identity
+    if time_review is not None and time_review.get("stale_ephemeris_twins"):
+        diagnostics["stale_ephemeris_twins"] = [twin["toi"] for twin in time_review["stale_ephemeris_twins"]]
     return result_doc
 
 
@@ -2535,6 +2652,19 @@ def _write_target(out, result):
          "passed" if result["prf"].get("preference") == "target_preferred" else
          "not_tested" if _state(result["prf"]) == "not_tested" else "inconclusive"},
     ]
+    guard = result.get("discovery_guard") or {}
+    for key, label in (("gap", "gap-edge and SAP/PDCSAP"), ("scattered_light", "scattered light"),
+                       ("background", "background, centroid and pointing"), ("red_noise", "red-noise significance")):
+        if guard:
+            checks.append({"name": f"Triage discovery {label}", "state": _state((guard.get("states") or {}).get(key))})
+    if "sg1" in result:
+        identity = result["diagnostics"].get("sg1_identity") or {}
+        checks.append({"name": "ExoFOP SG1 refit of same-TIC TOI ephemerides", "state":
+                       "failed" if identity.get("matches") else "inconclusive" if identity.get("uncertain")
+                       else "passed" if identity.get("clear") else "not_tested"})
+    if result.get("triage_time_review") is not None:
+        checks.append({"name": "Stale same-TIC TOI ephemeris guard", "state":
+                       "inconclusive" if result["triage_time_review"].get("stale_ephemeris_twins") else "passed"})
     if not result["held_out"]:
         checks.append({"name": "Independent alias windows", "state": "not_tested"})
     for sector in result["held_out"]:
@@ -2783,7 +2913,8 @@ def _triage_capabilities(target, options):
         "tesscut_lc": 1 if (follow and options.use_tesscut) else 0,
         "external_archives": 4 if (dip_or_revet and options.use_external_archives) else 0,
         "archival_ceiling": 1 if (options.exhaustive and follow and options.use_hlsp and options.use_external_archives) else 0,
-        "gate_rederivation": 1 if (dip_or_revet and options.rederive_gates) else 0,
+        "gate_rederivation": 2 if (dip_or_revet and options.rederive_gates) else 0,
+        "sg1_ground": 1 if (dip_or_revet and options.rederive_gates and options.use_external_archives) else 0,
         "gaia_dr4": 1 if (dip_or_revet and options.use_gaia_dr4) else 0,
         "available_tess_sectors": available_sectors,
     }
@@ -2821,6 +2952,7 @@ def _triage_needs_retry(entry, capabilities):
             s.get("inputs_sha256") == capabilities.get("inputs_sha256")
             and s.get("gate_rederivation", 0) >= capabilities.get("gate_rederivation", 0)
             and s.get("gaia_dr4", 0) >= capabilities.get("gaia_dr4", 0)
+            and s.get("sg1_ground", 0) >= capabilities.get("sg1_ground", 0)
             and watermark.get("gaia_dr4") != "retryable"
             and (
                 (s.get("archival_ceiling", 0) >= capabilities.get("archival_ceiling", 0)
@@ -2933,7 +3065,10 @@ def run_batches(*, root: Path, handbacks_dirs, peer_plans_dir, spoc_db: Path, st
                         for rank, target in enumerate((r for r in inventory if r["bucket"] == "TOP_INCONCLUSIVE"), 1):
                             target["runner_up_rank"] = rank
                     pending, capabilities, previous_keys = [], {}, {}
-                    for target in inventory:
+                    # Held targets nearest to T3 go first; the sort is stable, so the rest keep inventory order.
+                    ranked = sorted(inventory, key=lambda tgt: triage_gates.near_t3_rank(
+                        _prior_triage_entry(tgt, ledger["targets"])[1]))
+                    for target in ranked:
                         key = _key(target)
                         if key in attempted:
                             continue

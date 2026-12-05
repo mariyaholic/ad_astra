@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import csv
 import math
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -38,13 +39,16 @@ CROWDING_RADIUS_ARCSEC = 2.5 * 21.0
 # unreachable inside triage before this module; "method" means a local
 # measurement on retained products; "archive" means new observations.
 LIFT_ROUTES = {
-    "admissible_discovery_bucket": ("method", ("discovery re-vetting", "calibrated PRF localization")),
+    "admissible_discovery_bucket": ("method", ("bucket rule on triage-measured checks", "discovery re-vetting",
+                                               "calibrated PRF localization")),
     "clean_discovery_null": ("method", ("covered local null on the discovery light curve",)),
     "injection_recovery": ("method", ("covered event-depth injection on the discovery light curve",)),
     "reviewed_event_time_prior_art": ("logic", (
         "triage exact-TIC NASA review", "ExoFOP and ExoClock ephemerides",
-        "individual published transit times (ExoClock, ETD, ExoFOP SG1)")),
-    "discovery_artifact_guards": ("method", ("gap-edge and SAP/PDCSAP guard on the cached discovery light curve",)),
+        "ExoFOP SG1 mid-time refit of same-TIC TOI ephemerides",
+        "individual published transit times (ExoClock, ETD)")),
+    "discovery_artifact_guards": ("method", ("gap-edge, SAP/PDCSAP and scattered-light guard on the discovery "
+                                             "light curve",)),
     "localization": ("archive", ("calibrated PRF on the event TPF", "TESScut FFI PRF", "ExoFOP SG1 on/off-target photometry")),
     "crowding": ("method", ("triage Gaia census at the event depth", "ExoFOP high-resolution imaging contrast",
                             "Gaia DR4 neighbourhood")),
@@ -98,13 +102,20 @@ def followup_null_gate(followup: dict | None) -> dict:
     return out
 
 
+def toi_key(value) -> str:
+    """``TOI 2648.01``, ``TOI-2648.01`` and ``2648.01`` share the key ``2648.01``."""
+    match = re.search(r"\d+\.\d+", str(value or ""))
+    return match.group(0) if match else str(value or "")
+
+
 def _upstream_screen_clear(state: str | None, note: str | None) -> bool:
     """The broad screen returns inconclusive by design; accept only its no-overlap branch."""
     return state == "passed" or (
         state == "inconclusive" and str(note or "").lower().startswith("no 1-d published-ephemeris overlap"))
 
 
-def triage_time_review(*, upstream_state, upstream_note, timing, repeat_timing, event=None) -> dict:
+def triage_time_review(*, upstream_state, upstream_note, timing, repeat_timing, event=None,
+                       stale_twins=None, sg1_identity=None) -> dict:
     """Combine the screen and the triage timing reviews without the unreachable screen pass.
 
     ``campaign.steps``/``priorart.review_event_time_prior_art`` never returns
@@ -141,6 +152,15 @@ def triage_time_review(*, upstream_state, upstream_note, timing, repeat_timing, 
         if open_rows:
             reasons.append(f"{len(open_rows)} external ephemeris comparison(s) overlap or cannot be propagated "
                            "to the selected event")
+    refit_clear = {toi_key(toi) for toi in (sg1_identity or {}).get("clear") or []}
+    open_twins = [twin for twin in stale_twins or [] if toi_key(twin.get("toi")) not in refit_clear]
+    if open_twins:
+        reasons.append("possible stale ephemeris: " + "; ".join(
+            f"TOI {t['toi']} depth ratio {t['depth_ratio']}, offset {t['offset_h']} h = "
+            f"{t['offset_over_sigma']} forecast sigma" for t in open_twins)
+            + " (needs an individual-time refit)")
+    if (sg1_identity or {}).get("uncertain"):
+        reasons.append("SG1 refit cannot separate the event from " + ", ".join(sg1_identity["uncertain"]))
     if any(row.get("state") != "passed" for row in repeat_timing or []):
         reasons.append("a held-out repeat window is not clear of catalogue ephemerides")
     if any(row.get("state") == "failed" for row in repeat_timing or []) or timing.get("state") == "failed":
@@ -273,6 +293,79 @@ def near_t3_queue(ledger_targets: dict, *, max_unmet: int = 5) -> list[dict]:
                          "unmet": list(entry["diagnostics"]["unmet_promotion_gates"])})
     rows.sort(key=lambda r: (len(r["unmet"]), str(r["name"])))
     return rows
+
+
+# Check keys the inventory bucket rule reads (t2_triage._measure_gate).
+ARTIFACT_CHECKS = ("background", "common_mode", "variability", "red_noise", "detrending")
+ADMISSIBLE_BUCKETS = ("T3_PRIORITY_1", "TOP_INCONCLUSIVE")
+
+
+def merge_check_states(frozen: dict, measured: dict) -> tuple[dict, dict, dict]:
+    """Combine frozen screen check states with triage measurements of the same event.
+
+    Triage fills a check the screen never ran (``not_tested`` or absent). A
+    triage ``failed`` overrides a frozen ``passed`` and is reported as a
+    conflict. A frozen ``inconclusive`` or ``failed`` stands: re-running the same
+    rule on the same light curve and calling it a different outcome would only
+    sample the noise of the random null epochs.
+
+    Returns ``(merged, filled, conflicts)``.
+    """
+    merged = dict(frozen or {})
+    filled, conflicts = {}, {}
+    for key, state in (measured or {}).items():
+        if state not in ("passed", "inconclusive", "failed"):
+            continue
+        before = merged.get(key, "not_tested")
+        if before in (None, "not_tested"):
+            merged[key] = state
+            filled[key] = state
+        elif before == "passed" and state == "failed":
+            merged[key] = "failed"
+            conflicts[key] = "screen passed; triage measurement on the discovery light curve failed"
+    return merged, filled, conflicts
+
+
+def bucket_null_counts(followup_gate: dict | None, event: dict) -> tuple:
+    """Null counts for the bucket rule: triage's covered null when measured, else the frozen screen null.
+
+    The covered null draws trials with replacement, so its ratio uses trials
+    while the 20-window floor uses distinct covered windows: fewer windows
+    report the window count, which then fails the floor.
+    """
+    gate = followup_gate or {}
+    k, trials, windows = gate.get("exceedances"), gate.get("n_trials"), gate.get("covered_windows")
+    if all(type(v) is int for v in (k, trials, windows)):
+        return k, (trials if windows >= MIN_NULL_WINDOWS else windows)
+    return event.get("null_exceed"), event.get("null_covered")
+
+
+def rederive_bucket(*, frozen_bucket: str, snr, localization: str, checks: dict,
+                    null_exceed=None, null_covered=None) -> str:
+    """Apply the inventory bucket rule to triage-updated inputs.
+
+    Mirrors ``t2_triage._measure_gate``: catalogue and secondary collisions keep
+    ``KNOWN_OR_SECONDARY``; any failed artifact check, failed localization or
+    S/N below 4 gives ``ARTIFACT_OR_WEAK``; a passed localization with an
+    acceptable null (k/n <= 0.05 over >= 20) and a passed background check gives
+    ``T3_PRIORITY_1``; an inconclusive localization with a clean null and passed
+    background, gap and scattered-light checks gives ``TOP_INCONCLUSIVE``.
+    """
+    if frozen_bucket == "KNOWN_OR_SECONDARY":
+        return frozen_bucket
+    snr = _finite(snr) or 0.0
+    k, n = null_exceed, null_covered
+    acceptable = type(k) is int and type(n) is int and n >= MIN_NULL_WINDOWS and 0 <= k <= 0.05 * n
+    clean = type(k) is int and type(n) is int and n >= MIN_NULL_WINDOWS and k == 0
+    if (localization == "failed" or snr < 4
+            or any(checks.get(key) == "failed" for key in ("gap", "scattered_light", *ARTIFACT_CHECKS))):
+        return "ARTIFACT_OR_WEAK"
+    if localization == "passed" and acceptable and checks.get("background") == "passed":
+        return "T3_PRIORITY_1"
+    if localization == "inconclusive" and clean and all(
+            checks.get(key) == "passed" for key in ("background", "gap", "scattered_light")):
+        return "TOP_INCONCLUSIVE"
+    return "ARTIFACT_OR_WEAK"
 
 
 def classify_unmet(gates: dict) -> dict:
