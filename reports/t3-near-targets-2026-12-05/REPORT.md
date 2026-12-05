@@ -110,7 +110,7 @@ Engineering z values are against random epochs of the same light curve, not Gaus
 
 ## Decisions
 
-1. **Close on a triage gap-guard failure?** A failed gap-edge guard on an event the screen never guarded would close that event under the screen's own rule. This build records it as an unmet gate and a filled check instead. Closing would clear the replay's six one-sided-flank events.
+1. **Close on a triage gap-guard failure?** Decided 2026-12-05: hold at T2, do not close. A failed gap-edge guard on an event the screen never guarded would close that event under the screen's own rule. This build records it as an unmet gate and a filled check instead. Closing would clear the replay's six one-sided-flank events.
 2. **Airmass cross-check threshold.** The SG1 mid-time cross-check uses statistic 2. At 3, the TOI-2648.01 refit loses one of its two times.
 
 ## Reproduction
