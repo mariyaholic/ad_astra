@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from pathlib import Path
 
 from cygnus import live_stream
 from cygnus import t2_triage as triage
@@ -2311,3 +2312,22 @@ def test_discovery_skips_stages_reached_through_symlinks(tmp_path):
     vetting.symlink_to(tmp_path / "vetting.json")
     _handback(capsule, [(slug, "completed", "T2"), ("toi-202-01", "completed", "T2")])
     assert triage.discover_targets([capsule]) == []
+
+
+def test_discovery_mirrors_stage_files_byte_for_byte_to_local_disk(tmp_path):
+    capsule = tmp_path / "drive" / "cloud-a"
+    slug, stage = _stage(capsule, 101)
+    _json(stage / "vetting" / "astro" / "E1.json", {"ok": True})
+    digest = triage.sha256_file(stage / "vetting" / "astro" / "E1.json")
+    vetting = _read(stage / "vetting/vetting.json")
+    vetting["events"][0]["difference_image"]["astrometry_validation"] = {"path": "vetting/astro/E1.json",
+                                                                        "sha256": digest}
+    _json(stage / "vetting/vetting.json", vetting)
+    _handback(capsule, [(slug, "completed", "T2")])
+    mirror = tmp_path / "local" / "stage_mirror"
+    row, = triage.discover_targets([capsule], mirror_dir=mirror)
+    local = Path(row["stage"])
+    assert local.is_relative_to(mirror) and row["source_stage"] == str(stage.resolve())
+    for name in (*triage.STAGE_FILES, "SOURCE_ROW.json", "event_census.json", "vetting/astro/E1.json"):
+        assert triage.sha256_file(local / name) == triage.sha256_file(stage / name), name
+    assert triage._source_inputs(local) == triage._source_inputs(stage)

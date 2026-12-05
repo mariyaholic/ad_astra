@@ -251,7 +251,48 @@ def _read_hashed(path: Path, default=None):
     return json.loads(data.decode("utf-8")), hashlib.sha256(data).hexdigest()
 
 
-def discover_targets(handbacks_dirs, *, peer_plans_dir: Path | None = None, progress=None) -> list[dict]:
+def _mirror_stage(stage: Path, listing: set, mirror_dir: Path, preread: dict) -> Path:
+    """Copy the stage files triage reads to local disk and return the local stage folder.
+
+    Triage reads only the four stage files, ``SOURCE_ROW.json``,
+    ``event_census.json`` and the bounded astrometry JSON files declared in the
+    vetting record. Copying those bytes once from a Drive mount makes every
+    later inventory, hash and triage read local. Contents and hashes are
+    unchanged; a missing or oversized astrometry file is left out, which the
+    readers already treat as unavailable.
+    """
+    key = hashlib.sha256(str(stage).encode("utf-8")).hexdigest()[:24]
+    local = mirror_dir / key / "T2"
+    blobs = dict(preread)
+    for name in (*STAGE_FILES, "SOURCE_ROW.json", "event_census.json"):
+        if name not in blobs and name in listing:
+            blobs[name] = (stage / name).read_bytes()
+    vet = json.loads(blobs["vetting/vetting.json"].decode("utf-8"))
+    for name in _astrometry_files(vet):
+        if name in blobs or ".." in Path(name).parts:
+            continue
+        if name not in listing:
+            try:
+                folder_ok = all(not os.path.islink(stage.joinpath(*Path(name).parts[:i]))
+                                for i in range(1, len(Path(name).parts) + 1))
+                if not folder_ok or not (stage / name).is_file() or (stage / name).stat().st_size > 65536:
+                    continue
+            except OSError:
+                continue
+        data = (stage / name).read_bytes()
+        if len(data) <= 65536:
+            blobs[name] = data
+    for name, data in blobs.items():
+        target = local / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temp = target.with_name(f".{target.name}.tmp")
+        temp.write_bytes(data)
+        os.replace(temp, target)
+    return local
+
+
+def discover_targets(handbacks_dirs, *, peer_plans_dir: Path | None = None, progress=None,
+                     mirror_dir: Path | None = None) -> list[dict]:
     """Read compact T2 summaries from completed sweep and recovery capsules.
 
     Peer plans supply source metadata for a matching capsule ID. A plan alone
@@ -280,16 +321,21 @@ def discover_targets(handbacks_dirs, *, peer_plans_dir: Path | None = None, prog
             listing = _stage_listing(capsule, slug)
             if listing is None:
                 continue
-            record, record_sha = _read_hashed(stage / "sky_record.json")
+            record_bytes = (stage / "sky_record.json").read_bytes()
+            record, record_sha = json.loads(record_bytes.decode("utf-8")), hashlib.sha256(record_bytes).hexdigest()
             if record.get("status") != "completed":
                 continue
             position = next(iter(record.get("targets", [])), {})
-            vetting, vetting_sha = _read_hashed(stage / "vetting/vetting.json")
+            vetting_bytes = (stage / "vetting/vetting.json").read_bytes()
+            vetting, vetting_sha = json.loads(vetting_bytes.decode("utf-8")), hashlib.sha256(vetting_bytes).hexdigest()
             footprint = _discovery_footprint(record, vetting)
             footprint.update({"handback": hid, "slug": slug, "handback_sha256": digest,
                               "sky_record_sha256": record_sha, "vetting_sha256": vetting_sha})
-            source_path = stage / "SOURCE_ROW.json"
-            stage_source = _read(source_path, {}) if "SOURCE_ROW.json" in listing else {}
+            preread = {"sky_record.json": record_bytes, "vetting/vetting.json": vetting_bytes}
+            stage_source = {}
+            if "SOURCE_ROW.json" in listing:
+                preread["SOURCE_ROW.json"] = (stage / "SOURCE_ROW.json").read_bytes()
+                stage_source = json.loads(preread["SOURCE_ROW.json"].decode("utf-8"))
             lineage_row = lineage.get(slug, {})
             peer_row = peer.get(slug, {})
             source = {**peer_row, **lineage_row, **stage_source}
@@ -311,6 +357,7 @@ def discover_targets(handbacks_dirs, *, peer_plans_dir: Path | None = None, prog
                 "handback": hid, "stage": str(capsule_real / "targets" / slug / "T2"),
                 "packed_utc": handback.get("packed_utc") or handback.get("verified_utc"),
                 "handback_sha256": digest, "discovery_footprint": footprint,
+                "_listing": listing, "_preread": preread,
             })
 
     if progress:
@@ -331,7 +378,15 @@ def discover_targets(handbacks_dirs, *, peer_plans_dir: Path | None = None, prog
             prior["identity_slugs"].append(slug)
         prior["discovery_footprints"].append(target["discovery_footprint"])
         prior.pop("discovery_footprint", None)
-    return list(unique.values())
+    kept = list(unique.values())
+    for done, target in enumerate(kept, 1):
+        listing, preread = target.pop("_listing"), target.pop("_preread")
+        if mirror_dir is not None:
+            target["source_stage"] = target["stage"]
+            target["stage"] = str(_mirror_stage(Path(target["stage"]), listing, Path(mirror_dir), preread))
+            if progress and (done % 25 == 0 or done == len(kept)):
+                progress(f"Copied {done}/{len(kept)} T2 stage(s) to local disk.")
+    return kept
 
 
 def _astrometry_files(vet):
@@ -2868,7 +2923,8 @@ def run_batches(*, root: Path, handbacks_dirs, peer_plans_dir, spoc_db: Path, st
                     continue
                 if batch is None:
                     if inventory is None:
-                        discovered = discover_targets(handbacks_dirs, peer_plans_dir=peer_plans_dir, progress=notify)
+                        discovered = discover_targets(handbacks_dirs, peer_plans_dir=peer_plans_dir, progress=notify,
+                                                      mirror_dir=state_dir / "stage_mirror")
                         if not discovered:
                             break
                         catalog, receipt = fetch_exofop_tois(state_dir / "exofop_tois.csv",
