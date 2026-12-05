@@ -457,3 +457,12 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Rationale:** Check the three stage folders with one `lstat` each, list each stage folder once, resolve each capsule once, and read each JSON file once with its hash. Discovery now prints how many capsules it has read. The rule against symlinks under the capsule is unchanged.
 - **Predicted vs observed:** The first guess was a Gaia DR4 DataLink hang. A live request failed in about 15 s, and `py-spy` placed the stall in discovery. The DR4 call also received a 60 s cap because astroquery's DataLink request has no timeout.
 - **Provenance:** 2026-12-05, a Colab `MODE = "t2_triage"` run on main 16eefb1, `tests/test_t2_triage.py::test_discovery_lists_stage_folders_without_resolving_each_file`.
+
+### T2 triage inventory re-read every stage file from Drive after discovery
+
+- **Area:** data
+- **Problem cluster:** After the discovery fix, the Colab run printed `Discovered 258 T2 stage(s) in 114 handback capsule(s).` and then nothing more. Twenty-three minutes in, no worker had started.
+- **Root cause:** `build_inventory` read all four stage files again from the Drive mount. `_source_inputs` then read and hashed them a second time, ran `is_file`/`is_symlink` checks, and resolved the astrometry paths. Triage then read the files once more for each target. Every one of those calls was a slow Drive call, repeated for all 258 stages before the first batch.
+- **Rationale:** Discovery already reads the sky record, vetting record and source row. It now copies exactly the files triage reads (the four stage files, `SOURCE_ROW.json`, `event_census.json` and the declared astrometry JSON files of 64 KiB or less) byte for byte into `state_dir/stage_mirror/` on the VM, and points `target["stage"]` there. The Drive path stays in `source_stage`. Hashes and inputs are unchanged, and the Drive sync copies named files only, so the mirror stays local.
+- **Predicted vs observed:** The discovery fix removed the path-lookup cost but kept the repeated reads. Discovery progress lines appeared as predicted, and the next silent step was the inventory.
+- **Provenance:** 2026-12-05, Colab `MODE = "t2_triage"` on main a6b28aa, `tests/test_t2_triage.py::test_discovery_mirrors_stage_files_byte_for_byte_to_local_disk`.

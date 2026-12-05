@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## T2 Triage Local Stage Mirror: Inventory and Triage Read from VM Disk
+
+From→To: claude.impl → claude.review
+Done: The Colab triage went silent after discovery (258 stages in 114 capsules) because the inventory and triage re-read and re-hashed every stage file from Drive. Discovery now copies the files triage reads byte for byte into `state_dir/stage_mirror/` and points `target["stage"]` at that copy, with the Drive path kept in `source_stage`. It prints copy progress.
+Next: Merge, then re-run the notebook from the setup cell. Expect `Copied N/… T2 stage(s) to local disk.`, then worker lanes.
+Files: `src/cygnus/t2_triage.py`, `tests/test_t2_triage.py`, `LEARNINGS.md`, `WORKSTACK.md`.
+Verify: `pytest -q`, `git diff --check`, `uika session check`.
+Blockers: none.
+
 ## T2 Triage Discovery on Drive: One Listing per Stage, Progress Lines & DR4 Timeout
 
 From→To: claude.impl → claude.review
