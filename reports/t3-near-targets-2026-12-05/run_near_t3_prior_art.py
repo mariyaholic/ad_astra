@@ -71,7 +71,7 @@ def main(ledger_path: str, cache_dir: str, out_path: str) -> int:
             "catalogue_comparison": catalogue,
             "sg1": sg1, "sg1_identity": triage_sg1.event_identity(sg1),
         })
-    doc = {"schema": "cygnus.near_t3_prior_art/1", "generated_utc": now_utc(), "ledger": str(ledger_path),
+    doc = {"schema": "cygnus.near_t3_prior_art/1", "generated_utc": now_utc(), "ledger": Path(ledger_path).name,
            "max_unmet": MAX_UNMET, "targets": rows}
     Path(out_path).write_text(json.dumps(doc, indent=2, default=float) + "\n", encoding="utf-8")
     for row in rows:

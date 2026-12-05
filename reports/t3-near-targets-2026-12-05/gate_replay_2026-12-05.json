@@ -1,0 +1,2570 @@
+{
+ "export": "t2-p02-b02-2026-10-02-10deebcecc06",
+ "skipped_missing_inputs": {
+  "toi-2629-01": [
+   "period_aliases.json"
+  ],
+  "toi-3576-01": [
+   "period_aliases.json"
+  ],
+  "toi-4945-01": [
+   "period_aliases.json"
+  ],
+  "toi-6480-01": [
+   "period_aliases.json"
+  ]
+ },
+ "options": {
+  "run_prf": false,
+  "exhaustive": true,
+  "max_held_out_sectors": 2,
+  "top_inconclusive": 4,
+  "purge_scratch": true,
+  "use_hlsp": false,
+  "revet_discovery": true,
+  "use_tesscut": false,
+  "use_external_archives": true,
+  "rederive_gates": true,
+  "use_gaia_dr4": true
+ },
+ "tesscut_receipts": {
+  "toi-917-01": {
+   "state": "passed",
+   "archive": "MAST-TESScut",
+   "endpoint": "https://mast.stsci.edu/tesscut/api/v0.1/sector?ra=49.816476&dec=-59.400109",
+   "retrieved_utc": "2026-12-05T06:36:09Z",
+   "sha256": "fb3af8fff98c61440135459761cf75ffae04b2736cd06af0623f4cbdbedbf5f8",
+   "sectors": [
+    2,
+    3,
+    4,
+    29,
+    30,
+    69,
+    96,
+    97
+   ],
+   "sector_details": {
+    "2": {
+     "sector": 2,
+     "camera": "3",
+     "ccd": "4",
+     "sector_name": "tess-s0002-3-4"
+    },
+    "3": {
+     "sector": 3,
+     "camera": "3",
+     "ccd": "3",
+     "sector_name": "tess-s0003-3-3"
+    },
+    "4": {
+     "sector": 4,
+     "camera": "3",
+     "ccd": "3",
+     "sector_name": "tess-s0004-3-3"
+    },
+    "29": {
+     "sector": 29,
+     "camera": "3",
+     "ccd": "4",
+     "sector_name": "tess-s0029-3-4"
+    },
+    "30": {
+     "sector": 30,
+     "camera": "3",
+     "ccd": "3",
+     "sector_name": "tess-s0030-3-3"
+    },
+    "69": {
+     "sector": 69,
+     "camera": "3",
+     "ccd": "4",
+     "sector_name": "tess-s0069-3-4"
+    },
+    "96": {
+     "sector": 96,
+     "camera": "3",
+     "ccd": "4",
+     "sector_name": "tess-s0096-3-4"
+    },
+    "97": {
+     "sector": 97,
+     "camera": "3",
+     "ccd": "3",
+     "sector_name": "tess-s0097-3-3"
+    }
+   }
+  },
+  "toi-6614-01": {
+   "state": "passed",
+   "archive": "MAST-TESScut",
+   "endpoint": "https://mast.stsci.edu/tesscut/api/v0.1/sector?ra=81.700204&dec=-65.289713",
+   "retrieved_utc": "2026-12-05T06:36:10Z",
+   "sha256": "34e64b647d1c426b31df5091ddeb9d3cc8801f72f2073d7e2dc49fd8eb957186",
+   "sectors": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    39,
+    62,
+    63,
+    65,
+    66,
+    67,
+    68,
+    69,
+    87,
+    88,
+    89,
+    90,
+    93,
+    94,
+    95,
+    96,
+    97,
+    98
+   ],
+   "sector_details": {
+    "1": {
+     "sector": 1,
+     "camera": "4",
+     "ccd": "1",
+     "sector_name": "tess-s0001-4-1"
+    },
+    "2": {
+     "sector": 2,
+     "camera": "4",
+     "ccd": "1",
+     "sector_name": "tess-s0002-4-1"
+    },
+    "3": {
+     "sector": 3,
+     "camera": "4",
+     "ccd": "1",
+     "sector_name": "tess-s0003-4-1"
+    },
+    "4": {
+     "sector": 4,
+     "camera": "4",
+     "ccd": "2",
+     "sector_name": "tess-s0004-4-2"
+    },
+    "5": {
+     "sector": 5,
+     "camera": "4",
+     "ccd": "2",
+     "sector_name": "tess-s0005-4-2"
+    },
+    "6": {
+     "sector": 6,
+     "camera": "4",
+     "ccd": "2",
+     "sector_name": "tess-s0006-4-2"
+    },
+    "7": {
+     "sector": 7,
+     "camera": "4",
+     "ccd": "3",
+     "sector_name": "tess-s0007-4-3"
+    },
+    "8": {
+     "sector": 8,
+     "camera": "4",
+     "ccd": "3",
+     "sector_name": "tess-s0008-4-3"
+    },
+    "9": {
+     "sector": 9,
+     "camera": "4",
+     "ccd": "3",
+     "sector_name": "tess-s0009-4-3"
+    },
+    "10": {
+     "sector": 10,
+     "camera": "4",
+     "ccd": "4",
+     "sector_name": "tess-s0010-4-4"
+    },
+    "11": {
+     "sector": 11,
+     "camera": "4",
+     "ccd": "4",
+     "sector_name": "tess-s0011-4-4"
+    },
+    "12": {
+     "sector": 12,
+     "camera": "4",
+     "ccd": "4",
+     "sector_name": "tess-s0012-4-4"
+    },
+    "13": {
+     "sector": 13,
+     "camera": "4",
+     "ccd": "4",
+     "sector_name": "tess-s0013-4-4"
+    },
+    "27": {
+     "sector": 27,
+     "camera": "4",
+     "ccd": "1",
+     "sector_name": "tess-s0027-4-1"
+    },
+    "28": {
+     "sector": 28,
+     "camera": "4",
+     "ccd": "1",
+     "sector_name": "tess-s0028-4-1"
+    },
+    "29": {
+     "sector": 29,
+     "camera": "4",
+     "ccd": "1",
+     "sector_name": "tess-s0029-4-1"
+    },
+    "30": {
+     "sector": 30,
+     "camera": "4",
+     "ccd": "1",
+     "sector_name": "tess-s0030-4-1"
+    },
+    "31": {
+     "sector": 31,
+     "camera": "4",
+     "ccd": "2",
+     "sector_name": "tess-s0031-4-2"
+    },
+    "32": {
+     "sector": 32,
+     "camera": "4",
+     "ccd": "2",
+     "sector_name": "tess-s0032-4-2"
+    },
+    "33": {
+     "sector": 33,
+     "camera": "4",
+     "ccd": "2",
+     "sector_name": "tess-s0033-4-2"
+    },
+    "34": {
+     "sector": 34,
+     "camera": "4",
+     "ccd": "3",
+     "sector_name": "tess-s0034-4-3"
+    },
+    "35": {
+     "sector": 35,
+     "camera": "4",
+     "ccd": "3",
+     "sector_name": "tess-s0035-4-3"
+    },
+    "36": {
+     "sector": 36,
+     "camera": "4",
+     "ccd": "3",
+     "sector_name": "tess-s0036-4-3"
+    },
+    "37": {
+     "sector": 37,
+     "camera": "4",
+     "ccd": "4",
+     "sector_name": "tess-s0037-4-4"
+    },
+    "38": {
+     "sector": 38,
+     "camera": "4",
+     "ccd": "4",
+     "sector_name": "tess-s0038-4-4"
+    },
+    "39": {
+     "sector": 39,
+     "camera": "4",
+     "ccd": "4",
+     "sector_name": "tess-s0039-4-4"
+    },
+    "62": {
+     "sector": 62,
+     "camera": "4",
+     "ccd": "3",
+     "sector_name": "tess-s0062-4-3"
+    },
+    "63": {
+     "sector": 63,
+     "camera": "4",
+     "ccd": "3",
+     "sector_name": "tess-s0063-4-3"
+    },
+    "65": {
+     "sector": 65,
+     "camera": "4",
+     "ccd": "4",
+     "sector_name": "tess-s0065-4-4"
+    },
+    "66": {
+     "sector": 66,
+     "camera": "4",
+     "ccd": "1",
+     "sector_name": "tess-s0066-4-1"
+    },
+    "67": {
+     "sector": 67,
+     "camera": "4",
+     "ccd": "1",
+     "sector_name": "tess-s0067-4-1"
+    },
+    "68": {
+     "sector": 68,
+     "camera": "4",
+     "ccd": "1",
+     "sector_name": "tess-s0068-4-1"
+    },
+    "69": {
+     "sector": 69,
+     "camera": "4",
+     "ccd": "1",
+     "sector_name": "tess-s0069-4-1"
+    },
+    "87": {
+     "sector": 87,
+     "camera": "4",
+     "ccd": "2",
+     "sector_name": "tess-s0087-4-2"
+    },
+    "88": {
+     "sector": 88,
+     "camera": "4",
+     "ccd": "2",
+     "sector_name": "tess-s0088-4-2"
+    },
+    "89": {
+     "sector": 89,
+     "camera": "4",
+     "ccd": "3",
+     "sector_name": "tess-s0089-4-3"
+    },
+    "90": {
+     "sector": 90,
+     "camera": "4",
+     "ccd": "3",
+     "sector_name": "tess-s0090-4-3"
+    },
+    "93": {
+     "sector": 93,
+     "camera": "4",
+     "ccd": "1",
+     "sector_name": "tess-s0093-4-1"
+    },
+    "94": {
+     "sector": 94,
+     "camera": "4",
+     "ccd": "1",
+     "sector_name": "tess-s0094-4-1"
+    },
+    "95": {
+     "sector": 95,
+     "camera": "4",
+     "ccd": "1",
+     "sector_name": "tess-s0095-4-1"
+    },
+    "96": {
+     "sector": 96,
+     "camera": "4",
+     "ccd": "1",
+     "sector_name": "tess-s0096-4-1"
+    },
+    "97": {
+     "sector": 97,
+     "camera": "4",
+     "ccd": "2",
+     "sector_name": "tess-s0097-4-2"
+    },
+    "98": {
+     "sector": 98,
+     "camera": "4",
+     "ccd": "2",
+     "sector_name": "tess-s0098-4-2"
+    }
+   }
+  },
+  "toi-6609-01": {
+   "state": "passed",
+   "archive": "MAST-TESScut",
+   "endpoint": "https://mast.stsci.edu/tesscut/api/v0.1/sector?ra=217.985495&dec=-54.400652",
+   "retrieved_utc": "2026-12-05T06:36:10Z",
+   "sha256": "98a8652c2edfa5aa1f8f68d5dc31749a795cef0f32dc3dbd77c7853e4a358f55",
+   "sectors": [
+    11,
+    38,
+    65,
+    99,
+    101,
+    102
+   ],
+   "sector_details": {
+    "11": {
+     "sector": 11,
+     "camera": "2",
+     "ccd": "3",
+     "sector_name": "tess-s0011-2-3"
+    },
+    "38": {
+     "sector": 38,
+     "camera": "2",
+     "ccd": "3",
+     "sector_name": "tess-s0038-2-3"
+    },
+    "65": {
+     "sector": 65,
+     "camera": "2",
+     "ccd": "4",
+     "sector_name": "tess-s0065-2-4"
+    },
+    "99": {
+     "sector": 99,
+     "camera": "4",
+     "ccd": "4",
+     "sector_name": "tess-s0099-4-4"
+    },
+    "101": {
+     "sector": 101,
+     "camera": "2",
+     "ccd": "2",
+     "sector_name": "tess-s0101-2-2"
+    },
+    "102": {
+     "sector": 102,
+     "camera": "2",
+     "ccd": "4",
+     "sector_name": "tess-s0102-2-4"
+    }
+   }
+  },
+  "toi-6374-01": {
+   "state": "passed",
+   "archive": "MAST-TESScut",
+   "endpoint": "https://mast.stsci.edu/tesscut/api/v0.1/sector?ra=13.872298&dec=73.464164",
+   "retrieved_utc": "2026-12-05T06:36:11Z",
+   "sha256": "860bf7a0ac897b2c147b9ce4ef14fedbb96572338a602fd1f1e6767b036e9ba4",
+   "sectors": [
+    18,
+    19,
+    24,
+    25,
+    58,
+    59,
+    78,
+    79,
+    85,
+    86
+   ],
+   "sector_details": {
+    "18": {
+     "sector": 18,
+     "camera": "3",
+     "ccd": "2",
+     "sector_name": "tess-s0018-3-2"
+    },
+    "19": {
+     "sector": 19,
+     "camera": "3",
+     "ccd": "1",
+     "sector_name": "tess-s0019-3-1"
+    },
+    "24": {
+     "sector": 24,
+     "camera": "4",
+     "ccd": "1",
+     "sector_name": "tess-s0024-4-1"
+    },
+    "25": {
+     "sector": 25,
+     "camera": "4",
+     "ccd": "3",
+     "sector_name": "tess-s0025-4-3"
+    },
+    "58": {
+     "sector": 58,
+     "camera": "3",
+     "ccd": "2",
+     "sector_name": "tess-s0058-3-2"
+    },
+    "59": {
+     "sector": 59,
+     "camera": "3",
+     "ccd": "1",
+     "sector_name": "tess-s0059-3-1"
+    },
+    "78": {
+     "sector": 78,
+     "camera": "4",
+     "ccd": "4",
+     "sector_name": "tess-s0078-4-4"
+    },
+    "79": {
+     "sector": 79,
+     "camera": "4",
+     "ccd": "3",
+     "sector_name": "tess-s0079-4-3"
+    },
+    "85": {
+     "sector": 85,
+     "camera": "3",
+     "ccd": "2",
+     "sector_name": "tess-s0085-3-2"
+    },
+    "86": {
+     "sector": 86,
+     "camera": "3",
+     "ccd": "1",
+     "sector_name": "tess-s0086-3-1"
+    }
+   }
+  },
+  "toi-5937-01": {
+   "state": "passed",
+   "archive": "MAST-TESScut",
+   "endpoint": "https://mast.stsci.edu/tesscut/api/v0.1/sector?ra=287.542561&dec=42.667453",
+   "retrieved_utc": "2026-12-05T06:36:11Z",
+   "sha256": "267a352ba1cfe3be835c2b5c0df21cbd37f0429ed14f16cbd045dda70ae0420f",
+   "sectors": [
+    14,
+    40,
+    41,
+    53,
+    54,
+    55,
+    74,
+    75,
+    80,
+    81,
+    82
+   ],
+   "sector_details": {
+    "14": {
+     "sector": 14,
+     "camera": "2",
+     "ccd": "3",
+     "sector_name": "tess-s0014-2-3"
+    },
+    "40": {
+     "sector": 40,
+     "camera": "2",
+     "ccd": "4",
+     "sector_name": "tess-s0040-2-4"
+    },
+    "41": {
+     "sector": 41,
+     "camera": "2",
+     "ccd": "3",
+     "sector_name": "tess-s0041-2-3"
+    },
+    "53": {
+     "sector": 53,
+     "camera": "2",
+     "ccd": "4",
+     "sector_name": "tess-s0053-2-4"
+    },
+    "54": {
+     "sector": 54,
+     "camera": "3",
+     "ccd": "2",
+     "sector_name": "tess-s0054-3-2"
+    },
+    "55": {
+     "sector": 55,
+     "camera": "3",
+     "ccd": "4",
+     "sector_name": "tess-s0055-3-4"
+    },
+    "74": {
+     "sector": 74,
+     "camera": "4",
+     "ccd": "1",
+     "sector_name": "tess-s0074-4-1"
+    },
+    "75": {
+     "sector": 75,
+     "camera": "4",
+     "ccd": "2",
+     "sector_name": "tess-s0075-4-2"
+    },
+    "80": {
+     "sector": 80,
+     "camera": "3",
+     "ccd": "2",
+     "sector_name": "tess-s0080-3-2"
+    },
+    "81": {
+     "sector": 81,
+     "camera": "3",
+     "ccd": "1",
+     "sector_name": "tess-s0081-3-1"
+    },
+    "82": {
+     "sector": 82,
+     "camera": "3",
+     "ccd": "1",
+     "sector_name": "tess-s0082-3-1"
+    }
+   }
+  },
+  "toi-5699-01": {
+   "state": "passed",
+   "archive": "MAST-TESScut",
+   "endpoint": "https://mast.stsci.edu/tesscut/api/v0.1/sector?ra=251.226157&dec=31.21077",
+   "retrieved_utc": "2026-12-05T06:36:12Z",
+   "sha256": "4d6b0e3d7e2ec687d87feb26d10c8a30915792c1a1deac787f04cd986603282c",
+   "sectors": [
+    25,
+    51,
+    52,
+    78,
+    79
+   ],
+   "sector_details": {
+    "25": {
+     "sector": 25,
+     "camera": "1",
+     "ccd": "2",
+     "sector_name": "tess-s0025-1-2"
+    },
+    "51": {
+     "sector": 51,
+     "camera": "3",
+     "ccd": "2",
+     "sector_name": "tess-s0051-3-2"
+    },
+    "52": {
+     "sector": 52,
+     "camera": "1",
+     "ccd": "2",
+     "sector_name": "tess-s0052-1-2"
+    },
+    "78": {
+     "sector": 78,
+     "camera": "1",
+     "ccd": "1",
+     "sector_name": "tess-s0078-1-1"
+    },
+    "79": {
+     "sector": 79,
+     "camera": "1",
+     "ccd": "2",
+     "sector_name": "tess-s0079-1-2"
+    }
+   }
+  },
+  "toi-5615-01": {
+   "state": "passed",
+   "archive": "MAST-TESScut",
+   "endpoint": "https://mast.stsci.edu/tesscut/api/v0.1/sector?ra=252.934906&dec=80.123028",
+   "retrieved_utc": "2026-12-05T06:36:12Z",
+   "sha256": "7bea3e36fd22b514ff48dcb12e1133d65abc92d500d949c63e6a95ac9e276adb",
+   "sectors": [
+    14,
+    15,
+    18,
+    19,
+    20,
+    25,
+    26,
+    40,
+    41,
+    47,
+    48,
+    51,
+    52,
+    53,
+    55,
+    59,
+    60,
+    73,
+    74,
+    75,
+    78,
+    79,
+    81,
+    82,
+    86
+   ],
+   "sector_details": {
+    "14": {
+     "sector": 14,
+     "camera": "3",
+     "ccd": "3",
+     "sector_name": "tess-s0014-3-3"
+    },
+    "15": {
+     "sector": 15,
+     "camera": "3",
+     "ccd": "3",
+     "sector_name": "tess-s0015-3-3"
+    },
+    "18": {
+     "sector": 18,
+     "camera": "4",
+     "ccd": "2",
+     "sector_name": "tess-s0018-4-2"
+    },
+    "19": {
+     "sector": 19,
+     "camera": "3",
+     "ccd": "3",
+     "sector_name": "tess-s0019-3-3"
+    },
+    "20": {
+     "sector": 20,
+     "camera": "3",
+     "ccd": "4",
+     "sector_name": "tess-s0020-3-4"
+    },
+    "25": {
+     "sector": 25,
+     "camera": "3",
+     "ccd": "4",
+     "sector_name": "tess-s0025-3-4"
+    },
+    "26": {
+     "sector": 26,
+     "camera": "3",
+     "ccd": "4",
+     "sector_name": "tess-s0026-3-4"
+    },
+    "40": {
+     "sector": 40,
+     "camera": "3",
+     "ccd": "3",
+     "sector_name": "tess-s0040-3-3"
+    },
+    "41": {
+     "sector": 41,
+     "camera": "3",
+     "ccd": "3",
+     "sector_name": "tess-s0041-3-3"
+    },
+    "47": {
+     "sector": 47,
+     "camera": "3",
+     "ccd": "4",
+     "sector_name": "tess-s0047-3-4"
+    },
+    "48": {
+     "sector": 48,
+     "camera": "4",
+     "ccd": "1",
+     "sector_name": "tess-s0048-4-1"
+    },
+    "51": {
+     "sector": 51,
+     "camera": "4",
+     "ccd": "4",
+     "sector_name": "tess-s0051-4-4"
+    },
+    "52": {
+     "sector": 52,
+     "camera": "3",
+     "ccd": "4",
+     "sector_name": "tess-s0052-3-4"
+    },
+    "53": {
+     "sector": 53,
+     "camera": "3",
+     "ccd": "4",
+     "sector_name": "tess-s0053-3-4"
+    },
+    "55": {
+     "sector": 55,
+     "camera": "4",
+     "ccd": "3",
+     "sector_name": "tess-s0055-4-3"
+    },
+    "59": {
+     "sector": 59,
+     "camera": "3",
+     "ccd": "3",
+     "sector_name": "tess-s0059-3-3"
+    },
+    "60": {
+     "sector": 60,
+     "camera": "3",
+     "ccd": "3",
+     "sector_name": "tess-s0060-3-3"
+    },
+    "73": {
+     "sector": 73,
+     "camera": "3",
+     "ccd": "3",
+     "sector_name": "tess-s0073-3-3"
+    },
+    "74": {
+     "sector": 74,
+     "camera": "2",
+     "ccd": "2",
+     "sector_name": "tess-s0074-2-2"
+    },
+    "75": {
+     "sector": 75,
+     "camera": "2",
+     "ccd": "2",
+     "sector_name": "tess-s0075-2-2"
+    },
+    "78": {
+     "sector": 78,
+     "camera": "3",
+     "ccd": "4",
+     "sector_name": "tess-s0078-3-4"
+    },
+    "79": {
+     "sector": 79,
+     "camera": "3",
+     "ccd": "4",
+     "sector_name": "tess-s0079-3-4"
+    },
+    "81": {
+     "sector": 81,
+     "camera": "4",
+     "ccd": "3",
+     "sector_name": "tess-s0081-4-3"
+    },
+    "82": {
+     "sector": 82,
+     "camera": "4",
+     "ccd": "3",
+     "sector_name": "tess-s0082-4-3"
+    },
+    "86": {
+     "sector": 86,
+     "camera": "3",
+     "ccd": "3",
+     "sector_name": "tess-s0086-3-3"
+    }
+   }
+  },
+  "toi-5263-01": {
+   "state": "passed",
+   "archive": "MAST-TESScut",
+   "endpoint": "https://mast.stsci.edu/tesscut/api/v0.1/sector?ra=304.702586&dec=41.970517",
+   "retrieved_utc": "2026-12-05T06:36:13Z",
+   "sha256": "a29ae4022e3beacc909bc3f0e4fc07ba326fb3035a1058aa5c20f2ae7e4c6340",
+   "sectors": [
+    14,
+    15,
+    41,
+    55,
+    75,
+    81,
+    82
+   ],
+   "sector_details": {
+    "14": {
+     "sector": 14,
+     "camera": "1",
+     "ccd": "1",
+     "sector_name": "tess-s0014-1-1"
+    },
+    "15": {
+     "sector": 15,
+     "camera": "1",
+     "ccd": "2",
+     "sector_name": "tess-s0015-1-2"
+    },
+    "41": {
+     "sector": 41,
+     "camera": "1",
+     "ccd": "1",
+     "sector_name": "tess-s0041-1-1"
+    },
+    "55": {
+     "sector": 55,
+     "camera": "3",
+     "ccd": "1",
+     "sector_name": "tess-s0055-3-1"
+    },
+    "75": {
+     "sector": 75,
+     "camera": "4",
+     "ccd": "4",
+     "sector_name": "tess-s0075-4-4"
+    },
+    "81": {
+     "sector": 81,
+     "camera": "3",
+     "ccd": "2",
+     "sector_name": "tess-s0081-3-2"
+    },
+    "82": {
+     "sector": 82,
+     "camera": "3",
+     "ccd": "1",
+     "sector_name": "tess-s0082-3-1"
+    }
+   }
+  },
+  "toi-3533-01": {
+   "state": "passed",
+   "archive": "MAST-TESScut",
+   "endpoint": "https://mast.stsci.edu/tesscut/api/v0.1/sector?ra=308.562722&dec=35.395056",
+   "retrieved_utc": "2026-12-05T06:36:13Z",
+   "sha256": "9e343c0a5175e3a19f515f567392fa47ff4234aae612b9f3e3c6ab1b12efe1e8",
+   "sectors": [
+    14,
+    15,
+    41,
+    55,
+    75,
+    82
+   ],
+   "sector_details": {
+    "14": {
+     "sector": 14,
+     "camera": "1",
+     "ccd": "1",
+     "sector_name": "tess-s0014-1-1"
+    },
+    "15": {
+     "sector": 15,
+     "camera": "1",
+     "ccd": "2",
+     "sector_name": "tess-s0015-1-2"
+    },
+    "41": {
+     "sector": 41,
+     "camera": "1",
+     "ccd": "1",
+     "sector_name": "tess-s0041-1-1"
+    },
+    "55": {
+     "sector": 55,
+     "camera": "2",
+     "ccd": "2",
+     "sector_name": "tess-s0055-2-2"
+    },
+    "75": {
+     "sector": 75,
+     "camera": "4",
+     "ccd": "4",
+     "sector_name": "tess-s0075-4-4"
+    },
+    "82": {
+     "sector": 82,
+     "camera": "2",
+     "ccd": "2",
+     "sector_name": "tess-s0082-2-2"
+    }
+   }
+  },
+  "toi-3100-01": {
+   "state": "passed",
+   "archive": "MAST-TESScut",
+   "endpoint": "https://mast.stsci.edu/tesscut/api/v0.1/sector?ra=170.330028&dec=-44.30802",
+   "retrieved_utc": "2026-12-05T06:36:14Z",
+   "sha256": "a2abb9acc3f8f30690d35ff5d148f5b0807c07326ddf78dacaffe5b7a7a98364",
+   "sectors": [
+    10,
+    36,
+    37,
+    63,
+    90,
+    99,
+    100
+   ],
+   "sector_details": {
+    "10": {
+     "sector": 10,
+     "camera": "2",
+     "ccd": "1",
+     "sector_name": "tess-s0010-2-1"
+    },
+    "36": {
+     "sector": 36,
+     "camera": "2",
+     "ccd": "2",
+     "sector_name": "tess-s0036-2-2"
+    },
+    "37": {
+     "sector": 37,
+     "camera": "2",
+     "ccd": "1",
+     "sector_name": "tess-s0037-2-1"
+    },
+    "63": {
+     "sector": 63,
+     "camera": "2",
+     "ccd": "2",
+     "sector_name": "tess-s0063-2-2"
+    },
+    "90": {
+     "sector": 90,
+     "camera": "2",
+     "ccd": "2",
+     "sector_name": "tess-s0090-2-2"
+    },
+    "99": {
+     "sector": 99,
+     "camera": "3",
+     "ccd": "1",
+     "sector_name": "tess-s0099-3-1"
+    },
+    "100": {
+     "sector": 100,
+     "camera": "2",
+     "ccd": "1",
+     "sector_name": "tess-s0100-2-1"
+    }
+   }
+  },
+  "toi-2995-01": {
+   "state": "passed",
+   "archive": "MAST-TESScut",
+   "endpoint": "https://mast.stsci.edu/tesscut/api/v0.1/sector?ra=150.061473&dec=-44.016324",
+   "retrieved_utc": "2026-12-05T06:36:14Z",
+   "sha256": "76cffbd2169e37208f707902d0c5d4f8c7503223bc8240556c69886107f540ae",
+   "sectors": [
+    9,
+    36,
+    62,
+    63,
+    89,
+    90,
+    99,
+    110
+   ],
+   "sector_details": {
+    "9": {
+     "sector": 9,
+     "camera": "2",
+     "ccd": "2",
+     "sector_name": "tess-s0009-2-2"
+    },
+    "36": {
+     "sector": 36,
+     "camera": "2",
+     "ccd": "1",
+     "sector_name": "tess-s0036-2-1"
+    },
+    "62": {
+     "sector": 62,
+     "camera": "2",
+     "ccd": "2",
+     "sector_name": "tess-s0062-2-2"
+    },
+    "63": {
+     "sector": 63,
+     "camera": "2",
+     "ccd": "1",
+     "sector_name": "tess-s0063-2-1"
+    },
+    "89": {
+     "sector": 89,
+     "camera": "2",
+     "ccd": "2",
+     "sector_name": "tess-s0089-2-2"
+    },
+    "90": {
+     "sector": 90,
+     "camera": "2",
+     "ccd": "1",
+     "sector_name": "tess-s0090-2-1"
+    },
+    "99": {
+     "sector": 99,
+     "camera": "2",
+     "ccd": "1",
+     "sector_name": "tess-s0099-2-1"
+    },
+    "110": {
+     "sector": 110,
+     "camera": "4",
+     "ccd": "3",
+     "sector_name": "tess-s0110-4-3"
+    }
+   }
+  },
+  "toi-2952-01": {
+   "state": "passed",
+   "archive": "MAST-TESScut",
+   "endpoint": "https://mast.stsci.edu/tesscut/api/v0.1/sector?ra=134.192664&dec=-68.510453",
+   "retrieved_utc": "2026-12-05T06:36:15Z",
+   "sha256": "d0d9e37f0f903438f202a49783eeee25e1b21355054a39fc5d80832bf98c607d",
+   "sectors": [
+    9,
+    10,
+    11,
+    36,
+    37,
+    38,
+    62,
+    63,
+    64,
+    65,
+    69,
+    89,
+    90
+   ],
+   "sector_details": {
+    "9": {
+     "sector": 9,
+     "camera": "3",
+     "ccd": "4",
+     "sector_name": "tess-s0009-3-4"
+    },
+    "10": {
+     "sector": 10,
+     "camera": "3",
+     "ccd": "4",
+     "sector_name": "tess-s0010-3-4"
+    },
+    "11": {
+     "sector": 11,
+     "camera": "3",
+     "ccd": "3",
+     "sector_name": "tess-s0011-3-3"
+    },
+    "36": {
+     "sector": 36,
+     "camera": "3",
+     "ccd": "4",
+     "sector_name": "tess-s0036-3-4"
+    },
+    "37": {
+     "sector": 37,
+     "camera": "3",
+     "ccd": "4",
+     "sector_name": "tess-s0037-3-4"
+    },
+    "38": {
+     "sector": 38,
+     "camera": "3",
+     "ccd": "3",
+     "sector_name": "tess-s0038-3-3"
+    },
+    "62": {
+     "sector": 62,
+     "camera": "3",
+     "ccd": "4",
+     "sector_name": "tess-s0062-3-4"
+    },
+    "63": {
+     "sector": 63,
+     "camera": "3",
+     "ccd": "4",
+     "sector_name": "tess-s0063-3-4"
+    },
+    "64": {
+     "sector": 64,
+     "camera": "3",
+     "ccd": "3",
+     "sector_name": "tess-s0064-3-3"
+    },
+    "65": {
+     "sector": 65,
+     "camera": "3",
+     "ccd": "3",
+     "sector_name": "tess-s0065-3-3"
+    },
+    "69": {
+     "sector": 69,
+     "camera": "4",
+     "ccd": "3",
+     "sector_name": "tess-s0069-4-3"
+    },
+    "89": {
+     "sector": 89,
+     "camera": "3",
+     "ccd": "4",
+     "sector_name": "tess-s0089-3-4"
+    },
+    "90": {
+     "sector": 90,
+     "camera": "3",
+     "ccd": "4",
+     "sector_name": "tess-s0090-3-4"
+    }
+   }
+  },
+  "toi-1938-01": {
+   "state": "passed",
+   "archive": "MAST-TESScut",
+   "endpoint": "https://mast.stsci.edu/tesscut/api/v0.1/sector?ra=219.389377&dec=-42.0294",
+   "retrieved_utc": "2026-12-05T06:36:15Z",
+   "sha256": "fa96693949c8484c483bd4e427fef434dff0d05b0d4b7fce653de69b3aaca1c1",
+   "sectors": [
+    11,
+    38,
+    65,
+    102,
+    103
+   ],
+   "sector_details": {
+    "11": {
+     "sector": 11,
+     "camera": "1",
+     "ccd": "2",
+     "sector_name": "tess-s0011-1-2"
+    },
+    "38": {
+     "sector": 38,
+     "camera": "1",
+     "ccd": "1",
+     "sector_name": "tess-s0038-1-1"
+    },
+    "65": {
+     "sector": 65,
+     "camera": "1",
+     "ccd": "1",
+     "sector_name": "tess-s0065-1-1"
+    },
+    "102": {
+     "sector": 102,
+     "camera": "1",
+     "ccd": "2",
+     "sector_name": "tess-s0102-1-2"
+    },
+    "103": {
+     "sector": 103,
+     "camera": "1",
+     "ccd": "4",
+     "sector_name": "tess-s0103-1-4"
+    }
+   }
+  }
+ },
+ "targets": [
+  {
+   "name": "TOI-1938.01",
+   "tic": 128449971,
+   "tier": "T2",
+   "disposition": "t2_held_inconclusive",
+   "unmet_before": [
+    "admissible_discovery_bucket",
+    "crowding",
+    "discovery_artifact_guards",
+    "guarded_independent_repeat",
+    "injection_recovery",
+    "localization",
+    "one_preselected_alias",
+    "reviewed_event_time_prior_art"
+   ],
+   "gate_conflicts": {
+    "clean_discovery_null": "screen null passed; triage covered null has 42/200 trial exceedances"
+   },
+   "unmet_after": [
+    "admissible_discovery_bucket",
+    "clean_discovery_null",
+    "injection_recovery",
+    "reviewed_event_time_prior_art",
+    "localization",
+    "crowding",
+    "one_preselected_alias",
+    "guarded_independent_repeat"
+   ],
+   "lifted": [
+    "discovery_artifact_guards"
+   ],
+   "gate_sources": {
+    "discovery_artifact_guards": "triage gap-edge, SAP/PDCSAP and scattered-light guard"
+   },
+   "gaia_dr4_state": "inconclusive",
+   "crowding_census": "32 Gaia source(s) within 52.5 arcsec; 8 could produce 1,245 ppm (delta G <= 7.26)",
+   "time_review": "screen event-time review is inconclusive",
+   "followup_null": "42/200 trial exceedances over 109 distinct covered windows; 34/50 injections recovered. Finite local null, not a search-wide false-alarm probability.",
+   "errors": []
+  },
+  {
+   "name": "TOI-6614.01",
+   "tic": 149179763,
+   "tier": "T2",
+   "disposition": "t2_held_inconclusive",
+   "unmet_before": [
+    "admissible_discovery_bucket",
+    "crowding",
+    "discovery_artifact_guards",
+    "guarded_independent_repeat",
+    "localization",
+    "one_preselected_alias",
+    "reviewed_event_time_prior_art"
+   ],
+   "gate_conflicts": {},
+   "unmet_after": [
+    "admissible_discovery_bucket",
+    "discovery_artifact_guards",
+    "localization",
+    "crowding",
+    "one_preselected_alias",
+    "guarded_independent_repeat"
+   ],
+   "lifted": [
+    "reviewed_event_time_prior_art"
+   ],
+   "gate_sources": {
+    "reviewed_event_time_prior_art": "triage exact-TIC, external-ephemeris and repeat-window review"
+   },
+   "gaia_dr4_state": null,
+   "crowding_census": "Gaia census identity or row-count check failed; see gaia_dr3.receipt.json.",
+   "time_review": "Screen found no 1-d overlap; triage exact-TIC, external-ephemeris and repeat-window reviews passed. Individual published transit times outside these sources remain unchecked.",
+   "followup_null": "No completed covered null/injection receipt.",
+   "errors": []
+  },
+  {
+   "name": "TOI-5937.01",
+   "tic": 158552665,
+   "tier": "T2",
+   "disposition": "t2_held_inconclusive",
+   "unmet_before": [
+    "admissible_discovery_bucket",
+    "clean_discovery_null",
+    "crowding",
+    "discovery_artifact_guards",
+    "guarded_independent_repeat",
+    "injection_recovery",
+    "localization",
+    "one_preselected_alias",
+    "reviewed_event_time_prior_art"
+   ],
+   "gate_conflicts": {},
+   "unmet_after": [
+    "admissible_discovery_bucket",
+    "clean_discovery_null",
+    "injection_recovery",
+    "discovery_artifact_guards",
+    "localization",
+    "crowding",
+    "one_preselected_alias",
+    "guarded_independent_repeat"
+   ],
+   "lifted": [
+    "reviewed_event_time_prior_art"
+   ],
+   "gate_sources": {
+    "reviewed_event_time_prior_art": "triage exact-TIC, external-ephemeris and repeat-window review"
+   },
+   "gaia_dr4_state": null,
+   "crowding_census": "17 Gaia source(s) within 52.5 arcsec; 8 could produce 5,429 ppm (delta G <= 5.66)",
+   "time_review": "Screen found no 1-d overlap; triage exact-TIC, external-ephemeris and repeat-window reviews passed. Individual published transit times outside these sources remain unchecked.",
+   "followup_null": "3/200 trial exceedances over 184 distinct covered windows; 40/50 injections recovered. Finite local null, not a search-wide false-alarm probability.",
+   "errors": []
+  },
+  {
+   "name": "TOI-3100.01",
+   "tic": 162620529,
+   "tier": "T2",
+   "disposition": "t2_held_inconclusive",
+   "unmet_before": [
+    "admissible_discovery_bucket",
+    "clean_discovery_null",
+    "crowding",
+    "discovery_artifact_guards",
+    "guarded_independent_repeat",
+    "injection_recovery",
+    "localization",
+    "one_preselected_alias",
+    "reviewed_event_time_prior_art"
+   ],
+   "gate_conflicts": {},
+   "unmet_after": [
+    "admissible_discovery_bucket",
+    "clean_discovery_null",
+    "injection_recovery",
+    "discovery_artifact_guards",
+    "localization",
+    "crowding",
+    "one_preselected_alias",
+    "guarded_independent_repeat"
+   ],
+   "lifted": [
+    "reviewed_event_time_prior_art"
+   ],
+   "gate_sources": {
+    "reviewed_event_time_prior_art": "triage exact-TIC, external-ephemeris and repeat-window review"
+   },
+   "gaia_dr4_state": null,
+   "crowding_census": "17 Gaia source(s) within 52.5 arcsec; 17 could produce 681 ppm (delta G <= 7.92)",
+   "time_review": "Screen found no 1-d overlap; triage exact-TIC, external-ephemeris and repeat-window reviews passed. Individual published transit times outside these sources remain unchecked.",
+   "followup_null": "68/200 trial exceedances over 296 distinct covered windows; 7/50 injections recovered. Finite local null, not a search-wide false-alarm probability.",
+   "errors": []
+  },
+  {
+   "name": "TOI-917.01",
+   "tic": 207237016,
+   "tier": "T2",
+   "disposition": "t2_held_inconclusive",
+   "unmet_before": [
+    "admissible_discovery_bucket",
+    "clean_discovery_null",
+    "crowding",
+    "discovery_artifact_guards",
+    "guarded_independent_repeat",
+    "injection_recovery",
+    "localization",
+    "one_preselected_alias",
+    "reviewed_event_time_prior_art"
+   ],
+   "gate_conflicts": {},
+   "unmet_after": [
+    "admissible_discovery_bucket",
+    "clean_discovery_null",
+    "injection_recovery",
+    "reviewed_event_time_prior_art",
+    "discovery_artifact_guards",
+    "localization",
+    "crowding",
+    "one_preselected_alias",
+    "guarded_independent_repeat"
+   ],
+   "lifted": [],
+   "gate_sources": {},
+   "gaia_dr4_state": null,
+   "crowding_census": null,
+   "time_review": "exact-TIC timing is not_tested",
+   "followup_null": "No completed covered null/injection receipt.",
+   "errors": []
+  },
+  {
+   "name": "TOI-5699.01",
+   "tic": 224328450,
+   "tier": "T2",
+   "disposition": "t2_held_inconclusive",
+   "unmet_before": [
+    "admissible_discovery_bucket",
+    "clean_discovery_null",
+    "crowding",
+    "discovery_artifact_guards",
+    "guarded_independent_repeat",
+    "injection_recovery",
+    "localization",
+    "one_preselected_alias",
+    "reviewed_event_time_prior_art"
+   ],
+   "gate_conflicts": {},
+   "unmet_after": [
+    "admissible_discovery_bucket",
+    "clean_discovery_null",
+    "reviewed_event_time_prior_art",
+    "discovery_artifact_guards",
+    "localization",
+    "one_preselected_alias",
+    "guarded_independent_repeat"
+   ],
+   "lifted": [
+    "crowding",
+    "injection_recovery"
+   ],
+   "gate_sources": {
+    "injection_recovery": "triage covered discovery follow-up",
+    "crowding": "triage Gaia census at the event depth"
+   },
+   "gaia_dr4_state": null,
+   "crowding_census": "4 Gaia source(s) within 52.5 arcsec; 0 could produce 810 ppm (delta G <= 7.73)",
+   "time_review": "1 external ephemeris comparison(s) overlap or cannot be propagated to the selected event",
+   "followup_null": "4/200 trial exceedances over 64 distinct covered windows; 48/50 injections recovered. Finite local null, not a search-wide false-alarm probability.",
+   "errors": []
+  },
+  {
+   "name": "TOI-5615.01",
+   "tic": 235711993,
+   "tier": "T2",
+   "disposition": "t2_held_inconclusive",
+   "unmet_before": [
+    "admissible_discovery_bucket",
+    "clean_discovery_null",
+    "crowding",
+    "discovery_artifact_guards",
+    "guarded_independent_repeat",
+    "injection_recovery",
+    "localization",
+    "one_preselected_alias",
+    "reviewed_event_time_prior_art"
+   ],
+   "gate_conflicts": {},
+   "unmet_after": [
+    "admissible_discovery_bucket",
+    "injection_recovery",
+    "discovery_artifact_guards",
+    "localization",
+    "crowding",
+    "one_preselected_alias",
+    "guarded_independent_repeat"
+   ],
+   "lifted": [
+    "clean_discovery_null",
+    "reviewed_event_time_prior_art"
+   ],
+   "gate_sources": {
+    "reviewed_event_time_prior_art": "triage exact-TIC, external-ephemeris and repeat-window review",
+    "clean_discovery_null": "triage covered discovery follow-up"
+   },
+   "gaia_dr4_state": "inconclusive",
+   "crowding_census": "6 Gaia source(s) within 52.5 arcsec; 4 could produce 4,199 ppm (delta G <= 5.94)",
+   "time_review": "Screen found no 1-d overlap; triage exact-TIC, external-ephemeris and repeat-window reviews passed. Individual published transit times outside these sources remain unchecked.",
+   "followup_null": "0/200 trial exceedances over 252 distinct covered windows; 43/50 injections recovered. Finite local null, not a search-wide false-alarm probability.",
+   "errors": []
+  },
+  {
+   "name": "TOI-5263.01",
+   "tic": 275527293,
+   "tier": "T2",
+   "disposition": "t2_held_inconclusive",
+   "unmet_before": [
+    "admissible_discovery_bucket",
+    "clean_discovery_null",
+    "crowding",
+    "discovery_artifact_guards",
+    "guarded_independent_repeat",
+    "injection_recovery",
+    "localization",
+    "one_preselected_alias",
+    "reviewed_event_time_prior_art"
+   ],
+   "gate_conflicts": {},
+   "unmet_after": [
+    "admissible_discovery_bucket",
+    "clean_discovery_null",
+    "injection_recovery",
+    "localization",
+    "crowding",
+    "one_preselected_alias",
+    "guarded_independent_repeat"
+   ],
+   "lifted": [
+    "discovery_artifact_guards",
+    "reviewed_event_time_prior_art"
+   ],
+   "gate_sources": {
+    "reviewed_event_time_prior_art": "triage exact-TIC, external-ephemeris and repeat-window review",
+    "discovery_artifact_guards": "triage gap-edge, SAP/PDCSAP and scattered-light guard"
+   },
+   "gaia_dr4_state": "not_tested",
+   "crowding_census": "Gaia census identity or row-count check failed; see gaia_dr3.receipt.json.",
+   "time_review": "Screen found no 1-d overlap; triage exact-TIC, external-ephemeris and repeat-window reviews passed. Individual published transit times outside these sources remain unchecked.",
+   "followup_null": "80/200 trial exceedances over 117 distinct covered windows; 25/50 injections recovered. Finite local null, not a search-wide false-alarm probability.",
+   "errors": []
+  },
+  {
+   "name": "TOI-6609.01",
+   "tic": 291668351,
+   "tier": "T2",
+   "disposition": "t2_held_inconclusive",
+   "unmet_before": [
+    "admissible_discovery_bucket",
+    "clean_discovery_null",
+    "crowding",
+    "discovery_artifact_guards",
+    "guarded_independent_repeat",
+    "injection_recovery",
+    "localization",
+    "one_preselected_alias",
+    "reviewed_event_time_prior_art"
+   ],
+   "gate_conflicts": {
+    "check:background": "screen passed; triage measurement on the discovery light curve failed"
+   },
+   "unmet_after": [
+    "admissible_discovery_bucket",
+    "clean_discovery_null",
+    "localization",
+    "crowding",
+    "one_preselected_alias",
+    "guarded_independent_repeat"
+   ],
+   "lifted": [
+    "discovery_artifact_guards",
+    "injection_recovery",
+    "reviewed_event_time_prior_art"
+   ],
+   "gate_sources": {
+    "reviewed_event_time_prior_art": "triage exact-TIC, external-ephemeris and repeat-window review",
+    "discovery_artifact_guards": "triage gap-edge, SAP/PDCSAP and scattered-light guard",
+    "injection_recovery": "triage covered discovery follow-up"
+   },
+   "gaia_dr4_state": null,
+   "crowding_census": "Gaia census identity or row-count check failed; see gaia_dr3.receipt.json.",
+   "time_review": "Screen found no 1-d overlap; triage exact-TIC, external-ephemeris and repeat-window reviews passed. Individual published transit times outside these sources remain unchecked.",
+   "followup_null": "8/200 trial exceedances over 51 distinct covered windows; 45/50 injections recovered. Finite local null, not a search-wide false-alarm probability.",
+   "errors": []
+  },
+  {
+   "name": "TOI-2952.01",
+   "tic": 302527524,
+   "tier": "T2",
+   "disposition": "t2_held_inconclusive",
+   "unmet_before": [
+    "admissible_discovery_bucket",
+    "clean_discovery_null",
+    "crowding",
+    "discovery_artifact_guards",
+    "guarded_independent_repeat",
+    "injection_recovery",
+    "localization",
+    "one_preselected_alias",
+    "reviewed_event_time_prior_art"
+   ],
+   "gate_conflicts": {},
+   "unmet_after": [
+    "admissible_discovery_bucket",
+    "clean_discovery_null",
+    "injection_recovery",
+    "discovery_artifact_guards",
+    "localization",
+    "crowding",
+    "one_preselected_alias",
+    "guarded_independent_repeat"
+   ],
+   "lifted": [
+    "reviewed_event_time_prior_art"
+   ],
+   "gate_sources": {
+    "reviewed_event_time_prior_art": "triage exact-TIC, external-ephemeris and repeat-window review"
+   },
+   "gaia_dr4_state": null,
+   "crowding_census": "30 Gaia source(s) within 52.5 arcsec; 22 could produce 1,613 ppm (delta G <= 6.98)",
+   "time_review": "Screen found no 1-d overlap; triage exact-TIC, external-ephemeris and repeat-window reviews passed. Individual published transit times outside these sources remain unchecked.",
+   "followup_null": "9/200 trial exceedances over 172 distinct covered windows; 30/50 injections recovered. Finite local null, not a search-wide false-alarm probability.",
+   "errors": []
+  },
+  {
+   "name": "TOI-3533.01",
+   "tic": 313408643,
+   "tier": "T2",
+   "disposition": "t2_held_inconclusive",
+   "unmet_before": [
+    "admissible_discovery_bucket",
+    "clean_discovery_null",
+    "crowding",
+    "discovery_artifact_guards",
+    "guarded_independent_repeat",
+    "injection_recovery",
+    "localization",
+    "one_preselected_alias",
+    "reviewed_event_time_prior_art"
+   ],
+   "gate_conflicts": {},
+   "unmet_after": [
+    "admissible_discovery_bucket",
+    "reviewed_event_time_prior_art",
+    "discovery_artifact_guards",
+    "localization",
+    "crowding",
+    "one_preselected_alias",
+    "guarded_independent_repeat"
+   ],
+   "lifted": [
+    "clean_discovery_null",
+    "injection_recovery"
+   ],
+   "gate_sources": {
+    "clean_discovery_null": "triage covered discovery follow-up",
+    "injection_recovery": "triage covered discovery follow-up"
+   },
+   "gaia_dr4_state": null,
+   "crowding_census": "Gaia census identity or row-count check failed; see gaia_dr3.receipt.json.",
+   "time_review": "screen event-time review is inconclusive",
+   "followup_null": "0/200 trial exceedances over 243 distinct covered windows; 50/50 injections recovered. Finite local null, not a search-wide false-alarm probability.",
+   "errors": []
+  },
+  {
+   "name": "TOI-2995.01",
+   "tic": 36381058,
+   "tier": "T2",
+   "disposition": "t2_held_inconclusive",
+   "unmet_before": [
+    "admissible_discovery_bucket",
+    "clean_discovery_null",
+    "crowding",
+    "discovery_artifact_guards",
+    "guarded_independent_repeat",
+    "injection_recovery",
+    "localization",
+    "one_preselected_alias",
+    "reviewed_event_time_prior_art"
+   ],
+   "gate_conflicts": {},
+   "unmet_after": [
+    "admissible_discovery_bucket",
+    "clean_discovery_null",
+    "injection_recovery",
+    "reviewed_event_time_prior_art",
+    "discovery_artifact_guards",
+    "localization",
+    "crowding",
+    "one_preselected_alias",
+    "guarded_independent_repeat"
+   ],
+   "lifted": [],
+   "gate_sources": {},
+   "gaia_dr4_state": "not_tested",
+   "crowding_census": "Gaia census identity or row-count check failed; see gaia_dr3.receipt.json.",
+   "time_review": "screen event-time review is inconclusive; exact-TIC timing is inconclusive; SG1 refit cannot separate the event from TOI 2995.01",
+   "followup_null": "2/200 trial exceedances over 425 distinct covered windows; 26/50 injections recovered. Finite local null, not a search-wide false-alarm probability.",
+   "errors": []
+  },
+  {
+   "name": "TOI-6374.01",
+   "tic": 468501184,
+   "tier": "T2",
+   "disposition": "t2_held_inconclusive",
+   "unmet_before": [
+    "admissible_discovery_bucket",
+    "clean_discovery_null",
+    "crowding",
+    "discovery_artifact_guards",
+    "guarded_independent_repeat",
+    "injection_recovery",
+    "localization",
+    "one_preselected_alias",
+    "reviewed_event_time_prior_art"
+   ],
+   "gate_conflicts": {},
+   "unmet_after": [
+    "admissible_discovery_bucket",
+    "clean_discovery_null",
+    "injection_recovery",
+    "reviewed_event_time_prior_art",
+    "discovery_artifact_guards",
+    "localization",
+    "crowding",
+    "one_preselected_alias",
+    "guarded_independent_repeat"
+   ],
+   "lifted": [],
+   "gate_sources": {},
+   "gaia_dr4_state": null,
+   "crowding_census": null,
+   "time_review": "exact-TIC timing is not_tested",
+   "followup_null": "No completed covered null/injection receipt.",
+   "errors": []
+  }
+ ],
+ "fleet_before": {
+  "targets": 13,
+  "unmet_by_gate": {
+   "admissible_discovery_bucket": 13,
+   "crowding": 13,
+   "discovery_artifact_guards": 13,
+   "guarded_independent_repeat": 13,
+   "injection_recovery": 12,
+   "localization": 13,
+   "one_preselected_alias": 13,
+   "reviewed_event_time_prior_art": 13,
+   "clean_discovery_null": 11
+  },
+  "targets_by_lift_class": {
+   "archive": 13,
+   "method": 13,
+   "logic": 13
+  },
+  "archive_only_targets": 0,
+  "nearest_to_t3": [
+   {
+    "name": "TOI-6614.01",
+    "unmet": [
+     "admissible_discovery_bucket",
+     "crowding",
+     "discovery_artifact_guards",
+     "guarded_independent_repeat",
+     "localization",
+     "one_preselected_alias",
+     "reviewed_event_time_prior_art"
+    ]
+   },
+   {
+    "name": "TOI-1938.01",
+    "unmet": [
+     "admissible_discovery_bucket",
+     "crowding",
+     "discovery_artifact_guards",
+     "guarded_independent_repeat",
+     "injection_recovery",
+     "localization",
+     "one_preselected_alias",
+     "reviewed_event_time_prior_art"
+    ]
+   },
+   {
+    "name": "TOI-2952.01",
+    "unmet": [
+     "admissible_discovery_bucket",
+     "clean_discovery_null",
+     "crowding",
+     "discovery_artifact_guards",
+     "guarded_independent_repeat",
+     "injection_recovery",
+     "localization",
+     "one_preselected_alias",
+     "reviewed_event_time_prior_art"
+    ]
+   },
+   {
+    "name": "TOI-2995.01",
+    "unmet": [
+     "admissible_discovery_bucket",
+     "clean_discovery_null",
+     "crowding",
+     "discovery_artifact_guards",
+     "guarded_independent_repeat",
+     "injection_recovery",
+     "localization",
+     "one_preselected_alias",
+     "reviewed_event_time_prior_art"
+    ]
+   },
+   {
+    "name": "TOI-3100.01",
+    "unmet": [
+     "admissible_discovery_bucket",
+     "clean_discovery_null",
+     "crowding",
+     "discovery_artifact_guards",
+     "guarded_independent_repeat",
+     "injection_recovery",
+     "localization",
+     "one_preselected_alias",
+     "reviewed_event_time_prior_art"
+    ]
+   },
+   {
+    "name": "TOI-3533.01",
+    "unmet": [
+     "admissible_discovery_bucket",
+     "clean_discovery_null",
+     "crowding",
+     "discovery_artifact_guards",
+     "guarded_independent_repeat",
+     "injection_recovery",
+     "localization",
+     "one_preselected_alias",
+     "reviewed_event_time_prior_art"
+    ]
+   },
+   {
+    "name": "TOI-5263.01",
+    "unmet": [
+     "admissible_discovery_bucket",
+     "clean_discovery_null",
+     "crowding",
+     "discovery_artifact_guards",
+     "guarded_independent_repeat",
+     "injection_recovery",
+     "localization",
+     "one_preselected_alias",
+     "reviewed_event_time_prior_art"
+    ]
+   },
+   {
+    "name": "TOI-5615.01",
+    "unmet": [
+     "admissible_discovery_bucket",
+     "clean_discovery_null",
+     "crowding",
+     "discovery_artifact_guards",
+     "guarded_independent_repeat",
+     "injection_recovery",
+     "localization",
+     "one_preselected_alias",
+     "reviewed_event_time_prior_art"
+    ]
+   },
+   {
+    "name": "TOI-5699.01",
+    "unmet": [
+     "admissible_discovery_bucket",
+     "clean_discovery_null",
+     "crowding",
+     "discovery_artifact_guards",
+     "guarded_independent_repeat",
+     "injection_recovery",
+     "localization",
+     "one_preselected_alias",
+     "reviewed_event_time_prior_art"
+    ]
+   },
+   {
+    "name": "TOI-5937.01",
+    "unmet": [
+     "admissible_discovery_bucket",
+     "clean_discovery_null",
+     "crowding",
+     "discovery_artifact_guards",
+     "guarded_independent_repeat",
+     "injection_recovery",
+     "localization",
+     "one_preselected_alias",
+     "reviewed_event_time_prior_art"
+    ]
+   }
+  ]
+ },
+ "fleet_after": {
+  "targets": 13,
+  "unmet_by_gate": {
+   "admissible_discovery_bucket": 13,
+   "clean_discovery_null": 10,
+   "injection_recovery": 9,
+   "reviewed_event_time_prior_art": 6,
+   "localization": 13,
+   "crowding": 12,
+   "one_preselected_alias": 13,
+   "guarded_independent_repeat": 13,
+   "discovery_artifact_guards": 10
+  },
+  "targets_by_lift_class": {
+   "archive": 13,
+   "method": 13,
+   "logic": 6
+  },
+  "archive_only_targets": 0,
+  "nearest_to_t3": [
+   {
+    "name": "TOI-6609.01",
+    "unmet": [
+     "admissible_discovery_bucket",
+     "clean_discovery_null",
+     "crowding",
+     "guarded_independent_repeat",
+     "localization",
+     "one_preselected_alias"
+    ]
+   },
+   {
+    "name": "TOI-6614.01",
+    "unmet": [
+     "admissible_discovery_bucket",
+     "crowding",
+     "discovery_artifact_guards",
+     "guarded_independent_repeat",
+     "localization",
+     "one_preselected_alias"
+    ]
+   },
+   {
+    "name": "TOI-3533.01",
+    "unmet": [
+     "admissible_discovery_bucket",
+     "crowding",
+     "discovery_artifact_guards",
+     "guarded_independent_repeat",
+     "localization",
+     "one_preselected_alias",
+     "reviewed_event_time_prior_art"
+    ]
+   },
+   {
+    "name": "TOI-5263.01",
+    "unmet": [
+     "admissible_discovery_bucket",
+     "clean_discovery_null",
+     "crowding",
+     "guarded_independent_repeat",
+     "injection_recovery",
+     "localization",
+     "one_preselected_alias"
+    ]
+   },
+   {
+    "name": "TOI-5615.01",
+    "unmet": [
+     "admissible_discovery_bucket",
+     "crowding",
+     "discovery_artifact_guards",
+     "guarded_independent_repeat",
+     "injection_recovery",
+     "localization",
+     "one_preselected_alias"
+    ]
+   },
+   {
+    "name": "TOI-5699.01",
+    "unmet": [
+     "admissible_discovery_bucket",
+     "clean_discovery_null",
+     "discovery_artifact_guards",
+     "guarded_independent_repeat",
+     "localization",
+     "one_preselected_alias",
+     "reviewed_event_time_prior_art"
+    ]
+   },
+   {
+    "name": "TOI-1938.01",
+    "unmet": [
+     "admissible_discovery_bucket",
+     "clean_discovery_null",
+     "crowding",
+     "guarded_independent_repeat",
+     "injection_recovery",
+     "localization",
+     "one_preselected_alias",
+     "reviewed_event_time_prior_art"
+    ]
+   },
+   {
+    "name": "TOI-2952.01",
+    "unmet": [
+     "admissible_discovery_bucket",
+     "clean_discovery_null",
+     "crowding",
+     "discovery_artifact_guards",
+     "guarded_independent_repeat",
+     "injection_recovery",
+     "localization",
+     "one_preselected_alias"
+    ]
+   },
+   {
+    "name": "TOI-3100.01",
+    "unmet": [
+     "admissible_discovery_bucket",
+     "clean_discovery_null",
+     "crowding",
+     "discovery_artifact_guards",
+     "guarded_independent_repeat",
+     "injection_recovery",
+     "localization",
+     "one_preselected_alias"
+    ]
+   },
+   {
+    "name": "TOI-5937.01",
+    "unmet": [
+     "admissible_discovery_bucket",
+     "clean_discovery_null",
+     "crowding",
+     "discovery_artifact_guards",
+     "guarded_independent_repeat",
+     "injection_recovery",
+     "localization",
+     "one_preselected_alias"
+    ]
+   }
+  ]
+ },
+ "new_rung_receipts": {
+  "TOI-1938.01": {
+   "rederived_bucket": "KNOWN_OR_SECONDARY",
+   "filled_checks": {
+    "gap": "passed"
+   },
+   "gate_conflicts": {
+    "clean_discovery_null": "screen null passed; triage covered null has 42/200 trial exceedances"
+   },
+   "sg1_state": "passed",
+   "sg1_identity": {
+    "matches": [],
+    "uncertain": [],
+    "clear": []
+   },
+   "discovery_guard": {
+    "states": {
+     "gap": "passed",
+     "scattered_light": "passed",
+     "background": "passed",
+     "red_noise": "failed"
+    },
+    "gap_sap": {
+     "state": "passed",
+     "min_gap_days": 0.873,
+     "n_left": 287,
+     "n_right": 288,
+     "note": "min_gap 0.87 d, flanks L=287/R=288, SAP/PDCSAP consistent"
+    },
+    "scattered_light": {
+     "state": "passed",
+     "flagged": 0,
+     "background_z": -0.9063036902310959
+    },
+    "engineering_z": {
+     "SAP_BKG": 1.4564185730033967,
+     "MOM_CENTR1": 0.3717707435772195,
+     "MOM_CENTR2": 0.6923976623158973,
+     "POS_CORR1": 0.9713020507041569,
+     "POS_CORR2": 0.9997343407295767
+    },
+    "pdcsap_z": -1.9491351424415202,
+    "product_id": "tess2023124020739-s0065-0000000128449971-0259-s_lc.fits",
+    "sha256": "87b993dce0c337b2fbf283d95f0ecb77b3ad91da323c05b3e674c84c7ebb5da1"
+   }
+  },
+  "TOI-6614.01": {
+   "rederived_bucket": "ARTIFACT_OR_WEAK",
+   "filled_checks": {
+    "gap": "failed"
+   },
+   "gate_conflicts": {},
+   "sg1_state": "passed",
+   "sg1_identity": {
+    "matches": [],
+    "uncertain": [],
+    "clear": [
+     "TOI 6614.01"
+    ]
+   },
+   "discovery_guard": {
+    "states": {
+     "gap": "failed",
+     "scattered_light": "failed",
+     "background": "failed",
+     "red_noise": "inconclusive"
+    },
+    "gap_sap": {
+     "state": "failed",
+     "min_gap_days": 0.081,
+     "n_left": 288,
+     "n_right": 0,
+     "note": "one-sided flank coverage (left=288, right=0 < 15); near sector/orbit gap (0.08 d < 0.20 d)"
+    },
+    "scattered_light": {
+     "state": "failed",
+     "flagged": 76,
+     "background_z": 132.89787228971048
+    },
+    "engineering_z": {
+     "SAP_BKG": 655.4097054213518,
+     "MOM_CENTR1": -0.49796107608170326,
+     "MOM_CENTR2": 4.188517041270038,
+     "POS_CORR1": -0.9822694068621028,
+     "POS_CORR2": -0.18190077880304575
+    },
+    "pdcsap_z": -6.92180769164198,
+    "product_id": "tess2025206162959-s0095-0000000149179763-0292-s_lc.fits",
+    "sha256": "cbec6c980642cf4b95ec08fc56d213e511c60a2d8aa297c420184ae0873d8fc6"
+   }
+  },
+  "TOI-5937.01": {
+   "rederived_bucket": "ARTIFACT_OR_WEAK",
+   "filled_checks": {
+    "gap": "failed"
+   },
+   "gate_conflicts": {},
+   "sg1_state": "passed",
+   "sg1_identity": {
+    "matches": [],
+    "uncertain": [],
+    "clear": []
+   },
+   "discovery_guard": {
+    "states": {
+     "gap": "failed",
+     "scattered_light": "passed",
+     "background": "failed",
+     "red_noise": "failed"
+    },
+    "gap_sap": {
+     "state": "failed",
+     "min_gap_days": 0.104,
+     "n_left": 8,
+     "n_right": 292,
+     "note": "one-sided flank coverage (left=8, right=292 < 15); near sector/orbit gap (0.10 d < 0.20 d); SAP/PDCSAP mismatch (SAP -562 ppm vs PDCSAP 8437 ppm)"
+    },
+    "scattered_light": {
+     "state": "passed",
+     "flagged": 0,
+     "background_z": 0.17621734587014123
+    },
+    "engineering_z": {
+     "SAP_BKG": 0.06538382733912299,
+     "MOM_CENTR1": 0.6488296644614148,
+     "MOM_CENTR2": 0.25830977638360575,
+     "POS_CORR1": 11.006433270307314,
+     "POS_CORR2": -0.2546606395380097
+    },
+    "pdcsap_z": -2.78931813685009,
+    "product_id": "tess2024196212429-s0081-0000000158552665-0276-s_lc.fits",
+    "sha256": "a94b08fc884ac1f8ffda674df6fe940ae7472cf48f277efc3e119cf9555f05fe"
+   }
+  },
+  "TOI-3100.01": {
+   "rederived_bucket": "ARTIFACT_OR_WEAK",
+   "filled_checks": {
+    "gap": "passed",
+    "red_noise": "failed"
+   },
+   "gate_conflicts": {},
+   "sg1_state": "passed",
+   "sg1_identity": {
+    "matches": [],
+    "uncertain": [],
+    "clear": [
+     "TOI 3100.01"
+    ]
+   },
+   "discovery_guard": {
+    "states": {
+     "gap": "passed",
+     "scattered_light": "passed",
+     "background": "passed",
+     "red_noise": "failed"
+    },
+    "gap_sap": {
+     "state": "passed",
+     "min_gap_days": 0.231,
+     "n_left": 125,
+     "n_right": 318,
+     "note": "min_gap 0.23 d, flanks L=125/R=318, SAP/PDCSAP consistent"
+    },
+    "scattered_light": {
+     "state": "passed",
+     "flagged": 0,
+     "background_z": -0.009896224396631945
+    },
+    "engineering_z": {
+     "SAP_BKG": -2.118789483872964,
+     "MOM_CENTR1": -0.4239400240984136,
+     "MOM_CENTR2": 0.8756136731361067,
+     "POS_CORR1": -0.07600358280585466,
+     "POS_CORR2": 0.4734226796549298
+    },
+    "pdcsap_z": -0.7941040002528261,
+    "product_id": "tess2023069172124-s0063-0000000162620529-0255-s_lc.fits",
+    "sha256": "9a36fd19c9ba663b818af151cd948f9abde91b93d7ef79ae6025094ebd2d2cc6"
+   }
+  },
+  "TOI-917.01": {
+   "rederived_bucket": "ARTIFACT_OR_WEAK",
+   "filled_checks": {},
+   "gate_conflicts": {},
+   "sg1_state": null,
+   "sg1_identity": null,
+   "discovery_guard": null
+  },
+  "TOI-5699.01": {
+   "rederived_bucket": "ARTIFACT_OR_WEAK",
+   "filled_checks": {
+    "gap": "failed"
+   },
+   "gate_conflicts": {},
+   "sg1_state": "passed",
+   "sg1_identity": {
+    "matches": [],
+    "uncertain": [],
+    "clear": []
+   },
+   "discovery_guard": {
+    "states": {
+     "gap": "failed",
+     "scattered_light": "failed",
+     "background": "failed",
+     "red_noise": "inconclusive"
+    },
+    "gap_sap": {
+     "state": "failed",
+     "min_gap_days": 0.156,
+     "n_left": 0,
+     "n_right": 288,
+     "note": "one-sided flank coverage (left=0, right=288 < 15); near sector/orbit gap (0.16 d < 0.20 d)"
+    },
+    "scattered_light": {
+     "state": "failed",
+     "flagged": 54,
+     "background_z": 18.847850211043674
+    },
+    "engineering_z": {
+     "SAP_BKG": -16.986937267680283,
+     "MOM_CENTR1": 4.181446044009328,
+     "MOM_CENTR2": -1.6760918185021179,
+     "POS_CORR1": -0.1513212421572901,
+     "POS_CORR2": -0.16747271226450736
+    },
+    "pdcsap_z": -5.096863708115266,
+    "product_id": "tess2024142205832-s0079-0000000224328450-0274-s_lc.fits",
+    "sha256": "d3537d89c1032754c382309604d40596f56713c79b65d99c73c0ae55a72d2c32"
+   }
+  },
+  "TOI-5615.01": {
+   "rederived_bucket": "ARTIFACT_OR_WEAK",
+   "filled_checks": {
+    "gap": "failed",
+    "red_noise": "failed"
+   },
+   "gate_conflicts": {},
+   "sg1_state": "passed",
+   "sg1_identity": {
+    "matches": [],
+    "uncertain": [],
+    "clear": []
+   },
+   "discovery_guard": {
+    "states": {
+     "gap": "failed",
+     "scattered_light": "inconclusive",
+     "background": "passed",
+     "red_noise": "failed"
+    },
+    "gap_sap": {
+     "state": "failed",
+     "min_gap_days": 0.041,
+     "n_left": 0,
+     "n_right": 323,
+     "note": "one-sided flank coverage (left=0, right=323 < 15); near sector/orbit gap (0.04 d < 0.20 d)"
+    },
+    "scattered_light": {
+     "state": "inconclusive",
+     "flagged": 18,
+     "background_z": 2.522195744504428
+    },
+    "engineering_z": {
+     "SAP_BKG": -0.5644750702274525,
+     "MOM_CENTR1": -0.8770882546056283,
+     "MOM_CENTR2": 0.5891603347542052,
+     "POS_CORR1": 0.14514173132165176,
+     "POS_CORR2": -0.6529048851033391
+    },
+    "pdcsap_z": -3.9925116309722197,
+    "product_id": "tess2024003055635-s0074-0000000235711993-0269-s_lc.fits",
+    "sha256": "f49a50a086981c6ca6b87f580e5532f84574219057f5edd6c84aaea0b1f29d81"
+   }
+  },
+  "TOI-5263.01": {
+   "rederived_bucket": "ARTIFACT_OR_WEAK",
+   "filled_checks": {
+    "gap": "passed",
+    "red_noise": "failed"
+   },
+   "gate_conflicts": {},
+   "sg1_state": "passed",
+   "sg1_identity": {
+    "matches": [],
+    "uncertain": [],
+    "clear": [
+     "TOI 5263.01"
+    ]
+   },
+   "discovery_guard": {
+    "states": {
+     "gap": "passed",
+     "scattered_light": "passed",
+     "background": "failed",
+     "red_noise": "failed"
+    },
+    "gap_sap": {
+     "state": "passed",
+     "min_gap_days": 3.099,
+     "n_left": 288,
+     "n_right": 288,
+     "note": "min_gap 3.10 d, flanks L=288/R=288, SAP/PDCSAP consistent"
+    },
+    "scattered_light": {
+     "state": "passed",
+     "flagged": 0,
+     "background_z": 0.6009960049616904
+    },
+    "engineering_z": {
+     "SAP_BKG": 10.862494041429759,
+     "MOM_CENTR1": -1.1353486075020875,
+     "MOM_CENTR2": 0.4238675341852063,
+     "POS_CORR1": -0.2019942369325666,
+     "POS_CORR2": 0.267731050003231
+    },
+    "pdcsap_z": -1.2879682229996823,
+    "product_id": "tess2024196212429-s0081-0000000275527293-0276-s_lc.fits",
+    "sha256": "9bbc1b5a9b3890305402bc24b45b38a43642e95714fcb39be4e574e09fca45d3"
+   }
+  },
+  "TOI-6609.01": {
+   "rederived_bucket": "ARTIFACT_OR_WEAK",
+   "filled_checks": {
+    "gap": "passed",
+    "red_noise": "failed"
+   },
+   "gate_conflicts": {
+    "check:background": "screen passed; triage measurement on the discovery light curve failed"
+   },
+   "sg1_state": "passed",
+   "sg1_identity": {
+    "matches": [],
+    "uncertain": [],
+    "clear": []
+   },
+   "discovery_guard": {
+    "states": {
+     "gap": "passed",
+     "scattered_light": "passed",
+     "background": "failed",
+     "red_noise": "failed"
+    },
+    "gap_sap": {
+     "state": "passed",
+     "min_gap_days": 0.716,
+     "n_left": 278,
+     "n_right": 288,
+     "note": "min_gap 0.72 d, flanks L=278/R=288, SAP/PDCSAP consistent"
+    },
+    "scattered_light": {
+     "state": "passed",
+     "flagged": 0,
+     "background_z": 1.7794446551166372
+    },
+    "engineering_z": {
+     "SAP_BKG": -73.37822109833056,
+     "MOM_CENTR1": -0.25636680142329527,
+     "MOM_CENTR2": -0.23193122747462713,
+     "POS_CORR1": 2.376551578599371,
+     "POS_CORR2": -1.2759078743278782
+    },
+    "pdcsap_z": -0.12705295139616662,
+    "product_id": "tess2026060005000-s0101-0000000291668351-0303-s_lc.fits",
+    "sha256": "915bbdafca58eb5976ab39d6724c260945157a98756cb8ac53be8f544f636506"
+   }
+  },
+  "TOI-2952.01": {
+   "rederived_bucket": "ARTIFACT_OR_WEAK",
+   "filled_checks": {
+    "gap": "failed",
+    "red_noise": "failed"
+   },
+   "gate_conflicts": {},
+   "sg1_state": "passed",
+   "sg1_identity": {
+    "matches": [],
+    "uncertain": [],
+    "clear": []
+   },
+   "discovery_guard": {
+    "states": {
+     "gap": "failed",
+     "scattered_light": "inconclusive",
+     "background": "failed",
+     "red_noise": "failed"
+    },
+    "gap_sap": {
+     "state": "failed",
+     "min_gap_days": 0.059,
+     "n_left": 288,
+     "n_right": 0,
+     "note": "one-sided flank coverage (left=288, right=0 < 15); near sector/orbit gap (0.06 d < 0.20 d)"
+    },
+    "scattered_light": {
+     "state": "inconclusive",
+     "flagged": 54,
+     "background_z": 1.3900255090744298
+    },
+    "engineering_z": {
+     "SAP_BKG": -40.18353764979424,
+     "MOM_CENTR1": -0.47636751878728945,
+     "MOM_CENTR2": 6.004013982721963,
+     "POS_CORR1": -2.928874950566462,
+     "POS_CORR2": -0.44977277793015114
+    },
+    "pdcsap_z": -0.033525336518997556,
+    "product_id": "tess2023124020739-s0065-0000000302527524-0259-s_lc.fits",
+    "sha256": "931eb709916c29c511f9bdd96704ed2f5f29e6661e17727ec5d96a3751b56c78"
+   }
+  },
+  "TOI-3533.01": {
+   "rederived_bucket": "KNOWN_OR_SECONDARY",
+   "filled_checks": {
+    "gap": "failed"
+   },
+   "gate_conflicts": {},
+   "sg1_state": "passed",
+   "sg1_identity": {
+    "matches": [],
+    "uncertain": [],
+    "clear": []
+   },
+   "discovery_guard": {
+    "states": {
+     "gap": "failed",
+     "scattered_light": "passed",
+     "background": "passed",
+     "red_noise": "inconclusive"
+    },
+    "gap_sap": {
+     "state": "failed",
+     "min_gap_days": 0.031,
+     "n_left": 320,
+     "n_right": 0,
+     "note": "one-sided flank coverage (left=320, right=0 < 15); near sector/orbit gap (0.03 d < 0.20 d)"
+    },
+    "scattered_light": {
+     "state": "passed",
+     "flagged": 0,
+     "background_z": -0.13766131487858435
+    },
+    "engineering_z": {
+     "SAP_BKG": -0.09753274975065468,
+     "MOM_CENTR1": 0.26343362744054827,
+     "MOM_CENTR2": -0.8939895686269,
+     "POS_CORR1": 0.25832917486725626,
+     "POS_CORR2": -0.6649738602246481
+    },
+    "pdcsap_z": -5.310164469767666,
+    "product_id": "tess2022217014003-s0055-0000000313408643-0242-s_lc.fits",
+    "sha256": "73e9c23666e6f7677a8f1c0d40184b17af0442279b4d25824b4fbeba293dd9b1"
+   }
+  },
+  "TOI-2995.01": {
+   "rederived_bucket": "ARTIFACT_OR_WEAK",
+   "filled_checks": {
+    "gap": "failed",
+    "red_noise": "failed"
+   },
+   "gate_conflicts": {},
+   "sg1_state": "passed",
+   "sg1_identity": {
+    "matches": [],
+    "uncertain": [
+     "TOI 2995.01"
+    ],
+    "clear": []
+   },
+   "discovery_guard": {
+    "states": {
+     "gap": "failed",
+     "scattered_light": "passed",
+     "background": "failed",
+     "red_noise": "failed"
+    },
+    "gap_sap": {
+     "state": "failed",
+     "min_gap_days": 0.082,
+     "n_left": 93,
+     "n_right": 23,
+     "note": "near sector/orbit gap (0.08 d < 0.20 d)"
+    },
+    "scattered_light": {
+     "state": "passed",
+     "flagged": 0,
+     "background_z": 2.236030280385507
+    },
+    "engineering_z": {
+     "SAP_BKG": 28.183197518793968,
+     "MOM_CENTR1": 0.4229019836443935,
+     "MOM_CENTR2": -0.8443172281761263,
+     "POS_CORR1": -1.2401700664729145,
+     "POS_CORR2": -1.145704587918464
+    },
+    "pdcsap_z": -2.1505409903057444,
+    "product_id": "tess2026005125623-s0099-0000000036381058-0300-s_lc.fits",
+    "sha256": "907b0c079bacab0dc864bb165a8b9f012c2da8fcf77976d9aee96757103c6785"
+   }
+  },
+  "TOI-6374.01": {
+   "rederived_bucket": "ARTIFACT_OR_WEAK",
+   "filled_checks": {},
+   "gate_conflicts": {},
+   "sg1_state": null,
+   "sg1_identity": null,
+   "discovery_guard": null
+  }
+ }
+}

@@ -165,3 +165,13 @@ def test_fetch_file_enforces_the_byte_cap(tmp_path, monkeypatch):
     out = sg1.fetch_file("7", tmp_path, opener=lambda url: _Response(b"x" * 11))
     assert out["state"] == "inconclusive" and "byte cap" in out["error"]
     assert sg1.fetch_file("../7", tmp_path)["state"] == "not_tested"
+
+
+def test_same_night_uploads_count_once_in_the_refit():
+    fitted = [{"fid": "a", "usable_mid_time": True, "tc_bjd": 2459000.50, "tc_sigma_days": 0.002},
+              {"fid": "b", "usable_mid_time": True, "tc_bjd": 2459000.501, "tc_sigma_days": 0.001},
+              {"fid": "c", "usable_mid_time": True, "tc_bjd": 2459010.0, "tc_sigma_days": 0.003}]
+    times = [(row["tc_bjd"], row["tc_sigma_days"]) for row in fitted]
+    kept = sg1._one_per_night(times, fitted)
+    assert kept == [(2459000.501, 0.001), (2459010.0, 0.003)]
+    assert [row["usable_mid_time"] for row in fitted] == [False, True, True]

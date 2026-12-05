@@ -1,0 +1,411 @@
+{
+  "schema": "cygnus.sky_record/1",
+  "id": "t3-near-targets-2026-12-05",
+  "title": "Near-T3 prior-art review and four triage rungs",
+  "kind": "pipeline build, prior-art review and archival replay",
+  "status": "completed",
+  "outcome": "pipeline_check",
+  "evidence": null,
+  "date": "2026-12-05",
+  "summary": "ExoFOP SG1 mid-times refit TOI-2648.01 to P = 4.776047 d, and the nearest-to-T3 event lies 18.6 min from the refit transit: it is the known planet, so the lead is rejected. SG1 refits clear TOI-4031.01 and TOI-666.01 of their host TOI. Bucket re-derivation, discovery guard, Gaia DR4 breaker and SG1 review are built; a replay of 13 T2 stages lowered unmet gates from 114 to 99 with 0 at T3.",
+  "spec": null,
+  "report": "reports/t3-near-targets-2026-12-05/REPORT.md",
+  "search_log": "reports/t3-near-targets-2026-12-05/SEARCH_LOG.md",
+  "targets": [
+    {
+      "name": "TOI-2648.01",
+      "ra_deg": 24.174488,
+      "dec_deg": -64.876085,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+    },
+    {
+      "name": "TOI-4031.01",
+      "ra_deg": 277.325439,
+      "dec_deg": 55.320525,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+    },
+    {
+      "name": "TOI-2627.01",
+      "ra_deg": 349.381113,
+      "dec_deg": -54.270063,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+    },
+    {
+      "name": "TOI-3346.01",
+      "ra_deg": 283.664945,
+      "dec_deg": -47.994244,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+    },
+    {
+      "name": "TOI-4187.01",
+      "ra_deg": 48.283944,
+      "dec_deg": -34.375416,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+    },
+    {
+      "name": "TOI-4650.01",
+      "ra_deg": 334.328447,
+      "dec_deg": -32.861291,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+    },
+    {
+      "name": "TOI-5175.01",
+      "ra_deg": 139.324444,
+      "dec_deg": 15.97982,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+    },
+    {
+      "name": "TOI-5677.01",
+      "ra_deg": 216.43439,
+      "dec_deg": -3.002761,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+    },
+    {
+      "name": "TOI-666.01",
+      "ra_deg": 124.110352,
+      "dec_deg": -46.429818,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+    },
+    {
+      "name": "TOI-877.01",
+      "ra_deg": 99.11511,
+      "dec_deg": -50.297401,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table (Gaia DR2 epoch J2015.5, verified reports/position-epoch-audit-01)"
+    }
+  ],
+  "products": [
+    {
+      "id": "Drive Cygnus/colab_runs/t2_triage_state/t2_triage_ledger.json (27-batch run, read-only copy)",
+      "archive": "Cygnus Drive"
+    },
+    {
+      "id": "docs/handbacks/t2-p02-b02-2026-10-02-10deebcecc06",
+      "archive": "Cygnus committed T2 export"
+    },
+    {
+      "id": "ExoFOP TOI table download_toi.php?sort=toi&output=csv (2026-12-05)",
+      "archive": "ExoFOP-TESS"
+    },
+    {
+      "id": "tess2025232030459-s0096-0000000231833236-0293-s_lc.fits",
+      "archive": "MAST TESS SPOC"
+    },
+    {
+      "id": "ExoFOP target JSON TIC 231833236",
+      "archive": "ExoFOP-TESS",
+      "retrieved_utc": "2026-12-05T06:25:36Z",
+      "sha256": "f22967f30710c3c2d5650b877e9c5076964fe44d90ab3907d30ebe6146c33d43"
+    },
+    {
+      "id": "ExoFOP SG1 file 241478 (TIC231833236_20211113_El_Sauce_Rc-filter_measurements.txt)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "34324d46a165b5f5834f627246a6b76181ab8e6b581e2944bcdfab3b668a4ba8"
+    },
+    {
+      "id": "ExoFOP SG1 file 258789 (TIC_231833236_20211025_TRAPPIST-South_I+z_measurements.dat)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "a022354918c685a1cc75a470cebbf4d62cdc184290c5120d279d2c19e5fb25a7"
+    },
+    {
+      "id": "ExoFOP SG1 file 940801 (TIC231833236-01_20230927_El_Sauce_B-filter_measurements.txt)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "73999c59837001c76fda0bdd7cc3a14e933c2e00bae62895f2a403a8b681de1f"
+    },
+    {
+      "id": "ExoFOP target JSON TIC 389968080",
+      "archive": "ExoFOP-TESS",
+      "retrieved_utc": "2026-12-05T06:25:41Z",
+      "sha256": "368f148219dce8aed48a20d347f646ec26322af95c533529d569d07d55898d1a"
+    },
+    {
+      "id": "ExoFOP SG1 file 228976 (TIC389968080-01_20210910_KeplerCam_ip_measurements.tbl)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "85c59333b6e30d48a97d4769a4fb6d989a26d9c91829101b5d1508f3f8c77f2e"
+    },
+    {
+      "id": "ExoFOP SG1 file 989111 (TIC389968080-01_20240710_CMO-0.3m_R_measurements.tbl)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "94b4157886fbeb063600edd2cb7704398b3a01f26f0393937c9c4fce0886d01b"
+    },
+    {
+      "id": "ExoFOP SG1 file 990940 (TIC389968080-01_20240720_RFAC_B_measurements.tbl)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "4422ec9a13321b553ff50c07fdd4a640b4f79ca69b4732747b1ffc8a1adfbf60"
+    },
+    {
+      "id": "ExoFOP target JSON TIC 262829328",
+      "archive": "ExoFOP-TESS",
+      "retrieved_utc": "2026-12-05T06:25:47Z",
+      "sha256": "8ac4dd9c872c29457c51d5f3fc511438196b02f0ed9dc4cb3015ea1d6d5b8106"
+    },
+    {
+      "id": "ExoFOP SG1 file 214568 (TIC262829328-01_20210609_LCO-CTIO-1m0_ip_measurements.tbl)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "e9e816fba77d494ee0308a00b87741ad4480e085a63175cafb4e1b24fb1f8b5e"
+    },
+    {
+      "id": "ExoFOP SG1 file 215248 (TIC262829328-01_22052021_TRAPPIST-South_I+z_measurements.xls)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "2ddccb1cae85ed77a58b5ae03466706eefb8755e685c29518f0fa5c4106c8b5f"
+    },
+    {
+      "id": "ExoFOP SG1 file 221386 (TIC262829328-01_20210729_LCO-SAAO-1m0_ip_measurements.tbl)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "73f03062adb345aaa790aadcbc8a780e1d1873050005525ef88d049208f76141"
+    },
+    {
+      "id": "ExoFOP SG1 file 867053 (TIC262829328-01_20220630_LCO-SAAO-1m0_gp_measurements.tbl)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "af2bc57a5a85eb0288a704a55e062e33910372ea850031c915b92b4de796c0ec"
+    },
+    {
+      "id": "ExoFOP SG1 file 890765 (TICX262829328-01_20220702_LCO-SAAO-1m0_gp_measurements.tbl)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "6ab4f9ae577354e0aba9ae8baacca1b755ac02b2a99f7a854cadae5fc5cc1713"
+    },
+    {
+      "id": "ExoFOP target JSON TIC 6404965",
+      "archive": "ExoFOP-TESS",
+      "retrieved_utc": "2026-12-05T06:25:55Z",
+      "sha256": "c13c1b0b70210f4b822986e8daef48c815998f58dc28abd3ebfc21863435f7c2"
+    },
+    {
+      "id": "ExoFOP SG1 file 216302 (TIC_6404965-01_20210611_LCO-CTIO-1m0_ip_measurements.xls)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "247b544f7404d6605a626c16d6a1dafdd1db9846c890159b8ba22b19ac39244b"
+    },
+    {
+      "id": "ExoFOP SG1 file 1062208 (TIC6404965-01_20250718_LCO-SAAO-1m0_gp_11px_Measurements.tbl)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "50f1159652b0d4dda268afe5e5e25fe6dc6314500782c83df5fc8c3aa37b1f0c"
+    },
+    {
+      "id": "ExoFOP SG1 file 1062217 (TIC6404965-01_20250718_LCO-SAAO-1m0_ip_11px_Measurements.tbl)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "133d9152fc3337af3038564780781866b7db6f4d2da35f3e10e2b94e44410ca1"
+    },
+    {
+      "id": "ExoFOP target JSON TIC 176780257",
+      "archive": "ExoFOP-TESS",
+      "retrieved_utc": "2026-12-05T06:26:03Z",
+      "sha256": "d3962ceba6ec92b608720da43742cf920c46c272eaeb34ef0c1b7539105a3f02"
+    },
+    {
+      "id": "ExoFOP target JSON TIC 60646268",
+      "archive": "ExoFOP-TESS",
+      "retrieved_utc": "2026-12-05T06:26:06Z",
+      "sha256": "6da45016446139a7811bf650802f6e93559d4c2b31ce87f7922c3ffeac6e9b9d"
+    },
+    {
+      "id": "ExoFOP SG1 file 878365 (TIC60646268-01_20220829_El_Sauce_Rc-filter_measurements.txt)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "cfc64d308ff3958d847a02bd92b5818c6ecad4f0fd84fe17d5e3b189846453fb"
+    },
+    {
+      "id": "ExoFOP SG1 file 880196 (TIC60646268-01_20220914_El_Sauce_Rc-filter_measurements.txt)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "e36c021f791a7d1a17919cb9628dc407f1f30b3f2c1b7601507c3edf3ef85863"
+    },
+    {
+      "id": "ExoFOP SG1 file 883549 (TIC60646268-01_20220930_El_Sauce_Rc-filter_measurements.txt)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "fa11ad99680859addb290da616f36f8a58ae898145109559f0243b1abec6fb43"
+    },
+    {
+      "id": "ExoFOP SG1 file 889335 (TIC60646268-01_20221023_LCO-CTIO-0m4_gp_measurements.tbl)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "fca7c62fe800bb058cb2d5ca285c5779b00d198c13d9d2239793ebb70603b127"
+    },
+    {
+      "id": "ExoFOP SG1 file 921548 (TIC60646268-01_20230618_El_Sauce_Rc-filter_measurements.txt)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "5d98ac6c0783cdff9cbc2e45a6c417f221aa0fd45f3f1edae4390e16b12d18eb"
+    },
+    {
+      "id": "ExoFOP SG1 file 940156 (TIC60646268-01_20230918_LCO-SSO-0m4_ip_measurements.tbl)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "5348931062a18c95bab6a65bd833dd65dfeb5671e8d3d5fb9736a0bc84fbf912"
+    },
+    {
+      "id": "ExoFOP SG1 file 942267 (TIC60646268-01_20231007_El_Sauce_Rc-filter_measurements.txt)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "c2eb079c4df29f05e8564eadc2d2b209ca4513365f353f97534295712a0a697b"
+    },
+    {
+      "id": "ExoFOP SG1 file 943632 (TIC60646268-01_20231015_El_Sauce_Rc-filter_measurements.txt)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "bb330bbe13f3d296b777b51dde1c46e9fb692e155a83189169c9f6461ec13a24"
+    },
+    {
+      "id": "ExoFOP SG1 file 947174 (TOI-4650.01_2023_9_29_TRAPPIST-South_I+z_measurments.txt)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "b0ca6f5ed4c4ad68febcd15d82d5b388506533a98c4f5ca7b3f8d5d6899b87b3"
+    },
+    {
+      "id": "ExoFOP SG1 file 947814 (TOI-4650.01_2023107_TRAPPIST-South_I+z_measurments.dat)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "1b777574e91fd1372ba6278a0197b2942744d3202f74567e9000f8ed22e645a7"
+    },
+    {
+      "id": "ExoFOP SG1 file 950174 (TIC_60646268-01_20231123_TRAPPIST-South-0m6_I+z_7pix_measurements.tbl)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "3abd700d1f528444a81c37a9486ad0543adc1f8440421e02dcaea6f33411aa88"
+    },
+    {
+      "id": "ExoFOP SG1 file 994595 (TIC60646268-01_20240811_LCO-CTIO-1m0_ip_measurements.tbl)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "378a9828aa7fdaa2296bbe786c85f96e44ba3784647753fe75c0f845d43a16fa"
+    },
+    {
+      "id": "ExoFOP target JSON TIC 55266835",
+      "archive": "ExoFOP-TESS",
+      "retrieved_utc": "2026-12-05T06:26:22Z",
+      "sha256": "53e66b18ce8ddd2518fad2d4409f45ca9bdf5068cc96c388c9832a432cccd407"
+    },
+    {
+      "id": "ExoFOP SG1 file 904114 (TIC55266835-01_20230211_El_Sauce_Rc-filter_measurements.txt)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "f6ebfa97ed64830e5d149787682a497bcba8e03a7aceacc610e7554a234ca6b8"
+    },
+    {
+      "id": "ExoFOP SG1 file 911853 (TIC55266835-01_20230413_TRAPPIST-North_I+z_measurements.xls)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "517a895811eb60682e7e2afa34c251dc0aa64df84befaf74d6a78e6d2d9daaaf"
+    },
+    {
+      "id": "ExoFOP SG1 file 1049399 (TIC55266835-01_20250506_LCO-CTIO-1m0_ip_measurements.tbl)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "a8d0b7228b38b4daec68dd65bef587dd0c4a1430194a5392569df30962ce5c33"
+    },
+    {
+      "id": "ExoFOP target JSON TIC 287959034",
+      "archive": "ExoFOP-TESS",
+      "retrieved_utc": "2026-12-05T06:26:28Z",
+      "sha256": "e8bccfa449e55a7d0c43383bcc6e7809e4aa3d8178f55667f8c1e5ac27dd9307"
+    },
+    {
+      "id": "ExoFOP target JSON TIC 82128636",
+      "archive": "ExoFOP-TESS",
+      "retrieved_utc": "2026-12-05T06:26:31Z",
+      "sha256": "91406abccf54b25f9141e918dd05016dba4e32c23d8d0863f6ba43515530fc92"
+    },
+    {
+      "id": "ExoFOP SG1 file 66172 (TIC82128636-01_20200515_Hazelwood_ip_7px_Measurements.tbl)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "91e6b698bf9e876895a056b181a2da6e2936dc8f2cda6f7419ba7e24488e0ffd"
+    },
+    {
+      "id": "ExoFOP SG1 file 66173 (TIC82128636-01_20200515_Hazelwood_ip_13px_Measurements.tbl)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "998266895baefece45e7d35fce71a286c7db85f692b40411ad152dc9aa3ea98a"
+    },
+    {
+      "id": "ExoFOP SG1 file 196455 (TIC82128636-01_20201118_CTIO-1m_zs_measurements.tbl)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "c92f16c4d67b16ef36ce2f85ca486b6beddaeec74b7026bb34438f51de814c31"
+    },
+    {
+      "id": "ExoFOP SG1 file 196467 (TIC82128636-01_20201118_CTIO-1m_B_measurements.tbl)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "7f611db668991764f3986c8601c3c222a5fc3d9475deb733be97dc0585df7ad4"
+    },
+    {
+      "id": "ExoFOP SG1 file 196772 (TIC82128636-01_20201118_LCO-CTIO-1m0_B_25px_measurements.tbl)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "fdf837a11cb8b50f0347d437774b10ea48fb7e573b2df20382110f821a357286"
+    },
+    {
+      "id": "ExoFOP SG1 file 196778 (TIC82128636-01_20201118_LCO-CTIO-1m0_zs_25px_measurements.tbl)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "d0c76a4b5244e9a6634edf1c742156b0fbfdc575d70598db3fc98c427119d2fb"
+    },
+    {
+      "id": "ExoFOP target JSON TIC 255704097",
+      "archive": "ExoFOP-TESS",
+      "retrieved_utc": "2026-12-05T06:26:43Z",
+      "sha256": "aa9924873f8e7872abdb6d465c4ce8a507c997dbefe75b2fa61bd190763d8d3b"
+    },
+    {
+      "id": "ExoFOP SG1 file 28042 (TIC255704097-01_20191021_El_Sauce_Rc-filter_measurements.txt)",
+      "archive": "ExoFOP-TESS",
+      "sha256": "dbf3a06d83c9f291c09b15a50984e8ce65475f9d335494557f452dd2f541eaba"
+    }
+  ],
+  "checks": [
+    {
+      "name": "TOI-2648.01 event E5 vs SG1-refit TOI-2648.01 ephemeris",
+      "state": "failed",
+      "note": "Refit P = 4.776047 ± 0.000020 d (catalogue epoch + SG1 files 258789, 241478; chi2 0.42 on 1 dof) predicts BJD_TDB 2460916.8249 ± 0.0045; event 2460916.8119 lies 18.6 min earlier, inside the transit. The event is the known TOI's transit; lead rejected."
+    },
+    {
+      "name": "SG1 refit clears TOI-4031.01 and TOI-666.01 events of the host TOI",
+      "state": "passed",
+      "note": "Event offsets from the refit transit: -2.83 d and -1.33 d."
+    },
+    {
+      "name": "SG1 refit for TOI-2627.01 and TOI-4650.01",
+      "state": "inconclusive",
+      "note": "SG1 mid-times inconsistent with a linear ephemeris (chi2 12,151 on 2 dof; 43,662 on 1 dof); prior art stays open."
+    },
+    {
+      "name": "SG1 refit for TOI-3346.01, TOI-5175.01, TOI-877.01",
+      "state": "not_tested",
+      "note": "No SG1 night gave a usable mid-time."
+    },
+    {
+      "name": "SG1 refit for TOI-4187.01, TOI-5677.01",
+      "state": "not_tested",
+      "note": "No SG1 measurement tables on ExoFOP."
+    },
+    {
+      "name": "Stale same-TIC TOI ephemeris guard",
+      "state": "inconclusive",
+      "note": "21 of 128 same-TIC TOI rows match the event depth within 0.6-1.6; TOI-2648.01 (4.4 sigma), TOI-3346.01 (3.3 sigma), TOI-3062.01 (5.1 sigma) lie within six forecast sigma. TOI-3346.01 is held."
+    },
+    {
+      "name": "Airmass cross-check threshold sensitivity",
+      "state": "inconclusive",
+      "note": "At statistic 3 instead of 2, the TOI-2648.01 refit keeps one SG1 time and is not tested; with the excluded B-band night the match holds (residual -15.5 min)."
+    },
+    {
+      "name": "Triage bucket re-derivation (replay of 13)",
+      "state": "passed",
+      "note": "Rule applied; 0 of 13 lifted (11 ARTIFACT_OR_WEAK, 2 KNOWN_OR_SECONDARY) because localization ran with PRF off and measured checks fail."
+    },
+    {
+      "name": "Triage discovery guard (replay of 13)",
+      "state": "passed",
+      "note": "Ran on 11 events: artifact guards lifted on 3; gap-edge or SAP/PDCSAP failed on 8 (6 one-sided flanks); red noise failed on 7; background conflict on TOI-6609.01."
+    },
+    {
+      "name": "Gaia DR4 epoch photometry",
+      "state": "inconclusive",
+      "note": "DataLink data-server returned empty replies on 2026-12-05; breaker keeps targets retryable."
+    },
+    {
+      "name": "Unmet gates after replay",
+      "state": "passed",
+      "note": "114 frozen; 102 on 2026-12-04; 99 on 2026-12-05; 0 targets at T3."
+    }
+  ]
+}

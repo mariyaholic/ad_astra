@@ -510,6 +510,20 @@ def repeat_test(observations, *, event_bjd, event_depth_ppm, duration_days, alia
 
 # ---------------------------------------------------------------- orchestration
 
+def _one_per_night(times, fitted):
+    """Keep one mid-time per night: uploads of the same transit through other apertures or filters are not independent."""
+    kept = []
+    for bjd, sigma in sorted(times, key=lambda x: x[1]):
+        if all(abs(bjd - other) > 0.5 for other, _ in kept):
+            kept.append((bjd, sigma))
+    dropped = {round(b, 6) for b, _ in times} - {round(b, 6) for b, _ in kept}
+    for row in fitted:
+        if row.get("usable_mid_time") and round(row["tc_bjd"], 6) in dropped:
+            row["usable_mid_time"] = False
+            row["note"] = "same night as a mid-time with a smaller error"
+    return sorted(kept)
+
+
 def _toi_rows(exofop_data):
     rows = {}
     for row in (exofop_data or {}).get("planet_parameters") or []:
@@ -564,6 +578,7 @@ def review(*, event: dict, exofop_receipt: dict | None, cache_dir: Path, aliases
                 times.append((fit["tc_bjd"], fit["tc_sigma_days"]))
         if not fitted:
             continue
+        times = _one_per_night(times, fitted)
         ephem = refit_ephemeris(_finite(row.get("t0_bjd")), _finite(row.get("epoch_err_days")),
                                 _finite(row.get("period_days")), _finite(row.get("period_err_days")), times)
         entry = {"toi": toi, "duration_h": dur_h, "mid_time_fits": fitted, "refit": ephem}
