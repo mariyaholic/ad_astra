@@ -128,3 +128,15 @@ def test_alias_rows_follow_the_event_and_verdicts():
         {"n": 1, "period_days": 50.0, "verdict": "allowed"}, {"n": 2, "period_days": 25.0, "verdict": "excluded"}]},
         {"product": "q", "event_bjd": EVENT, "aliases": [{"n": 1, "period_days": 9.0, "verdict": "allowed"}]}]}
     assert dr4.alias_rows_for_event(doc, "p", EVENT, DURATION) == [{"period_days": 50.0, "n": 1}]
+
+
+def test_stalled_datalink_request_is_retryable_after_the_timeout():
+    import threading
+
+    release = threading.Event()
+    try:
+        result = dr4.fetch_epoch_photometry("4711001746964486528", loader=lambda sid: release.wait(5), timeout=0.05)
+    finally:
+        release.set()
+    assert result["state"] == "inconclusive" and result["retryable"] is True
+    assert "TimeoutError" in result["error"]

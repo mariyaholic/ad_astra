@@ -334,7 +334,32 @@ def epoch_series_from_table(table) -> dict:
             "reject_columns": reject_cols, "rejected": rejected, "time_standard": "BJD_TDB (converted from Gaia TCB)"}
 
 
-def fetch_epoch_photometry(dr4_source_id, *, loader=None) -> dict:
+EPOCH_TIMEOUT_S = 60.0
+
+
+def _call_with_timeout(function, argument, timeout):
+    """Run a blocking archive call in a daemon thread; astroquery's DataLink call has no timeout."""
+    import threading
+
+    box = {}
+
+    def run():
+        try:
+            box["value"] = function(argument)
+        except BaseException as exc:  # noqa: BLE001 - re-raised in the caller's thread
+            box["error"] = exc
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        raise TimeoutError(f"DataLink request exceeded {timeout:.0f} s")
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
+
+
+def fetch_epoch_photometry(dr4_source_id, *, loader=None, timeout=EPOCH_TIMEOUT_S) -> dict:
     """Retrieve DR4 epoch photometry through the Gaia archive DataLink service."""
     sid = str(dr4_source_id or "").strip()
     if not sid.isdigit():
@@ -349,7 +374,7 @@ def fetch_epoch_photometry(dr4_source_id, *, loader=None) -> dict:
                 return Gaia.load_data(ids=[int(source)], data_release="Gaia DR4", retrieval_type="EPOCH_PHOTOMETRY",
                                       data_structure="DATAMODEL_STANDARD", format="votable",
                                       dump_to_file=False, verbose=False)
-        products = loader(sid)
+        products = _call_with_timeout(loader, sid, timeout)
         tables = [t.to_table() if hasattr(t, "to_table") else t for value in (products or {}).values() for t in value]
         if len(tables) != 1:
             raise ValueError(f"expected one epoch photometry table, got {len(tables)}")

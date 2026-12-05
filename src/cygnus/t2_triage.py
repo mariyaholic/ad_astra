@@ -209,41 +209,87 @@ def _discovery_footprint(record, vet):
             "complete": not unknown, "unknown": sorted(set(unknown))}
 
 
-def discover_targets(handbacks_dirs, *, peer_plans_dir: Path | None = None) -> list[dict]:
+def _stage_listing(capsule: Path, slug: str):
+    """Return the plain files of ``targets/<slug>/T2`` and its ``vetting`` folder, or None.
+
+    A stage qualifies only when no folder from the capsule down is a symlink and
+    each stage file is a regular file, so every path stays inside the capsule.
+    The check uses one ``lstat`` per folder and one listing per folder; resolving
+    every file path cost a Drive lookup per path component on a Colab mount.
+    """
+    import stat as _stat
+
+    stage = capsule / "targets" / slug / "T2"
+    for folder in (capsule / "targets", capsule / "targets" / slug, stage):
+        try:
+            if not _stat.S_ISDIR(os.lstat(folder).st_mode):
+                return None
+        except OSError:
+            return None
+    files, vetting_dir = {}, False
+    try:
+        with os.scandir(stage) as entries:
+            for entry in entries:
+                files[entry.name] = entry.is_file(follow_symlinks=False)
+                vetting_dir = vetting_dir or (entry.name == "vetting" and entry.is_dir(follow_symlinks=False))
+        if vetting_dir:
+            with os.scandir(stage / "vetting") as entries:
+                files.update({"vetting/" + entry.name: entry.is_file(follow_symlinks=False) for entry in entries})
+    except OSError:
+        return None
+    if not all(files.get(name) for name in STAGE_FILES):
+        return None
+    return {name for name, regular in files.items() if regular}
+
+
+def _read_hashed(path: Path, default=None):
+    """Read one JSON file once and return it with the SHA-256 of the bytes read."""
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return default, None
+    return json.loads(data.decode("utf-8")), hashlib.sha256(data).hexdigest()
+
+
+def discover_targets(handbacks_dirs, *, peer_plans_dir: Path | None = None, progress=None) -> list[dict]:
     """Read compact T2 summaries from completed sweep and recovery capsules.
 
     Peer plans supply source metadata for a matching capsule ID. A plan alone
     supplies neither a completed T2 result nor an observed sector.
     """
     targets = []
-    for capsule in sorted(set(_capsules(handbacks_dirs))):
+    capsules = sorted(set(_capsules(handbacks_dirs)))
+    if progress:
+        progress(f"Found {len(capsules)} handback capsule(s); reading T2 stages.")
+    for done, capsule in enumerate(capsules, 1):
+        if progress and done % 10 == 0:
+            progress(f"Read {done}/{len(capsules)} handback capsule(s), {len(targets)} T2 stage(s) so far.")
         manifest_path = capsule / "HANDBACK.json"
         if manifest_path.is_symlink():
             continue
-        handback = _read(manifest_path)
+        handback, digest = _read_hashed(manifest_path)
         lineage_path = capsule / "LINEAGE.json"
         lineage = _read(lineage_path, {}).get("targets", {}) if not lineage_path.is_symlink() else {}
         hid = handback.get("id", capsule.name)
+        # No folder below the capsule is a symlink (_stage_listing), so one resolve suffices.
+        capsule_real = capsule.resolve()
         plan_path = peer_plans_dir / hid / "PLAN.json" if peer_plans_dir and _SLUG.fullmatch(hid) else None
         peer = _read(plan_path, {}).get("targets", {}) if plan_path else {}
-        digest = sha256_file(manifest_path)
         for slug in _t2_rows(handback):
             stage = capsule / "targets" / slug / "T2"
-            if not stage.resolve().is_relative_to(capsule.resolve()) or not all(
-                (stage / name).is_file() and (stage / name).resolve().is_relative_to(stage.resolve())
-                for name in STAGE_FILES
-            ):
+            listing = _stage_listing(capsule, slug)
+            if listing is None:
                 continue
-            record = _read(stage / "sky_record.json")
+            record, record_sha = _read_hashed(stage / "sky_record.json")
             if record.get("status") != "completed":
                 continue
             position = next(iter(record.get("targets", [])), {})
-            footprint = _discovery_footprint(record, _read(stage / "vetting/vetting.json"))
+            vetting, vetting_sha = _read_hashed(stage / "vetting/vetting.json")
+            footprint = _discovery_footprint(record, vetting)
             footprint.update({"handback": hid, "slug": slug, "handback_sha256": digest,
-                              "sky_record_sha256": sha256_file(stage / "sky_record.json"),
-                              "vetting_sha256": sha256_file(stage / "vetting/vetting.json")})
+                              "sky_record_sha256": record_sha, "vetting_sha256": vetting_sha})
             source_path = stage / "SOURCE_ROW.json"
-            stage_source = _read(source_path, {}) if not source_path.is_symlink() else {}
+            stage_source = _read(source_path, {}) if "SOURCE_ROW.json" in listing else {}
             lineage_row = lineage.get(slug, {})
             peer_row = peer.get(slug, {})
             source = {**peer_row, **lineage_row, **stage_source}
@@ -262,11 +308,13 @@ def discover_targets(handbacks_dirs, *, peer_plans_dir: Path | None = None) -> l
                 "catalog_depth_ppm": _number(catalog.get("depth_ppm")),
                 "catalog_t0_bjd": _number(catalog.get("t0_bjd")),
                 "catalog_period_days": _number(catalog.get("period_days")),
-                "handback": hid, "stage": str(stage.resolve()),
+                "handback": hid, "stage": str(capsule_real / "targets" / slug / "T2"),
                 "packed_utc": handback.get("packed_utc") or handback.get("verified_utc"),
                 "handback_sha256": digest, "discovery_footprint": footprint,
             })
 
+    if progress:
+        progress(f"Discovered {len(targets)} T2 stage(s) in {len(capsules)} handback capsule(s).")
     # Keep the newest completed capsule and unify every slug observed for a TIC.
     tics_by_slug = {}
     for target in targets:
@@ -2820,7 +2868,7 @@ def run_batches(*, root: Path, handbacks_dirs, peer_plans_dir, spoc_db: Path, st
                     continue
                 if batch is None:
                     if inventory is None:
-                        discovered = discover_targets(handbacks_dirs, peer_plans_dir=peer_plans_dir)
+                        discovered = discover_targets(handbacks_dirs, peer_plans_dir=peer_plans_dir, progress=notify)
                         if not discovered:
                             break
                         catalog, receipt = fetch_exofop_tois(state_dir / "exofop_tois.csv",

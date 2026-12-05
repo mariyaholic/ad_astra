@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## T2 Triage Discovery on Drive: One Listing per Stage, Progress Lines & DR4 Timeout
+
+From→To: claude.impl → claude.review
+Done: Colab T2 triage stalled for 18 minutes or more in `discover_targets`, and `py-spy` confirmed `Path.stat` on the Drive mount. Discovery now checks each stage folder with one `lstat` and one listing, and resolves each capsule once. It reads and hashes each JSON file once and prints capsule progress. The Gaia DR4 DataLink call is capped at 60 s, after which the run continues and the target is marked retryable.
+Next: Merge, then re-run the v7 notebook with `MODE = "t2_triage"`. The first output lines should read `Found N handback capsule(s)`.
+Files: `src/cygnus/{t2_triage,triage_gaia_dr4}.py`, `tests/{test_t2_triage,test_triage_gaia_dr4}.py`, `LEARNINGS.md`, `WORKSTACK.md`.
+Verify: `pytest -q`, `git diff --check`, `uika session check`.
+Blockers: none.
+
 ## T2-to-T3 Gate Reachability: Triage Gate Re-Derivation, Gaia DR4 Alias Test & Evidence Ladder
 
 From→To: claude.impl → claude.review
