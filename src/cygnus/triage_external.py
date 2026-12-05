@@ -104,6 +104,12 @@ def _time_series_rows(rows):
     return out
 
 
+def _file_rows(rows):
+    """Keep ExoFOP file metadata so SG1 measurement tables can be fetched by id."""
+    keep = ("ftype", "fname", "fdesc", "fdate", "fuser", "fgroup", "ftag", "fid", "fext", "ftoi", "fplname")
+    return [{key: row.get(key) for key in keep} for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+
 def imaging_companion_limit(imaging_rows, depth_ppm, *, sep_arcsec=0.5):
     """Report whether any imaging row excludes companions able to mimic the depth beyond ``sep_arcsec``.
 
@@ -149,6 +155,8 @@ def query_exofop_target(tic, cache_dir, *, max_age_hours=24, opener=None):
     if cached_receipt is not None and cached_bytes is not None:
         try:
             data = json.loads(cached_bytes.decode("utf-8"))
+            if "files" not in data:
+                raise ValueError("cached ExoFOP record predates the file listing")
             cached_receipt["cached"] = True
             cached_receipt["data"] = data
             return cached_receipt
@@ -235,6 +243,7 @@ def query_exofop_target(tic, cache_dir, *, max_age_hours=24, opener=None):
             "files_count": len(payload.get("files", [])),
             "imaging": _imaging_rows(payload.get("imaging")),
             "time_series": _time_series_rows(payload.get("time_series")),
+            "files": _file_rows(payload.get("files")),
         }
 
         atomic_write_text(cache_file, json.dumps(parsed_data, indent=2, allow_nan=False))

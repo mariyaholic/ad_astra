@@ -208,6 +208,73 @@ def crowding_from_census(field_csv: Path | str, target_gaia: str, depth_ppm: flo
             "limits": "Gaia DR3 resolution and depth; unresolved companions need high-resolution imaging."}
 
 
+# A same-TIC TOI whose depth and duration match the event and whose catalogue
+# forecast misses it by fewer than this many forecast sigma may be the same
+# transit on a stale ephemeris. TOI-2648.01's catalogue period error was 4.7
+# times smaller than the SG1 refit shift (2026-12-05 near-T3 review).
+STALE_SIGMA = 6.0
+STALE_DEPTH_RATIO = (0.6, 1.6)
+STALE_DURATION_RATIO = (0.5, 2.0)
+
+
+def stale_ephemeris_twins(event: dict, catalog_rows) -> list[dict]:
+    """Same-TIC TOIs that could be the event on a drifted catalogue ephemeris.
+
+    ``catalog_rows`` holds TOI rows with ``toi``, ``period_days``,
+    ``t0_bjd``, ``epoch_err_days``, ``period_err_days``, ``depth_ppm`` and
+    ``duration_h``. A twin has a depth ratio in ``STALE_DEPTH_RATIO``, a
+    duration ratio in ``STALE_DURATION_RATIO`` when both durations exist, and
+    an event offset from the propagated catalogue transit under
+    ``STALE_SIGMA`` forecast sigma. A twin keeps the prior-art gate open until
+    individual transit times refit that TOI's ephemeris.
+    """
+    mid, depth, duration = (_finite(event.get(k)) for k in ("mid_bjd", "depth_ppm", "duration_h"))
+    if mid is None or depth is None or depth <= 0:
+        return []
+    twins = []
+    for row in catalog_rows or []:
+        period, t0 = _finite(row.get("period_days")), _finite(row.get("t0_bjd"))
+        cat_depth, cat_duration = _finite(row.get("depth_ppm")), _finite(row.get("duration_h"))
+        if not period or period <= 0 or t0 is None or not cat_depth or cat_depth <= 0:
+            continue
+        ratio = depth / cat_depth
+        if not STALE_DEPTH_RATIO[0] <= ratio <= STALE_DEPTH_RATIO[1]:
+            continue
+        if duration and cat_duration and not STALE_DURATION_RATIO[0] <= duration / cat_duration <= STALE_DURATION_RATIO[1]:
+            continue
+        n = round((mid - t0) / period)
+        offset = mid - (t0 + n * period)
+        sigma = (_finite(row.get("epoch_err_days")) or 0) + abs(n) * (_finite(row.get("period_err_days")) or 0)
+        if sigma <= 0 or abs(offset) < STALE_SIGMA * sigma:
+            twins.append({"toi": row.get("toi"), "cycle": n, "offset_h": round(offset * 24, 3),
+                          "forecast_sigma_h": round(sigma * 24, 3),
+                          "offset_over_sigma": round(abs(offset) / sigma, 2) if sigma > 0 else None,
+                          "depth_ratio": round(ratio, 3)})
+    return twins
+
+
+def near_t3_rank(entry: dict) -> float:
+    """Unmet-gate count of a held T2 ledger entry; anything else ranks last."""
+    target = (entry or {}).get("target") or {}
+    unmet = ((entry or {}).get("diagnostics") or {}).get("unmet_promotion_gates")
+    if target.get("tier") != "T2" or not isinstance(unmet, list):
+        return math.inf
+    return float(len(unmet))
+
+
+def near_t3_queue(ledger_targets: dict, *, max_unmet: int = 5) -> list[dict]:
+    """Held T2 targets ordered by unmet-gate count, at most ``max_unmet`` gates from T3."""
+    rows = []
+    for key, entry in (ledger_targets or {}).items():
+        rank = near_t3_rank(entry)
+        if rank <= max_unmet:
+            target = entry["target"]
+            rows.append({"key": key, "name": target.get("name"), "tic": target.get("tic"),
+                         "unmet": list(entry["diagnostics"]["unmet_promotion_gates"])})
+    rows.sort(key=lambda r: (len(r["unmet"]), str(r["name"])))
+    return rows
+
+
 def classify_unmet(gates: dict) -> dict:
     """Map each unmet gate to its lift class and candidate evidence routes."""
     return {name: {"class": LIFT_ROUTES[name][0], "routes": list(LIFT_ROUTES[name][1])}
