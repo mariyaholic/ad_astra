@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CONSTRAINTS = ROOT / "cloud/constraints-linux-py312.txt"
 MODULES = ("cygnus", "cygnus.cloud", "cygnus.cloud_diagnostics", "cygnus.cloud_scout", "cygnus.handback",
            "cygnus.tier", "pytest", "yaml", "jinja2", "numpy", "scipy", "astropy",
-           "requests", "astroquery", "matplotlib")
+           "requests", "astroquery", "matplotlib", "pyarrow")
 
 
 def venv_python(root: Path) -> Path:

@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## All-Event SG1 Closure and Gaia DR4 Bulk Epoch Photometry
+
+From→To: claude.impl → claude.review
+Done: Triage closes every open event inside a same-TIC SG1-refit transit before choosing the event; TOI-2648.01 loses six known-transit events and its best open event becomes SC4 (S/N 1.8). Gaia DR4 epoch photometry falls back to the bulk VOParquet files through HTTP range reads when DataLink fails (about 10 s per source). `pyarrow` joins the campaign extra, the py3.12 constraints and the cloud preflight. The TOI-2648.01 DR4 check puts no epoch in transit.
+Next: Merge, re-run the setup cell (it installs pyarrow), then triage once MAST answers. b36's 13 incomplete targets requeue.
+Files: `src/cygnus/{t2_triage,triage_gaia_dr4}.py`, `tests/{test_t2_triage,test_triage_gaia_dr4}.py`, `tests/conftest.py`, `pyproject.toml`, `cloud/constraints-linux-py312.txt`, `tools/setup_cloud.py`, `reports/t3-near-targets-2026-12-05/REPORT.md`, `DATA_SOURCES.md`, `LEARNINGS.md`, `WORKSTACK.md`.
+Verify: `pytest -q` (2,190 passed), live bulk read of DR4 4711001746964486528 (92 rows, exit 0).
+Blockers: MAST timeouts at 07:23 UTC; ESA DataLink HTTP 503.
+
 ## SG1 Match Window: TOI Transit Instead of Discovery Box
 
 From→To: claude.impl → claude.review

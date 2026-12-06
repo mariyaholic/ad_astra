@@ -22,7 +22,7 @@ import math
 import threading
 import time
 from urllib.parse import urlencode
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from .ledger import now_utc
 from .throttle import wait as throttle
@@ -390,6 +390,114 @@ def _http_loader(source):
     return {"http": [parse(io.BytesIO(blob)).get_first_table() for blob in blobs]}
 
 
+# Bulk VOParquet route: ESA's CDN serves the full DR4 epoch_photometry product (7.2 TB, one row per
+# transit, sorted by source_id) while DataLink is down. Files sit in region=<base pixel hex><base-4
+# digits> folders, a nested-HEALPix prefix of the source's level-12 pixel (source_id // 2**35).
+BULK_ROOT = "https://gaia-dr4.eu-1.cdn77-storage.com/Gaia/gdr4/Photometry/EpochPhotometry/"
+BULK_INDEX = "_data_file_sizes.txt"
+BULK_COLUMNS = ("source_id", "transit_id", "g_obs_time", "g_flux", "g_flux_error", "transit_proc_flags")
+BULK_BYTE_CAP = 64 * 1024 * 1024
+_BULK_INDEX_CACHE = {}
+
+
+class _RangeFile(io.RawIOBase):
+    """Seekable read-only view of a remote file through HTTP range requests (for Parquet footers and row groups)."""
+
+    def __init__(self, url, size, *, opener=urlopen, cap=BULK_BYTE_CAP):
+        super().__init__()
+        self.url, self.size, self.pos, self.opener, self.cap, self.fetched = url, int(size), 0, opener, cap, 0
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        base = {io.SEEK_SET: 0, io.SEEK_CUR: self.pos, io.SEEK_END: self.size}[whence]
+        self.pos = max(0, base + offset)
+        return self.pos
+
+    def readinto(self, buffer):
+        want = min(len(buffer), self.size - self.pos)
+        if want <= 0:
+            return 0
+        self.fetched += want
+        if self.fetched > self.cap:
+            raise ValueError(f"bulk read exceeds the {self.cap // (1024 * 1024)} MiB cap")
+        request = Request(self.url, headers={"Range": f"bytes={self.pos}-{self.pos + want - 1}"})
+        with self.opener(request, timeout=EPOCH_TIMEOUT_S) as response:
+            data = response.read(want + 1)
+        if len(data) != want:
+            raise OSError(f"range read returned {len(data)} of {want} bytes")
+        buffer[:want] = data
+        self.pos += want
+        return want
+
+
+def _region_range(region):
+    """Level-12 nested HEALPix pixel range [lo, hi) of a bulk region folder name."""
+    pixel = int(region[0], 16)
+    for digit in region[1:]:
+        pixel = pixel * 4 + int(digit)
+    span = 4 ** (12 - (len(region) - 1))
+    return pixel * span, (pixel + 1) * span
+
+
+def _bulk_index(opener=urlopen):
+    """Bulk file list (relative path -> bytes), read once per process."""
+    if "files" not in _BULK_INDEX_CACHE:
+        with opener(BULK_ROOT + BULK_INDEX, timeout=EPOCH_TIMEOUT_S) as response:
+            text = response.read(16 * 1024 * 1024).decode("utf-8")
+        files = {}
+        for line in text.splitlines():
+            rel, _, size = line.strip().partition("\t")
+            if rel.startswith("./data/region=") and size.strip().isdigit():
+                files[rel[2:]] = int(size)
+        if not files:
+            raise ValueError("bulk index lists no epoch photometry files")
+        _BULK_INDEX_CACHE["files"] = files
+    return _BULK_INDEX_CACHE["files"]
+
+
+def _bulk_loader(source, *, opener=urlopen):
+    """Read one source's DR4 epoch photometry from the bulk VOParquet files with range requests."""
+    import pyarrow.parquet as pq
+
+    sid = int(source)
+    pixel = sid // 2 ** 35
+    files = _bulk_index(opener)
+    regions = {rel.split("/")[1].split("=", 1)[1] for rel in files}
+    region = next((r for r in regions if _region_range(r)[0] <= pixel < _region_range(r)[1]), None)
+    if region is None:
+        raise ValueError(f"no bulk region holds HEALPix-12 pixel {pixel}")
+    candidates = sorted(rel for rel in files if rel.split("/")[1] == f"region={region}")
+
+    def handle(rel):
+        return _RangeFile(BULK_ROOT + rel, files[rel], opener=opener)
+
+    lo, hi = 0, len(candidates) - 1
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        meta = pq.ParquetFile(handle(candidates[mid])).metadata
+        column = meta.schema.to_arrow_schema().get_field_index("source_id")
+        first = meta.row_group(0).column(column).statistics.min
+        last = meta.row_group(meta.num_row_groups - 1).column(column).statistics.max
+        if sid < first:
+            hi = mid - 1
+        elif sid > last:
+            lo = mid + 1
+        else:
+            # Threaded or pre-buffered reads on a Python file object left the interpreter hanging at exit.
+            table = pq.read_table(handle(candidates[mid]), columns=list(BULK_COLUMNS),
+                                  filters=[("source_id", "=", sid)], use_threads=False, pre_buffer=False)
+            return {"bulk": [table.to_pydict()]}, candidates[mid]
+    raise ValueError(f"source {sid} lies in no bulk file of region {region}")
+
+
 def _call_with_timeout(function, argument, timeout):
     """Run a blocking archive call in a daemon thread; astroquery's DataLink call has no timeout."""
     import threading
@@ -412,8 +520,37 @@ def _call_with_timeout(function, argument, timeout):
     return box.get("value")
 
 
-def fetch_epoch_photometry(dr4_source_id, *, loader=None, timeout=EPOCH_TIMEOUT_S) -> dict:
-    """Retrieve DR4 epoch photometry through the Gaia archive DataLink service."""
+def _series_receipt(receipt, series):
+    digest = hashlib.sha256(repr((series["time_bjd_tdb"], series["flux"])).encode()).hexdigest()
+    return {**receipt, "state": "passed", "series_sha256": digest, "n_points": len(series["flux"]),
+            "n_visits": _visits(series["time_bjd_tdb"]), **series}
+
+
+def _bulk_fallback(sid, failed, bulk):
+    """Try the bulk VOParquet files after a DataLink failure; keep the DataLink receipt either way."""
+    if bulk is None:
+        return failed
+    datalink = {k: failed[k] for k in ("service", "error", "note") if k in failed}
+    receipt = {"dr4_source_id": sid, "retrieved_utc": now_utc(), "datalink": datalink,
+               "service": "Gaia DR4 bulk epoch_photometry VOParquet (HTTP range reads)"}
+    try:
+        products, rel = bulk(sid)
+        receipt["bulk_file"] = BULK_ROOT + rel
+        tables = products["bulk"]
+        if len(tables) != 1 or not tables[0].get("source_id"):
+            raise ValueError("bulk file holds no rows for the source")
+        series = epoch_series_from_table(tables[0])
+    except ImportError as exc:
+        return {**failed, "bulk": {"state": "not_tested", "note": f"{type(exc).__name__}: {exc}"}}
+    except (OSError, RuntimeError, ValueError, KeyError) as exc:
+        return {**failed, "bulk": {"state": "inconclusive", "error": f"{type(exc).__name__}: {str(exc)[:300]}"}}
+    return _series_receipt(receipt, series)
+
+
+def fetch_epoch_photometry(dr4_source_id, *, loader=None, timeout=EPOCH_TIMEOUT_S, bulk="auto") -> dict:
+    """Retrieve DR4 epoch photometry through DataLink, falling back to the bulk VOParquet files."""
+    if bulk == "auto":
+        bulk = _bulk_loader
     sid = str(dr4_source_id or "").strip()
     if not sid.isdigit():
         return {"state": "not_tested", "note": "No DR4 source identifier."}
@@ -421,9 +558,9 @@ def fetch_epoch_photometry(dr4_source_id, *, loader=None, timeout=EPOCH_TIMEOUT_
                "retrieved_utc": now_utc()}
     breaker = breaker_state()
     if breaker["open"]:
-        return {**receipt, "state": "inconclusive", "retryable": True,
-                "note": f"DataLink skipped: it failed at {breaker['opened_utc']} ({breaker['reason']}); "
-                        "the call is retried on a later run."}
+        return _bulk_fallback(sid, {**receipt, "state": "inconclusive", "retryable": True,
+                                    "note": f"DataLink skipped: it failed at {breaker['opened_utc']} "
+                                            f"({breaker['reason']}); the call is retried on a later run."}, bulk)
     try:
         if loader is None:
             try:
@@ -446,12 +583,11 @@ def fetch_epoch_photometry(dr4_source_id, *, loader=None, timeout=EPOCH_TIMEOUT_
     except (OSError, RuntimeError) as exc:
         # Service and network failures open the breaker; a malformed table below does not.
         _trip(f"{type(exc).__name__}: {str(exc)[:120]}")
-        return {**receipt, "state": "inconclusive", "retryable": True, "error": f"{type(exc).__name__}: {str(exc)[:300]}"}
+        return _bulk_fallback(sid, {**receipt, "state": "inconclusive", "retryable": True,
+                                    "error": f"{type(exc).__name__}: {str(exc)[:300]}"}, bulk)
     except (ValueError, KeyError) as exc:
         return {**receipt, "state": "inconclusive", "retryable": True, "error": f"{type(exc).__name__}: {str(exc)[:300]}"}
-    digest = hashlib.sha256(repr((series["time_bjd_tdb"], series["flux"])).encode()).hexdigest()
-    return {**receipt, "state": "passed", "series_sha256": digest, "n_points": len(series["flux"]),
-            "n_visits": _visits(series["time_bjd_tdb"]), **series}
+    return _series_receipt(receipt, series)
 
 
 def alias_rows_for_event(aliases_doc, product, event_bjd, duration_days):
