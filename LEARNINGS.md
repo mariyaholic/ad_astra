@@ -502,3 +502,12 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Rationale:** One failure opens a 30-minute breaker, so later targets skip the call with a retryable note instead of each waiting out the timeout. Malformed payloads (`ValueError`, `KeyError`) do not trip it. A direct HTTP loader serves environments without astroquery.
 - **Predicted vs observed:** The 503 was expected to clear within a day. The failure changed form, and no epoch photometry was retrieved. The HTTP loader is tested only on synthetic payloads.
 - **Provenance:** 2026-12-05, `src/cygnus/triage_gaia_dr4.py`, [DATA_SOURCES](DATA_SOURCES.md#exofop-sg1-files-and-gaia-dr4-datalink-on-2026-12-05-utc).
+
+### SG1 match window used the discovery box duration in triage
+
+- **Area:** data
+- **Problem cluster:** After the SG1 merge, the Colab re-run (t2-triage-v7-b29) held TOI-2648.01 at `t2_archival_ceiling`. The near-T3 review had predicted `closed_known_ephemeris`. The refit numbers in the receipt matched the review to the last digit, and the event state was "uncertain: refit forecast overlaps the event edge".
+- **Root cause:** `assess_event` required abs(residual) + 3 sigma + 2 min ≤ half the shorter of the event and TOI durations. Triage passes the discovery box duration (0.89 h, a coarse grid value), so the window was 26.7 min against a 40.1 min margin. The near-T3 review script used the TOI duration (1.71 h) for both, which hid the gap.
+- **Rationale:** The identity question is whether the event mid-time lies inside the known transit, so the window is half the TOI duration. A narrow discovery box inside a known transit is that transit. Only entries whose SG1 identity was uncertain requeue (`sg1_ground` 2); other version-1 reviews count as covered.
+- **Predicted vs observed:** The review expected a match at 0.0280 d against a 0.0356 d window. Triage computed the same 0.0280 d against 0.0185 d.
+- **Provenance:** 2026-12-06, Drive `Cygnus/colab_runs/t2_triage_state/` batch t2-triage-v7-b29 receipt for TIC 231833236, `src/cygnus/triage_sg1.py`, `tests/test_triage_sg1.py`, `tests/test_t2_triage.py::test_sg1_rule_change_requeues_only_uncertain_identities`.

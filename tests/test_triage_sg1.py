@@ -86,6 +86,13 @@ def test_refit_recovers_period_and_flags_inconsistent_times():
     clear = sg1.assess_event(refit, event_bjd=event + 0.4, event_duration_h=1.7, toi_duration_h=1.7)
     assert match["state"] == "match" and clear["state"] == "clear"
 
+    # A discovery box narrower than the transit still matches when its mid-time lies inside the
+    # refit transit (TOI-2648.01: 0.89 h box, 1.71 h transit, residual -18.6 min, sigma 6.5 min).
+    narrow = sg1.assess_event(refit, event_bjd=event - 18.6 / 1440, event_duration_h=0.89, toi_duration_h=1.71)
+    assert narrow["state"] == "match"
+    edge = sg1.assess_event(refit, event_bjd=event + 55 / 1440, event_duration_h=0.89, toi_duration_h=1.71)
+    assert edge["state"] == "uncertain"
+
     bad = [(t0 - 135 * p_true, 0.001), (t0 - 131 * p_true + 0.05, 0.001)]
     inconsistent = sg1.refit_ephemeris(t0, 0.0017, 4.7737, 0.0005, bad)
     assert inconsistent["state"] == "inconsistent"

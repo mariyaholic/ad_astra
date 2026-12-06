@@ -2389,3 +2389,20 @@ def test_sg1_refit_on_the_event_closes_it_as_a_known_transit(archive, monkeypatc
         assert result["exact_event_time_prior_art"]["sg1_refit_match"] == ["TOI 101.01"]
     else:
         assert result["diagnostics"]["sg1_identity"]["clear"] == ["TOI 101.01"]
+
+
+def test_sg1_rule_change_requeues_only_uncertain_identities():
+    target = {"tic": 101, "slug": "toi-101-01", "identity_slugs": ["toi-101-01"],
+              "best_event": {"label": "E1"}, "follow_held_out": True}
+    options = triage.Options(run_prf=False, max_held_out_sectors=0, use_hlsp=False)
+    now = triage._triage_capabilities(target, options)
+    assert now["sg1_ground"] == triage.SG1_GROUND == 2
+    old = dict(now, sg1_ground=1)
+    clear = {"target": {"tier": "T2"}, "capabilities": old,
+             "diagnostics": {"sg1_identity": {"matches": [], "uncertain": [], "clear": ["TOI 101.01"]}}}
+    uncertain = {**clear, "diagnostics": {"sg1_identity": {"matches": [], "uncertain": ["TOI 101.01"], "clear": []}}}
+    assert not triage._triage_needs_retry(clear, now)
+    assert triage._triage_needs_retry(uncertain, now)
+    assert not triage._triage_needs_retry({**uncertain, "capabilities": now}, now)
+    never = {"target": {"tier": "T2"}, "capabilities": dict(now, sg1_ground=0)}
+    assert triage._triage_needs_retry(never, now)
