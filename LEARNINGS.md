@@ -557,3 +557,12 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Predicted vs observed:** The text read was expected to return the whole ledger. The binary download returned all 2.9 MB, and all 21 downloaded TRIAGE.json files matched their ledger hashes.
 - **Provenance:** 2026-12-06, detection-floor replay; Drive file `t2_triage_ledger.json` (sha256 74d3807c…eb12 at download).
 
+### Moving swarm state to a new folder left the live relay token behind
+
+- **Area:** tooling
+- **Problem cluster:** Swarm 2's first Colab run printed `[Live relay] token not found … running Drive-only.`
+- **Root cause:** PR #78 set `DRIVE_STATE_REL` to `colab_runs/swarm2_state`. Sweep mode read the token only from that folder, and triage mode from it and the Cygnus folder; the saved token sits in `colab_runs/shard1_state/`.
+- **Rationale:** `sibling_token_dirs` adds the other `*_state` folders under `colab_runs/` and the Cygnus folder to both lookups, so a new swarm folder keeps the token saved by an earlier one. The Colab Secret still takes precedence.
+- **Predicted vs observed:** The swarm 2 config change was expected to touch only queue and batch numbering. It also cut the live relay.
+- **Provenance:** 2026-12-06, Colab output pasted by the owner; Drive search scoped to `Cygnus/` (metadata only, token not read); `notebooks/v7_shard/03_run.py::resolve_relay_token`.
+

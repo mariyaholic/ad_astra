@@ -602,6 +602,24 @@ def test_run_shard_loop_stops_on_queue_exhausted_and_syncs_drive(cells, tmp_path
     assert 'Processed targets: 20' in summary
 
 
+def test_relay_token_is_found_in_an_earlier_swarm_state_folder(cells, tmp_path):
+    """Swarm 2 moved state to swarm2_state; the saved token stayed in shard1_state."""
+    runs = tmp_path / 'Cygnus/colab_runs'
+    swarm2, shard1 = runs / 'swarm2_state', runs / 'shard1_state'
+    swarm2.mkdir(parents=True)
+    shard1.mkdir()
+    (shard1 / 'live_ingest_token.txt').write_text('shard1_token_value_123456\n', encoding='utf-8')
+    cfg = cells[1]['CONFIG']
+    resolve, siblings = cells[3]['resolve_relay_token'], cells[3]['sibling_token_dirs']
+    assert siblings(swarm2) == [shard1, tmp_path / 'Cygnus']
+    assert resolve(cfg, swarm2, env={}, secret_getter=lambda _k: '') == ''
+    assert resolve(cfg, swarm2, env={}, secret_getter=lambda _k: '',
+                   extra_dirs=siblings(swarm2)) == 'shard1_token_value_123456'
+    (swarm2 / 'live_ingest_token.txt').write_text('swarm2_token_value_123456\n', encoding='utf-8')
+    assert resolve(cfg, swarm2, env={}, secret_getter=lambda _k: '',
+                   extra_dirs=siblings(swarm2)) == 'swarm2_token_value_123456'
+
+
 def test_relay_token_resolution_and_push_on_batch_finish(cells, tmp_path):
     drive_state = tmp_path / 'drive_state'
     drive_state.mkdir()

@@ -34,6 +34,16 @@ def build_sweep_argv(repo_dir, config, progress_file, workers_file=None):
     return argv
 
 
+def sibling_token_dirs(drive_state_dir):
+    """Other run-state folders under colab_runs/, then the Cygnus folder, for a token saved by an earlier swarm."""
+    if not drive_state_dir:
+        return []
+    state = Path(drive_state_dir)
+    runs = state.parent
+    siblings = sorted(p for p in runs.glob('*_state') if p.is_dir() and p != state) if runs.is_dir() else []
+    return [*siblings, runs.parent]
+
+
 def resolve_relay_token(config, drive_state_dir, *, env=None, secret_getter=None, extra_dirs=()):
     """Resolve the live relay bearer token without embedding it in logs or git."""
     direct = (config.get('LIVE_RELAY_TOKEN') or '').strip()
@@ -157,7 +167,8 @@ def run_shard_loop(repo_dir, drive_state_dir, config, *, popen=subprocess.Popen,
     progress_file = repo_dir / 'state' / 'sweep_1000_progress_colab.json'
     workers_file = repo_dir / 'state' / 'live_workers_colab.json'
     argv = build_sweep_argv(repo_dir, config, progress_file, workers_file=workers_file)
-    relay_token = resolve_relay_token(config, drive_state_dir, secret_getter=secret_getter)
+    relay_token = resolve_relay_token(config, drive_state_dir, secret_getter=secret_getter,
+                                      extra_dirs=sibling_token_dirs(drive_state_dir))
     stop_relay = threading.Event()
     relay_thread = None
 
@@ -446,6 +457,7 @@ def run_triage_loop(repo_dir, drive_state, local, cygnus, config, spoc_db, handb
     """Stream the triage runner and persist its per-target and per-batch checkpoints."""
     local, repo_dir, cygnus_dir = Path(local), Path(repo_dir), Path(cygnus)
     extra_token_dirs = [cygnus_dir / config['DRIVE_STATE_REL'], cygnus_dir] if config.get('DRIVE_STATE_REL') else [cygnus_dir]
+    extra_token_dirs += sibling_token_dirs(drive_state)
     token = resolve_relay_token(config, drive_state, secret_getter=secret_getter, extra_dirs=extra_token_dirs)
     relay = bool(config.get('LIVE_RELAY_URL') and token)
     if relay:

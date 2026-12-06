@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Relay Token Lookup Across Swarm State Folders
+
+From→To: claude.impl → claude.review
+Done: Swarm 2's sweep ran Drive-only because the relay token lives in `Cygnus/colab_runs/shard1_state/live_ingest_token.txt` and the notebook looked only in `swarm2_state`. Both modes now also check the other `*_state` folders under `colab_runs/`, then the Cygnus folder.
+Next: Merge, then reopen the notebook in Colab (or reload it from the repo) and re-run it; the relay line should report a found token.
+Files: `notebooks/v7_shard/03_run.py`, `notebooks/cygnus_v7_shard_colab.ipynb`, `tests/test_v7_shard_colab_notebook.py`, `LEARNINGS.md`.
+Verify: `pytest -q tests/test_v7_shard_colab_notebook.py` (62 passed) and the full suite.
+Blockers: none.
+
 ## Detection-Floor Closure in Triage
 
 From→To: claude.impl → claude.review
