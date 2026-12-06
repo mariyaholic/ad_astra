@@ -538,3 +538,12 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Rationale:** Scope every Drive connector search to the `Cygnus/` folder with an `ancestors` clause, or search by a Cygnus-specific title. The policy forbids reading outside `Cygnus/`; metadata listings should stay inside it too.
 - **Predicted vs observed:** The search was expected to return T1 recovery files; it returned none of those and ten unrelated files.
 - **Provenance:** 2026-12-06, Drive connector `search_files` with `modifiedTime > '2026-12-01T13:00:00Z' and owner = 'me'`.
+
+### A 20 s MAST read limit turned slow replies into incomplete triage targets
+
+- **Area:** data
+- **Problem cluster:** Colab batch t2-triage-v7-b37 saved 7 of 13 targets as `incomplete_archive`. The receipts for TOI-5592.01 and TOI-2627.01 hold `ReadTimeout … host='mast.stsci.edu' … read timeout=20.0`; b36 had lost all 13 the same way.
+- **Root cause:** MAST was slow, not down. At 08:35 UTC a broad CAOM query for TIC 231833236 took 36.5 s; minutes later triage's exact HLSP queries for three of the incomplete targets answered in 0.4–0.8 s. The CAOM and SPOC-manifest reads stopped at 20 s and never repeated.
+- **Rationale:** `throttle.get_retrying` with `MAST_TIMEOUT = (6.0, 60.0)` repeats a timed-out or dropped request once. A slow reply now finishes inside one call, at a worst case of about two minutes per request.
+- **Predicted vs observed:** b37 was expected to close TOI-2648.01's six known-transit events. The target never reached analysis because its first MAST lookup timed out.
+- **Provenance:** 2026-12-06, Drive `Cygnus/colab_runs/t2_triage_state/` batch t2-triage-v7-b37 `BATCH.json` and TRIAGE receipts; `src/cygnus/multi/steps.py::query_mast_caom_get`, `src/cygnus/spoc_index.py::fetch_and_index_sectors`.

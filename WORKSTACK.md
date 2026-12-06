@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## MAST Read Limit: 60 s With One Repeat
+
+From→To: claude.impl → claude.review
+Done: Colab batch t2-triage-v7-b37 lost 7 of 13 targets to MAST `ReadTimeout` at 20 s while MAST was slow (a CAOM query took 36.5 s, then under 1 s minutes later). `throttle.get_retrying` with `MAST_TIMEOUT = (6.0, 60.0)` now serves the CAOM product query and the SPOC manifest download, repeating a timed-out or dropped request once.
+Next: Merge, re-run the setup cell, then triage. b37's 7 incomplete targets requeue; TOI-2648.01 still waits for its first pass with the all-event SG1 closure.
+Files: `src/cygnus/{throttle,spoc_index}.py`, `src/cygnus/multi/steps.py`, `tests/{test_spoc_index_transport,test_vet_suite,test_multi_verification}.py`, `LEARNINGS.md`, `WORKSTACK.md`.
+Verify: `pytest -q` (2,194 passed), live CAOM queries for TIC 231833236, 142562395 and 88529975.
+Blockers: none.
+
 ## Swarm 2 Queue, DR4 Retry Rule and T1 Recovery Check
 
 From→To: claude.impl → claude.review

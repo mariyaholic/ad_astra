@@ -52,12 +52,11 @@ MAST_INVOKE = "https://mast.stsci.edu/api/v0/invoke"
 SPOC_CAOM_FILTERS = {"obs_collection": "TESS", "provenance_name": "SPOC", "dataproduct_type": "timeseries"}
 
 
-def query_mast_caom_get(filters, columns="*", timeout=(6.0, 20.0), *, position=None) -> list[dict]:
+def query_mast_caom_get(filters, columns="*", timeout=None, *, position=None) -> list[dict]:
     """Read CAOM rows directly, with an optional (RA, Dec, radius) cone in degrees."""
-    import requests
+    from ..throttle import MAST_TIMEOUT, get_retrying
 
-    from ..throttle import wait
-
+    timeout = MAST_TIMEOUT if timeout is None else timeout
     service = "Mast.Caom.Filtered"
     params = {"columns": columns, "filters": [
         {"paramName": name, "values": list(values) if isinstance(values, (list, tuple)) else [values]}
@@ -70,8 +69,7 @@ def query_mast_caom_get(filters, columns="*", timeout=(6.0, 20.0), *, position=N
     required = {column.strip() for column in columns.split(",")} if columns != "*" else set()
     rows = []
     while True:
-        wait(MAST_INVOKE)
-        response = requests.get(MAST_INVOKE, params={"request": json.dumps(request)}, timeout=timeout)
+        response = get_retrying(MAST_INVOKE, params={"request": json.dumps(request)}, timeout=timeout)
         response.raise_for_status()
         body = response.json()
         if not isinstance(body, dict) or body.get("status") not in (None, "COMPLETE"):

@@ -115,3 +115,22 @@ def wait(url_or_host: str, min_interval_s: float | None = None, *, state_dir: Pa
         return waited
     finally:
         lock.unlink(missing_ok=True)
+
+
+# MAST answered a CAOM query in 36.5 s on 2026-12-06 while the same query took under 1 s an hour later;
+# a 20 s read limit turned those slow replies into incomplete triage targets.
+MAST_TIMEOUT = (6.0, 60.0)
+
+
+def get_retrying(url: str, *, timeout, retries: int = 1, **kwargs):
+    """Throttled ``requests.get`` that repeats a request once after a timeout or dropped connection."""
+    import requests
+
+    for attempt in range(retries + 1):
+        wait(url)
+        try:
+            return requests.get(url, timeout=timeout, **kwargs)
+        except (requests.Timeout, requests.ConnectionError):
+            if attempt >= retries:
+                raise
+    raise AssertionError("unreachable")

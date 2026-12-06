@@ -114,17 +114,14 @@ def index_sector_manifest(sector: int, text: str, url: str, db_path=None) -> int
 
 def fetch_and_index_sectors(sectors, db_path=None) -> dict[int, int]:
     """Fetch the official manifests as UTF-8 text and return the indexed count for each sector."""
-    import requests
-
-    from .throttle import wait
+    from .throttle import MAST_TIMEOUT, get_retrying
 
     indexed = {}
     for sector in dict.fromkeys(map(int, sectors)):
         if not 0 < sector <= 9999:
             raise ValueError(f"Invalid TESS sector {sector}")
         url = _MANIFEST_URL.format(sector=sector)
-        wait(url)
-        response = requests.get(url, timeout=(6.0, 20.0))
+        response = get_retrying(url, timeout=MAST_TIMEOUT)
         response.raise_for_status()
         indexed[sector] = index_sector_manifest(sector, response.content.decode("utf-8"), url, db_path)
     return indexed
