@@ -529,3 +529,12 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Rationale:** Incomplete results stay out of the ledger, so the targets requeue on the next run. No code change. Re-run once MAST answers.
 - **Predicted vs observed:** The batch was expected to close TOI-2648.01's E5. The SG1 match was recorded, and the archive timeout decided the tier.
 - **Provenance:** 2026-12-06, Drive `Cygnus/colab_runs/t2_triage_state/` batch t2-triage-v7-b36 receipts for TIC 231833236 and TOI-3854.01.
+
+### Drive search without a folder scope returned files outside Cygnus/
+
+- **Area:** storage
+- **Problem cluster:** A Drive connector search by owner and modified time, run to look for T1 recovery output, listed metadata for recent files outside `Cygnus/`. No file content was read.
+- **Root cause:** The query had no `'<Cygnus folder id>' in ancestors` clause, so it matched the whole Drive.
+- **Rationale:** Scope every Drive connector search to the `Cygnus/` folder with an `ancestors` clause, or search by a Cygnus-specific title. The policy forbids reading outside `Cygnus/`; metadata listings should stay inside it too.
+- **Predicted vs observed:** The search was expected to return T1 recovery files; it returned none of those and ten unrelated files.
+- **Provenance:** 2026-12-06, Drive connector `search_files` with `modifiedTime > '2026-12-01T13:00:00Z' and owner = 'me'`.

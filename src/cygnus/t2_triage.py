@@ -2670,6 +2670,7 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
     if gaia_dr4 is not None:
         result_doc["gaia_dr4"] = gaia_dr4
         diagnostics["gaia_dr4_state"] = gaia_dr4.get("state")
+        diagnostics["gaia_dr4_retryable"] = bool(gaia_dr4.get("retryable"))
     if discovery_guard is not None:
         result_doc["discovery_guard"] = discovery_guard
     if sg1 is not None:
@@ -2970,7 +2971,7 @@ def _triage_capabilities(target, options):
         "archival_ceiling": 1 if (options.exhaustive and follow and options.use_hlsp and options.use_external_archives) else 0,
         "gate_rederivation": 2 if (dip_or_revet and options.rederive_gates) else 0,
         "sg1_ground": SG1_GROUND if (dip_or_revet and options.rederive_gates and options.use_external_archives) else 0,
-        "gaia_dr4": 1 if (dip_or_revet and options.use_gaia_dr4) else 0,
+        "gaia_dr4": GAIA_DR4 if (dip_or_revet and options.use_gaia_dr4) else 0,
         "available_tess_sectors": available_sectors,
     }
 
@@ -3002,14 +3003,36 @@ def _sg1_rule_applies(entry):
     return bool(identity.get("uncertain"))
 
 
+# Version 2 reads DR4 epoch photometry from the bulk files when DataLink fails.
+GAIA_DR4 = 2
+
+
+def _gaia_dr4_retry_pending(entry):
+    """True when the last DR4 alias check ended on an archive failure rather than a measurement."""
+    diagnostics = entry.get("diagnostics") or {}
+    if "gaia_dr4_retryable" in diagnostics:
+        return bool(diagnostics["gaia_dr4_retryable"])
+    watermark = entry.get("archival_watermark") or diagnostics.get("archival_watermark") or {}
+    if watermark.get("gaia_dr4") == "retryable":
+        return True
+    # Version-1 entries kept only the state; DataLink failed every request while they ran.
+    return diagnostics.get("gaia_dr4_state") == "inconclusive"
+
+
 def _triage_needs_retry(entry, capabilities):
     """Only a held target with newly available, applicable work is requeued."""
+    stamps = [a.get("capabilities") for a in [*entry.get("history", []), entry]]
     if capabilities.get("sg1_ground", 0) >= 2 and not _sg1_rule_applies(entry):
-        stamps = [a.get("capabilities") for a in [*entry.get("history", []), entry]]
         if any(isinstance(s, dict) and s.get("sg1_ground", 0) >= 1 for s in stamps):
             capabilities = dict(capabilities, sg1_ground=1)
+    dr4_pending = capabilities.get("gaia_dr4", 0) >= 1 and _gaia_dr4_retry_pending(entry)
+    if capabilities.get("gaia_dr4", 0) >= 2 and not dr4_pending:
+        if any(isinstance(s, dict) and s.get("gaia_dr4", 0) >= 1 for s in stamps):
+            capabilities = dict(capabilities, gaia_dr4=1)
     if entry.get("target", {}).get("tier") != "T2":
         return False
+    if dr4_pending:
+        return True
     if entry.get("target", {}).get("disposition") == "t2_archival_ceiling":
         watermark = entry.get("archival_watermark") or entry.get("diagnostics", {}).get("archival_watermark") or {}
         searched = set(watermark.get("searched_tess_sectors") or [])

@@ -367,8 +367,10 @@ def _http_loader(source):
     """Direct DataLink request for environments without astroquery.
 
     Mirrors astroquery's ``Gaia.load_data`` parameters. The response is a
-    VOTable or a zip of VOTables. Written while the ESA data server returned
-    empty replies (2026-12-05), so no live response has been parsed yet.
+    VOTable or a zip of VOTables. On 2026-12-06 a live DR4 response parsed to
+    the same series as the bulk files. The server rejects the older
+    ``INDIVIDUAL`` data structure with HTTP 500, so the request names
+    ``DATAMODEL_STANDARD``.
     """
     import io
     import zipfile

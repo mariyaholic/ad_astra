@@ -2411,6 +2411,28 @@ def test_sg1_rule_change_requeues_only_uncertain_identities():
     assert triage._triage_needs_retry(never, now)
 
 
+def test_gaia_dr4_fallback_requeues_only_archive_failures():
+    target = {"tic": 101, "slug": "toi-101-01", "identity_slugs": ["toi-101-01"],
+              "best_event": {"label": "E1"}, "follow_held_out": True}
+    options = triage.Options(run_prf=False, max_held_out_sectors=0, use_hlsp=False)
+    now = triage._triage_capabilities(target, options)
+    assert now["gaia_dr4"] == triage.GAIA_DR4 == 2
+    old = dict(now, gaia_dr4=1)
+
+    def entry(stamp, **diagnostics):
+        return {"target": {"tier": "T2"}, "capabilities": stamp, "diagnostics": diagnostics}
+
+    assert triage._triage_needs_retry(entry(old, gaia_dr4_state="inconclusive"), now)
+    assert not triage._triage_needs_retry(entry(old, gaia_dr4_state="passed"), now)
+    assert not triage._triage_needs_retry(entry(old), now)
+    assert not triage._triage_needs_retry(
+        entry(old, gaia_dr4_state="inconclusive", gaia_dr4_retryable=False), now)
+    assert triage._triage_needs_retry(entry(now, gaia_dr4_state="inconclusive", gaia_dr4_retryable=True), now)
+    assert not triage._triage_needs_retry(entry(now, gaia_dr4_state="passed", gaia_dr4_retryable=False), now)
+    assert not triage._triage_needs_retry(
+        {**entry(old, gaia_dr4_state="inconclusive"), "target": {"tier": "closed"}}, now)
+
+
 def test_sg1_closes_every_event_on_the_refit_transit(monkeypatch, tmp_path):
     p, t0 = 4.776, 2460157.4334
     refit = {"state": "passed", "t0_bjd": t0, "period_days": p, "t0_err_days": 0.0017,

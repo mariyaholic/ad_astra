@@ -1,0 +1,53 @@
+{
+  "schema": "cygnus.queue_receipt/1",
+  "queue": "campaigns/tess-sweep-2000/target_queue.csv",
+  "queue_sha256": "365cf713e876c8bf632c26762a15dca4aa91e0ab198159c7dc0fc8a672760cdc",
+  "built_utc": "2026-12-06T08:25:00Z",
+  "source": {
+    "endpoint": "https://exoplanetarchive.ipac.caltech.edu/TAP/sync",
+    "adql": "SELECT toi, tid, tfopwg_disp, ra, dec, st_tmag, pl_trandep, pl_trandurh, pl_tranmid, pl_orbper, sectors, toi_created, rowupdate FROM toi WHERE tfopwg_disp IN ('PC','APC')",
+    "pool_rows": 5322,
+    "ranked": 5318,
+    "unranked": [
+      [
+        "TOI-7523.01",
+        "not ranked: depth, duration or Tmag missing in the TOI table"
+      ],
+      [
+        "TOI-7793.01",
+        "not ranked: depth, duration or Tmag missing in the TOI table"
+      ],
+      [
+        "TOI-7798.01",
+        "not ranked: depth, duration or Tmag missing in the TOI table"
+      ],
+      [
+        "TOI-7746.01",
+        "not ranked: depth, duration or Tmag missing in the TOI table"
+      ]
+    ]
+  },
+  "ranking": "cygnus.targets.score_toi (heuristic ordering of work, not a measurement), descending; ties by name",
+  "exclusions": {
+    "in_tess_sweep_1000_by_name_or_tic": 1517,
+    "frozen_specialist_targets": 5,
+    "campaign_spec_or_rejection_in_repo": 1255,
+    "seen_on_live_relay_2026-12-06T08:23Z": 0,
+    "second_toi_on_same_tic": 103
+  },
+  "previous_queue": {
+    "path": "campaigns/tess-sweep-1000/target_queue.csv",
+    "sha256": "4d8dc383a968e74362dbe0d5baf8f5164938129240a735db4f4d6c1bea393933",
+    "rows": 1500
+  },
+  "eligible_after_exclusions": 2438,
+  "queue_rows": 2000,
+  "score_range": [
+    4902.238131777196,
+    774.8836024999083
+  ],
+  "dispositions": {
+    "PC": 1835,
+    "APC": 165
+  }
+}

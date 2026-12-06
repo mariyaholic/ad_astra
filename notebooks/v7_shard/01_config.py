@@ -11,7 +11,7 @@ TRIAGE_EXHAUSTIVE = True  # Consider every unresolved defining dip for Stage B. 
 TRIAGE_USE_HLSP = True  # Search MAST for FFI light curves when the local index has no unused sector.
 TRIAGE_MAX_HELD_OUT_SECTORS = 12
 TRIAGE_STATE_REL = "colab_runs/t2_triage_state"
-TRIAGE_HANDBACKS_RELS = ["batches", "handbacks", "colab_runs/shard1_state/handbacks"]
+TRIAGE_HANDBACKS_RELS = ["batches", "handbacks", "colab_runs/shard1_state/handbacks", "colab_runs/swarm2_state/handbacks"]
 TRIAGE_SPOC_LAST_SECTOR = 108  # Build the local index through this sector only if a reusable DB is unavailable.
 TRIAGE_LIVE_INGEST = False  # Also write peer snapshots under Cygnus/live_ingest/ when enabled.
 TRIAGE_REVET_DISCOVERY = True
@@ -20,10 +20,10 @@ TRIAGE_USE_EXTERNAL_ARCHIVES = True
 
 REPO_URL = 'https://github.com/mariyaholic/ad_astra.git'
 GIT_REF = 'main'
-RECIPE = 'cloud/sweep_1000_batch.yaml'
-PREFIX = 'sweep-1000-v7-b'
-SHARD = '1/2'
-START_BATCH = 101
+RECIPE = 'cloud/sweep_2000_batch.yaml'  # Swarm 2 queue: campaigns/tess-sweep-2000 (swarm 1 used cloud/sweep_1000_batch.yaml)
+PREFIX = 'sweep-1000-v7-b'  # The live relay accepts only this cycle form; swarm 2 is told apart by its batch range
+SHARD = '0/1'  # Colab runs the whole swarm 2 queue
+START_BATCH = 501  # Swarm 2 batches b501 onward; swarm 1 used b01-b25 (cloud) and b101-b170 (Colab)
 TARGET_GOAL = 2000
 MAX_BATCHES_PER_SESSION = 0  # 0 = run until shard queue is exhausted or Colab disconnects
 WORKERS = 2
@@ -32,7 +32,7 @@ SPOOL_DELIVER = False  # Set True (with PURGE_HANDBACKS = False) to queue capsul
 PURGE_HANDBACKS = True
 OUTAGE_BACKOFF_S = 120
 MAX_CONSECUTIVE_OUTAGES = 5
-DRIVE_STATE_REL = 'colab_runs/shard1_state'
+DRIVE_STATE_REL = 'colab_runs/swarm2_state'  # Fresh progress for the 2,000 quota; swarm 1 state stays in colab_runs/shard1_state
 PEER_PLANS_REL = 'batches/cloud_v7_plans'  # Optional read-only peer PLAN.json folder under Cygnus/ (empty to disable)
 CYGNUS_FOLDER_ID = 'CYGNUS_SHARED_FOLDER_ID'
 LIVE_RELAY_URL = 'https://d6c4b80a4762861813d7.agent37.app/ingest'

@@ -19,7 +19,7 @@ def build(output: Path = OUTPUT, *, cygnus_folder_id: str = '') -> Path:
          ('Mount Google Drive, link `MyDrive/Cygnus` when needed, check out `ad_astra`, prepare `.venv`, '
           'and restore the selected mode’s state. Triage reuses a SPOC index or builds one from MAST manifests.')),
         ('Run batches', '03_run.py',
-         ('Run shard `1/2` batches continuously via `tools/run_sweep_1000.py`, delivering verified capsules '
+         ('Run swarm 2 batches continuously via `tools/run_sweep_1000.py`, delivering verified capsules '
           'to `Cygnus/colab_runs/`. Triage streams archive follow-up and mirrors compact receipts at each checkpoint.')),
         ('Batch readout', '04_readout.py',
          'Print sweep totals and handback locations, or triage buckets, promotions, and dispositions.'),
@@ -30,11 +30,13 @@ def build(output: Path = OUTPUT, *, cygnus_folder_id: str = '') -> Path:
     cells = [{'cell_type': 'markdown', 'id': 'intro', 'metadata': {}, 'source': (
         '# Cygnus v7 sweep and T2 triage on Colab\n\n'
         'Select a **CPU** runtime and click **Runtime → Run all**. '
-        'This notebook runs deterministic shard `1/2` starting at batch `101` (`sweep-1000-v7-b101` onward), '
-        'disjoint from the cloud container (`--shard 0/2`, batch `01` onward).\n\n'
+        'This notebook runs swarm 2: the 2,000-target queue `campaigns/tess-sweep-2000/target_queue.csv`, '
+        'opened on 2026-12-06 after swarm 1 (`tess-sweep-1000`, 1,500 targets) was exhausted. It takes the whole '
+        'queue (`--shard 0/1`) from batch `501` (`sweep-1000-v7-b501` onward), clear of swarm 1 batches '
+        '`01`-`25` (cloud container) and `101`-`170` (Colab).\n\n'
         'Completed `PLAN.json` files and `sweep_1000_progress_colab.json` sync to '
-        '`Cygnus/colab_runs/shard1_state/` after every batch so restarting after a Colab disconnect resumes '
-        'without repeating completed targets.\n\n'
+        '`Cygnus/colab_runs/swarm2_state/` after every batch so restarting after a Colab disconnect resumes '
+        'without repeating completed targets. Swarm 1 state stays in `Cygnus/colab_runs/shard1_state/`.\n\n'
         'Set `MODE = "t2_triage"` to follow up completed T2 handbacks. When the local SPOC index has no unused '
         'sector, Stage B searches TESS-SPOC and QLP, then additional MAST high-level products, TESScut image cutouts, '
         'and external archive checks. Stage A re-vets discovery receipts and exact-TIC NASA ephemerides. '

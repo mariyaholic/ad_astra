@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Swarm 2 Queue, DR4 Retry Rule and T1 Recovery Check
+
+From→To: claude.impl → claude.review
+Done: ESA DataLink answered again at 08:20 UTC on 2026-12-06; its DR4 series for 4711001746964486528 matches the bulk-file read (same SHA-256). Triage stamps `gaia_dr4` 2 and requeues a held T2 target only when its last DR4 check ended on an archive failure (`diagnostics.gaia_dr4_retryable`). Swarm 1 (`tess-sweep-1000`, 1,500 targets) is exhausted, so swarm 2 opens with `campaigns/tess-sweep-2000/target_queue.csv` (2,000 PC/APC TOIs, receipt beside it) and the Colab notebook runs it as `--shard 0/1` from batch 501 with state in `Cygnus/colab_runs/swarm2_state/`. The cloud T1 recovery lane has reported no batch since 2026-12-01 12:19 UTC.
+Next: Merge, then update the Drive notebook's config cell (or open the rebuilt notebook) and run sweep mode. Restart or inspect `tools/run_t1_recovery.py` on the 24/7 container; the 45 targets from `t1-recovery-v7-b01`–`b09` still need fresh screen receipts.
+Files: `src/cygnus/{t2_triage,triage_gaia_dr4}.py`, `tests/{test_t2_triage,test_triage_gaia_dr4,test_v7_shard_colab_notebook}.py`, `campaigns/tess-sweep-2000/`, `cloud/sweep_2000_batch.yaml`, `notebooks/v7_shard/01_config.py`, `notebooks/cygnus_v7_shard_colab.ipynb`, `tools/build_v7_shard_colab_notebook.py`, `DATA_SOURCES.md`, `docs/STATUS.md`, `LEARNINGS.md`, `WORKSTACK.md`.
+Verify: `pytest -q`, `python -m cygnus.cloud plan cloud/sweep_2000_batch.yaml` in a scratch worktree (selected 20, accounted 2,000 rows), live DataLink and bulk reads (both 92 points).
+Blockers: no access to the 24/7 container from this session.
+
 ## All-Event SG1 Closure and Gaia DR4 Bulk Epoch Photometry
 
 From→To: claude.impl → claude.review
