@@ -2442,6 +2442,17 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
         other_events = False
     if disposition and (other_events or evidence.get("blocks_target_closure")):
         disposition = None
+    floor_review = None
+    if options.rederive_gates and not disposition and event is not None and (event.get("depth_ppm") or 0) > 0:
+        known_keys = {(ev.get("label"), ev.get("product")) for ev in target["events"]}
+        extra = [ev for ev in ((revet_receipt or {}).get("open_events") or [])
+                 if isinstance(ev, dict) and (ev.get("label"), ev.get("product")) not in known_keys]
+        floor_review = triage_gates.detection_floor_closure(
+            [*target["events"], *extra], repeated=repeated,
+            blocks_closure=bool(evidence.get("blocks_target_closure")),
+            revet_retryable=bool((revet_receipt or {}).get("retryable")))
+        if floor_review["state"] == "closed":
+            disposition = floor_review["disposition"]
     prf_on_target = prf.get("preference") == "target_preferred"
     repeat_timing = []
     if repeated:
@@ -2653,6 +2664,9 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
         result_doc["discovery_revet"] = revet_receipt
     if nonpositive_review is not None:
         result_doc["nonpositive_closure"] = nonpositive_review
+    if floor_review is not None:
+        result_doc["detection_floor"] = floor_review
+        diagnostics["detection_floor_state"] = floor_review["state"]
     if discovery_followup is not None:
         result_doc["discovery_followup"] = discovery_followup
     if external_checks is not None:
@@ -2718,6 +2732,9 @@ def _write_target(out, result):
         checks.append({"name": "ExoFOP SG1 refit of same-TIC TOI ephemerides", "state":
                        "failed" if identity.get("matches") else "inconclusive" if identity.get("uncertain")
                        else "passed" if identity.get("clear") else "not_tested"})
+    if result.get("detection_floor") is not None:
+        checks.append({"name": "Open dips above the discovery bucket S/N floor", "state":
+                       "failed" if result["detection_floor"]["state"] == "closed" else "passed"})
     if result.get("triage_time_review") is not None:
         checks.append({"name": "Stale same-TIC TOI ephemeris guard", "state":
                        "inconclusive" if result["triage_time_review"].get("stale_ephemeris_twins") else "passed"})
@@ -2780,6 +2797,11 @@ def _write_target(out, result):
             f"(max {np_ev['max_depth_ppm']:.1f} ppm, 3-sigma upper bound {np_ev['upper_3sigma_ppm']:.1f} ppm); "
             f"`closed_nonpositive_depth`: {np_ev['note']}"
         )])
+    if (result.get("detection_floor") or {}).get("state") == "closed":
+        floor = result["detection_floor"]
+        lines.extend(["", f"`closed_below_detection_floor`: {floor['note']}"])
+        if floor["closed_event_closures"]:
+            lines.append("Closed events carried " + ", ".join(f"`{c}`" for c in floor["closed_event_closures"]) + ".")
     if target["tier"] == "T2":
         gates = ", ".join(key.replace("_", " ") for key in result["diagnostics"]["unmet_promotion_gates"])
         lines.extend(["", f"Open promotion checks include {gates}." if gates else "The source assignment needs review."])
@@ -2972,6 +2994,7 @@ def _triage_capabilities(target, options):
         "gate_rederivation": 2 if (dip_or_revet and options.rederive_gates) else 0,
         "sg1_ground": SG1_GROUND if (dip_or_revet and options.rederive_gates and options.use_external_archives) else 0,
         "gaia_dr4": GAIA_DR4 if (dip_or_revet and options.use_gaia_dr4) else 0,
+        "detection_floor": DETECTION_FLOOR if (dip_or_revet and options.rederive_gates) else 0,
         "available_tess_sectors": available_sectors,
     }
 
@@ -3019,9 +3042,30 @@ def _gaia_dr4_retry_pending(entry):
     return diagnostics.get("gaia_dr4_state") == "inconclusive"
 
 
+# Version 1 closes a target whose open dips all sit below the discovery bucket S/N floor.
+DETECTION_FLOOR = 1
+
+
+def _detection_floor_may_apply(entry):
+    """The floor rule can close a held target only when its recorded best dip is below the floor.
+
+    The best event ranks open positive dips first, so a best event at or above the
+    floor is an open dip that keeps the target open under the rule.
+    """
+    target = entry.get("target") or {}
+    depth, error = _number(target.get("depth_ppm")), _number(target.get("depth_err_ppm"))
+    if depth is None or depth <= 0 or not error or error <= 0:
+        return False
+    if (entry.get("diagnostics") or {}).get("guarded_repeat"):
+        return False
+    return depth / error < triage_gates.BUCKET_MIN_SNR
+
+
 def _triage_needs_retry(entry, capabilities):
     """Only a held target with newly available, applicable work is requeued."""
     stamps = [a.get("capabilities") for a in [*entry.get("history", []), entry]]
+    if capabilities.get("detection_floor", 0) >= 1 and not _detection_floor_may_apply(entry):
+        capabilities = dict(capabilities, detection_floor=0)
     if capabilities.get("sg1_ground", 0) >= 2 and not _sg1_rule_applies(entry):
         if any(isinstance(s, dict) and s.get("sg1_ground", 0) >= 1 for s in stamps):
             capabilities = dict(capabilities, sg1_ground=1)
@@ -3045,6 +3089,7 @@ def _triage_needs_retry(entry, capabilities):
             and s.get("gate_rederivation", 0) >= capabilities.get("gate_rederivation", 0)
             and s.get("gaia_dr4", 0) >= capabilities.get("gaia_dr4", 0)
             and s.get("sg1_ground", 0) >= capabilities.get("sg1_ground", 0)
+            and s.get("detection_floor", 0) >= capabilities.get("detection_floor", 0)
             and watermark.get("gaia_dr4") != "retryable"
             and (
                 (s.get("archival_ceiling", 0) >= capabilities.get("archival_ceiling", 0)

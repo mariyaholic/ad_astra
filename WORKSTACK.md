@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Detection-Floor Closure in Triage
+
+From→To: claude.impl → claude.review
+Done: `triage_gates.detection_floor_closure` closes a held target as `closed_below_detection_floor` when every open positive-depth event is below the bucket floor of S/N 4 and so is their inverse-variance mean, with no guarded repeat, no forensics block and no retryable re-vet. Capability `detection_floor` 1 requeues only held T2 targets whose ledger best dip is below S/N 4 (96 of 130). The live site labels the new outcome.
+Next: Merge, re-run the setup cell, then run triage. Expect most of the 96 to close; compare the count with the sample replay (17 of 20).
+Files: `src/cygnus/{triage_gates,t2_triage}.py`, `tools/replay_detection_floor.py`, `src/cygnus/publish/static/cygnus-live{-analytics.js,-diagrams.js,.css}`, `tests/{test_triage_gates,test_t2_triage,test_replay_detection_floor,test_live_stream}.py`, `docs/STATUS.md`, `LEARNINGS.md`.
+Verify: `pytest -q` (2,202 passed); `python tools/replay_detection_floor.py LEDGER TRIAGE.json…` on 20 sampled Drive results plus TOI-2648.01 b38.
+Blockers: none.
+
 ## MAST Read Limit: 60 s With One Repeat
 
 From→To: claude.impl → claude.review

@@ -2457,3 +2457,58 @@ def test_sg1_closes_every_event_on_the_refit_transit(monkeypatch, tmp_path):
     monkeypatch.setattr(triage.triage_external, "query_exofop_target",
                         lambda tic, cache_dir, **kw: {"state": "inconclusive", "error": "timeout"})
     assert triage._sg1_known_events(target, tmp_path, None) == []
+
+
+@pytest.mark.parametrize(("snr", "tier", "disposition"), [
+    (1.8, "closed", "closed_below_detection_floor"),
+    (6.0, "T2", None),
+])
+def test_target_with_only_sub_floor_dips_closes(archive, monkeypatch, snr, tier, disposition):
+    target = next(t for t in triage.build_inventory(triage.discover_targets(archive["handbacks_dirs"]),
+                  triage._parse_exofop(CSV), spoc_db=archive["spoc_db"]) if t["tic"] == 101)
+    target["follow_held_out"] = False
+    events = []
+    for ev in target["events"]:
+        if ev.get("closure") or (ev.get("depth_ppm") or 0) <= 0:
+            events.append(ev)
+            continue
+        err = ev["depth_ppm"] / snr
+        events.append(dict(ev, depth_err_ppm=err, snr=snr))
+    target.update(events=events, best_event=events[0])
+    monkeypatch.setattr(triage.triage_sg1, "review", lambda **kw: {
+        "state": "passed", "observations": [], "errors": [], "ephemerides": []})
+    out = archive["state_dir"] / f"floor-{snr}"
+    out.mkdir()
+    options = triage.Options(revet_discovery=False, run_prf=False, use_tesscut=False, use_external_archives=True)
+    result = triage._triage_target(archive["root"], target, "t2-triage-v7-b01", out, out, options,
+                                   Event(), lambda _: None, {})
+    assert result["target"]["tier"] == tier
+    assert result["diagnostics"]["detection_floor_state"] == ("closed" if disposition else "open")
+    if disposition:
+        assert result["disposition"] == disposition
+        triage._write_target(out, result)
+        assert "`closed_below_detection_floor`" in (out / "REPORT.md").read_text()
+        record = _read(out / "sky_record.json")
+        assert record["outcome"] == "pipeline_check"
+        assert {"name": "Open dips above the discovery bucket S/N floor", "state": "failed"} in record["checks"]
+
+
+def test_detection_floor_requeues_only_held_targets_with_a_sub_floor_best_dip():
+    target = {"tic": 101, "slug": "toi-101-01", "identity_slugs": ["toi-101-01"],
+              "best_event": {"label": "E1"}, "follow_held_out": True}
+    options = triage.Options(run_prf=False, max_held_out_sectors=0, use_hlsp=False)
+    now = triage._triage_capabilities(target, options)
+    assert now["detection_floor"] == triage.DETECTION_FLOOR == 1
+    old = {k: v for k, v in now.items() if k != "detection_floor"}
+
+    def entry(depth, err, disposition="t2_archival_ceiling", **diagnostics):
+        return {"target": {"tier": "T2", "disposition": disposition, "depth_ppm": depth, "depth_err_ppm": err},
+                "capabilities": old, "diagnostics": diagnostics,
+                "archival_watermark": {"searched_tess_sectors": [1], "searched_archives": ["MAST"]}}
+
+    assert triage._triage_needs_retry(entry(2654.3, 1460.6), now)  # TOI-2648.01 after b38
+    assert triage._triage_needs_retry(entry(2654.3, 1460.6, "t2_held_inconclusive"), now)
+    assert not triage._triage_needs_retry(entry(9000.0, 1000.0), now)
+    assert not triage._triage_needs_retry(entry(-500.0, 1000.0), now)
+    assert not triage._triage_needs_retry(entry(2654.3, 1460.6, guarded_repeat=True), now)
+    assert not triage._triage_needs_retry({**entry(2654.3, 1460.6), "capabilities": now}, now)
