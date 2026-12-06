@@ -345,7 +345,7 @@ def test_spoc_discovery_uses_the_observation_query_only(monkeypatch, tmp_path, l
     monkeypatch.setenv("CYGNUS_SCRATCH", str(tmp_path))
 
     def get(url, *, params, timeout):
-        assert url == multi_steps.MAST_INVOKE and timeout == (6.0, 20.0)
+        assert url == multi_steps.MAST_INVOKE and timeout == (6.0, 60.0)
         query = json.loads(params["request"])
         assert query["service"] == "Mast.Caom.Filtered"
         assert query["params"]["columns"] == "dataURL,t_min,t_max"

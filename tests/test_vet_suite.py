@@ -433,7 +433,7 @@ def install_fakes(mp, registry, obs_rows, sibling_rows, *, outage=False):
 
     def get(url, *, params, timeout):
         assert url == "https://mast.stsci.edu/api/v0/invoke"
-        assert timeout == (6.0, 20.0)
+        assert timeout == (6.0, 60.0)
         calls["obs"].append(json.loads(params["request"]))
         if outage:
             raise requests.ConnectionError("synthetic MAST outage")

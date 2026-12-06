@@ -181,7 +181,7 @@ def test_fetch_manifests_uses_official_endpoints_and_hashes_original_bytes(monke
 
     def get(url, *, timeout):
         calls.append(url)
-        assert timeout == (6.0, 20.0)
+        assert timeout == (6.0, 60.0)
         return response(url, payloads[urls.index(url)])
 
     monkeypatch.setattr(requests, "get", get)
@@ -198,7 +198,7 @@ def caom_rows(monkeypatch, pages):
 
     def get(url, *, params, timeout):
         assert url == "https://mast.stsci.edu/api/v0/invoke"
-        assert timeout == (6.0, 20.0)
+        assert timeout == (6.0, 60.0)
         query = json.loads(params["request"])
         calls.append(query)
         return response(url, json.dumps(pages[query["page"] - 1]).encode())
@@ -488,3 +488,32 @@ def test_spoc_index_honors_cygnus_spoc_db(monkeypatch, tmp_path):
     rows = spoc_index.lookup_spoc_lcs(TIC, max_products=4)
     assert [row["product_id"] for row in rows] == [LC]
     assert not (child_scratch / "indexes").exists()
+
+
+def test_direct_caom_get_repeats_a_timed_out_request_once(monkeypatch):
+    one = obs_row(LC)
+    attempts = []
+
+    def get(url, *, params, timeout):
+        attempts.append(timeout)
+        if len(attempts) == 1:
+            raise requests.ReadTimeout("read timed out")
+        return response(url, json.dumps({"status": "COMPLETE", "data": [one],
+                                         "paging": {"page": 1, "pagesFiltered": 1}}).encode())
+
+    monkeypatch.setattr(requests, "get", get)
+    assert steps.query_mast_caom_get({"target_name": str(TIC)}, "dataURL,t_min,t_max") == [one]
+    assert attempts == [(6.0, 60.0), (6.0, 60.0)]
+
+
+def test_manifest_fetch_gives_up_after_one_repeat(monkeypatch):
+    attempts = []
+
+    def get(url, *, timeout):
+        attempts.append(url)
+        raise requests.ReadTimeout("read timed out")
+
+    monkeypatch.setattr(requests, "get", get)
+    with pytest.raises(requests.ReadTimeout):
+        spoc_index.fetch_and_index_sectors([5])
+    assert len(attempts) == 2
