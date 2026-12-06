@@ -547,3 +547,13 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Rationale:** `throttle.get_retrying` with `MAST_TIMEOUT = (6.0, 60.0)` repeats a timed-out or dropped request once. A slow reply now finishes inside one call, at a worst case of about two minutes per request.
 - **Predicted vs observed:** b37 was expected to close TOI-2648.01's six known-transit events. The target never reached analysis because its first MAST lookup timed out.
 - **Provenance:** 2026-12-06, Drive `Cygnus/colab_runs/t2_triage_state/` batch t2-triage-v7-b37 `BATCH.json` and TRIAGE receipts; `src/cygnus/multi/steps.py::query_mast_caom_get`, `src/cygnus/spoc_index.py::fetch_and_index_sectors`.
+
+### The Drive connector's text read cut the 3 MB triage ledger short and escaped its JSON
+
+- **Area:** data
+- **Problem cluster:** Reading `Cygnus/colab_runs/t2_triage_state/t2_triage_ledger.json` with the Drive connector's text read returned 733k of about 3M characters, with Markdown escapes (`\_`, `\[`, `\\"`) that broke `json.loads`. Only 111 of 256 targets could be recovered from it.
+- **Root cause:** The text read converts files to a Markdown rendering and truncates large ones. It suits documents, not data files.
+- **Rationale:** The connector's binary download saves the exact bytes to a local file without passing them through the conversation. Use it for every JSON or CSV read from Drive, and check the bytes against a recorded hash where one exists (`result_sha256` in the ledger).
+- **Predicted vs observed:** The text read was expected to return the whole ledger. The binary download returned all 2.9 MB, and all 21 downloaded TRIAGE.json files matched their ledger hashes.
+- **Provenance:** 2026-12-06, detection-floor replay; Drive file `t2_triage_ledger.json` (sha256 74d3807c…eb12 at download).
+

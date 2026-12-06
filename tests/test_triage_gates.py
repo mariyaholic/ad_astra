@@ -167,3 +167,48 @@ def test_near_t3_queue_orders_held_targets_by_unmet_gates():
     assert [row["name"] for row in gates.near_t3_queue(ledger)] == ["B", "A"]
     assert gates.near_t3_rank(ledger["tic:3"]) == float("inf") and gates.near_t3_rank(None) == float("inf")
     assert gates.toi_key("TOI 2648.01") == gates.toi_key("TOI-2648.01") == gates.toi_key("2648.01") == "2648.01"
+
+
+# TOI-2648.01 after b38 (t2-triage-v7-b38 TRIAGE.json): six detections closed on the SG1 refit, the rest weak.
+TOI_2648_EVENTS = [
+    {"label": "SC4", "depth_ppm": 2654.26, "depth_err_ppm": 1460.62, "snr": 1.817},
+    {"label": "SC1", "depth_ppm": 1876.96, "depth_err_ppm": 1266.05, "snr": 1.483},
+    {"label": "E1", "depth_ppm": 1069.14, "depth_err_ppm": 1373.07, "snr": 0.779},
+    {"label": "E6", "depth_ppm": 5607.58, "depth_err_ppm": 1600.23, "snr": 3.504, "period_eligible": False},
+    {"label": "E2", "depth_ppm": -2236.81, "depth_err_ppm": 1195.13, "snr": -1.872},
+    {"label": "SC3", "depth_ppm": -2633.22, "depth_err_ppm": 1358.46, "snr": -1.938},
+    {"label": "SC2", "depth_ppm": -3392.04, "depth_err_ppm": 1547.10, "snr": -2.193},
+    *({"label": label, "depth_ppm": depth, "depth_err_ppm": 1300.0, "snr": depth / 1300.0,
+       "closure": "closed_known_ephemeris"}
+      for label, depth in (("E5", 10697.0), ("E4", 9406.5), ("E3", 12031.8), ("E8", 9990.4),
+                           ("E7", 12688.7), ("SC5", 8336.6))),
+]
+
+
+def test_detection_floor_closes_a_target_whose_open_dips_are_all_weak():
+    review = gates.detection_floor_closure(TOI_2648_EVENTS)
+    assert review["state"] == "closed" and review["disposition"] == "closed_below_detection_floor"
+    assert [row["label"] for row in review["open_dips"]] == ["SC4", "SC1", "E1", "E6"]
+    assert review["closed_event_closures"] == ["closed_known_ephemeris"]
+    assert review["combined"]["n"] == 4 and review["combined"]["snr"] < gates.BUCKET_MIN_SNR
+    assert "highest E6 at 3.50" in review["note"]
+
+
+def test_detection_floor_keeps_targets_open_on_any_strong_or_unmeasured_dip():
+    strong = [*TOI_2648_EVENTS, {"label": "X1", "depth_ppm": 6000.0, "depth_err_ppm": 1400.0}]
+    review = gates.detection_floor_closure(strong)
+    assert review["state"] == "open" and any("X1" in reason for reason in review["reasons"])
+    unmeasured = gates.detection_floor_closure([*TOI_2648_EVENTS, {"label": "X2", "depth_ppm": None}])
+    assert unmeasured["state"] == "open" and unmeasured["unmeasured"][0]["label"] == "X2"
+    for flag in ("repeated", "blocks_closure", "revet_retryable"):
+        assert gates.detection_floor_closure(TOI_2648_EVENTS, **{flag: True})["state"] == "open"
+    nonpositive = [ev for ev in TOI_2648_EVENTS if ev["depth_ppm"] <= 0]
+    assert gates.detection_floor_closure(nonpositive)["reasons"] == ["no open positive-depth event"]
+
+
+def test_detection_floor_keeps_a_shallow_signal_split_across_events():
+    # Five dips of S/N 3 each: none passes alone, their inverse-variance mean reaches S/N 6.7.
+    split = [{"label": f"E{i}", "depth_ppm": 900.0, "depth_err_ppm": 300.0} for i in range(5)]
+    review = gates.detection_floor_closure(split)
+    assert review["state"] == "open" and review["combined"]["snr"] > 6
+    assert any("inverse-variance mean" in reason for reason in review["reasons"])

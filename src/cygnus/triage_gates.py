@@ -34,6 +34,8 @@ MIN_INJECTIONS = 10
 MIN_RECOVERY = 0.9
 # Two and a half TESS pixels, matching campaign.vet.gaia_neighbours.
 CROWDING_RADIUS_ARCSEC = 2.5 * 21.0
+# Discovery S/N below which the bucket rule gives ARTIFACT_OR_WEAK (t2_triage._measure_gate).
+BUCKET_MIN_SNR = 4.0
 
 # What can lift each gate once it is unmet. "logic" means the gate was
 # unreachable inside triage before this module; "method" means a local
@@ -357,7 +359,7 @@ def rederive_bucket(*, frozen_bucket: str, snr, localization: str, checks: dict,
     k, n = null_exceed, null_covered
     acceptable = type(k) is int and type(n) is int and n >= MIN_NULL_WINDOWS and 0 <= k <= 0.05 * n
     clean = type(k) is int and type(n) is int and n >= MIN_NULL_WINDOWS and k == 0
-    if (localization == "failed" or snr < 4
+    if (localization == "failed" or snr < BUCKET_MIN_SNR
             or any(checks.get(key) == "failed" for key in ("gap", "scattered_light", *ARTIFACT_CHECKS))):
         return "ARTIFACT_OR_WEAK"
     if localization == "passed" and acceptable and checks.get("background") == "passed":
@@ -366,6 +368,71 @@ def rederive_bucket(*, frozen_bucket: str, snr, localization: str, checks: dict,
             checks.get(key) == "passed" for key in ("background", "gap", "scattered_light")):
         return "TOP_INCONCLUSIVE"
     return "ARTIFACT_OR_WEAK"
+
+
+def detection_floor_closure(events, *, repeated: bool = False, blocks_closure: bool = False,
+                            revet_retryable: bool = False) -> dict:
+    """Close a target whose open dips all sit below the discovery bucket's S/N floor.
+
+    A discovery event with S/N under ``BUCKET_MIN_SNR`` re-derives to
+    ``ARTIFACT_OR_WEAK``, so the admissible-bucket gate can never pass for it
+    and the target can never be promoted on it. When every open positive-depth
+    event is below that floor, the target is closed instead of parked
+    (TOI-2648.01: six detections closed as the known planet on the SG1 refit;
+    the open remainder peaked at S/N 1.8).
+
+    The S/N is the event depth over its error, and the error carries the
+    event's own flank scatter. Four conditions keep the target open: an event
+    without a finite S/N, an inverse-variance mean of the open dips at or above
+    the floor (a shallow repeating signal split across events), a guarded
+    held-out repeat, and unfinished discovery forensics or re-vetting.
+    Nonpositive-only targets go to ``triage_forensics.assess_nonpositive_target``.
+    """
+    open_dips, unmeasured = [], []
+    for ev in events:
+        if not isinstance(ev, dict) or ev.get("closure"):
+            continue
+        depth, err = _finite(ev.get("depth_ppm")), _finite(ev.get("depth_err_ppm"))
+        snr = _finite(ev.get("snr"))
+        if snr is None and depth is not None and err:
+            snr = depth / err
+        if depth is not None and depth <= 0:
+            continue
+        row = {"label": ev.get("label"), "product": ev.get("product"), "mid_bjd": ev.get("mid_bjd"),
+               "depth_ppm": depth, "depth_err_ppm": err, "snr": snr}
+        (open_dips if snr is not None and depth is not None else unmeasured).append(row)
+    closed = sorted({ev.get("closure") for ev in events if isinstance(ev, dict) and ev.get("closure")})
+    receipt = {"floor_snr": BUCKET_MIN_SNR, "open_dips": open_dips, "unmeasured": unmeasured,
+               "closed_event_closures": closed, "combined": None}
+    weighted = [row for row in open_dips if row["depth_err_ppm"] and row["depth_err_ppm"] > 0]
+    if weighted:
+        w = [1.0 / row["depth_err_ppm"] ** 2 for row in weighted]
+        mean = sum(wi * row["depth_ppm"] for wi, row in zip(w, weighted)) / sum(w)
+        err = 1.0 / math.sqrt(sum(w))
+        receipt["combined"] = {"n": len(weighted), "depth_ppm": mean, "depth_err_ppm": err, "snr": mean / err}
+    reasons = []
+    if blocks_closure:
+        reasons.append("discovery forensics block target closure")
+    if revet_retryable:
+        reasons.append("discovery re-vetting ended on a retryable error")
+    if repeated:
+        reasons.append("a guarded held-out repeat was detected")
+    if unmeasured:
+        reasons.append(f"{len(unmeasured)} open dip(s) without a finite S/N")
+    if not open_dips:
+        reasons.append("no open positive-depth event")
+    above = [row["label"] for row in open_dips if row["snr"] >= BUCKET_MIN_SNR]
+    if above:
+        reasons.append(f"open dip(s) at or above S/N {BUCKET_MIN_SNR:g}: {', '.join(map(str, above))}")
+    if receipt["combined"] and receipt["combined"]["snr"] >= BUCKET_MIN_SNR:
+        reasons.append(f"inverse-variance mean of open dips reaches S/N {receipt['combined']['snr']:.2f}")
+    if reasons:
+        return {**receipt, "state": "open", "reasons": reasons}
+    peak = max(open_dips, key=lambda row: row["snr"])
+    note = (f"All {len(open_dips)} open dip(s) are below the discovery bucket floor of S/N {BUCKET_MIN_SNR:g} "
+            f"(highest {peak['label']} at {peak['snr']:.2f}; inverse-variance mean "
+            f"{receipt['combined']['snr']:.2f}); no event can pass the admissible-bucket gate.")
+    return {**receipt, "state": "closed", "disposition": "closed_below_detection_floor", "note": note}
 
 
 def classify_unmet(gates: dict) -> dict:
