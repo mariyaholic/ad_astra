@@ -1633,7 +1633,7 @@ class Element extends EventTarget {
 
 async function mountConsole(t, {
   compact = false, fullUrl = '/live/', hash = '', fetchFn, reduced = false,
-  audioManifest, audioUrl, AudioCtor, AudioContextCtor, direct = false, streamClock,
+  audioManifest, audioUrl, AudioCtor, AudioContextCtor, direct = false, streamClock, initialTiers,
 } = {}) {
   const root = new Element('div');
   root.connected = true;
@@ -1705,7 +1705,7 @@ async function mountConsole(t, {
     ...streamClock, nowFn: Date.now, randomFn: () => 0,
     historyUrl: root.dataset.historyUrl, streamUrl: root.dataset.streamUrl,
   });
-  destroy = mountLiveDiagrams(root, { engine });
+  destroy = mountLiveDiagrams(root, initialTiers ? { engine, initialTiers } : { engine });
 
   function draw() {
     const callbacks = [...paints.values()];
@@ -2459,6 +2459,29 @@ test('Astrolabe tier buttons filter plotted radar and globe targets even while p
   assert.equal(picker.disabled, true);
   toggle('ALL');
   assert.ok(filters.children.every(button => button.getAttribute('aria-pressed') === 'true'));
+  assert.deepEqual(plotted(), ['null-source', 'candidate', 'closed-source']);
+});
+
+test('the page opens with null and closed targets hidden until ALL is pressed', async (t) => {
+  const { OPEN_TIERS } = await import('../../src/cygnus/publish/static/cygnus-live-diagrams.js');
+  assert.deepEqual(OPEN_TIERS, ['T1', 'T2', 'T3']);
+  const {byClass, draw, send} = await mountConsole(t, {reduced: true, initialTiers: OPEN_TIERS});
+  await send(1, {targets: [
+    {...target('cycle-1', 'null-source'), name: 'Null source', tier: 'T0', disposition: null},
+    {...target('cycle-1', 'candidate'), name: 'Candidate', disposition: 'T2', ra_deg: 60, dec_deg: 20},
+    {...target('cycle-1', 'closed-source'), name: 'Closed source', ra_deg: 120, dec_deg: 10},
+  ]});
+  draw();
+  const [filters] = byClass('cl-tier-filters');
+  const [picker] = byClass('cl-sky-select');
+  const pressed = () => Object.fromEntries(filters.children.map(button =>
+    [button.getAttribute('data-tier'), button.getAttribute('aria-pressed')]));
+  const plotted = () => picker.lastElementChild.children.map(option => option.value.split('/').at(-1));
+  assert.deepEqual(pressed(), {ALL: 'false', T0: 'false', T1: 'true', T2: 'true', T3: 'true', closed: 'false'});
+  assert.deepEqual(plotted(), ['candidate']);
+  filters.children.find(button => button.getAttribute('data-tier') === 'ALL').dispatchEvent(new Event('click'));
+  draw();
+  assert.ok(Object.values(pressed()).every(state => state === 'true'));
   assert.deepEqual(plotted(), ['null-source', 'candidate', 'closed-source']);
 });
 
