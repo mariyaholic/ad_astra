@@ -2914,7 +2914,7 @@ def _triage_capabilities(target, options):
         "external_archives": 4 if (dip_or_revet and options.use_external_archives) else 0,
         "archival_ceiling": 1 if (options.exhaustive and follow and options.use_hlsp and options.use_external_archives) else 0,
         "gate_rederivation": 2 if (dip_or_revet and options.rederive_gates) else 0,
-        "sg1_ground": 1 if (dip_or_revet and options.rederive_gates and options.use_external_archives) else 0,
+        "sg1_ground": SG1_GROUND if (dip_or_revet and options.rederive_gates and options.use_external_archives) else 0,
         "gaia_dr4": 1 if (dip_or_revet and options.use_gaia_dr4) else 0,
         "available_tess_sectors": available_sectors,
     }
@@ -2937,8 +2937,22 @@ def _prior_triage_entry(target, entries):
     return None, None
 
 
+# Version 2 judges an SG1 match against the TOI transit window, not the shorter discovery box.
+SG1_GROUND = 2
+
+
+def _sg1_rule_applies(entry):
+    """A version-1 SG1 review changes under version 2 only where it left an identity uncertain."""
+    identity = (entry.get("diagnostics") or {}).get("sg1_identity") or {}
+    return bool(identity.get("uncertain"))
+
+
 def _triage_needs_retry(entry, capabilities):
     """Only a held target with newly available, applicable work is requeued."""
+    if capabilities.get("sg1_ground", 0) >= 2 and not _sg1_rule_applies(entry):
+        stamps = [a.get("capabilities") for a in [*entry.get("history", []), entry]]
+        if any(isinstance(s, dict) and s.get("sg1_ground", 0) >= 1 for s in stamps):
+            capabilities = dict(capabilities, sg1_ground=1)
     if entry.get("target", {}).get("tier") != "T2":
         return False
     if entry.get("target", {}).get("disposition") == "t2_archival_ceiling":

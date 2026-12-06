@@ -408,7 +408,14 @@ def refit_ephemeris(t0, t0_err, period, period_err, times) -> dict:
 
 
 def assess_event(ephemeris: dict, *, event_bjd: float, event_duration_h: float, toi_duration_h: float) -> dict:
-    """Propagate a refit ephemeris to the event, with the covariance, and classify the overlap."""
+    """Propagate a refit ephemeris to the event, with the covariance, and classify the overlap.
+
+    ``match`` needs the event mid-time inside the refit transit (half the TOI
+    duration) after adding 3 forecast sigma and a 2-minute clock allowance. The
+    TOI duration sets the window because the question is whether the event sits
+    inside the known transit; a discovery box fit is often narrower than the
+    transit (TOI-2648.01: 0.89 h box, 1.71 h transit).
+    """
     if ephemeris.get("state") == "inconsistent":
         return {"state": "uncertain", "reason": f"SG1 mid-times are inconsistent with a linear ephemeris "
                 f"(chi2 {ephemeris['chi2']:.1f} on {ephemeris['dof']} dof)"}
@@ -420,13 +427,13 @@ def assess_event(ephemeris: dict, *, event_bjd: float, event_duration_h: float, 
     var = ephemeris["t0_err_days"] ** 2 + n ** 2 * ephemeris["period_err_days"] ** 2 + 2 * n * ephemeris["cov_t0_period"]
     sigma = math.sqrt(max(var, 0.0))
     residual = event_bjd - predicted
-    inside = min(event_duration_h, toi_duration_h) / 48
+    inside = toi_duration_h / 48
     overlap = (event_duration_h + toi_duration_h) / 48
     bound = 3 * sigma + 2 / 1440   # two minutes for an unstated BJD clock in uploaded tables
     if 3 * sigma >= 0.1 * p:
         state, reason = "uncertain", "refit forecast uncertainty spans a substantial phase range"
     elif abs(residual) + bound <= inside:
-        state, reason = "match", "refit ephemeris places a transit inside the event"
+        state, reason = "match", "event mid-time lies inside the refit transit"
     elif abs(residual) > overlap + bound:
         state, reason = "clear", "refit ephemeris transit does not overlap the event"
     else:

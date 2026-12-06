@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## SG1 Match Window: TOI Transit Instead of Discovery Box
+
+From→To: claude.impl → claude.review
+Done: The Colab re-run held TOI-2648.01 because triage compared the SG1 refit against half the 0.89 h discovery box (26.7 min) instead of the 1.71 h TOI transit. `triage_sg1.assess_event` now matches when the event mid-time lies inside the refit transit. `sg1_ground` 2 requeues only held targets whose SG1 identity was uncertain.
+Next: Merge, re-run the setup cell, then the triage cell. TOI-2648.01 should close as `closed_known_ephemeris`.
+Files: `src/cygnus/{triage_sg1,t2_triage}.py`, `tests/{test_triage_sg1,test_t2_triage}.py`, `reports/t3-near-targets-2026-12-05/{REPORT,SEARCH_LOG}.md`, `LEARNINGS.md`, `WORKSTACK.md`.
+Verify: `pytest -q` (2,186 passed), `git diff --check`.
+Blockers: none.
+
 ## Near-T3 Review: SG1 Ephemeris Refit, Bucket Re-Derivation, Discovery Guard & DR4 Breaker
 
 From→To: claude.impl → claude.review

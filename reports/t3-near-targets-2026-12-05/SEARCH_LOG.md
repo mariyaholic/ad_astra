@@ -30,7 +30,7 @@ All times are UTC. Every query ran from the cloud worktree through the session's
 | Mid-time sigma | Δχ² = 1, scaled by reduced χ² and the time-averaged red-noise β² (10–30 min bins) |
 | Same night | one mid-time per night (smallest sigma) |
 | Refit | weighted linear ephemeris through the catalogue epoch and the SG1 times; cycle counts must be unambiguous; χ² tail probability below 10⁻³ marks `inconsistent` |
-| Event match | abs(residual) + 3 sigma + 2 min ≤ half the shorter duration |
+| Event match | abs(residual) + 3 sigma + 2 min ≤ half the TOI duration (half the shorter duration until 2026-12-06) |
 
 The regressor fits (airmass, FWHM and sky at once) were tried first and dropped. On the TOI-2648.01 nights they absorbed or flipped the dip.
 

@@ -44,13 +44,15 @@ Depths are the ledger's event depths in ppm (1 ppt = 1,000 ppm = 0.1%). The cata
 | SG1 night, CDK20 B, 2023-09-27 (file 940801) | Linear-baseline mid-time 2460214.7400, statistic 6.5; the airmass-detrended fit inverts the dip, so the night is excluded |
 | Refit (catalogue epoch + 2 SG1 times) | T0 = 2460157.433438 ± 0.001746, P = 4.776047 ± 0.000020 d; χ² 0.42 on 1 dof |
 | Refit forecast at cycle 159 | 2460916.8249 ± 0.0045; event residual −0.0129 d (−18.6 min) |
-| Rule | match when abs(residual) + 3 sigma + 2 min ≤ half the shorter duration (0.0356 d); here 0.0280 d |
+| Rule | match when abs(residual) + 3 sigma + 2 min ≤ half the TOI duration (0.0356 d); here 0.0280 d. Until 2026-12-06 the code used half the shorter of the event and TOI durations; see the note below |
 
 Sensitivity:
 - **Including the excluded B-band night:** the refit becomes P = 4.776039 d, the event residual becomes −15.5 min, and the event still matches.
 - **Stricter airmass cross-check (statistic 3 instead of 2):** only one usable time remains, and the refit is not tested.
 
 The match therefore rests on the cross-check threshold, which this report states openly. The ground depths are 6,200 to 6,900 ppm on a linear baseline. That is below the TESS 11,156 ppm and closer to the user-uploaded ExoFOP fit (Rp/R* = 0.0858, about 7,400 ppm). The timing result does not depend on depth.
+
+**2026-12-06 correction.** The Colab triage re-run (batch t2-triage-v7-b29) reproduced this refit exactly: P = 4.776047 d, residual −0.01293 d, forecast sigma 0.00452 d. It still held the target, because triage passes the discovery box duration (0.89 h). The merged rule compared against half the shorter duration, a 26.7 min window, and the margin came to 40.1 min. This review used the TOI duration for both, as its table states. The rule now tests whether the event mid-time lies inside the refit transit, with half the TOI duration as the window. Held targets whose SG1 identity was uncertain requeue once (`sg1_ground` 2).
 
 The 2026-12-01 audit (`docs/T2_TRIAGE_V3.md`) recorded TOI-2648.01 as a priority hold. It proposed comparing the offset events with individual transit times or an updated ephemeris. This report does that for E5. The other offset events (E1–E4) were not assessed here; a re-run of triage with the SG1 refit will assess the selected event and record the closure in the ledger.
 
