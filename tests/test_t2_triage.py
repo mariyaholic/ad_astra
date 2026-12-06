@@ -470,6 +470,8 @@ def archive(tmp_path, monkeypatch):
         "state": "not_tested", "note": "offline fixture"})
     monkeypatch.setattr(triage, "_gaia_dr4_alias_check", lambda target, event, aliases, held, census: {
         "state": "not_tested", "note": "offline fixture"})
+    monkeypatch.setattr(triage.triage_external, "query_exofop_target", lambda tic, cache_dir, **kw: {
+        "state": "passed", "data": {"planet_parameters": []}})
     monkeypatch.setattr(triage.triage_external, "run_external_archive_checks", lambda target, event, cache_dir, **kw: {
         "exofop_target": {"state": "passed", "data": {"planet_parameters": []}},
         "exoclock": {"state": "passed", "matched": False},
@@ -2382,7 +2384,8 @@ def test_sg1_refit_on_the_event_closes_it_as_a_known_transit(archive, monkeypatc
     options = triage.Options(revet_discovery=False, run_prf=False, use_tesscut=False, use_external_archives=True)
     result = triage._triage_target(archive["root"], target, "t2-triage-v7-b01", out, out, options,
                                    Event(), lambda _: None, {})
-    assert len(calls) == 1 and calls[0][1] == "passed"
+    # The all-event pass runs before event selection; the selected-event review carries the aliases.
+    assert len(calls) == 2 and [c[1] for c in calls] == ["passed", "passed"] and calls[0][2] == []
     assert result["target"]["tier"] == tier and "sg1" in result
     if disposition:
         assert result["disposition"] == disposition
@@ -2406,3 +2409,29 @@ def test_sg1_rule_change_requeues_only_uncertain_identities():
     assert not triage._triage_needs_retry({**uncertain, "capabilities": now}, now)
     never = {"target": {"tier": "T2"}, "capabilities": dict(now, sg1_ground=0)}
     assert triage._triage_needs_retry(never, now)
+
+
+def test_sg1_closes_every_event_on_the_refit_transit(monkeypatch, tmp_path):
+    p, t0 = 4.776, 2460157.4334
+    refit = {"state": "passed", "t0_bjd": t0, "period_days": p, "t0_err_days": 0.0017,
+             "period_err_days": 2e-5, "cov_t0_period": 0.0}
+
+    def ev(label, mid, depth=9000.0, **kw):
+        return {"label": label, "product": "s96", "mid_bjd": mid, "depth_ppm": depth, "duration_h": 0.89,
+                "closure": None, "period_eligible": True, **kw}
+
+    events = [ev("E5", t0 + 159 * p - 18 / 1440), ev("E3", t0 + 154 * p - 9 / 1440),
+              ev("E6", t0 + 160 * p + 1.4), ev("E2", t0 + 156 * p, depth=-2000.0),
+              ev("E9", t0 + 158 * p, period_eligible=False)]
+    target = {"tic": 231833236, "events": events, "best_event": events[0]}
+    monkeypatch.setattr(triage.triage_external, "query_exofop_target",
+                        lambda tic, cache_dir, **kw: {"state": "passed", "data": {}})
+    monkeypatch.setattr(triage.triage_sg1, "review", lambda **kw: {"state": "passed", "ephemerides": [
+        {"toi": "TOI 2648.01", "duration_h": 1.71, "refit": refit}]})
+    matches = triage._sg1_known_events(target, tmp_path, None)
+    assert [m["label"] for m in matches] == ["E5", "E3"]
+    assert all(abs(m["residual_min"]) < 20 and m["toi"] == "TOI 2648.01" for m in matches)
+
+    monkeypatch.setattr(triage.triage_external, "query_exofop_target",
+                        lambda tic, cache_dir, **kw: {"state": "inconclusive", "error": "timeout"})
+    assert triage._sg1_known_events(target, tmp_path, None) == []

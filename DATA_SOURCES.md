@@ -1,5 +1,15 @@
 # CYGNUS DATA SOURCES — Data-Gathering Reference
 
+## Gaia DR4 bulk epoch photometry on 2026-12-06 UTC
+
+| Route | Request | Result |
+| --- | --- | --- |
+| ESA DataLink `https://gea.esac.esa.int/data-server/data` | DR4 `EPOCH_PHOTOMETRY` for 4711001746964486528 | HTTP 503 "upstream connect error", 07:32 UTC |
+| DR4 bulk repository `https://cdn.gea.esac.esa.int/Gaia/gdr4/` (S3-style listing at `https://gaia-dr4.eu-1.cdn77-storage.com/?prefix=Gaia/gdr4/&delimiter=/`) | `Photometry/EpochPhotometry/_data_file_sizes.txt`, then HTTP range reads of one VOParquet file's footer and filtered row group | Anonymous. 33,470 files, 7.2 TB, 568 or more `region=` folders (nested-HEALPix prefixes of `source_id // 2**35`), rows sorted by `source_id`. Columns include `g_obs_time` (Gaia TCB days), `g_flux`, `g_flux_error`, `transit_proc_flags`. One source in about 10 s. `cygnus.triage_gaia_dr4._bulk_loader` caps the reads at 64 MiB. |
+| DR4 TAP (ESA and ARI) | `TAP_SCHEMA.tables` for epoch or photometry tables | No per-source epoch photometry table. ESA lists `all_source_photometry` and `vari_short_timescale`; ARI adds `vari_epoch_flags`. Gaia@AIP returned "Bad Gateway". |
+
+Large epoch products (epoch_astrometry, epoch_image, epoch_photometry_ccd and the XP and RVS epoch spectra) are bulk-served only as G < 16 golden samples (`Gaia/gdr4/_readme.txt`). Full sets need SFTP access through the Gaia Helpdesk.
+
 ## ExoFOP SG1 files and Gaia DR4 DataLink on 2026-12-05 UTC
 
 | Route | Request | Result |

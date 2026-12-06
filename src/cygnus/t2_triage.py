@@ -2025,6 +2025,47 @@ def _load_discovery_lc_cached(product_id, sector, target, scratch, cache, purge_
             dest.unlink(missing_ok=True)
 
 
+def _event_order(ev):
+    """Open, positive, period-eligible, best-bucket, clean, high-S/N events first."""
+    return (ev.get("closure") is not None, (ev.get("depth_ppm") or 0) <= 0, not ev.get("period_eligible", True),
+            BUCKETS.index(ev.get("bucket", "ARTIFACT_OR_WEAK")), not ev.get("clean_null", False),
+            -(ev.get("snr") or 0.0), ev.get("mid_bjd") or 0.0, ev.get("label") or "")
+
+
+def _sg1_known_events(target, scratch, shared_external_cache):
+    """Open positive events whose mid-time lies inside a same-TIC TOI transit on its SG1-refit ephemeris.
+
+    One stale catalogue period displaces every transit of the known planet by the same drift, so each
+    of them can survive the catalogue comparison as a residual event (TOI-2648.01: six events 9-19 min
+    from the refit transits). The ExoFOP receipt and SG1 tables share the external-archive caches.
+    """
+    try:
+        receipt = triage_external.query_exofop_target(target["tic"], scratch / "external_cache")
+        if receipt.get("state") != "passed":
+            return []
+        best = target["best_event"] or {}
+        sg1 = triage_sg1.review(event={k: best.get(k) for k in ("mid_bjd", "duration_h", "depth_ppm")},
+                                exofop_receipt=receipt,
+                                cache_dir=(shared_external_cache or scratch / "external_cache") / "sg1")
+    except (OSError, RuntimeError, ValueError):
+        return []
+    matches = []
+    for eph in sg1.get("ephemerides", []):
+        refit = eph.get("refit") or {}
+        if refit.get("state") != "passed" or not eph.get("duration_h"):
+            continue
+        for ev in target["events"]:
+            if ev["closure"] or ev["depth_ppm"] <= 0 or not ev.get("period_eligible", True) or ev.get("mid_bjd") is None:
+                continue
+            verdict = triage_sg1.assess_event(refit, event_bjd=ev["mid_bjd"], event_duration_h=ev.get("duration_h") or 0.0,
+                                              toi_duration_h=eph["duration_h"])
+            if verdict["state"] == "match":
+                matches.append({"label": ev["label"], "product": ev["product"], "mid_bjd": ev["mid_bjd"],
+                                "toi": eph["toi"], "residual_min": verdict["residual_days"] * 1440,
+                                "forecast_sigma_min": verdict["forecast_sigma_days"] * 1440})
+    return matches
+
+
 def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catalog_receipt, *,
                    shared_external_cache=None):
     _checkpoint(stop)
@@ -2187,6 +2228,18 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
                 ev.get("label") or "",
             ))
             target.update(events=events, best_event=events[0], bucket=events[0]["bucket"])
+    sg1_event_closures = []
+    if (options.rederive_gates and options.use_external_archives and target.get("tic")
+            and any(not ev["closure"] and ev["depth_ppm"] > 0 for ev in target["events"])):
+        sg1_event_closures = _sg1_known_events(target, scratch, shared_external_cache)
+        if sg1_event_closures:
+            known = {(m["label"], m["product"], m["mid_bjd"]) for m in sg1_event_closures}
+            events = [dict(ev, closure="closed_known_ephemeris")
+                      if (ev["label"], ev["product"], ev["mid_bjd"]) in known else ev
+                      for ev in target["events"]]
+            events.sort(key=_event_order)
+            target.update(events=events, best_event=events[0], bucket=events[0]["bucket"])
+        timing["sg1_event_closures"] = sg1_event_closures
     event = target["best_event"]
     disposition = event["closure"] if event else evidence.get("target_disposition")
     if (not disposition and revet_receipt is not None and revet_receipt.get("all_events_closed")
@@ -2370,6 +2423,7 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
     errors.extend(f"NASA {table}: {r['error']}" for table, r in timing.get("catalogues", {}).items() if "error" in r)
 
     event_disposition = disposition
+    closed_event_keys = {(ev.get("label"), ev.get("product")) for ev in target["events"] if ev.get("closure")}
     other_events = (
         len(target["identity_slugs"]) > 1
         or any(other != event and not other.get("closure") for other in target["events"])
@@ -2380,6 +2434,7 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
                 event is None
                 or (open_ev.get("label"), open_ev.get("product")) != (event.get("label"), event.get("product"))
             )
+            and (open_ev.get("label"), open_ev.get("product")) not in closed_event_keys
             for open_ev in ((revet_receipt or {}).get("open_events") or [])
         )
     )

@@ -56,6 +56,28 @@ The match therefore rests on the cross-check threshold, which this report states
 
 The 2026-12-01 audit (`docs/T2_TRIAGE_V3.md`) recorded TOI-2648.01 as a priority hold. It proposed comparing the offset events with individual transit times or an updated ephemeris. This report does that for E5. The other offset events (E1–E4) were not assessed here; a re-run of triage with the SG1 refit will assess the selected event and record the closure in the ledger.
 
+### Follow-up on 2026-12-06: every TOI-2648.01 event against the refit
+
+The Colab batch t2-triage-v7-b36 ran the corrected match rule. E5 now matches (residual −18.6 min) and closes as `closed_known_ephemeris`. The run still saved the target as `incomplete_archive`: MAST (`mast.stsci.edu`) timed out at 20 s for all 13 targets in the batch. A probe from the cloud worktree at 07:23 UTC also timed out after 30 s. Even without the outage, the target would stay held, because only the selected event was compared with the refit.
+
+All 13 events in the b36 receipt were compared with the SG1 refit (P = 4.776047 d, TOI duration 1.711 h):
+
+| Events | Against the refit | Depth (ppm) | S/N |
+| --- | --- | --- | --- |
+| E5, E4, E3, E8, E7, SC5 | match, residuals −8.7 to −18.6 min | 8,337–12,689 | 6.3–9.4 |
+| SC4 | uncertain, −51.5 min (40 min before SC5) | 2,654 | 1.8 |
+| SC1, E1 | clear | 1,877 / 1,069 | 1.5 / 0.8 |
+| E6 | clear; not period-eligible (failed gap guard) | 5,608 | 3.5 |
+| E2, SC2, SC3 | clear; nonpositive depth | −2,237 to −3,392 | — |
+
+The six matching events are the known planet's transits, all displaced by the same stale-period drift. Triage now closes every open event whose mid-time lies inside a same-TIC SG1-refit transit, before it selects the event (`t2_triage._sg1_known_events`). TOI-2648.01's best open event then becomes SC4 (2,654 ppm, S/N 1.8), followed by SC1 and E1. Those residuals sit near the noise. The target is no longer a near-T3 lead.
+
+### Gaia DR4 epoch photometry from the bulk files
+
+ESA DataLink returned HTTP 503 again on 2026-12-06 at 07:32 UTC. The DR4 bulk repository serves the full `epoch_photometry` product as 33,470 VOParquet files (7.2 TB), one row per transit, sorted by `source_id`. Region folder names are nested-HEALPix prefixes of the level-12 pixel (`source_id // 2**35`). Reading a file's Parquet footer and then the filtered row group over HTTP range requests returned TOI-2648.01's DR4 source 4711001746964486528 in about 10 s. That source has 92 G-band transits in 57 visits, BJD_TDB 2456898.16–2458844.60, from `region=8023/sector_001/EpochPhotometry_8023_001_001.parquet`. Triage now uses this route whenever DataLink fails or its breaker is open.
+
+The refit ephemeris was propagated back to the Gaia epochs, cycles −682 to −275, with forecast sigma 6.6–18.1 min. No epoch falls inside a transit. Two epochs lie 0.98 h and 1.16 h after mid-transit, just past egress, at +5,051 and +6,028 ppm. The robust per-transit scatter is 7,160 ppm, against a median quoted error of 802 ppm. The DR4 known-issues page says epoch photometry errors need renormalisation, and the alias test uses the robust scatter. DR4 therefore places no constraint on TOI-2648.01 or on its 1–3 ppt residual events.
+
 ## Fleet scan for stale TOI ephemerides
 
 The held events were compared with every same-TIC row of the ExoFOP TOI table (downloaded 2026-12-05). Of 128 TOI rows, 21 have a depth ratio between 0.6 and 1.6. Of those 21, only TOI-2648.01 (4.4 sigma), TOI-3346.01 (3.3 sigma) and TOI-3062.01 (5.1 sigma) sit within six catalogue forecast sigma of a catalogue transit. Every other match lies far outside its forecast. `triage_gates.stale_ephemeris_twins` encodes the rule:

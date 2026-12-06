@@ -156,3 +156,60 @@ def test_datalink_breaker_skips_later_targets_and_ignores_malformed_tables():
     dr4.reset_breaker()
     malformed = dr4.fetch_epoch_photometry("123", loader=lambda _: {"x": [_Table(time=[1.0], flux=[1.0])]})
     assert malformed["state"] == "inconclusive" and not dr4.breaker_state()["open"]
+
+
+def test_bulk_region_names_are_nested_healpix_prefixes():
+    assert dr4._region_range("000") == (0, 4 ** 10)
+    lo, hi = dr4._region_range("B333")
+    assert hi == 12 * 4 ** 12 and lo == hi - 4 ** 9
+    pixel = 4711001746964486528 // 2 ** 35          # TOI-2648.01's DR4 source
+    lo, hi = dr4._region_range("8023")
+    assert lo <= pixel < hi
+
+
+def test_datalink_failure_falls_back_to_bulk_files_and_keeps_both_receipts():
+    def down(_):
+        raise OSError("503 upstream connect error")
+
+    times = [1700.5, 1700.6, 2000.1, 2400.2]
+    bulk = lambda sid: ({"bulk": [{"source_id": [int(sid)] * 4, "g_obs_time": times,
+                                   "g_flux": [100.0, 101.0, 99.0, 100.5], "g_flux_error": [0.1] * 4}]},
+                        "data/region=8023/sector_001/EpochPhotometry_8023_001_001.parquet")
+    out = dr4.fetch_epoch_photometry("4711001746964486528", loader=down, bulk=bulk)
+    assert out["state"] == "passed" and out["n_points"] == 4
+    assert out["bulk_file"].endswith("EpochPhotometry_8023_001_001.parquet")
+    assert "503" in out["datalink"]["error"] and out["time_column"] == "g_obs_time"
+
+    # With the breaker open the bulk route still runs; a bulk failure stays retryable with both errors.
+    gone = lambda sid: (_ for _ in ()).throw(OSError("CDN timeout"))
+    skipped = dr4.fetch_epoch_photometry("456", loader=down, bulk=gone)
+    assert skipped["state"] == "inconclusive" and skipped["retryable"] and "CDN timeout" in skipped["bulk"]["error"]
+
+
+def test_range_file_reads_exact_byte_ranges_and_enforces_the_cap():
+    blob = bytes(range(256)) * 4
+    seen = []
+
+    class _Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def opener(request, timeout=None):
+        a, b = map(int, request.headers["Range"].split("=")[1].split("-"))
+        seen.append((a, b))
+        return _Resp(blob[a:b + 1])
+
+    f = dr4._RangeFile("https://x/y.parquet", len(blob), opener=opener, cap=600)
+    f.seek(-8, io.SEEK_END)
+    assert f.read(8) == blob[-8:] and seen == [(len(blob) - 8, len(blob) - 1)]
+    f.seek(10)
+    assert f.read(5) == blob[10:15]
+    try:
+        f.read(700)
+    except ValueError as exc:
+        assert "cap" in str(exc)
+    else:
+        raise AssertionError("cap not enforced")

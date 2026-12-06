@@ -511,3 +511,21 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Rationale:** The identity question is whether the event mid-time lies inside the known transit, so the window is half the TOI duration. A narrow discovery box inside a known transit is that transit. Only entries whose SG1 identity was uncertain requeue (`sg1_ground` 2); other version-1 reviews count as covered.
 - **Predicted vs observed:** The review expected a match at 0.0280 d against a 0.0356 d window. Triage computed the same 0.0280 d against 0.0185 d.
 - **Provenance:** 2026-12-06, Drive `Cygnus/colab_runs/t2_triage_state/` batch t2-triage-v7-b29 receipt for TIC 231833236, `src/cygnus/triage_sg1.py`, `tests/test_triage_sg1.py`, `tests/test_t2_triage.py::test_sg1_rule_change_requeues_only_uncertain_identities`.
+
+### pyarrow read_table on an HTTP range file left the interpreter hanging at exit
+
+- **Area:** data
+- **Problem cluster:** The Gaia DR4 bulk fallback returned TOI-2648.01's 92 epochs in 9.9 s, then the Python process never exited. A 300 s `timeout` ended it with exit 124. Reading the footer alone exited cleanly.
+- **Root cause:** `pyarrow.parquet.read_table` on a Python file object with the default `use_threads=True` and `pre_buffer=True` leaves pyarrow I/O work that blocks interpreter shutdown. No Python thread remained (`threading.enumerate()` showed only MainThread).
+- **Rationale:** Read with `use_threads=False, pre_buffer=False`. The read takes 10–13 s for one source and exits with 0. A long triage run would otherwise finish its batches and then stall at exit.
+- **Predicted vs observed:** The successful read was expected to end the process. Only the meta read and the unthreaded read exited; the default read hung in three of three trials.
+- **Provenance:** 2026-12-06, `src/cygnus/triage_gaia_dr4.py::_bulk_loader`, scratch script `hang.py` (meta, read, read_nothreads).
+
+### MAST timeouts turned a whole triage batch incomplete
+
+- **Area:** data
+- **Problem cluster:** Colab batch t2-triage-v7-b36 saved all 13 targets as `incomplete_archive`. Each receipt holds `ReadTimeout … host='mast.stsci.edu' … read timeout=20.0`.
+- **Root cause:** MAST did not answer. A cloud-worktree probe of the MAST API at 07:23 UTC also timed out after 30 s.
+- **Rationale:** Incomplete results stay out of the ledger, so the targets requeue on the next run. No code change. Re-run once MAST answers.
+- **Predicted vs observed:** The batch was expected to close TOI-2648.01's E5. The SG1 match was recorded, and the archive timeout decided the tier.
+- **Provenance:** 2026-12-06, Drive `Cygnus/colab_runs/t2_triage_state/` batch t2-triage-v7-b36 receipts for TIC 231833236 and TOI-3854.01.

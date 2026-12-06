@@ -39,10 +39,14 @@ def ledger_factory(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
-def _closed_gaia_datalink_breaker():
-    """The DR4 DataLink breaker is process state; each test starts with it closed."""
+def _closed_gaia_datalink_breaker(monkeypatch):
+    """The DR4 DataLink breaker is process state; each test starts with it closed and the bulk route offline."""
     from cygnus import triage_gaia_dr4
 
+    def offline(source):
+        raise OSError("bulk route is offline in tests")
+
+    monkeypatch.setattr(triage_gaia_dr4, "_bulk_loader", offline)
     triage_gaia_dr4.reset_breaker()
     yield
     triage_gaia_dr4.reset_breaker()
