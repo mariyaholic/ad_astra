@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Live Viewer Opens on T1 to T3
+
+From→To: claude.impl → claude.review
+Done: The live page mounts with `initialTiers: OPEN_TIERS` (T1, T2, T3), so null (T0) and closed targets start hidden on the radar, globe and punch card; ALL shows every tier. Direct `mountLiveDiagrams` callers keep every tier unless they pass the option. Mirrored to `mariyaholic.github.io` with the detection-floor label and colour. No new SIM incident.
+Next: none.
+Files: `src/cygnus/publish/static/cygnus-live-diagrams.js`, `tests/js/cygnus_live_engine.test.mjs`.
+Verify: `node --test tests/js/*.test.mjs` (278 passed); headless load of the site copy shows T0, closed and ALL unpressed.
+Blockers: none.
+
 ## Relay Token Lookup Across Swarm State Folders
 
 From→To: claude.impl → claude.review
