@@ -68,16 +68,20 @@ def test_every_code_cell_compiles(notebook):
         compile(''.join(cell['source']), cell['id'], 'exec')
 
 
-def test_default_config_targets_github_and_shard_1_of_2(cells):
+def test_default_config_targets_github_and_swarm_2(cells):
     config = cells[1]['validate_config'](cells[1])
     assert config['MODE'] == 'sweep'
     assert cells[1]['validate_config']({key: value for key, value in config.items() if key != 'MODE'}) == config
     assert config['REPO_URL'] == 'https://github.com/mariyaholic/ad_astra.git'
-    assert config['SHARD'] == '1/2'
-    assert config['START_BATCH'] == 101
+    assert config['SHARD'] == '0/1'
+    assert config['START_BATCH'] == 501
+    assert config['TARGET_GOAL'] == 2000
+    assert config['RECIPE'] == 'cloud/sweep_2000_batch.yaml'
     assert config['PREFIX'] == 'sweep-1000-v7-b'
     assert config['MAX_BATCHES_PER_SESSION'] == 0
-    assert config['DRIVE_STATE_REL'] == 'colab_runs/shard1_state'
+    assert config['DRIVE_STATE_REL'] == 'colab_runs/swarm2_state'
+    assert 'colab_runs/shard1_state/handbacks' in config['TRIAGE_HANDBACKS_RELS']
+    assert 'colab_runs/swarm2_state/handbacks' in config['TRIAGE_HANDBACKS_RELS']
     assert config['CYGNUS_FOLDER_ID'] == ''
 
 
@@ -149,8 +153,8 @@ def test_build_sweep_argv_uses_single_batch_and_shard_flags(cells, tmp_path):
     progress = tmp_path / 'state/sweep_1000_progress_colab.json'
     argv = cells[3]['build_sweep_argv'](tmp_path, cfg, progress)
     assert argv[:2] == [str(tmp_path / '.venv/bin/python'), 'tools/run_sweep_1000.py']
-    assert '--shard' in argv and argv[argv.index('--shard') + 1] == '1/2'
-    assert '--start-batch' in argv and argv[argv.index('--start-batch') + 1] == '101'
+    assert '--shard' in argv and argv[argv.index('--shard') + 1] == '0/1'
+    assert '--start-batch' in argv and argv[argv.index('--start-batch') + 1] == '501'
     assert '--max-batches' in argv and argv[argv.index('--max-batches') + 1] == '1'
     assert '--purge-handbacks' in argv
 
@@ -167,7 +171,7 @@ def test_notebook_mode_dispatch_across_all_cells(notebook, cells, tmp_path, monk
     config_source = cell_source(notebook, 1)
     if mode == 't2_triage':
         config_source = config_source.replace('MODE = "sweep"', 'MODE = "t2_triage"', 1)
-        config_source = config_source.replace("SHARD = '1/2'", "SHARD = 'invalid'", 1)
+        config_source = config_source.replace("SHARD = '0/1'", "SHARD = 'invalid'", 1)
     else:
         config_source = config_source.replace('TRIAGE_WORKERS = 6', 'TRIAGE_WORKERS = 0', 1)
     scope = {'__name__': '__main__', 'CYGNUS_TEST_MODE': False}

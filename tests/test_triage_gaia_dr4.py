@@ -213,3 +213,37 @@ def test_range_file_reads_exact_byte_ranges_and_enforces_the_cap():
         assert "cap" in str(exc)
     else:
         raise AssertionError("cap not enforced")
+
+
+def test_datalink_request_uses_the_standard_data_model_and_reads_zipped_votables(monkeypatch):
+    import urllib.parse
+    import urllib.request
+    import zipfile
+
+    from astropy.io.votable import from_table
+    from astropy.table import Table
+
+    table = Table({"source_id": [7, 7], "g_obs_time": [2000.0, 2001.0], "g_flux": [1.0e5, 1.01e5]})
+    votable = io.BytesIO()
+    from_table(table).to_xml(votable)
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("EPOCH_PHOTOMETRY_Gaia_DR4_7.xml", votable.getvalue())
+    sent = {}
+
+    class Reply(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def fake_urlopen(request, timeout):
+        sent.update(urllib.parse.parse_qs(request.data.decode()))
+        return Reply(archive.getvalue())
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    loaded = dr4._http_loader(7)
+    assert sent["DATA_STRUCTURE"] == ["DATAMODEL_STANDARD"]
+    assert sent["RELEASE"] == ["Gaia DR4"] and sent["ID"] == ["7"]
+    assert list(loaded["http"][0].array["g_flux"]) == [1.0e5, 1.01e5]
