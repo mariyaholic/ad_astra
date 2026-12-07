@@ -575,3 +575,12 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Rationale:** Recreate the venv with `python3 -m venv .venv`, install `.[test,site,campaign,mast]`, and run `git fetch --unshallow origin` before the first batch. The supervisor retried b516 after its 120 s backoff and the batch then completed.
 - **Predicted vs observed:** Setup was expected to reuse the existing venv and checkout. Both had to be rebuilt; b516 then finished in 406 s with 20 targets and no overlap with the 15 Colab plans.
 - **Provenance:** 2026-12-07, cloud session takeover of swarm 2 at b516; `state/tier_cycles/sweep-1000-v7-b516/PREFLIGHT.json` (first attempt).
+
+### Committing while a sweep batch ran broke the batch's plan
+
+- **Area:** tooling
+- **Problem cluster:** Swarm 2 batches b517 and b518 in the cloud session each completed 3 of 20 targets. The other 17 per batch failed at `screen` with `ValueError: source/runtime version changed; create a new plan`.
+- **Root cause:** `cygnus.cloud.code_identity` binds `git rev-parse HEAD` into every PLAN.json, and each worker re-checks it at launch. Commits of the b516 import and of LEARNINGS.md landed while b517 and b518 were running, so every worker launched after them refused the plan.
+- **Rationale:** Commit only between batches. The supervisor commits each batch import after the batch exits and before the next plan is built; nothing else commits during a run. The two broken plans were moved to `state/retired_plans/` so their 34 incomplete targets requeue; the 6 completed targets in those plans run again.
+- **Predicted vs observed:** A docs-only commit was expected to be inert. The plan identity includes the commit hash, so it invalidated the running batches.
+- **Provenance:** 2026-12-07, `state/retired_plans/cloud-bbc7d29b258fffe2/ATTEMPTS.jsonl` (b517) and `cloud-7a4cf2f26591c55e` (b518); commits ab47f593, 47e299ca, 2c627f9d.
