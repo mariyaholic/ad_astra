@@ -566,3 +566,12 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Predicted vs observed:** The swarm 2 config change was expected to touch only queue and batch numbering. It also cut the live relay.
 - **Provenance:** 2026-12-06, Colab output pasted by the owner; Drive search scoped to `Cygnus/` (metadata only, token not read); `notebooks/v7_shard/03_run.py::resolve_relay_token`.
 
+
+### The cloud session could not start the swarm until its venv and git history were rebuilt
+
+- **Area:** environment
+- **Problem cluster:** Taking swarm 2 over from Colab in a cloud session, `tools/setup_cloud.py --ensure` failed with `No module named pip`, and the first batch (b516) stopped at preflight with `git_history: shallow checkout`.
+- **Root cause:** The session's `.venv` had been created without pip, and the session clone was shallow. The sweep preflight refuses a shallow checkout because provenance tests need full history.
+- **Rationale:** Recreate the venv with `python3 -m venv .venv`, install `.[test,site,campaign,mast]`, and run `git fetch --unshallow origin` before the first batch. The supervisor retried b516 after its 120 s backoff and the batch then completed.
+- **Predicted vs observed:** Setup was expected to reuse the existing venv and checkout. Both had to be rebuilt; b516 then finished in 406 s with 20 targets and no overlap with the 15 Colab plans.
+- **Provenance:** 2026-12-07, cloud session takeover of swarm 2 at b516; `state/tier_cycles/sweep-1000-v7-b516/PREFLIGHT.json` (first attempt).
