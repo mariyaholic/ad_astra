@@ -593,3 +593,12 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Rationale:** The interrupted plan was moved to `state/retired_plans/` so its 20 targets requeue, and the supervisor was restarted. A harness-tracked background wait now runs alongside the supervisor so the session does not count as idle, and the hourly check restarts the supervisor and retires any half-run plan after a restart.
 - **Predicted vs observed:** A detached `setsid nohup` supervisor was expected to survive idle stretches. It survived turn ends but not a container reclaim.
 - **Provenance:** 2026-12-07, `state/retired_plans/cloud-5e21b30572aed500`; supervisor event log in the session scratchpad.
+
+### A tracked background task did not stop a second container restart
+
+- **Area:** infrastructure
+- **Problem cluster:** The container restarted again at about 2026-12-08 01:19Z, about three minutes into batch b546. A harness-tracked background wait was running at the time.
+- **Root cause:** Not determined. The restart came while a tracked task was running, so idleness was not the only trigger.
+- **Rationale:** Treat container restarts as routine. Each batch costs at most one rerun: the hourly check, or the next wake-up, retires the interrupted plan, restarts the supervisor and starts a new tracked wait. Committed imports are unaffected.
+- **Predicted vs observed:** The tracked wait was expected to prevent reclaims. It did not prevent this one.
+- **Provenance:** `state/retired_plans/cloud-6c827c913d741919`; supervisor event log in the session scratchpad.
