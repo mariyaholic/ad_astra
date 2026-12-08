@@ -1,5 +1,229 @@
 # Project status and handoff
 
+<!-- cygnus:handback:cloud-67450992f7fe73e3:start -->
+
+**Handback cloud-67450992f7fe73e3** (local, cygnus.cloud_capsule/1): T0: 15, T2: 1, closed: 4. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-67450992f7fe73e3/REPORT.md).
+
+<!-- cygnus:handback:cloud-67450992f7fe73e3:end -->
+
+
+<!-- cygnus:handback:cloud-4ef462523751bcb7:start -->
+
+**Handback cloud-4ef462523751bcb7** (local, cygnus.cloud_capsule/1): T0: 18, T2: 1, closed: 1. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-4ef462523751bcb7/REPORT.md).
+
+<!-- cygnus:handback:cloud-4ef462523751bcb7:end -->
+
+
+<!-- cygnus:handback:cloud-ba97aee9416f35a8:start -->
+
+**Handback cloud-ba97aee9416f35a8** (local, cygnus.cloud_capsule/1): T0: 15, T2: 1, closed: 4. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-ba97aee9416f35a8/REPORT.md).
+
+<!-- cygnus:handback:cloud-ba97aee9416f35a8:end -->
+
+
+<!-- cygnus:handback:cloud-2e92ed0d1c42204a:start -->
+
+**Handback cloud-2e92ed0d1c42204a** (local, cygnus.cloud_capsule/1): T0: 16, T2: 2, closed: 2. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-2e92ed0d1c42204a/REPORT.md).
+
+<!-- cygnus:handback:cloud-2e92ed0d1c42204a:end -->
+
+
+<!-- cygnus:handback:cloud-0c09b976fee44734:start -->
+
+**Handback cloud-0c09b976fee44734** (local, cygnus.cloud_capsule/1): T0: 17, T2: 3. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-0c09b976fee44734/REPORT.md).
+
+<!-- cygnus:handback:cloud-0c09b976fee44734:end -->
+
+
+<!-- cygnus:handback:cloud-ba2cfda1b544ec3e:start -->
+
+**Handback cloud-ba2cfda1b544ec3e** (local, cygnus.cloud_capsule/1): T0: 13, T2: 5, closed: 2. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-ba2cfda1b544ec3e/REPORT.md).
+
+<!-- cygnus:handback:cloud-ba2cfda1b544ec3e:end -->
+
+
+<!-- cygnus:handback:cloud-643177a74fe53bb4:start -->
+
+**Handback cloud-643177a74fe53bb4** (local, cygnus.cloud_capsule/1): T0: 17, closed: 3. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-643177a74fe53bb4/REPORT.md).
+
+<!-- cygnus:handback:cloud-643177a74fe53bb4:end -->
+
+
+<!-- cygnus:handback:cloud-8afd80ae090686de:start -->
+
+**Handback cloud-8afd80ae090686de** (local, cygnus.cloud_capsule/1): T0: 15, T2: 2, closed: 3. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-8afd80ae090686de/REPORT.md).
+
+<!-- cygnus:handback:cloud-8afd80ae090686de:end -->
+
+
+<!-- cygnus:handback:cloud-98a667b4079c3760:start -->
+
+**Handback cloud-98a667b4079c3760** (local, cygnus.cloud_capsule/1): T0: 15, T2: 1, closed: 4. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-98a667b4079c3760/REPORT.md).
+
+<!-- cygnus:handback:cloud-98a667b4079c3760:end -->
+
+
+<!-- cygnus:handback:cloud-337f6c3693a23751:start -->
+
+**Handback cloud-337f6c3693a23751** (local, cygnus.cloud_capsule/1): T0: 15, T2: 3, closed: 2. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-337f6c3693a23751/REPORT.md).
+
+<!-- cygnus:handback:cloud-337f6c3693a23751:end -->
+
+
+<!-- cygnus:handback:cloud-fed2c5df23a58f6d:start -->
+
+**Handback cloud-fed2c5df23a58f6d** (local, cygnus.cloud_capsule/1): T0: 12, T1: 1, T2: 3, closed: 4. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-fed2c5df23a58f6d/REPORT.md).
+
+<!-- cygnus:handback:cloud-fed2c5df23a58f6d:end -->
+
+
+<!-- cygnus:handback:cloud-e883ab42112673d8:start -->
+
+**Handback cloud-e883ab42112673d8** (local, cygnus.cloud_capsule/1): T0: 14, T2: 2, closed: 4. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-e883ab42112673d8/REPORT.md).
+
+<!-- cygnus:handback:cloud-e883ab42112673d8:end -->
+
+
+<!-- cygnus:handback:cloud-79d9196953688079:start -->
+
+**Handback cloud-79d9196953688079** (local, cygnus.cloud_capsule/1): T0: 17, T2: 2, closed: 1. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-79d9196953688079/REPORT.md).
+
+<!-- cygnus:handback:cloud-79d9196953688079:end -->
+
+
+<!-- cygnus:handback:cloud-eda483988c454c78:start -->
+
+**Handback cloud-eda483988c454c78** (local, cygnus.cloud_capsule/1): T0: 15, T2: 3, closed: 2. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-eda483988c454c78/REPORT.md).
+
+<!-- cygnus:handback:cloud-eda483988c454c78:end -->
+
+
+<!-- cygnus:handback:cloud-3a83c2ca604a3cfc:start -->
+
+**Handback cloud-3a83c2ca604a3cfc** (local, cygnus.cloud_capsule/1): T0: 13, T2: 3, closed: 4. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-3a83c2ca604a3cfc/REPORT.md).
+
+<!-- cygnus:handback:cloud-3a83c2ca604a3cfc:end -->
+
+
+<!-- cygnus:handback:cloud-e2c61727865a0408:start -->
+
+**Handback cloud-e2c61727865a0408** (local, cygnus.cloud_capsule/1): T0: 16, T2: 2, closed: 2. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-e2c61727865a0408/REPORT.md).
+
+<!-- cygnus:handback:cloud-e2c61727865a0408:end -->
+
+
+<!-- cygnus:handback:cloud-c13ee560d2bd5c31:start -->
+
+**Handback cloud-c13ee560d2bd5c31** (local, cygnus.cloud_capsule/1): T0: 13, T2: 3, closed: 4. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-c13ee560d2bd5c31/REPORT.md).
+
+<!-- cygnus:handback:cloud-c13ee560d2bd5c31:end -->
+
+
+<!-- cygnus:handback:cloud-2246135d3ebff650:start -->
+
+**Handback cloud-2246135d3ebff650** (local, cygnus.cloud_capsule/1): T0: 9, T2: 4, closed: 7. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-2246135d3ebff650/REPORT.md).
+
+<!-- cygnus:handback:cloud-2246135d3ebff650:end -->
+
+
+<!-- cygnus:handback:cloud-8bc8ad4ead7a32a5:start -->
+
+**Handback cloud-8bc8ad4ead7a32a5** (local, cygnus.cloud_capsule/1): T0: 16, T2: 1, closed: 3. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-8bc8ad4ead7a32a5/REPORT.md).
+
+<!-- cygnus:handback:cloud-8bc8ad4ead7a32a5:end -->
+
+
+<!-- cygnus:handback:cloud-79a8aea80b6ce06e:start -->
+
+**Handback cloud-79a8aea80b6ce06e** (local, cygnus.cloud_capsule/1): T0: 19, closed: 1. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-79a8aea80b6ce06e/REPORT.md).
+
+<!-- cygnus:handback:cloud-79a8aea80b6ce06e:end -->
+
+
+<!-- cygnus:handback:cloud-b5ea25970bf77e7f:start -->
+
+**Handback cloud-b5ea25970bf77e7f** (local, cygnus.cloud_capsule/1): T0: 13, T1: 1, T2: 1, closed: 5. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-b5ea25970bf77e7f/REPORT.md).
+
+<!-- cygnus:handback:cloud-b5ea25970bf77e7f:end -->
+
+
+<!-- cygnus:handback:cloud-d4937bd2a6bbbaa0:start -->
+
+**Handback cloud-d4937bd2a6bbbaa0** (local, cygnus.cloud_capsule/1): T0: 15, T2: 2, closed: 3. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-d4937bd2a6bbbaa0/REPORT.md).
+
+<!-- cygnus:handback:cloud-d4937bd2a6bbbaa0:end -->
+
+
+<!-- cygnus:handback:cloud-8d6c080b8a3bc299:start -->
+
+**Handback cloud-8d6c080b8a3bc299** (local, cygnus.cloud_capsule/1): T0: 16, T2: 2, closed: 2. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-8d6c080b8a3bc299/REPORT.md).
+
+<!-- cygnus:handback:cloud-8d6c080b8a3bc299:end -->
+
+
+<!-- cygnus:handback:cloud-d79e337d13332917:start -->
+
+**Handback cloud-d79e337d13332917** (local, cygnus.cloud_capsule/1): T0: 15, T2: 4, closed: 1. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-d79e337d13332917/REPORT.md).
+
+<!-- cygnus:handback:cloud-d79e337d13332917:end -->
+
+
+<!-- cygnus:handback:cloud-80764869fb7ef2df:start -->
+
+**Handback cloud-80764869fb7ef2df** (local, cygnus.cloud_capsule/1): T0: 15, T2: 1, closed: 4. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-80764869fb7ef2df/REPORT.md).
+
+<!-- cygnus:handback:cloud-80764869fb7ef2df:end -->
+
+
+<!-- cygnus:handback:cloud-ce90730f89b53768:start -->
+
+**Handback cloud-ce90730f89b53768** (local, cygnus.cloud_capsule/1): T0: 17, T1: 1, closed: 2. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-ce90730f89b53768/REPORT.md).
+
+<!-- cygnus:handback:cloud-ce90730f89b53768:end -->
+
+
+<!-- cygnus:handback:cloud-697c2d270dcd9f62:start -->
+
+**Handback cloud-697c2d270dcd9f62** (local, cygnus.cloud_capsule/1): T0: 15, T2: 1, closed: 4. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-697c2d270dcd9f62/REPORT.md).
+
+<!-- cygnus:handback:cloud-697c2d270dcd9f62:end -->
+
+
+<!-- cygnus:handback:cloud-207889f5d8e5413d:start -->
+
+**Handback cloud-207889f5d8e5413d** (local, cygnus.cloud_capsule/1): T0: 17, closed: 3. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-207889f5d8e5413d/REPORT.md).
+
+<!-- cygnus:handback:cloud-207889f5d8e5413d:end -->
+
+
+<!-- cygnus:handback:cloud-c0c27ec2676327e4:start -->
+
+**Handback cloud-c0c27ec2676327e4** (local, cygnus.cloud_capsule/1): T0: 12, T2: 4, closed: 4. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-c0c27ec2676327e4/REPORT.md).
+
+<!-- cygnus:handback:cloud-c0c27ec2676327e4:end -->
+
+
+<!-- cygnus:handback:cloud-7a4cf2f26591c55e:start -->
+
+**Handback cloud-7a4cf2f26591c55e** (local, cygnus.cloud_capsule/1): T0: 2, closed: 1, incomplete: 17. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-7a4cf2f26591c55e/REPORT.md).
+
+<!-- cygnus:handback:cloud-7a4cf2f26591c55e:end -->
+
+
+<!-- cygnus:handback:cloud-bbc7d29b258fffe2:start -->
+
+**Handback cloud-bbc7d29b258fffe2** (local, cygnus.cloud_capsule/1): T0: 3, incomplete: 17. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-bbc7d29b258fffe2/REPORT.md).
+
+<!-- cygnus:handback:cloud-bbc7d29b258fffe2:end -->
+
+
+<!-- cygnus:handback:cloud-04b71040bf576abf:start -->
+
+**Handback cloud-04b71040bf576abf** (local, cygnus.cloud_capsule/1): T0: 14, T1: 1, T2: 2, closed: 3. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-04b71040bf576abf/REPORT.md).
+
+<!-- cygnus:handback:cloud-04b71040bf576abf:end -->
+
+
 <!-- cygnus:handback:cloud-638d7b2366414063:start -->
 
 **Handback cloud-638d7b2366414063** (cloud-agent, cygnus.cloud_capsule/1): T1: 1. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-638d7b2366414063/REPORT.md).

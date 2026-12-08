@@ -566,3 +566,39 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Predicted vs observed:** The swarm 2 config change was expected to touch only queue and batch numbering. It also cut the live relay.
 - **Provenance:** 2026-12-06, Colab output pasted by the owner; Drive search scoped to `Cygnus/` (metadata only, token not read); `notebooks/v7_shard/03_run.py::resolve_relay_token`.
 
+
+### The cloud session could not start the swarm until its venv and git history were rebuilt
+
+- **Area:** environment
+- **Problem cluster:** Taking swarm 2 over from Colab in a cloud session, `tools/setup_cloud.py --ensure` failed with `No module named pip`, and the first batch (b516) stopped at preflight with `git_history: shallow checkout`.
+- **Root cause:** The session's `.venv` had been created without pip, and the session clone was shallow. The sweep preflight refuses a shallow checkout because provenance tests need full history.
+- **Rationale:** Recreate the venv with `python3 -m venv .venv`, install `.[test,site,campaign,mast]`, and run `git fetch --unshallow origin` before the first batch. The supervisor retried b516 after its 120 s backoff and the batch then completed.
+- **Predicted vs observed:** Setup was expected to reuse the existing venv and checkout. Both had to be rebuilt; b516 then finished in 406 s with 20 targets and no overlap with the 15 Colab plans.
+- **Provenance:** 2026-12-07, cloud session takeover of swarm 2 at b516; `state/tier_cycles/sweep-1000-v7-b516/PREFLIGHT.json` (first attempt).
+
+### Committing while a sweep batch ran broke the batch's plan
+
+- **Area:** tooling
+- **Problem cluster:** Swarm 2 batches b517 and b518 in the cloud session each completed 3 of 20 targets. The other 17 per batch failed at `screen` with `ValueError: source/runtime version changed; create a new plan`.
+- **Root cause:** `cygnus.cloud.code_identity` binds `git rev-parse HEAD` into every PLAN.json, and each worker re-checks it at launch. Commits of the b516 import and of LEARNINGS.md landed while b517 and b518 were running, so every worker launched after them refused the plan.
+- **Rationale:** Commit only between batches. The supervisor commits each batch import after the batch exits and before the next plan is built; nothing else commits during a run. The two broken plans were moved to `state/retired_plans/` so their 34 incomplete targets requeue; the 6 completed targets in those plans run again.
+- **Predicted vs observed:** A docs-only commit was expected to be inert. The plan identity includes the commit hash, so it invalidated the running batches.
+- **Provenance:** 2026-12-07, `state/retired_plans/cloud-bbc7d29b258fffe2/ATTEMPTS.jsonl` (b517) and `cloud-7a4cf2f26591c55e` (b518); commits ab47f593, 47e299ca, 2c627f9d.
+
+### The cloud container restarted while the session sat idle and killed a running batch
+
+- **Area:** infrastructure
+- **Problem cluster:** Swarm 2 batch b521 stopped after 19 attempts with no exit code logged; `uptime` showed 0 minutes at the next scheduled check (2026-12-07 20:53Z).
+- **Root cause:** The session had no tracked work between about 20:25Z and 20:52Z. The container was reclaimed, and the detached supervisor and its sweep workers died with it. The scratchpad and the worktree survived.
+- **Rationale:** The interrupted plan was moved to `state/retired_plans/` so its 20 targets requeue, and the supervisor was restarted. A harness-tracked background wait now runs alongside the supervisor so the session does not count as idle, and the hourly check restarts the supervisor and retires any half-run plan after a restart.
+- **Predicted vs observed:** A detached `setsid nohup` supervisor was expected to survive idle stretches. It survived turn ends but not a container reclaim.
+- **Provenance:** 2026-12-07, `state/retired_plans/cloud-5e21b30572aed500`; supervisor event log in the session scratchpad.
+
+### A tracked background task did not stop a second container restart
+
+- **Area:** infrastructure
+- **Problem cluster:** The container restarted again at about 2026-12-08 01:19Z, about three minutes into batch b546. A harness-tracked background wait was running at the time.
+- **Root cause:** Not determined. The restart came while a tracked task was running, so idleness was not the only trigger.
+- **Rationale:** Treat container restarts as routine. Each batch costs at most one rerun: the hourly check, or the next wake-up, retires the interrupted plan, restarts the supervisor and starts a new tracked wait. Committed imports are unaffected.
+- **Predicted vs observed:** The tracked wait was expected to prevent reclaims. It did not prevent this one.
+- **Provenance:** `state/retired_plans/cloud-6c827c913d741919`; supervisor event log in the session scratchpad.

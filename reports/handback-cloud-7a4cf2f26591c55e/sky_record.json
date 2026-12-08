@@ -1,0 +1,55 @@
+{
+  "schema": "cygnus.sky_record/1",
+  "id": "handback-cloud-7a4cf2f26591c55e",
+  "title": "Verified tier handback cloud-7a4cf2f26591c55e",
+  "kind": "workflow audit",
+  "status": "completed",
+  "outcome": "pipeline_check",
+  "evidence": null,
+  "date": "2026-12-07",
+  "summary": "Operational verification of an external tier run. Per-target scientific records are in the payload; nothing was promoted.",
+  "spec": null,
+  "report": "reports/handback-cloud-7a4cf2f26591c55e/REPORT.md",
+  "search_log": "reports/handback-cloud-7a4cf2f26591c55e/SEARCH_LOG.md",
+  "targets": [
+    {
+      "name": "TOI-3607.01",
+      "ra_deg": 310.704952,
+      "dec_deg": 58.514945,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table"
+    },
+    {
+      "name": "TOI-4965.01",
+      "ra_deg": 222.60838,
+      "dec_deg": -45.685769,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table"
+    },
+    {
+      "name": "TOI-7629.01",
+      "ra_deg": 78.694639,
+      "dec_deg": 36.371209,
+      "frame": "ICRS",
+      "epoch": "J2015.5",
+      "position_source": "NASA Exoplanet Archive TOI table"
+    }
+  ],
+  "products": [],
+  "checks": [
+    {
+      "name": "Dated follow-up handback verification",
+      "state": "passed",
+      "note": "manifest, lineage, checkpoints, contracts and re-derived tiers verified",
+      "source": "INGEST.json"
+    },
+    {
+      "name": "Dated follow-up handback import completeness",
+      "state": "passed",
+      "note": "full payload imported",
+      "source": "INGEST.json"
+    }
+  ]
+}
