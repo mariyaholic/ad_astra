@@ -602,3 +602,12 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Rationale:** Treat container restarts as routine. Each batch costs at most one rerun: the hourly check, or the next wake-up, retires the interrupted plan, restarts the supervisor and starts a new tracked wait. Committed imports are unaffected.
 - **Predicted vs observed:** The tracked wait was expected to prevent reclaims. It did not prevent this one.
 - **Provenance:** `state/retired_plans/cloud-6c827c913d741919`; supervisor event log in the session scratchpad.
+
+### The cloud container was down for about seven hours with no recovery
+
+- **Area:** infrastructure
+- **Problem cluster:** Batch b578 started at 2026-12-08 07:34Z and the container stopped soon after. The session's worker restarted several times, but no turn ran until 14:53Z. Seven hourly checks queued without running, so nothing restarted the swarm in that time.
+- **Root cause:** Not determined. Scheduled checks are delivered to the session and need a running worker. They cannot restart the container.
+- **Rationale:** The first turn after the outage retired the interrupted plan (`cloud-77b1089a0a080a19`), restarted the supervisor and started a new tracked wait. A run that needs unattended uptime longer than a few hours should go to a lane that survives container loss, such as Colab with Drive delivery, or be resumed by hand.
+- **Predicted vs observed:** The hourly check was expected to restart the swarm within an hour of any stop. It does not run while the session's worker is down.
+- **Provenance:** supervisor event log in the session scratchpad; `state/retired_plans/cloud-77b1089a0a080a19`.
