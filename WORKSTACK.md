@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Swarm 2 Finished and T2 Triage in the Cloud Worktree
+
+From→To: claude.impl → claude.review
+Done: Swarm 2 reached 2,002/2,000 targets (b501–b602; imports on PR #84). Built the local SPOC index (sectors 1–108) and triaged 125 completed T2 stages: 0 T3, 60 T2, 65 closed. Report, inventory and sky record in `reports/t2-triage-swarm2-2026-12-08/`. One new SIM incident (cloud worktree had no SPOC index).
+Next: Bring the 34 Colab-batch T2 capsules (b501–b515, Drive `Cygnus/colab_runs/`) into triage, rerun the 3 interrupted T2 stages, and decide on the four closure fixes from 2026-12-04.
+Files: `reports/t2-triage-swarm2-2026-12-08/{REPORT.md,SEARCH_LOG.md,sky_record.json,inventory.csv,inventory.json,build_report.py}`, `docs/STATUS.md`, `LEARNINGS.md`, `WORKSTACK.md`.
+Verify: `python reports/t2-triage-swarm2-2026-12-08/build_report.py`; `python -m pytest -q`.
+Blockers: Drive capsules for b501–b515 are unreachable from the cloud worktree.
+
 ## Live Viewer Opens on T1 to T3
 
 From→To: claude.impl → claude.review

@@ -611,3 +611,12 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Rationale:** The first turn after the outage retired the interrupted plan (`cloud-77b1089a0a080a19`), restarted the supervisor and started a new tracked wait. A run that needs unattended uptime longer than a few hours should go to a lane that survives container loss, such as Colab with Drive delivery, or be resumed by hand.
 - **Predicted vs observed:** The hourly check was expected to restart the swarm within an hour of any stop. It does not run while the session's worker is down.
 - **Provenance:** supervisor event log in the session scratchpad; `state/retired_plans/cloud-77b1089a0a080a19`.
+
+### The cloud worktree had no SPOC index when T2 triage started
+
+- **Area:** pipeline
+- **Problem cluster:** `tools/run_t2_triage.py` exited at start with `SPOC index is missing at <scratch>/indexes/spoc_lc.sqlite` after swarm 2 finished in the cloud worktree on 2026-12-08.
+- **Root cause:** Only the Colab notebook builds the index (`notebooks/v7_shard/02_setup.py::ensure_triage_spoc_index`). The sweep itself never needs it, so the cloud worktree had none.
+- **Rationale:** Built it with `cygnus.spoc_index.fetch_and_index_sectors(range(1, 109))` into the scratch indexes folder (about two minutes, 890 MB), then started triage. A cloud triage entry point that builds the index when absent would remove the manual step.
+- **Predicted vs observed:** Triage was expected to start straight after the swarm. It failed until the index was built.
+- **Provenance:** 2026-12-08 20:46–20:52Z, `tools/run_t2_triage.py`, `src/cygnus/spoc_index.py`; supervisor event log in the session scratchpad.
