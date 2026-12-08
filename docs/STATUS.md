@@ -1,5 +1,12 @@
 # Project status and handoff
 
+<!-- cygnus:handback:cloud-643177a74fe53bb4:start -->
+
+**Handback cloud-643177a74fe53bb4** (local, cygnus.cloud_capsule/1): T0: 17, closed: 3. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-643177a74fe53bb4/REPORT.md).
+
+<!-- cygnus:handback:cloud-643177a74fe53bb4:end -->
+
+
 <!-- cygnus:handback:cloud-8afd80ae090686de:start -->
 
 **Handback cloud-8afd80ae090686de** (local, cygnus.cloud_capsule/1): T0: 15, T2: 2, closed: 3. Verified and imported; scientific review pending, no evidence promoted. [Report](../reports/handback-cloud-8afd80ae090686de/REPORT.md).
