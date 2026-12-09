@@ -101,13 +101,20 @@ def _forecast(event, table, row):
     return dict(result, reason="timing uncertainties or partial overlap prevent assignment")
 
 
+_NO_FORECAST = ("missing or limited timing parameters", "invalid period or duration")
+
+
 def assess_event(event, records):
     comparisons = [_forecast(event, table, row) for table, receipt in records.items()
                    for row in receipt.get("rows", [])]
     complete = all(records.get(table, {}).get("state") == "passed" for table in _COLUMNS)
     # A second ephemeris with unresolved TTVs or a composite clock can belong
     # to the same source. Leave conflicting forecasts for individual-time review.
-    if not complete or not comparisons or any(r["state"] == "uncertain" for r in comparisons):
+    # A row with no usable period forecasts nothing, so it cannot compete with a
+    # match on another row (TOI-3713.02: a sibling row without a period).
+    blocking = [r for r in comparisons if r["state"] == "uncertain"
+                and not (r.get("reason") in _NO_FORECAST and any(m["state"] == "match" for m in comparisons))]
+    if not complete or not comparisons or blocking:
         state = "inconclusive"
     elif any(r["state"] == "match" for r in comparisons):
         state = "failed"

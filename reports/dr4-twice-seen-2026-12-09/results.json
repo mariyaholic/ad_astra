@@ -1,0 +1,1310 @@
+{
+ "screened_receipts": 125,
+ "pairs": [
+  {
+   "name": "TOI-4767.01",
+   "tic": 157127081,
+   "disposition": "t2_archival_ceiling",
+   "pair": [
+    {
+     "label": "SC23",
+     "product": "tess2024353092137-s0087-0000000157127081-0284-s_lc.fits",
+     "mid_bjd": 2460680.0485200225,
+     "depth_ppm": 55572.79827296102,
+     "depth_err_ppm": 1133.0409753590845,
+     "duration_h": 11.739000007510185,
+     "snr": 49.047474435201984,
+     "localization": "not_tested",
+     "checks": {
+      "gap": "not_tested",
+      "background": "not_tested",
+      "common_mode": "not_tested",
+      "variability": "not_tested",
+      "secondary": "not_tested",
+      "siblings": "not_tested",
+      "red_noise": "not_tested",
+      "detrending": "not_tested",
+      "crowding": "not_tested",
+      "scattered_light": "not_tested"
+     },
+     "bucket": "ARTIFACT_OR_WEAK"
+    },
+    {
+     "label": "SC66",
+     "product": "tess2025014115807-s0088-0000000157127081-0285-s_lc.fits",
+     "mid_bjd": 2460699.098516455,
+     "depth_ppm": 60602.766593129905,
+     "depth_err_ppm": 1298.7493872210698,
+     "duration_h": 11.739000007510185,
+     "snr": 46.66240245379554,
+     "localization": "not_tested",
+     "checks": {
+      "gap": "not_tested",
+      "background": "not_tested",
+      "common_mode": "not_tested",
+      "variability": "not_tested",
+      "secondary": "not_tested",
+      "siblings": "not_tested",
+      "red_noise": "not_tested",
+      "detrending": "not_tested",
+      "crowding": "not_tested",
+      "scattered_light": "not_tested"
+     },
+     "bucket": "ARTIFACT_OR_WEAK"
+    }
+   ],
+   "separation_d": 19.049996432382613,
+   "toi_tests": [
+    {
+     "toi": "4767.01",
+     "period_days": 2.7319222,
+     "test": {
+      "k": 7,
+      "offset_h": -1.7630152228173017,
+      "tol_h": 5.880134403755092,
+      "match": true
+     },
+     "ephemeris": [
+      {
+       "label": "SC23",
+       "n": 523,
+       "offset_h": -20.620189860463142,
+       "window_h": 6.730365830624763,
+       "match": false
+      },
+      {
+       "label": "SC66",
+       "n": 530,
+       "offset_h": -22.383205074816942,
+       "window_h": 6.740190539317206,
+       "match": false
+      }
+     ]
+    }
+   ],
+   "nss": [],
+   "eclipsing_binary": [],
+   "planetary_transit": [],
+   "classifier": [
+    [
+     "RS",
+     0.67670506
+    ]
+   ],
+   "gaia_source": {
+    "source_id": "5578366441024209536",
+    "phot_g_mean_mag": "13.848021",
+    "ruwe": "0.997437",
+    "ipd_frac_multi_peak": "0"
+   },
+   "dr4_identity": "passed",
+   "dr4_epoch": {
+    "state": "inconclusive",
+    "n_aliases": 19,
+    "alias_states": {
+     "insensitive": 19
+    },
+    "point_sigma_ppm": 38623.70240854754,
+    "n_points": 98,
+    "n_visits": 58,
+    "series_sha256": "b3985428aba7e664046b1234290f75eefe42a3b85973a058ab79ef54578ebd73",
+    "service": "Gaia DR4 bulk epoch_photometry VOParquet (HTTP range reads)",
+    "retrieved_utc": "2026-12-09T16:53:30Z",
+    "supported": []
+   },
+   "receipt": "t2-triage-v7-b41/tic-157127081/TRIAGE.json"
+  },
+  {
+   "name": "TOI-1784.01",
+   "tic": 241196395,
+   "disposition": "t2_archival_ceiling",
+   "pair": [
+    {
+     "label": "E6",
+     "product": "tess2020020091053-s0021-0000000241196395-0167-s_lc.fits",
+     "mid_bjd": 2458888.644009518,
+     "depth_ppm": 3430.06492882858,
+     "depth_err_ppm": 151.04439376166104,
+     "duration_h": 6.381884269416332,
+     "snr": 22.708985374465573,
+     "localization": "inconclusive",
+     "checks": {
+      "gap": "passed",
+      "background": "passed",
+      "common_mode": "passed",
+      "variability": "failed",
+      "secondary": "inconclusive",
+      "siblings": "passed",
+      "red_noise": "failed",
+      "detrending": "failed",
+      "crowding": "not_tested",
+      "scattered_light": "passed"
+     },
+     "bucket": "KNOWN_OR_SECONDARY"
+    },
+    {
+     "label": "E4",
+     "product": "tess2020020091053-s0021-0000000241196395-0167-s_lc.fits",
+     "mid_bjd": 2458880.175125696,
+     "depth_ppm": 2624.110038897842,
+     "depth_err_ppm": 134.12582320013684,
+     "duration_h": 5.449610285460949,
+     "snr": 19.56454004373384,
+     "localization": "passed",
+     "checks": {
+      "gap": "passed",
+      "background": "passed",
+      "common_mode": "passed",
+      "variability": "failed",
+      "secondary": "inconclusive",
+      "siblings": "passed",
+      "red_noise": "inconclusive",
+      "detrending": "failed",
+      "crowding": "not_tested",
+      "scattered_light": "passed"
+     },
+     "bucket": "KNOWN_OR_SECONDARY"
+    }
+   ],
+   "separation_d": 8.468883821740746,
+   "toi_tests": [
+    {
+     "toi": "1784.01",
+     "period_days": 2.0937563,
+     "test": {
+      "k": 4,
+      "offset_h": 2.252606921777925,
+      "tol_h": 3.193044534708166,
+      "match": true
+     },
+     "ephemeris": [
+      {
+       "label": "E6",
+       "n": -356,
+       "offset_h": 6.293095629662275,
+       "window_h": 3.394197352857566,
+       "match": false
+      },
+      {
+       "label": "E4",
+       "n": -360,
+       "offset_h": 4.040488712489605,
+       "window_h": 2.929997440480658,
+       "match": false
+      }
+     ]
+    }
+   ],
+   "nss": [
+    {
+     "solution_type": "SB1",
+     "period_days": 2.0935062910212987,
+     "period_err": 6.115838e-05,
+     "eccentricity": 0.019097245031456798,
+     "k1_kms": 31.68245379677016,
+     "k1_err": 0.84149015,
+     "mass_function": "(0.006892653, NaN)",
+     "significance": 37.650414,
+     "test": {
+      "k": 4,
+      "offset_h": 2.2766077837332404,
+      "tol_h": 3.208555748148166,
+      "match": true
+     }
+    }
+   ],
+   "eclipsing_binary": [],
+   "planetary_transit": [],
+   "classifier": [],
+   "gaia_source": {
+    "source_id": "742007724107680768",
+    "phot_g_mean_mag": "9.96584",
+    "ruwe": "1.0090812",
+    "ipd_frac_multi_peak": "0"
+   },
+   "dr4_identity": "passed",
+   "dr4_epoch": {
+    "state": "inconclusive",
+    "n_aliases": 15,
+    "alias_states": {
+     "insensitive": 15
+    },
+    "point_sigma_ppm": 2005.456848879466,
+    "n_points": 50,
+    "n_visits": 32,
+    "series_sha256": "1644dd9f1a4a6fd6c0958bbc685f6009b50f5e1da77dfc2f7d89f8b9b4222bfb",
+    "service": "Gaia DR4 bulk epoch_photometry VOParquet (HTTP range reads)",
+    "retrieved_utc": "2026-12-09T16:54:19Z",
+    "supported": []
+   },
+   "receipt": "t2-triage-v7-b41/tic-241196395/TRIAGE.json"
+  },
+  {
+   "name": "TOI-2739.01",
+   "tic": 319473643,
+   "disposition": "t2_archival_ceiling",
+   "pair": [
+    {
+     "label": "E2",
+     "product": "tess2024353092137-s0087-0000000319473643-0284-s_lc.fits",
+     "mid_bjd": 2460672.2559029628,
+     "depth_ppm": 20913.977745146363,
+     "depth_err_ppm": 1058.6955593316932,
+     "duration_h": 7.907909352332354,
+     "snr": 19.754477631273353,
+     "localization": "passed",
+     "checks": {
+      "gap": "passed",
+      "background": "passed",
+      "common_mode": "inconclusive",
+      "variability": "failed",
+      "secondary": "not_tested",
+      "siblings": "passed",
+      "red_noise": "failed",
+      "detrending": "failed",
+      "crowding": "not_tested",
+      "scattered_light": "passed"
+     },
+     "bucket": "KNOWN_OR_SECONDARY"
+    },
+    {
+     "label": "E1",
+     "product": "tess2024353092137-s0087-0000000319473643-0284-s_lc.fits",
+     "mid_bjd": 2460668.821842961,
+     "depth_ppm": 12489.17555152851,
+     "depth_err_ppm": 777.540121758379,
+     "duration_h": 6.007909242063761,
+     "snr": 16.062419419958278,
+     "localization": "passed",
+     "checks": {
+      "gap": "passed",
+      "background": "passed",
+      "common_mode": "inconclusive",
+      "variability": "failed",
+      "secondary": "not_tested",
+      "siblings": "passed",
+      "red_noise": "failed",
+      "detrending": "failed",
+      "crowding": "not_tested",
+      "scattered_light": "passed"
+     },
+     "bucket": "ARTIFACT_OR_WEAK"
+    }
+   ],
+   "separation_d": 3.43406000174582,
+   "toi_tests": [
+    {
+     "toi": "2739.01",
+     "period_days": 3.1474843,
+     "test": {
+      "k": 1,
+      "offset_h": 6.8778168418996835,
+      "tol_h": 3.954163476166177,
+      "match": false
+     },
+     "ephemeris": [
+      {
+       "label": "E2",
+       "n": 225,
+       "offset_h": -35.14729289710522,
+       "window_h": 4.037156732087205,
+       "match": false
+      },
+      {
+       "label": "E1",
+       "n": 223,
+       "offset_h": 33.514513459056616,
+       "window_h": 3.086921595203812,
+       "match": false
+      }
+     ]
+    }
+   ],
+   "nss": [
+    {
+     "solution_type": "SB1",
+     "period_days": 3.1473878039207497,
+     "period_err": 0.00011409127,
+     "eccentricity": 0.013528930785747288,
+     "k1_kms": 38.98662995590164,
+     "k1_err": 1.2625601,
+     "mass_function": "(0.019313967, NaN)",
+     "significance": 30.879026,
+     "test": {
+      "k": 1,
+      "offset_h": 6.880132747801689,
+      "tol_h": 3.9621692476061767,
+      "match": false
+     }
+    },
+    {
+     "solution_type": "OrbitalAlternative",
+     "period_days": 3.147581314420445,
+     "period_err": 0.00051229174,
+     "eccentricity": 0.4383554446625152,
+     "k1_kms": null,
+     "k1_err": null,
+     "mass_function": "",
+     "significance": 6.7548127,
+     "test": {
+      "k": 1,
+      "offset_h": 6.875488495809002,
+      "tol_h": 3.990839681446177,
+      "match": false
+     }
+    }
+   ],
+   "eclipsing_binary": [],
+   "planetary_transit": [],
+   "classifier": [
+    [
+     "SOLARLIKE",
+     0.99803126
+    ]
+   ],
+   "gaia_source": {
+    "source_id": "5503130777344639488",
+    "phot_g_mean_mag": "12.4941225",
+    "ruwe": "1.0705892",
+    "ipd_frac_multi_peak": "0"
+   },
+   "dr4_identity": "passed",
+   "dr4_epoch": {
+    "state": "inconclusive",
+    "n_aliases": 5,
+    "alias_states": {
+     "insensitive": 5
+    },
+    "point_sigma_ppm": null,
+    "n_points": 74,
+    "n_visits": 55,
+    "series_sha256": "cabbe5ed4ce791aa27d104784cee32f7fee49db8358c88b5aed7a3fb862e93ec",
+    "service": "Gaia DR4 bulk epoch_photometry VOParquet (HTTP range reads)",
+    "retrieved_utc": "2026-12-09T16:54:50Z",
+    "supported": []
+   },
+   "receipt": "t2-triage-v7-b41/tic-319473643/TRIAGE.json"
+  },
+  {
+   "name": "TOI-5652.01",
+   "tic": 232628532,
+   "disposition": "t2_held_inconclusive",
+   "pair": [
+    {
+     "label": "SC2",
+     "product": "tess2023341045131-s0073-0000000232628532-0268-s_lc.fits",
+     "mid_bjd": 2460290.014087069,
+     "depth_ppm": 2535.0727745399035,
+     "depth_err_ppm": 605.2528514081974,
+     "duration_h": 6.543999999761581,
+     "snr": 4.188452427182682,
+     "localization": "not_tested",
+     "checks": {
+      "gap": "not_tested",
+      "background": "not_tested",
+      "common_mode": "not_tested",
+      "variability": "not_tested",
+      "secondary": "not_tested",
+      "siblings": "not_tested",
+      "red_noise": "not_tested",
+      "detrending": "not_tested",
+      "crowding": "not_tested",
+      "scattered_light": "not_tested"
+     },
+     "bucket": "ARTIFACT_OR_WEAK"
+    },
+    {
+     "label": "E2",
+     "product": "tess2022244194134-s0056-0000000232628532-0243-s_lc.fits",
+     "mid_bjd": 2459851.981491795,
+     "depth_ppm": 4182.5269974377325,
+     "depth_err_ppm": 751.4005947354676,
+     "duration_h": 9.816,
+     "snr": 5.566307808034409,
+     "localization": "inconclusive",
+     "checks": {
+      "gap": "failed",
+      "background": "failed",
+      "common_mode": "inconclusive",
+      "variability": "passed",
+      "secondary": "not_tested",
+      "siblings": "passed",
+      "red_noise": "failed",
+      "detrending": "passed",
+      "crowding": "not_tested",
+      "scattered_light": "failed"
+     },
+     "bucket": "ARTIFACT_OR_WEAK"
+    }
+   ],
+   "separation_d": 438.0325952740386,
+   "toi_tests": [
+    {
+     "toi": "5652.01",
+     "period_days": 18.2598774,
+     "test": {
+      "k": 24,
+      "offset_h": -4.907095823073632,
+      "tol_h": 5.1257280000000005,
+      "match": true
+     },
+     "ephemeris": [
+      {
+       "label": "SC2",
+       "n": 25,
+       "offset_h": -138.47824634984136,
+       "window_h": 3.759858913209254,
+       "match": false
+      },
+      {
+       "label": "E2",
+       "n": 1,
+       "offset_h": -133.5711505226791,
+       "window_h": 5.340030531770284,
+       "match": false
+      }
+     ]
+    }
+   ],
+   "nss": [],
+   "eclipsing_binary": [],
+   "planetary_transit": [],
+   "classifier": [],
+   "gaia_source": {
+    "source_id": "1421643593840568448",
+    "phot_g_mean_mag": "13.496394",
+    "ruwe": "0.9813923",
+    "ipd_frac_multi_peak": "0"
+   },
+   "dr4_identity": "passed",
+   "dr4_epoch": {
+    "state": "inconclusive",
+    "n_aliases": 535,
+    "alias_states": {
+     "insensitive": 424,
+     "uncovered": 38,
+     "inconclusive": 33,
+     "vetoed": 40
+    },
+    "point_sigma_ppm": 1176.4176721082686,
+    "n_points": 75,
+    "n_visits": 51,
+    "series_sha256": "5dc0cc9927a92af67ccf14bc3c3bb2f93fc6440ddb2d443fcc0b8172e6174dfa",
+    "service": "Gaia DR4 bulk epoch_photometry VOParquet (HTTP range reads)",
+    "retrieved_utc": "2026-12-09T16:55:21Z",
+    "supported": []
+   },
+   "receipt": "t2-triage-v7-b42/tic-232628532/TRIAGE.json"
+  },
+  {
+   "name": "TOI-6652.01",
+   "tic": 283884522,
+   "disposition": "t2_archival_ceiling",
+   "pair": [
+    {
+     "label": "E3",
+     "product": "tess2024274222008-s0084-0000000283884522-0281-s_lc.fits",
+     "mid_bjd": 2460601.7087377077,
+     "depth_ppm": 1355.6089271635553,
+     "depth_err_ppm": 168.97846273284907,
+     "duration_h": 10.7595,
+     "snr": 8.022376965913939,
+     "localization": "passed",
+     "checks": {
+      "gap": "passed",
+      "background": "passed",
+      "common_mode": "inconclusive",
+      "variability": "failed",
+      "secondary": "inconclusive",
+      "siblings": "passed",
+      "red_noise": "failed",
+      "detrending": "failed",
+      "crowding": "not_tested",
+      "scattered_light": "passed"
+     },
+     "bucket": "KNOWN_OR_SECONDARY"
+    },
+    {
+     "label": "E2",
+     "product": "tess2019279210107-s0017-0000000283884522-0161-s_lc.fits",
+     "mid_bjd": 2458772.571213148,
+     "depth_ppm": 1426.819099788636,
+     "depth_err_ppm": 117.46217499404132,
+     "duration_h": 14.346,
+     "snr": 12.14705159223398,
+     "localization": "inconclusive",
+     "checks": {
+      "gap": "failed",
+      "background": "failed",
+      "common_mode": "inconclusive",
+      "variability": "failed",
+      "secondary": "not_tested",
+      "siblings": "passed",
+      "red_noise": "inconclusive",
+      "detrending": "failed",
+      "crowding": "not_tested",
+      "scattered_light": "passed"
+     },
+     "bucket": "KNOWN_OR_SECONDARY"
+    }
+   ],
+   "separation_d": 1829.1375245596282,
+   "toi_tests": [
+    {
+     "toi": "6652.01",
+     "period_days": 3.8388774,
+     "test": {
+      "k": 476,
+      "offset_h": 43.965171831079715,
+      "tol_h": 8.0503632,
+      "match": false
+     },
+     "ephemeris": [
+      {
+       "label": "E3",
+       "n": 188,
+       "offset_h": -32.02426781505346,
+       "window_h": 5.809257905882999,
+       "match": false
+      },
+      {
+       "label": "E2",
+       "n": -289,
+       "offset_h": 16.14361795037985,
+       "window_h": 7.7630448441436295,
+       "match": false
+      }
+     ]
+    }
+   ],
+   "nss": [],
+   "eclipsing_binary": [],
+   "planetary_transit": [],
+   "classifier": [
+    [
+     "SOLARLIKE",
+     0.9989481
+    ]
+   ],
+   "gaia_source": {
+    "source_id": "2875843963202029056",
+    "phot_g_mean_mag": "9.655958",
+    "ruwe": "0.9879229",
+    "ipd_frac_multi_peak": "0"
+   },
+   "dr4_identity": "passed",
+   "dr4_epoch": {
+    "state": "inconclusive",
+    "n_aliases": 1530,
+    "alias_states": {
+     "insensitive": 1530
+    },
+    "point_sigma_ppm": 8823.804536703094,
+    "n_points": 94,
+    "n_visits": 37,
+    "series_sha256": "ac69777dc1eb30e5b49e3890f30e1fe4a987dfbdcebc7684c34e21e9dc697b20",
+    "service": "Gaia DR4 bulk epoch_photometry VOParquet (HTTP range reads)",
+    "retrieved_utc": "2026-12-09T16:55:51Z",
+    "supported": []
+   },
+   "receipt": "t2-triage-v7-b42/tic-283884522/TRIAGE.json"
+  },
+  {
+   "name": "TOI-1063.01",
+   "tic": 406976746,
+   "disposition": "t2_archival_ceiling",
+   "pair": [
+    {
+     "label": "E6",
+     "product": "tess2025154050500-s0093-0000000406976746-0290-s_lc.fits",
+     "mid_bjd": 2460846.692130456,
+     "depth_ppm": 1808.0341054682592,
+     "depth_err_ppm": 103.58173339379198,
+     "duration_h": 8.9084712266922,
+     "snr": 17.45514432158191,
+     "localization": "not_tested",
+     "checks": {
+      "gap": "not_tested",
+      "background": "passed",
+      "common_mode": "passed",
+      "variability": "not_tested",
+      "secondary": "not_tested",
+      "siblings": "passed",
+      "red_noise": "not_tested",
+      "detrending": "not_tested",
+      "crowding": "not_tested",
+      "scattered_light": "passed"
+     },
+     "bucket": "ARTIFACT_OR_WEAK"
+    },
+    {
+     "label": "E4",
+     "product": "tess2023124020739-s0065-0000000406976746-0259-s_lc.fits",
+     "mid_bjd": 2460081.8145378698,
+     "depth_ppm": 1036.6025721508797,
+     "depth_err_ppm": 101.73451751683668,
+     "duration_h": 6.914787914603949,
+     "snr": 10.189290689655317,
+     "localization": "inconclusive",
+     "checks": {
+      "gap": "failed",
+      "background": "failed",
+      "common_mode": "inconclusive",
+      "variability": "failed",
+      "secondary": "inconclusive",
+      "siblings": "passed",
+      "red_noise": "failed",
+      "detrending": "failed",
+      "crowding": "not_tested",
+      "scattered_light": "passed"
+     },
+     "bucket": "ARTIFACT_OR_WEAK"
+    }
+   ],
+   "separation_d": 764.8775925864466,
+   "toi_tests": [
+    {
+     "toi": "1063.01",
+     "period_days": 10.066551745564,
+     "test": {
+      "k": 76,
+      "offset_h": -4.328161834018829,
+      "tol_h": 4.500878597025476,
+      "match": true
+     },
+     "ephemeris": [
+      {
+       "label": "E6",
+       "n": 0,
+       "offset_h": 63.90915495157242,
+       "window_h": 4.527564424163527,
+       "match": false
+      },
+      {
+       "label": "E4",
+       "n": -76,
+       "offset_h": 68.2373167835176,
+       "window_h": 3.5443001275225785,
+       "match": false
+      }
+     ]
+    }
+   ],
+   "nss": [],
+   "eclipsing_binary": [],
+   "planetary_transit": [],
+   "classifier": [
+    [
+     "SOLARLIKE",
+     0.9947852
+    ],
+    [
+     "SOLARLIKE",
+     0.9981815
+    ]
+   ],
+   "gaia_source": {
+    "source_id": "5771517717394679424",
+    "phot_g_mean_mag": "9.609947",
+    "ruwe": "0.98879117",
+    "ipd_frac_multi_peak": "0"
+   },
+   "dr4_identity": "passed",
+   "dr4_epoch": {
+    "state": "inconclusive",
+    "n_aliases": 1030,
+    "alias_states": {
+     "insensitive": 1030
+    },
+    "point_sigma_ppm": 8181.657341780026,
+    "n_points": 88,
+    "n_visits": 55,
+    "series_sha256": "9b602057e63f8ee991535d809b189f39b308bc18933afa62f8f103296384feb3",
+    "service": "Gaia DR4 bulk epoch_photometry VOParquet (HTTP range reads)",
+    "retrieved_utc": "2026-12-09T16:56:22Z",
+    "supported": []
+   },
+   "receipt": "t2-triage-v7-b43/tic-406976746/TRIAGE.json"
+  },
+  {
+   "name": "TOI-6405.01",
+   "tic": 142908390,
+   "disposition": "t2_archival_ceiling",
+   "pair": [
+    {
+     "label": "E1",
+     "product": "tess2025014115807-s0088-0000000142908390-0285-s_lc.fits",
+     "mid_bjd": 2460699.371468137,
+     "depth_ppm": 9823.449971236187,
+     "depth_err_ppm": 357.52389981852394,
+     "duration_h": 5.3694031946361065,
+     "snr": 27.4763448715526,
+     "localization": "inconclusive",
+     "checks": {
+      "gap": "failed",
+      "background": "passed",
+      "common_mode": "inconclusive",
+      "variability": "failed",
+      "secondary": "not_tested",
+      "siblings": "passed",
+      "red_noise": "failed",
+      "detrending": "passed",
+      "crowding": "not_tested",
+      "scattered_light": "passed"
+     },
+     "bucket": "ARTIFACT_OR_WEAK"
+    },
+    {
+     "label": "E2",
+     "product": "tess2025014115807-s0088-0000000142908390-0285-s_lc.fits",
+     "mid_bjd": 2460706.2228481295,
+     "depth_ppm": 6507.180451968075,
+     "depth_err_ppm": 539.6810832425007,
+     "duration_h": 3.1693737767636776,
+     "snr": 12.057455141602832,
+     "localization": "inconclusive",
+     "checks": {
+      "gap": "failed",
+      "background": "failed",
+      "common_mode": "inconclusive",
+      "variability": "failed",
+      "secondary": "not_tested",
+      "siblings": "passed",
+      "red_noise": "failed",
+      "detrending": "passed",
+      "crowding": "not_tested",
+      "scattered_light": "passed"
+     },
+     "bucket": "ARTIFACT_OR_WEAK"
+    }
+   ],
+   "separation_d": 6.851379992440343,
+   "toi_tests": [
+    {
+     "toi": "6405.01",
+     "period_days": 6.7392054,
+     "test": {
+      "k": 1,
+      "offset_h": 2.6921902185682214,
+      "tol_h": 2.685327997318053,
+      "match": false
+     },
+     "ephemeris": [
+      {
+       "label": "E1",
+       "n": 107,
+       "offset_h": -45.46683990955353,
+       "window_h": 2.786328667919542,
+       "match": false
+      },
+      {
+       "label": "E2",
+       "n": 108,
+       "offset_h": -42.77464969083667,
+       "window_h": 1.686728166918713,
+       "match": false
+      }
+     ]
+    }
+   ],
+   "nss": [
+    {
+     "solution_type": "OrbitalAlternative",
+     "period_days": 6.740032317437592,
+     "period_err": 0.0011525255,
+     "eccentricity": 0.162596513691568,
+     "k1_kms": null,
+     "k1_err": null,
+     "mass_function": "",
+     "significance": 12.581889,
+     "test": {
+      "k": 1,
+      "offset_h": 2.6723442000660214,
+      "tol_h": 2.7676834333180533,
+      "match": true
+     }
+    }
+   ],
+   "eclipsing_binary": [],
+   "planetary_transit": [],
+   "classifier": [
+    [
+     "SOLARLIKE",
+     0.99190336
+    ]
+   ],
+   "gaia_source": {
+    "source_id": "5713964331000391680",
+    "phot_g_mean_mag": "12.9429655",
+    "ruwe": "1.1271571",
+    "ipd_frac_multi_peak": "0"
+   },
+   "dr4_identity": "passed",
+   "dr4_epoch": {
+    "state": "inconclusive",
+    "n_aliases": 13,
+    "alias_states": {
+     "insensitive": 13
+    },
+    "point_sigma_ppm": null,
+    "n_points": 109,
+    "n_visits": 42,
+    "series_sha256": "ea082e801f9d0681ae3b72174a8c127781150878f81d65913f69c94e8639d1b5",
+    "service": "Gaia DR4 bulk epoch_photometry VOParquet (HTTP range reads)",
+    "retrieved_utc": "2026-12-09T16:56:57Z",
+    "supported": []
+   },
+   "receipt": "t2-triage-v7-b44/tic-142908390/TRIAGE.json"
+  },
+  {
+   "name": "TOI-5552.02",
+   "tic": 3224605,
+   "disposition": "t2_archival_ceiling",
+   "pair": [
+    {
+     "label": "SC35",
+     "product": "tess2023289093419-s0071-0000000003224605-0266-s_lc.fits",
+     "mid_bjd": 2460256.6034406493,
+     "depth_ppm": 7566.444136007267,
+     "depth_err_ppm": 548.2542784552996,
+     "duration_h": 2.2256539911031723,
+     "snr": 13.80097599479869,
+     "localization": "not_tested",
+     "checks": {
+      "gap": "not_tested",
+      "background": "not_tested",
+      "common_mode": "not_tested",
+      "variability": "not_tested",
+      "secondary": "not_tested",
+      "siblings": "not_tested",
+      "red_noise": "not_tested",
+      "detrending": "not_tested",
+      "crowding": "not_tested",
+      "scattered_light": "not_tested"
+     },
+     "bucket": "ARTIFACT_OR_WEAK"
+    },
+    {
+     "label": "SC20",
+     "product": "tess2022330142927-s0059-0000000003224605-0248-s_lc.fits",
+     "mid_bjd": 2459912.7094151517,
+     "depth_ppm": 7902.083193683907,
+     "depth_err_ppm": 660.2626404851238,
+     "duration_h": 2.2256539911031723,
+     "snr": 11.968090740190753,
+     "localization": "not_tested",
+     "checks": {
+      "gap": "not_tested",
+      "background": "not_tested",
+      "common_mode": "not_tested",
+      "variability": "not_tested",
+      "secondary": "not_tested",
+      "siblings": "not_tested",
+      "red_noise": "not_tested",
+      "detrending": "not_tested",
+      "crowding": "not_tested",
+      "scattered_light": "not_tested"
+     },
+     "bucket": "ARTIFACT_OR_WEAK"
+    }
+   ],
+   "separation_d": 343.89402549760416,
+   "toi_tests": [
+    {
+     "toi": "5552.01",
+     "period_days": 28.650340688357,
+     "test": {
+      "k": 12,
+      "offset_h": 2.1584936956837737,
+      "tol_h": 1.206254244511586,
+      "match": false
+     },
+     "ephemeris": [
+      {
+       "label": "SC35",
+       "n": 27,
+       "offset_h": 0.9834255203604698,
+       "window_h": 2.4807024973382705,
+       "match": true
+      },
+      {
+       "label": "SC20",
+       "n": 15,
+       "offset_h": -1.1750681698322296,
+       "window_h": 2.405443551437937,
+       "match": true
+      }
+     ]
+    },
+    {
+     "toi": "5552.02",
+     "period_days": 11.867021936912,
+     "test": {
+      "k": 29,
+      "offset_h": -5.990656148252583,
+      "tol_h": 1.2909252732315863,
+      "match": false
+     },
+     "ephemeris": [
+      {
+       "label": "SC35",
+       "n": 66,
+       "offset_h": -42.734596475958824,
+       "window_h": 2.7229669080303793,
+       "match": false
+      },
+      {
+       "label": "SC20",
+       "n": 37,
+       "offset_h": -36.74394033104181,
+       "window_h": 2.592618571629914,
+       "match": false
+      }
+     ]
+    }
+   ],
+   "nss": [],
+   "eclipsing_binary": [],
+   "planetary_transit": [],
+   "classifier": [],
+   "gaia_source": {
+    "source_id": null,
+    "phot_g_mean_mag": null,
+    "ruwe": null,
+    "ipd_frac_multi_peak": null
+   },
+   "dr4_identity": null,
+   "dr4_epoch": {
+    "state": "not_tested"
+   },
+   "receipt": "t2-triage-v7-b44/tic-3224605/TRIAGE.json"
+  },
+  {
+   "name": "TOI-6074.01",
+   "tic": 99896567,
+   "disposition": "t2_archival_ceiling",
+   "pair": [
+    {
+     "label": "E3",
+     "product": "tess2019226182529-s0015-0000000099896567-0151-s_lc.fits",
+     "mid_bjd": 2458715.260294527,
+     "depth_ppm": 268.7766490800936,
+     "depth_err_ppm": 31.80960804473371,
+     "duration_h": 8.456861559301615,
+     "snr": 8.449542940048623,
+     "localization": "not_tested",
+     "checks": {
+      "gap": "not_tested",
+      "background": "passed",
+      "common_mode": "inconclusive",
+      "variability": "not_tested",
+      "secondary": "not_tested",
+      "siblings": "passed",
+      "red_noise": "not_tested",
+      "detrending": "not_tested",
+      "crowding": "not_tested",
+      "scattered_light": "passed"
+     },
+     "bucket": "ARTIFACT_OR_WEAK"
+    },
+    {
+     "label": "E1",
+     "product": "tess2019198215352-s0014-0000000099896567-0150-s_lc.fits",
+     "mid_bjd": 2458687.673175693,
+     "depth_ppm": 191.7803520498364,
+     "depth_err_ppm": 28.998365711587706,
+     "duration_h": 7.08827985,
+     "snr": 6.613488289555616,
+     "localization": "inconclusive",
+     "checks": {
+      "gap": "passed",
+      "background": "inconclusive",
+      "common_mode": "inconclusive",
+      "variability": "passed",
+      "secondary": "not_tested",
+      "siblings": "passed",
+      "red_noise": "inconclusive",
+      "detrending": "passed",
+      "crowding": "not_tested",
+      "scattered_light": "passed"
+     },
+     "bucket": "ARTIFACT_OR_WEAK"
+    }
+   ],
+   "separation_d": 27.587118833791465,
+   "toi_tests": [
+    {
+     "toi": "6074.01",
+     "period_days": 12.132450643432,
+     "test": {
+      "k": 2,
+      "offset_h": 79.73322112625917,
+      "tol_h": 4.237377198690807,
+      "match": false
+     },
+     "ephemeris": [
+      {
+       "label": "E3",
+       "n": 2,
+       "offset_h": 11.062637753784657,
+       "window_h": 4.422505504059919,
+       "match": false
+      },
+      {
+       "label": "E1",
+       "n": 0,
+       "offset_h": -68.67058337107301,
+       "window_h": 3.7380083346,
+       "match": false
+      }
+     ]
+    }
+   ],
+   "nss": [],
+   "eclipsing_binary": [],
+   "planetary_transit": [],
+   "classifier": [],
+   "gaia_source": {
+    "source_id": null,
+    "phot_g_mean_mag": null,
+    "ruwe": null,
+    "ipd_frac_multi_peak": null
+   },
+   "dr4_identity": null,
+   "dr4_epoch": {
+    "state": "not_tested"
+   },
+   "receipt": "t2-triage-v7-b44/tic-99896567/TRIAGE.json"
+  },
+  {
+   "name": "TOI-5169.01",
+   "tic": 350023518,
+   "disposition": "t2_archival_ceiling",
+   "pair": [
+    {
+     "label": "E2",
+     "product": "tess2021336043614-s0046-0000000350023518-0217-s_lc.fits",
+     "mid_bjd": 2459559.3397245314,
+     "depth_ppm": 1845.8356049170231,
+     "depth_err_ppm": 69.00243926575516,
+     "duration_h": 13.228528898209333,
+     "snr": 26.750294983167105,
+     "localization": "inconclusive",
+     "checks": {
+      "gap": "passed",
+      "background": "passed",
+      "common_mode": "passed",
+      "variability": "failed",
+      "secondary": "inconclusive",
+      "siblings": "passed",
+      "red_noise": "failed",
+      "detrending": "failed",
+      "crowding": "not_tested",
+      "scattered_light": "passed"
+     },
+     "bucket": "ARTIFACT_OR_WEAK"
+    },
+    {
+     "label": "E4",
+     "product": "tess2021336043614-s0046-0000000350023518-0217-s_lc.fits",
+     "mid_bjd": 2459575.404400358,
+     "depth_ppm": 1160.6401210491058,
+     "depth_err_ppm": 53.0623128184179,
+     "duration_h": 9.561439130455256,
+     "snr": 21.87315364524119,
+     "localization": "inconclusive",
+     "checks": {
+      "gap": "passed",
+      "background": "passed",
+      "common_mode": "passed",
+      "variability": "failed",
+      "secondary": "inconclusive",
+      "siblings": "passed",
+      "red_noise": "failed",
+      "detrending": "failed",
+      "crowding": "not_tested",
+      "scattered_light": "passed"
+     },
+     "bucket": "ARTIFACT_OR_WEAK"
+    }
+   ],
+   "separation_d": 16.064675826579332,
+   "toi_tests": [
+    {
+     "toi": "5169.01",
+     "period_days": 8.0387972,
+     "test": {
+      "k": 2,
+      "offset_h": -0.31004576209599577,
+      "tol_h": 6.618397249104667,
+      "match": true
+     },
+     "ephemeris": [
+      {
+       "label": "E2",
+       "n": -88,
+       "offset_h": -67.06737283989787,
+       "window_h": 6.862018654186397,
+       "match": false
+      },
+      {
+       "label": "E4",
+       "n": -86,
+       "offset_h": -67.37741860002279,
+       "window_h": 5.025456532230163,
+       "match": false
+      }
+     ]
+    }
+   ],
+   "nss": [],
+   "eclipsing_binary": [],
+   "planetary_transit": [],
+   "classifier": [
+    [
+     "SOLARLIKE",
+     0.9983478
+    ],
+    [
+     "SOLARLIKE",
+     0.9992707
+    ]
+   ],
+   "gaia_source": {
+    "source_id": "3861752365967697664",
+    "phot_g_mean_mag": "8.759983",
+    "ruwe": "1.0283146",
+    "ipd_frac_multi_peak": "0"
+   },
+   "dr4_identity": "passed",
+   "dr4_epoch": {
+    "state": "inconclusive",
+    "n_aliases": 14,
+    "alias_states": {
+     "insensitive": 14
+    },
+    "point_sigma_ppm": 11804.74370369468,
+    "n_points": 73,
+    "n_visits": 33,
+    "series_sha256": "7f9cfe4c1641ce14e3f45b8f9370f24f9064b76d68dd49dffec1528dc51ad834",
+    "service": "Gaia DR4 bulk epoch_photometry VOParquet (HTTP range reads)",
+    "retrieved_utc": "2026-12-09T16:57:28Z",
+    "supported": []
+   },
+   "receipt": "t2-triage-v7-b45/tic-350023518/TRIAGE.json"
+  },
+  {
+   "name": "TOI-4625.01",
+   "tic": 58472992,
+   "disposition": "t2_archival_ceiling",
+   "pair": [
+    {
+     "label": "E1",
+     "product": "tess2021258175143-s0043-0000000058472992-0214-s_lc.fits",
+     "mid_bjd": 2459487.261507528,
+     "depth_ppm": 3457.8274344597703,
+     "depth_err_ppm": 221.07692962689603,
+     "duration_h": 3.5052041597664356,
+     "snr": 15.640833443342222,
+     "localization": "not_tested",
+     "checks": {
+      "gap": "not_tested",
+      "background": "inconclusive",
+      "common_mode": "inconclusive",
+      "variability": "not_tested",
+      "secondary": "not_tested",
+      "siblings": "passed",
+      "red_noise": "not_tested",
+      "detrending": "not_tested",
+      "crowding": "not_tested",
+      "scattered_light": "passed"
+     },
+     "bucket": "ARTIFACT_OR_WEAK"
+    },
+    {
+     "label": "E2",
+     "product": "tess2023263165758-s0070-0000000058472992-0265-s_lc.fits",
+     "mid_bjd": 2460216.0568439635,
+     "depth_ppm": 3587.063682902514,
+     "depth_err_ppm": 236.8438345201994,
+     "duration_h": 6.358375523239374,
+     "snr": 15.145269414207986,
+     "localization": "not_tested",
+     "checks": {
+      "gap": "not_tested",
+      "background": "passed",
+      "common_mode": "inconclusive",
+      "variability": "not_tested",
+      "secondary": "not_tested",
+      "siblings": "passed",
+      "red_noise": "not_tested",
+      "detrending": "not_tested",
+      "crowding": "not_tested",
+      "scattered_light": "passed"
+     },
+     "bucket": "ARTIFACT_OR_WEAK"
+    }
+   ],
+   "separation_d": 728.795336435549,
+   "toi_tests": [
+    {
+     "toi": "4625.01",
+     "period_days": 2.1913419945134,
+     "test": {
+      "k": 333,
+      "offset_h": -22.117145697917294,
+      "tol_h": 3.340842546618087,
+      "match": false
+     },
+     "ephemeris": [
+      {
+       "label": "E1",
+       "n": 5,
+       "offset_h": 16.00784532353282,
+       "window_h": 1.8098805524536274,
+       "match": false
+      },
+      {
+       "label": "E2",
+       "n": 338,
+       "offset_h": -6.109300374984741,
+       "window_h": 3.3529630353818156,
+       "match": false
+      }
+     ]
+    }
+   ],
+   "nss": [],
+   "eclipsing_binary": [],
+   "planetary_transit": [],
+   "classifier": [
+    [
+     "SOLARLIKE",
+     0.92345315
+    ]
+   ],
+   "gaia_source": {
+    "source_id": "150487961766577792",
+    "phot_g_mean_mag": "11.343448",
+    "ruwe": "1.2888399",
+    "ipd_frac_multi_peak": "41"
+   },
+   "dr4_identity": "passed",
+   "dr4_epoch": {
+    "state": "inconclusive",
+    "n_aliases": 1375,
+    "alias_states": {
+     "insensitive": 1375
+    },
+    "point_sigma_ppm": 36291.136531240125,
+    "n_points": 76,
+    "n_visits": 30,
+    "series_sha256": "1460492a426bc052ab833ea2b310f745ef77957cd22976fcd2c4e718c071a781",
+    "service": "Gaia DR4 bulk epoch_photometry VOParquet (HTTP range reads)",
+    "retrieved_utc": "2026-12-09T16:57:53Z",
+    "supported": []
+   },
+   "receipt": "t2-triage-v7-b46/tic-58472992/TRIAGE.json"
+  }
+ ]
+}

@@ -17,8 +17,8 @@ from threading import Event, Lock
 from urllib.parse import quote
 from urllib.request import urlopen
 
-from . import (spoc_index, t3_packets, triage_ephemeris, triage_external, triage_forensics, triage_gaia_dr4,
-               triage_gates, triage_revet, triage_sg1, triage_tesscut)
+from . import (spoc_index, t3_packets, triage_closure, triage_ephemeris, triage_external, triage_forensics,
+               triage_gaia_dr4, triage_gates, triage_revet, triage_sg1, triage_tesscut)
 from .coordinates import sep_arcsec
 from .fileio import atomic_write_json, atomic_write_text, sha256_file
 from .ledger import now_utc
@@ -2032,6 +2032,66 @@ def _event_order(ev):
             -(ev.get("snr") or 0.0), ev.get("mid_bjd") or 0.0, ev.get("label") or "")
 
 
+def _apply_closure_rules(target, options, lc_loader):
+    """Closure rules 1, 3 and 4 (approved 2026-12-09); rule 2 lives in ``triage_ephemeris``.
+
+    1. Close dips that refit one catalogue TOI ephemeris landing on its catalogue epoch.
+    3. Close an open dip that duplicates a closed event on the same light curve.
+    4. Run the discovery artifact guard on every other open positive dip that has none,
+       and re-derive its bucket from the measured checks.
+    Rules 1 and 3 run again after rule 4 can reorder events. Every rule only closes
+    events or fills checks the screen left untested.
+    """
+    receipt = {"version": CLOSURE_RULES}
+    refit = triage_closure.self_refit_closures(target["events"], target.get("catalog_tois"))
+    receipt["self_refit"] = refit
+    events = triage_closure.apply_closures(target["events"], refit["closures"])
+    events, inherited = triage_closure.inherit_closures(events)
+    receipt["inherited"] = inherited
+    guarded = []
+    best_key = None
+    events.sort(key=_event_order)
+    if events:
+        best_key = (events[0].get("label"), events[0].get("product"))
+    for i, ev in enumerate(events):
+        checks = ev.get("checks") or {}
+        if (ev.get("closure") or (ev.get("depth_ppm") or 0) <= 0 or not ev.get("product")
+                or not ev.get("duration_h") or ev.get("mid_bjd") is None
+                or (ev.get("label"), ev.get("product")) == best_key
+                or any(checks.get(key) not in (None, "not_tested") for key in GUARD_CHECKS)):
+            continue
+        row = {"label": ev.get("label"), "product": ev["product"], "mid_bjd": ev["mid_bjd"]}
+        try:
+            loaded = lc_loader(ev["product"], _sector(ev["product"]), target)
+            if loaded is None:
+                guarded.append(dict(row, states={}, note="Discovery light curve unavailable for this product."))
+                continue
+            guard = _discovery_guard(loaded[0], ev, seed=int(target.get("tic") or 0) % 2**31)
+        except (OSError, RuntimeError, ValueError) as exc:
+            guarded.append(dict(row, states={}, error=f"{type(exc).__name__}: {exc}"))
+            continue
+        filled = dict(checks)
+        for key, state in guard["states"].items():
+            if filled.get(key) in (None, "not_tested"):
+                filled[key] = state
+        bucket = triage_gates.rederive_bucket(
+            frozen_bucket=ev.get("bucket", "ARTIFACT_OR_WEAK"), snr=ev.get("snr"),
+            localization=ev.get("localization") or "not_tested", checks=filled,
+            null_exceed=ev.get("null_exceed"), null_covered=ev.get("null_covered"))
+        failed = any(filled.get(key) == "failed" for key in ("gap", "scattered_light"))
+        events[i] = dict(ev, checks=filled, bucket=bucket,
+                         period_eligible=bool(ev.get("period_eligible", True) and not failed))
+        guarded.append(dict(row, states=guard["states"], bucket=bucket, sha256=loaded[1].get("sha256")))
+    receipt["screen_dip_guards"] = guarded
+    events, inherited_after = triage_closure.inherit_closures(events)
+    receipt["inherited"] += inherited_after
+    events.sort(key=_event_order)
+    if events:
+        target.update(events=events, best_event=events[0], bucket=events[0]["bucket"])
+    receipt["closed_events"] = len(refit["closures"]) + len(receipt["inherited"])
+    return receipt
+
+
 def _sg1_known_events(target, scratch, shared_external_cache):
     """Open positive events whose mid-time lies inside a same-TIC TOI transit on its SG1-refit ephemeris.
 
@@ -2240,6 +2300,8 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
             events.sort(key=_event_order)
             target.update(events=events, best_event=events[0], bucket=events[0]["bucket"])
         timing["sg1_event_closures"] = sg1_event_closures
+    if options.rederive_gates and target.get("events"):
+        timing["closure_rules"] = _apply_closure_rules(target, options, _lc_loader)
     event = target["best_event"]
     disposition = event["closure"] if event else evidence.get("target_disposition")
     if (not disposition and revet_receipt is not None and revet_receipt.get("all_events_closed")
@@ -2995,6 +3057,7 @@ def _triage_capabilities(target, options):
         "sg1_ground": SG1_GROUND if (dip_or_revet and options.rederive_gates and options.use_external_archives) else 0,
         "gaia_dr4": GAIA_DR4 if (dip_or_revet and options.use_gaia_dr4) else 0,
         "detection_floor": DETECTION_FLOOR if (dip_or_revet and options.rederive_gates) else 0,
+        "closure_rules": CLOSURE_RULES if (dip_or_revet and options.rederive_gates) else 0,
         "available_tess_sectors": available_sectors,
     }
 
@@ -3046,6 +3109,10 @@ def _gaia_dr4_retry_pending(entry):
 DETECTION_FLOOR = 1
 
 
+# Version 1 adds the TESS self-refit, duplicate-event and screen-dip guard closure rules.
+CLOSURE_RULES = 1
+
+
 def _detection_floor_may_apply(entry):
     """The floor rule can close a held target only when its recorded best dip is below the floor.
 
@@ -3090,6 +3157,7 @@ def _triage_needs_retry(entry, capabilities):
             and s.get("gaia_dr4", 0) >= capabilities.get("gaia_dr4", 0)
             and s.get("sg1_ground", 0) >= capabilities.get("sg1_ground", 0)
             and s.get("detection_floor", 0) >= capabilities.get("detection_floor", 0)
+            and s.get("closure_rules", 0) >= capabilities.get("closure_rules", 0)
             and watermark.get("gaia_dr4") != "retryable"
             and (
                 (s.get("archival_ceiling", 0) >= capabilities.get("archival_ceiling", 0)

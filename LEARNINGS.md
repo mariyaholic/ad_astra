@@ -620,3 +620,21 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Rationale:** Built it with `cygnus.spoc_index.fetch_and_index_sectors(range(1, 109))` into the scratch indexes folder (about two minutes, 890 MB), then started triage. A cloud triage entry point that builds the index when absent would remove the manual step.
 - **Predicted vs observed:** Triage was expected to start straight after the swarm. It failed until the index was built.
 - **Provenance:** 2026-12-08 20:46–20:52Z, `tools/run_t2_triage.py`, `src/cygnus/spoc_index.py`; supervisor event log in the session scratchpad.
+
+### An all-T2 rerun capsule exceeded the handback size cap, and the next batches repeated its targets
+
+- **Area:** pipeline
+- **Problem cluster:** On 2026-12-09, three rerun batches of the 37 swarm-2 T2 targets (`sweep2-rerun37-r01`–`r03`) each ended with `capsule failed verification: handback exceeds 512 MiB in total` and rc=1. All three selected the same 20 targets.
+- **Root cause:** Every target in the rerun reaches T2, and each T2 target carries its screen and T2 stage products (about 20–60 MB together). Twenty of them make a 573 MB capsule, over `cygnus.handback.MAX_TOTAL_BYTES`. Ordinary sweep batches hold two or three T2 targets and stay near 250 MB. The rerun config sets `allow_prior_plans: true`, so selection does not skip slugs from earlier plans. Because delivery failed, the targets were not recorded as done, and the next batch picked them again.
+- **Rationale:** The science outputs were intact in `docs/handbacks/<plan>/`, which local triage reads directly. Two duplicate plans were moved to `state/retired_plans/rerun37-dupes/`. The remaining 17 targets ran from a queue that lists only them (`state/rerun37/target_queue_left17.csv`). A rerun of T2-heavy targets should use batches of at most about 8, or a queue that drops each slug once it has run.
+- **Predicted vs observed:** Expected two batches covering 37 distinct targets. Observed three batches covering the same 20, each with a delivery failure.
+- **Provenance:** session scratchpad `takeover/rerun.log` and `supervisor_events.log`; plans `cloud-60ec9680b5deb1a5`, `cloud-0cbcf0487c52df18`, `cloud-a0d291e262372306`.
+
+### The MAST portal API failed through the proxy, so TIC matching moved to VizieR
+
+- **Area:** infrastructure
+- **Problem cluster:** On 2026-12-09, `astroquery.mast.Catalogs.query_criteria(catalog="Tic")` failed with proxy connection resets, and `mast.stsci.edu/api/v0/invoke` returned HTTP 500. The MAST catalogs API (`catalogs.mast.stsci.edu`) answered, but has no TIC endpoint.
+- **Root cause:** Not determined. Static HLSP downloads from `archive.stsci.edu/hlsps` worked during the same hour.
+- **Rationale:** TIC 8.2 cone searches on the CfA VizieR mirror (`IV/39/tic82`, ASU TSV) required a match on the Gaia DR2 identifier, and 213 of 214 sources matched. TESS sectors came from `tess-point` and the FFI products from HEAD requests to the HLSP paths, with no MAST portal query.
+- **Predicted vs observed:** The portal was expected to answer, as it did during earlier triage. It failed for about 15 minutes of retries.
+- **Provenance:** `reports/dr3-tess-new-object-search-2026-12-09/SEARCH_LOG.md`.
