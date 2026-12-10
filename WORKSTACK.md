@@ -2,6 +2,24 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Closure Rules, Gaia DR4 Twice-Seen Pass and DR3×TESS New-Object Search
+
+From→To: claude.impl → claude.review
+Done: Reran the 37 missing swarm-2 T2 stages (37/37 T2 again, not yet triaged). Merged event-closure rules 1–4 with tests. Gaia DR4 twice-seen pass: 11 pairs, 0 unexplained. DR3×TESS search: 33 non-TOI Gaia DR3 transit candidates (27 searched) plus 3 substellar NSS hosts; no new object. One new SIM incident (MAST portal API failing through the proxy).
+Next: Triage the 37 rerun T2 stages with the new closure rules; a solar-system moving-object search needs a TESS FFI shift-and-stack plan with a compute and storage budget.
+Files: `src/cygnus/{t2_triage,triage_closure,triage_ephemeris}.py`, `tools/dr4_twice_seen.py`, `reports/dr4-twice-seen-2026-12-09/`, `reports/dr3-tess-new-object-search-2026-12-09/`, `docs/{STATUS,T2_TRIAGE_V3}.md`, `LEARNINGS.md`.
+Verify: `python -m pytest -q` (one local-only failure from two un-ingested rerun capsules under `docs/handbacks/`, gitignored).
+Blockers: none.
+
+## Swarm 2 Finished and T2 Triage in the Cloud Worktree
+
+From→To: claude.impl → claude.review
+Done: Swarm 2 reached 2,002/2,000 targets (b501–b602; imports on PR #84). Built the local SPOC index (sectors 1–108) and triaged 125 completed T2 stages: 0 T3, 60 T2, 65 closed. Report, inventory and sky record in `reports/t2-triage-swarm2-2026-12-08/`. One new SIM incident (cloud worktree had no SPOC index).
+Next: Bring the 34 Colab-batch T2 capsules (b501–b515, Drive `Cygnus/colab_runs/`) into triage, rerun the 3 interrupted T2 stages, and decide on the four closure fixes from 2026-12-04.
+Files: `reports/t2-triage-swarm2-2026-12-08/{REPORT.md,SEARCH_LOG.md,sky_record.json,inventory.csv,inventory.json,build_report.py}`, `docs/STATUS.md`, `LEARNINGS.md`, `WORKSTACK.md`.
+Verify: `python reports/t2-triage-swarm2-2026-12-08/build_report.py`; `python -m pytest -q`.
+Blockers: Drive capsules for b501–b515 are unreachable from the cloud worktree.
+
 ## Live Viewer Opens on T1 to T3
 
 From→To: claude.impl → claude.review

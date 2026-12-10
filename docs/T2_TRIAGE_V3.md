@@ -82,3 +82,21 @@ The replay used Python 3.12.16, NumPy 2.5.5, SciPy 1.18.1, Astropy 8.0.3, astroq
 The audit verifies all 255 historical receipt digests, the retained discovery-input hashes, the 20 calibrated pixel packets, and the replay sky records. In the normal Colab path the new capability stamps requeue earlier holds. A scheduling rehearsal using the actual post-b20 ledger selected all 138 once, including six entries without stamps, preserved all 117 settled closure records and retained the prior receipt hashes in history. The staged ledger was read-only throughout this investigation. The rebuilt notebook and live relay retain the existing schema.
 
 The focused Python validation passed 613 tests. The full default suite passed 2,067 with five skipped, 37 deselected and five warnings. The repository places the tier-contract coverage in `tests/test_native_lead_tools.py` and `tests/test_tier_cycle.py`; the requested `tests/test_tiers.py` path is absent. All 19 JavaScript live-analytics tests passed, and the notebook generator reproduced the tracked notebook byte for byte. The default Colab checkout is `main`; a hosted run must select a ref containing these changes.
+
+## Event closure rules, 2026-12-09
+
+The user approved four event-closure rules on December 9. Each rule can only close an event or fill an untested check. No rule opens, promotes or loosens a gate. Triage applies them when it re-derives gates (`Options.rederive_gates`). The receipt stores them under `timing.closure_rules`, and the capability stamp `closure_rules = 1` requeues earlier holds once.
+
+1. **TESS self-refit** (`cygnus.triage_closure.self_refit_closures`). For each catalogue TOI row of the TIC, triage takes the open positive dips with S/N of at least 4, a depth between 0.4 and 2.5 times the catalogue depth and a duration between 0.5 and 2.0 times the catalogue duration. When three or more distinct midpoints remain, it grid-searches the period within 1% of the catalogue period and fits a linear ephemeris. The rows pass when the residual RMS is at most 0.5 h, every residual is within half the catalogue duration, and the fitted ephemeris lands within min(1 h, half the duration) of the catalogue epoch. A passed fit closes its dips as `closed_known_ephemeris`. It also closes other open dips that lie within half the catalogue duration of a refit transit and fall inside the depth band, whatever their duration. The rule targets catalogue periods quoted from one sector or miscounted across a multi-year TESS gap. In those cases the exact-TIC forecast calls real transits "clear" while their residuals share one offset.
+2. **Matched row with a no-forecast sibling** (`cygnus.triage_ephemeris.assess_event`). A sibling row with missing or limited timing, or with an invalid period or duration, no longer turns a definite match on another row into `inconclusive`. A sibling with a usable but uncertain forecast still blocks.
+3. **Twin inheritance** (`cygnus.triage_closure.inherit_closures`). An open event on the same product inherits a closed event's closure when its midpoint lies within half the closed event's duration of the closed midpoint and within one full duration of its own. This covers the screen and the re-vet measuring one dip under two labels.
+4. **Screen-dip guards** (`cygnus.t2_triage._apply_closure_rules`). Open positive screen dips other than the best event get the same discovery guards as the best event: gap edge, SAP/PDCSAP agreement and scattered light. Guards fill only untested checks. A failed gap or scattered-light guard removes period eligibility and, per the December 5 decision, holds the event at T2.
+
+A replay on the 34 above-floor swarm-1 holds (`closure/hill/all/*.json`, cached triage inputs) changed four targets:
+
+- TOI-2627.01: refit P = 1.063462 d closed 18 events.
+- TOI-3346.01: refit P = 4.864694 d closed 3.
+- TOI-4650.01: refit P = 2.657621 d closed 13, and 4 more were inherited.
+- TOI-3713.02: rule 2 turned 34 events from inconclusive to a known match.
+
+TOI-1139.01 inherited two duplicate closures and stays open. The other 29 targets did not change. `tests/test_triage_closure.py` covers each rule, including the refusal cases: fewer than three dips, scattered times, a duration mismatch (the TOI-1987 pattern), a fit that misses the catalogue epoch, and a partial-overlap sibling.

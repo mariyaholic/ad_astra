@@ -602,3 +602,39 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Rationale:** Treat container restarts as routine. Each batch costs at most one rerun: the hourly check, or the next wake-up, retires the interrupted plan, restarts the supervisor and starts a new tracked wait. Committed imports are unaffected.
 - **Predicted vs observed:** The tracked wait was expected to prevent reclaims. It did not prevent this one.
 - **Provenance:** `state/retired_plans/cloud-6c827c913d741919`; supervisor event log in the session scratchpad.
+
+### The cloud container was down for about seven hours with no recovery
+
+- **Area:** infrastructure
+- **Problem cluster:** Batch b578 started at 2026-12-08 07:34Z and the container stopped soon after. The session's worker restarted several times, but no turn ran until 14:53Z. Seven hourly checks queued without running, so nothing restarted the swarm in that time.
+- **Root cause:** Not determined. Scheduled checks are delivered to the session and need a running worker. They cannot restart the container.
+- **Rationale:** The first turn after the outage retired the interrupted plan (`cloud-77b1089a0a080a19`), restarted the supervisor and started a new tracked wait. A run that needs unattended uptime longer than a few hours should go to a lane that survives container loss, such as Colab with Drive delivery, or be resumed by hand.
+- **Predicted vs observed:** The hourly check was expected to restart the swarm within an hour of any stop. It does not run while the session's worker is down.
+- **Provenance:** supervisor event log in the session scratchpad; `state/retired_plans/cloud-77b1089a0a080a19`.
+
+### The cloud worktree had no SPOC index when T2 triage started
+
+- **Area:** pipeline
+- **Problem cluster:** `tools/run_t2_triage.py` exited at start with `SPOC index is missing at <scratch>/indexes/spoc_lc.sqlite` after swarm 2 finished in the cloud worktree on 2026-12-08.
+- **Root cause:** Only the Colab notebook builds the index (`notebooks/v7_shard/02_setup.py::ensure_triage_spoc_index`). The sweep itself never needs it, so the cloud worktree had none.
+- **Rationale:** Built it with `cygnus.spoc_index.fetch_and_index_sectors(range(1, 109))` into the scratch indexes folder (about two minutes, 890 MB), then started triage. A cloud triage entry point that builds the index when absent would remove the manual step.
+- **Predicted vs observed:** Triage was expected to start straight after the swarm. It failed until the index was built.
+- **Provenance:** 2026-12-08 20:46–20:52Z, `tools/run_t2_triage.py`, `src/cygnus/spoc_index.py`; supervisor event log in the session scratchpad.
+
+### An all-T2 rerun capsule exceeded the handback size cap, and the next batches repeated its targets
+
+- **Area:** pipeline
+- **Problem cluster:** On 2026-12-09, three rerun batches of the 37 swarm-2 T2 targets (`sweep2-rerun37-r01`–`r03`) each ended with `capsule failed verification: handback exceeds 512 MiB in total` and rc=1. All three selected the same 20 targets.
+- **Root cause:** Every target in the rerun reaches T2, and each T2 target carries its screen and T2 stage products (about 20–60 MB together). Twenty of them make a 573 MB capsule, over `cygnus.handback.MAX_TOTAL_BYTES`. Ordinary sweep batches hold two or three T2 targets and stay near 250 MB. The rerun config sets `allow_prior_plans: true`, so selection does not skip slugs from earlier plans. Because delivery failed, the targets were not recorded as done, and the next batch picked them again.
+- **Rationale:** The science outputs were intact in `docs/handbacks/<plan>/`, which local triage reads directly. Two duplicate plans were moved to `state/retired_plans/rerun37-dupes/`. The remaining 17 targets ran from a queue that lists only them (`state/rerun37/target_queue_left17.csv`). A rerun of T2-heavy targets should use batches of at most about 8, or a queue that drops each slug once it has run.
+- **Predicted vs observed:** Expected two batches covering 37 distinct targets. Observed three batches covering the same 20, each with a delivery failure.
+- **Provenance:** session scratchpad `takeover/rerun.log` and `supervisor_events.log`; plans `cloud-60ec9680b5deb1a5`, `cloud-0cbcf0487c52df18`, `cloud-a0d291e262372306`.
+
+### The MAST portal API failed through the proxy, so TIC matching moved to VizieR
+
+- **Area:** infrastructure
+- **Problem cluster:** On 2026-12-09, `astroquery.mast.Catalogs.query_criteria(catalog="Tic")` failed with proxy connection resets, and `mast.stsci.edu/api/v0/invoke` returned HTTP 500. The MAST catalogs API (`catalogs.mast.stsci.edu`) answered, but has no TIC endpoint.
+- **Root cause:** Not determined. Static HLSP downloads from `archive.stsci.edu/hlsps` worked during the same hour.
+- **Rationale:** TIC 8.2 cone searches on the CfA VizieR mirror (`IV/39/tic82`, ASU TSV) required a match on the Gaia DR2 identifier, and 213 of 214 sources matched. TESS sectors came from `tess-point` and the FFI products from HEAD requests to the HLSP paths, with no MAST portal query.
+- **Predicted vs observed:** The portal was expected to answer, as it did during earlier triage. It failed for about 15 minutes of retries.
+- **Provenance:** `reports/dr3-tess-new-object-search-2026-12-09/SEARCH_LOG.md`.
