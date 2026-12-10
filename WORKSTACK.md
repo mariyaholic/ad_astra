@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Gaia DR4 Binarity and Astrometry Tests of the 60 T2 Dips
+
+From→To: claude.impl → claude.review
+Done: `tools/dr4_t2_astrometry.py` compared the 60 swarm-2 T2 dips with DR4 eclipse ephemerides (host and 42″ neighbours), orbits, transit ephemerides, binarity indicators and an astrometric companion bound, plus a modulation test on the 12 hosts with informative bounds. Result: 0 DR4 explanations, 2 dips explained by host modulation (TOI-6652.01, TOI-5169.01), 5 variability and 23 binarity competitors, 30 with no DR4 constraint; DR4 shows stellar-mass companions at the TOI period on 4 TOIs. No new SIM incident.
+Next: Retriage the swarm-2 T2 set (60 plus 37 rerun) with closure rules 1–4 and the modulation-minimum explanation for TOI-6652.01 and TOI-5169.01; test the TOI-5169.01 TOI signal against its 8.08 d modulation.
+Files: `tools/dr4_t2_astrometry.py`, `tests/test_dr4_t2_astrometry.py`, `reports/dr4-t2-astrometry-2026-12-10/`, `docs/STATUS.md`.
+Verify: `python -m pytest -q tests/test_dr4_t2_astrometry.py tests/test_skyrecord.py`; `python reports/dr4-t2-astrometry-2026-12-10/build_record.py`.
+Blockers: none; the origin of DR4 `t_periastron` is unverified and no verdict depends on it.
+
 ## Closure Rules, Gaia DR4 Twice-Seen Pass and DR3×TESS New-Object Search
 
 From→To: claude.impl → claude.review
