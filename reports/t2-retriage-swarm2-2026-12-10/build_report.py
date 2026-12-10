@@ -51,6 +51,18 @@ def stage_failure(slug):
     return f"T2 stage ended in state {last.get('state')}", last["plan"]
 
 
+def closed_in_stage(slug):
+    """Return (reason, plan) when a local 2026-12-10 capsule's tier board closed slug during its T2 stage."""
+    for board in sorted((ROOT / "docs/handbacks").glob("cloud-*/tier_board.json")):
+        lineage = board.parent / "LINEAGE.json"
+        if not lineage.is_file() or json.loads(lineage.read_text()).get("created_utc", "") < TRIAGE_DAY:
+            continue
+        row = json.loads(board.read_text())["targets"].get(slug)
+        if row and row.get("earned") == "closed" and "T2" in row.get("completed_stages", []):
+            return f"closed by the T2 stage: {row.get('reason')}", board.parent.name
+    return None
+
+
 def main():
     prior = load(PRIOR)
     held = [r for r in prior if r["route"] == "triaged" and r["tier"] == "T2"]
@@ -77,6 +89,10 @@ def main():
                            depth_err_ppm=round(tr["depth_err_ppm"], 1) if tr.get("depth_err_ppm") is not None else None,
                            event_bjd_tdb=tr.get("event_bjd"), period_days=tr.get("period_days"),
                            transitions="; ".join(tr.get("transitions") or []) or None)
+            elif closed_in_stage(p["slug"]):
+                reason, plan = closed_in_stage(p["slug"])
+                row.update(route="closed_in_t2_stage", tier="closed", disposition=None, reason=reason,
+                           last_plan=plan)
             else:
                 reason, plan = stage_failure(p["slug"])
                 row.update(route="t2_stage_incomplete", tier="T2", disposition=None, reason=reason,
@@ -122,6 +138,7 @@ def main():
         "summary": (f"The {len(rows)} swarm-2 T2 targets left open on 2026-12-08 (60 held T2, 37 rerun) were "
                     f"triaged with closure rules 1-4. {route['triaged']} had a completed T2 stage: "
                     f"{len(t3)} reached T3, {tier.get('T2', 0)} stay T2 and {tier.get('closed', 0)} closed. "
+                    f"{route.get('closed_in_t2_stage', 0)} closed inside a rerun T2 stage and "
                     f"{route.get('t2_stage_incomplete', 0)} T2 stages never completed."),
         "spec": None, "report": f"reports/{RID}/REPORT.md", "search_log": f"reports/{RID}/SEARCH_LOG.md",
         "targets": [{"name": r["name"], "ra_deg": r["ra_deg"], "dec_deg": r["dec_deg"], "frame": r["frame"],
@@ -141,6 +158,9 @@ def main():
              "state": "inconclusive" if reasons else "passed",
              "note": (fmt(reasons) + "; these stages carry no vetting.json and stay out of triage.")
              if reasons else "Every T2 stage in the universe completed."},
+            {"name": "T2 stages rerun with a 3600 s budget", "state": "passed",
+             "note": "TOI-3240.02, TOI-6022.02 and TOI-958.01 had stopped at the 900 s stage budget twice; "
+                     "plan cloud-f6e2215058b3a4b2 completed all three (1078-1942 s)."},
             {"name": "Oversize capsule staging", "state": "passed",
              "note": "Two rerun capsules (552 and 573 MiB) passed handback.verify apart from the 512 MiB cap and "
                      "the HANDBACK.json it blocks; their T2 stages were copied by tools/stage_oversize_capsule.py."},
