@@ -638,3 +638,12 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Rationale:** TIC 8.2 cone searches on the CfA VizieR mirror (`IV/39/tic82`, ASU TSV) required a match on the Gaia DR2 identifier, and 213 of 214 sources matched. TESS sectors came from `tess-point` and the FFI products from HEAD requests to the HLSP paths, with no MAST portal query.
 - **Predicted vs observed:** The portal was expected to answer, as it did during earlier triage. It failed for about 15 minutes of retries.
 - **Provenance:** `reports/dr3-tess-new-object-search-2026-12-09/SEARCH_LOG.md`.
+
+### Two rerun capsules over the 512 MiB cap had no HANDBACK.json, so triage could not see their T2 stages
+
+- **Area:** pipeline
+- **Problem cluster:** On 2026-12-10, triage discovery found 0 of the 37 rerun T2 targets. Their capsules, `cloud-02fd3715a41caa70` (17 T2) and `cloud-60ec9680b5deb1a5` (20 T2), are 552 and 573 MiB. `handback.verify` rejects anything above 512 MiB, so the cloud runner never wrote HANDBACK.json, and `t2_triage.discover_targets` only reads capsules that have one.
+- **Root cause:** Every target in these batches reached T2, and each target keeps both its screen and T2 stages with full `normalized_series.csv` files (CSV is 542 MB of the 573 MB capsule).
+- **Rationale:** The cap limits delivery, while triage reads only the T2 stage files. `tools/stage_oversize_capsule.py` runs `handback.verify` on the full capsule, refuses unless the size cap and the missing HANDBACK.json are the only problems, copies LINEAGE.json and the T2 stage folders to `state/t2_triage/oversize_capsules/`, and writes HANDBACK.json from `handback.summary` of the full capsule with a `STAGED_FOR_TRIAGE.json` note. Nothing is delivered or ingested.
+- **Predicted vs observed:** The rerun capsules were expected to enter triage like the swarm capsules. Discovery then found 30 of 37: the other 7 T2 stages are incomplete drafts with no defining event, the same state as before the rerun.
+- **Provenance:** `tools/stage_oversize_capsule.py`; `reports/t2-retriage-swarm2-2026-12-10/SEARCH_LOG.md`.
