@@ -17,8 +17,8 @@ from threading import Event, Lock
 from urllib.parse import quote
 from urllib.request import urlopen
 
-from . import (spoc_index, t3_packets, triage_closure, triage_ephemeris, triage_external, triage_forensics,
-               triage_gaia_dr4, triage_gates, triage_revet, triage_sg1, triage_tesscut)
+from . import (spoc_index, t3_packets, triage_background, triage_closure, triage_ephemeris, triage_external,
+               triage_forensics, triage_gaia_dr4, triage_gates, triage_revet, triage_sg1, triage_tesscut)
 from .coordinates import sep_arcsec
 from .fileio import atomic_write_json, atomic_write_text, sha256_file
 from .ledger import now_utc
@@ -76,10 +76,24 @@ class Options:
     eb_max_period_days: float = 4.0
     eb_min_depth_ppm: float = 1000.0
     eb_max_half_phase_offset: float = 0.05
+    # Background guard on discovery dips (see triage_background.BackgroundGuardRule).
+    bkg_implied_fail_fraction: float = triage_background.DEFAULT_BACKGROUND_RULE.implied_fail_fraction
+    bkg_implied_inconclusive_fraction: float = triage_background.DEFAULT_BACKGROUND_RULE.implied_inconclusive_fraction
+    moving_object_lookup: bool = True
+    moving_object_radius_arcsec: float = triage_background.DEFAULT_BACKGROUND_RULE.moving_object_radius_arcsec
 
     @property
     def eb_rule(self) -> "SuspectedEBRule":
         return SuspectedEBRule(self.eb_max_period_days, self.eb_min_depth_ppm, self.eb_max_half_phase_offset)
+
+    @property
+    def background_rule(self) -> triage_background.BackgroundGuardRule:
+        """The SkyBoT lookup is an external archive, so it is off when external archives are."""
+        return triage_background.BackgroundGuardRule(
+            implied_fail_fraction=self.bkg_implied_fail_fraction,
+            implied_inconclusive_fraction=self.bkg_implied_inconclusive_fraction,
+            moving_object_lookup=self.moving_object_lookup and self.use_external_archives,
+            moving_object_radius_arcsec=self.moving_object_radius_arcsec)
 
 
 @dataclass(frozen=True)
@@ -1103,6 +1117,13 @@ def _load_spoc(path, target, sector):
                 if source in tab.names:
                     cols[key] = np.asarray(tab[source], float)
         meta = {key: primary.get(key) for key in ("ORIGIN", "PROCVER", "DATA_REL", "CAMERA", "CCD", "DATE-OBS", "DATE-END")}
+        # SPOC and TESS-SPOC store SAP_BKG as the background model summed over the optimal aperture, in e-/s.
+        aperture_sum = (pipeline in triage_background.APERTURE_SUM_PIPELINES
+                        and all(name in tab.names and hdus[1].columns[name].unit == "e-/s"
+                                for name in ("SAP_FLUX", "SAP_BKG")))
+        n_pixels = None
+        if aperture_sum and len(hdus) > 2:
+            n_pixels = _number(hdus[2].header.get("NPIXSAP"))
         timedel = _number(header.get("TIMEDEL"))
         meta.update(corrected_flux=corrected, quality_mask="QUALITY == 0 and PIXEL_QUALITY == 0" if pipeline == "TASOC" else "QUALITY == 0", pipeline=pipeline, TIMEDEL=timedel,
                     bjd_reference_days=ref, TIMESYS=header["TIMESYS"], TIMEREF=header["TIMEREF"])
@@ -1125,12 +1146,17 @@ def _load_spoc(path, target, sector):
     if not np.any(ok):
         raise NoUsablePhotometry(f"0/{len(t)} cadences have finite time, clean quality and positive raw and corrected flux")
     meta.update(first_good_bjd_tdb=float(t[ok][0]), last_good_bjd_tdb=float(t[ok][-1]))
+    aperture = None
+    if aperture_sum:
+        aperture = {"background": "aperture_sum", "flux_e_s": float(np.median(cols["SAP_FLUX"][ok])),
+                    "n_pixels": n_pixels}
+        meta.update(aperture_flux_e_s=aperture["flux_e_s"], aperture_pixels=n_pixels)
     for key in ("SAP_FLUX", "PDCSAP_FLUX"):
         scale = np.median(cols[key][ok])
         cols[key] /= scale
         if key == "PDCSAP_FLUX" and "PDCSAP_FLUX_ERR" in cols:
             cols["PDCSAP_FLUX_ERR"] /= scale
-    return SimpleNamespace(t=t, q=q, ok=ok, col=cols, pipeline=pipeline,
+    return SimpleNamespace(t=t, q=q, ok=ok, col=cols, pipeline=pipeline, aperture=aperture,
                            analysis_quality=np.where(ok, 0, 1)), meta
 
 
@@ -1176,7 +1202,7 @@ GUARD_CHECKS = ("gap", "scattered_light", "background", "red_noise")
 ENGINEERING_SERIES = ("SAP_BKG", "MOM_CENTR1", "MOM_CENTR2", "POS_CORR1", "POS_CORR2")
 
 
-def _discovery_guard(lc, event, *, seed=0):
+def _discovery_guard(lc, event, *, seed=0, target=None, rule=None, lookup=None):
     """Measure the screen's artifact checks on the discovery event with the screen's own rules.
 
     Gap-edge and SAP/PDCSAP consistency and scattered light come from the same
@@ -1185,9 +1211,17 @@ def _discovery_guard(lc, event, *, seed=0):
     event against random epochs of the same light curve, passed below 3 robust
     sigma, failed at 5 or more. Red-noise significance uses the screen's PDCSAP
     rule (passed at 7, failed below 4). States are local to this light curve.
+
+    The background state also carries two checks from ``triage_background``
+    (``rule`` sets their thresholds): the dip depth against the flux shift the
+    in-dip background change implies, and a SkyBoT lookup of known moving
+    objects near ``target`` at the dip time (``lookup`` replaces the service in
+    tests). The lookup has its own ``moving_object`` state; an outage leaves it
+    ``not_tested`` and never passes the background check.
     """
     from .campaign.vet import empirical
 
+    rule = rule or triage_background.DEFAULT_BACKGROUND_RULE
     tmid = float(event["mid_bjd"])
     duration = float(event["duration_h"]) / 24
     guards = _event_guards(lc, tmid, duration, t3_packets._measure_window)
@@ -1198,16 +1232,28 @@ def _discovery_guard(lc, event, *, seed=0):
     engineering = {name: row["z"] for name, row in emp.items()
                    if name in ENGINEERING_SERIES and row.get("z") is not None}
     worst = max(engineering.values(), key=abs) if engineering else None
-    background = ("not_tested" if worst is None else "passed" if abs(worst) < 3
-                  else "inconclusive" if abs(worst) < 5 else "failed")
+    scatter = ("not_tested" if worst is None else "passed" if abs(worst) < 3
+               else "inconclusive" if abs(worst) < 5 else "failed")
+    sap_depth = _number(guards.get("sap_depth_ppm"))
+    depth = sap_depth if sap_depth is not None and sap_depth > 0 else _number(event.get("depth_ppm"))
+    implied = triage_background.implied_shift_check(lc, tmid, duration, depth, rule)
+    implied["depth_source"] = "SAP" if depth is not None and depth == sap_depth else "event"
+    moving = triage_background.moving_object_check(target, tmid, float(event["duration_h"]),
+                                                   _number(event.get("depth_ppm")) or depth, rule, lookup)
+    change_snr = _number(implied.get("background_change_snr"))
+    rose = (change_snr >= rule.min_change_snr if change_snr is not None
+            else (_number(engineering.get("SAP_BKG")) or 0) >= 1)
+    background = triage_background.combine_background(scatter, implied, moving, rose)
     zf = emp.get("PDCSAP", {}).get("z")
     red_noise = "not_tested" if zf is None else "passed" if -zf >= 7 else "inconclusive" if -zf >= 4 else "failed"
     return {
         "states": {"gap": guards["gap_sap"]["state"], "scattered_light": guards["scattered_light"]["state"],
-                   "background": background, "red_noise": red_noise},
+                   "background": background, "red_noise": red_noise, "moving_object": moving["state"]},
         "gap_sap": guards["gap_sap"], "scattered_light": guards["scattered_light"],
         "sap_depth_ppm": guards.get("sap_depth_ppm"),
         "engineering_z": engineering, "pdcsap_z": zf,
+        "background_scatter": {"state": scatter, "worst_z": worst},
+        "background_implied_shift": implied, "moving_objects": moving,
         "n_random_epochs": emp.get("PDCSAP", {}).get("n_random"),
         "missing_series": [name for name in ENGINEERING_SERIES if name not in lc.col],
         "note": "Local tests on the discovery light curve; z values are against random epochs of the same light "
@@ -2170,7 +2216,8 @@ def _apply_closure_rules(target, options, lc_loader):
             if loaded is None:
                 guarded.append(dict(row, states={}, note="Discovery light curve unavailable for this product."))
                 continue
-            guard = _discovery_guard(loaded[0], ev, seed=int(target.get("tic") or 0) % 2**31)
+            guard = _discovery_guard(loaded[0], ev, seed=int(target.get("tic") or 0) % 2**31,
+                                     target=target, rule=options.background_rule)
         except (OSError, RuntimeError, ValueError) as exc:
             guarded.append(dict(row, states={}, error=f"{type(exc).__name__}: {exc}"))
             continue
@@ -2487,7 +2534,8 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
             if loaded is None:
                 discovery_guard = {"states": {}, "note": "Discovery light curve unavailable for this product."}
             else:
-                discovery_guard = _discovery_guard(loaded[0], event, seed=int(target.get("tic") or 0) % 2**31)
+                discovery_guard = _discovery_guard(loaded[0], event, seed=int(target.get("tic") or 0) % 2**31,
+                                                   target=target, rule=options.background_rule)
                 discovery_guard.update(product_id=event["product"], sha256=loaded[1].get("sha256"))
         except (OSError, RuntimeError, ValueError) as exc:
             discovery_guard = {"states": {}, "error": f"{type(exc).__name__}: {exc}"}
@@ -2922,7 +2970,8 @@ def _write_target(out, result):
     ]
     guard = result.get("discovery_guard") or {}
     for key, label in (("gap", "gap-edge and SAP/PDCSAP"), ("scattered_light", "scattered light"),
-                       ("background", "background, centroid and pointing"), ("red_noise", "red-noise significance")):
+                       ("background", "background, centroid and pointing"), ("red_noise", "red-noise significance"),
+                       ("moving_object", "known moving objects (SkyBoT)")):
         if guard:
             checks.append({"name": f"Triage discovery {label}", "state": _state((guard.get("states") or {}).get(key))})
     if "sg1" in result:

@@ -2352,7 +2352,8 @@ def test_discovery_guard_measures_untested_screen_checks_on_the_light_curve():
     lc = SimpleNamespace(t=t, q=np.zeros(t.size, int), ok=np.ones(t.size, bool), col=cols, pipeline="SPOC")
     guard = triage._discovery_guard(lc, {"mid_bjd": tmid, "duration_h": 3.0})
     assert guard["states"] == {"gap": "passed", "scattered_light": "passed", "background": "passed",
-                               "red_noise": "passed"}
+                               "red_noise": "passed", "moving_object": "not_tested"}
+    assert guard["background_implied_shift"]["state"] == "not_tested"
     assert set(guard["engineering_z"]) == set(triage.ENGINEERING_SERIES) and not guard["missing_series"]
 
     shifted = dict(cols, MOM_CENTR1=cols["MOM_CENTR1"] + 40 * (np.abs(t - tmid) <= dur / 2))
@@ -2361,6 +2362,136 @@ def test_discovery_guard_measures_untested_screen_checks_on_the_light_curve():
 
     edge = triage._discovery_guard(lc, {"mid_bjd": t[-1] - 0.02, "duration_h": 3.0})
     assert edge["states"]["gap"] in ("failed", "inconclusive")
+
+
+LEUKOTHEA = {"Number": "35", "Name": "Leukothea", "V": "13.7", "centerdist": "109.0 arcsec",
+             "RA_rate": "-31.0 arcsec / h", "DEC_rate": "0.0 arcsec / h"}
+TOI_3713 = {"name": "TOI-3713", "tic": 101, "ra_deg": 120.0, "dec_deg": 10.0, "tmag": 12.2}
+
+
+def _background_artifact_lc(*, rise, astrophysical_depth=0.0, seed=2):
+    """A 10,300 ppm, 2.9 h dip after TOI-3713 sector 86.
+
+    SAP flux is the aperture flux minus the background model, so a rise of
+    ``rise`` e-/s in SAP_BKG (summed over 7 pixels) removes that much from the
+    target. With ``rise=21`` (3 e-/s per pixel) the whole dip is the background
+    model. Background bumps of up to 120 e-/s at other times keep the in-dip
+    rise inside the random-epoch scatter, as SAP_BKG z = +0.7 was on sector 86.
+    """
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    rng = np.random.default_rng(seed)
+    t = 2460000.0 + np.arange(0, 25, 2 / 1440)
+    tmid, dur = 2460012.3, 2.9 / 24
+    inside = np.abs(t - tmid) <= dur / 2
+    flux = 21.0 / 0.0103
+    bkg = 7 * 40.0 + rng.normal(0, 15.0, t.size)
+    for centre in rng.uniform(t[0], t[-1], 60):
+        if abs(centre - tmid) > 0.6:
+            bkg += rng.uniform(-120, 120) * np.exp(-0.5 * ((t - centre) / (1.5 / 24)) ** 2)
+    bkg[inside] += rise
+    sap = 1 - astrophysical_depth * inside - (bkg - 7 * 40.0) / flux + rng.normal(0, 3e-4, t.size)
+    pdc = 1 + rng.normal(0, 3e-4, t.size)
+    pdc[inside] -= 0.0103
+    cols = {"PDCSAP_FLUX": pdc, "SAP_FLUX": sap, "PDCSAP_FLUX_ERR": np.full(t.size, 3e-4), "SAP_BKG": bkg}
+    for name in ("MOM_CENTR1", "MOM_CENTR2", "POS_CORR1", "POS_CORR2"):
+        cols[name] = rng.normal(0, 1, t.size)
+    lc = SimpleNamespace(t=t, q=np.zeros(t.size, int), ok=np.ones(t.size, bool), col=cols, pipeline="SPOC",
+                         aperture={"background": "aperture_sum", "flux_e_s": flux, "n_pixels": 7})
+    return lc, {"mid_bjd": tmid, "duration_h": 2.9, "depth_ppm": 10_300}
+
+
+def test_discovery_guard_fails_a_dip_the_background_model_explains():
+    lc, event = _background_artifact_lc(rise=21.0)
+    guard = triage._discovery_guard(lc, event)
+    # The scatter rule alone (the guard before this check) passes the dip.
+    assert abs(guard["engineering_z"]["SAP_BKG"]) < 3 and guard["background_scatter"]["state"] == "passed"
+    implied = guard["background_implied_shift"]
+    assert implied["background_change_per_pixel_e_s"] == pytest.approx(3.0, abs=0.5)
+    assert implied["implied_over_depth"] >= 0.5 and implied["depth_source"] == "SAP"
+    assert guard["states"]["background"] == "failed"
+    bucket = triage.triage_gates.rederive_bucket(frozen_bucket="T3_PRIORITY_1", snr=20, localization="passed",
+                                          checks=guard["states"], null_exceed=0, null_covered=50)
+    assert bucket == "ARTIFACT_OR_WEAK"
+
+
+def test_discovery_guard_passes_a_real_dip_with_a_quiet_background():
+    lc, event = _background_artifact_lc(rise=0.0, astrophysical_depth=0.0103)
+    guard = triage._discovery_guard(lc, event)
+    assert guard["background_implied_shift"]["state"] == "passed"
+    assert guard["states"]["background"] == "passed"
+
+
+def test_discovery_guard_flags_a_known_moving_object_from_skybot():
+    asked = []
+
+    def lookup(ra, dec, bjd, *, radius_arcsec, location):
+        asked.append((ra, dec, bjd, radius_arcsec, location))
+        return [LEUKOTHEA]
+
+    lc, event = _background_artifact_lc(rise=21.0)
+    guard = triage._discovery_guard(lc, event, target=TOI_3713, lookup=lookup)
+    assert asked == [(120.0, 10.0, event["mid_bjd"], 600.0, "C57")]
+    assert guard["states"]["moving_object"] == "inconclusive"
+    assert [hit["name"] for hit in guard["moving_objects"]["bright_enough"]] == ["Leukothea"]
+    assert guard["states"]["background"] == "failed"
+
+    # An object near the stamp with no background rise cannot pass the background check either.
+    quiet, event = _background_artifact_lc(rise=0.0, astrophysical_depth=0.0103)
+    guard = triage._discovery_guard(quiet, event, target=TOI_3713, lookup=lookup)
+    assert guard["states"]["background"] == "inconclusive"
+
+    empty = triage._discovery_guard(quiet, event, target=TOI_3713, lookup=lambda *a, **k: [])
+    assert empty["states"]["moving_object"] == "passed" and empty["states"]["background"] == "passed"
+
+
+def test_discovery_guard_reports_a_skybot_outage_as_not_checked():
+    def outage(*args, **kwargs):
+        raise ConnectionError("ssp.imcce.fr unreachable")
+
+    lc, event = _background_artifact_lc(rise=0.0, astrophysical_depth=0.0103)
+    guard = triage._discovery_guard(lc, event, target=TOI_3713, lookup=outage)
+    assert guard["states"]["moving_object"] == "not_tested"
+    assert guard["moving_objects"]["note"].startswith("Not checked")
+    # The session default is offline in tests, and switching the lookup off is not a pass either.
+    assert triage._discovery_guard(lc, event, target=TOI_3713)["states"]["moving_object"] == "not_tested"
+    off = triage.Options(moving_object_lookup=False).background_rule
+    assert triage._discovery_guard(lc, event, target=TOI_3713, rule=off,
+                                   lookup=lambda *a, **k: [])["states"]["moving_object"] == "not_tested"
+    assert not triage.Options(use_external_archives=False).background_rule.moving_object_lookup
+
+
+def test_spoc_loader_records_aperture_flux_and_pixel_count(tmp_path):
+    np = pytest.importorskip("numpy")
+    fits = pytest.importorskip("astropy.io.fits")
+    for pipeline, expected in (("TESS-SPOC", True), ("QLP", False)):
+        pid = _ffi_row(101, 2, pipeline)["dataURL"].rsplit("/", 1)[1]
+        path = tmp_path / pid
+        corrected = "KSPSAP_FLUX" if pipeline == "QLP" else "PDCSAP_FLUX"
+        unit = "e-/s" if pipeline == "TESS-SPOC" else None
+        cols = [fits.Column(name="TIME", format="D", array=1900 + np.arange(90) * 600 / 86400),
+                fits.Column(name="SAP_FLUX", format="D", unit=unit, array=np.full(90, 1312.5)),
+                fits.Column(name="SAP_BKG", format="D", unit=unit, array=np.full(90, 280.0)),
+                fits.Column(name=corrected, format="D", array=np.full(90, 20.)),
+                fits.Column(name=corrected + "_ERR", format="D", array=np.ones(90)),
+                fits.Column(name="QUALITY", format="J", array=np.zeros(90, dtype=int))]
+        primary = fits.PrimaryHDU()
+        primary.header.update(TICID=101, SECTOR=2)
+        table = fits.BinTableHDU.from_columns(cols)
+        table.header.update(TIMEUNIT="d", TIMESYS="TDB", TIMEREF="SOLARSYSTEM", BJDREFI=2457000,
+                            TIMEDEL=600 / 86400)
+        aperture = fits.ImageHDU(np.zeros((11, 11), dtype=np.int32))
+        aperture.header["NPIXSAP"] = 7
+        fits.HDUList([primary, table, aperture]).writeto(path)
+        lc, meta = triage._load_spoc(path, {"tic": 101}, 2)
+        if expected:
+            assert lc.aperture == {"background": "aperture_sum", "flux_e_s": 1312.5, "n_pixels": 7}
+            assert meta["aperture_flux_e_s"] == 1312.5 and meta["aperture_pixels"] == 7
+            assert lc.col["SAP_FLUX"][0] == pytest.approx(1.0) and lc.col["SAP_BKG"][0] == 280.0
+        else:
+            assert lc.aperture is None and "aperture_flux_e_s" not in meta
 
 
 @pytest.mark.parametrize(("refit_state", "tier", "disposition"), [
@@ -2581,6 +2712,17 @@ def test_suspected_eb_requeues_only_held_targets_it_applies_to():
     strict = triage.SuspectedEBRule(min_depth_ppm=2000.0)
     assert not triage._triage_needs_retry(entry, upgraded, strict)
     assert not triage._triage_needs_retry({**entry, 'target': {**target, 'tier': 'closed'}}, upgraded)
+
+
+def test_run_t2_triage_cli_passes_background_guard_settings(archive, monkeypatch):
+    seen = []
+    monkeypatch.setattr(triage, 'run_batches', lambda **kw: seen.append(kw['options']) or 0)
+    flags = ['--once', '--bkg-implied-fail-fraction', '0.6', '--bkg-implied-inconclusive-fraction', '0.3',
+             '--no-moving-object-lookup', '--moving-object-radius-arcsec', '300']
+    assert run_t2_triage.main(_cli_args(archive) + flags) == 0
+    rule = seen[0].background_rule
+    assert (rule.implied_fail_fraction, rule.implied_inconclusive_fraction) == (0.6, 0.3)
+    assert rule.moving_object_lookup is False and rule.moving_object_radius_arcsec == 300.0
 
 
 def test_run_t2_triage_cli_passes_eb_thresholds(archive, monkeypatch):

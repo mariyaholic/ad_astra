@@ -50,3 +50,14 @@ def _closed_gaia_datalink_breaker(monkeypatch):
     triage_gaia_dr4.reset_breaker()
     yield
     triage_gaia_dr4.reset_breaker()
+
+
+@pytest.fixture(autouse=True)
+def _offline_moving_object_lookup(monkeypatch):
+    """The triage SkyBoT lookup is a live service; tests that need it pass their own ``lookup``."""
+    from cygnus import triage_background
+
+    def offline(*args, **kwargs):
+        raise OSError("SkyBoT is offline in tests")
+
+    monkeypatch.setattr(triage_background, "skybot_lookup", offline)

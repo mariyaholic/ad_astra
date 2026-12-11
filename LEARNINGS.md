@@ -647,3 +647,13 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Rationale:** `select * from toi where toipfx in (...)` with at most ten prefixes per request returned every needed row. The rows are saved in `reports/secondary-eb-audit-2026-12-11/archive_toi_ephemerides.csv`, and the phases they give agree with the triage receipts for 60 overlapping events.
 - **Predicted vs observed:** A single TAP request from the shell was expected to return all 129 rows. It was refused, and the rows came in batches of ten prefixes per fetch.
 - **Provenance:** `reports/secondary-eb-audit-2026-12-11/SEARCH_LOG.md`.
+
+### The build session had no astropy, so the triage tests ran against a stub module
+
+- **Area:** testing
+- **Problem cluster:** On 2026-12-11 the session that built the background-guard change had numpy and pytest but not astropy, so `tests/test_t2_triage.py` could not import `cygnus.t2_triage` (it imports `cygnus.triage_tesscut`, which needs astropy).
+- **Root cause:** The build container had no science stack installed, and installing the project's listed extras needed the user's approval.
+- **Rationale:** A pytest plugin outside the repository replaced `cygnus.triage_tesscut` with an empty module. The full offline suite then ran before and after the change with the same 107 failures and 31 errors, all from the missing astropy, and 25 more passes after it. The FITS loader test needs astropy and was skipped locally; CI runs it.
+- **Predicted vs observed:** The offline suite was expected to run as is. It needed the stub, and CI is the full check.
+- **Provenance:** pull request for `fix/background-guard-asteroids`.
+

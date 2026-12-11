@@ -136,7 +136,7 @@ def test_screen_dip_guard_fills_untested_checks_and_rebuckets(monkeypatch):
         loaded.append(product)
         return object(), {"sha256": "abc"}
 
-    monkeypatch.setattr(triage, "_discovery_guard", lambda lc, ev, seed=0: {"states": {
+    monkeypatch.setattr(triage, "_discovery_guard", lambda lc, ev, seed=0, **kw: {"states": {
         "gap": "failed", "scattered_light": "passed", "background": "passed", "red_noise": "inconclusive"}})
     receipt = triage._apply_closure_rules(target, triage.Options(), loader)
     assert loaded == ["s1_lc.fits"]  # the best event keeps its own guard pass later
