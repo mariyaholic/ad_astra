@@ -3,6 +3,8 @@
 Status: proposed on 2026-12-11. Opt-in: nothing runs until someone calls
 `tools/run_t3_weekly.py`, and the ledger changes only with `--apply`.
 
+A follow-up proposal makes T3 a proposable-candidate tier gated only by kill checks, with this weekly ranking ordering the T3 queue: [T3_PROPOSABLE_CANDIDATE_PROPOSAL.md](T3_PROPOSABLE_CANDIDATE_PROPOSAL.md).
+
 ## Why
 
 The strict triage gate promotes a held T2 target only when all nine gates in
