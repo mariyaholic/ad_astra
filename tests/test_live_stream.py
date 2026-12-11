@@ -1589,3 +1589,11 @@ def test_worker_event_waits_out_a_brief_lock_holder(tmp_path, monkeypatch):
         releaser.join()
         lock.close()
     assert [w["lane"] for w in json.loads(worker_path.read_text())["workers"]] == [3]
+
+
+@pytest.mark.parametrize("disposition", ["promoted_t3", "promoted_t3_weekly"])
+def test_triage_promotion_disposition_requires_t3_tier(disposition):
+    target = dict(_target(), batch="t2-triage-weekly-2026-W50-b1", tier="T3", disposition=disposition)
+    assert live._progress_target(target)["disposition"] == disposition
+    with pytest.raises(ValueError, match="T3 target tier"):
+        live._progress_target(dict(target, tier="T2"))

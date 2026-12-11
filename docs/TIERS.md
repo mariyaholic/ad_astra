@@ -105,6 +105,14 @@ The diagnostics record coverage and test outcomes. Missing inputs stay
 `not_tested` and block T3 completion. `T3_VERDICT.json` and `T3_DOSSIER.md` give
 the recommendation and supporting measurements for human review.
 
+### Weekly rank promotion (draft, opt-in)
+
+`tools/run_t3_weekly.py` can promote the week's best-ranked held T2 triage
+targets to T3 even when strict gates remain unmet. Failed checks are kept as
+notes and multi-epoch stacks lift near misses over the S/N floor. Evidence
+stays Unverified lead, and T4 stays strict for these targets.
+[Weekly rank promotion](T3_WEEKLY_PROMOTION.md)
+
 ### Human review and T4
 
 Run these commands on the target directory after reviewing the measurements and

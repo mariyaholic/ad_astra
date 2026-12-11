@@ -879,6 +879,10 @@ indexed in `storage/locations.jsonl`.
   4. Whether the Codex hosted environment, created before the transfer, follows the
      repository transfer or must be recreated; also the first hosted cycle run itself.
 
+- Weekly rank promotion to T3 (2026-12-11, [T3_WEEKLY_PROMOTION.md](T3_WEEKLY_PROMOTION.md)). The code is
+  in review and opt-in. Open decisions: whether to run it, the weekly quota (default 3), and whether
+  `--apply` may write to the Drive ledger.
+
 - SG1 airmass cross-check threshold (2026-12-05). The mid-time cross-check uses statistic 2; at 3, the TOI-2648.01 refit loses one of its two times.
 
 Fleet recomputation, periodic campaign publication and survivor dossiers were

@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Weekly Rank Promotion to T3 (Draft)
+
+From→To: claude.impl → claude.review
+Done: `cygnus.t3_weekly` and `tools/run_t3_weekly.py` rank held T2 triage results each ISO week and promote the top 3 to T3 as `promoted_t3_weekly`; failed checks become notes; near misses get an inverse-variance multi-epoch stack; evidence stays Unverified lead; `tiers.decide` blocks T4 for weekly entries until every strict gate passes. Live viewer label mirrored to `mariyaholic.github.io`. No new SIM incident.
+Next: User decides whether to run it, the quota and whether `--apply` may write to the Drive ledger; then a dry run on the current triage results.
+Files: `src/cygnus/{t3_weekly,live_stream}.py`, `src/cygnus/campaign/tiers.py`, `tools/run_t3_weekly.py`, `src/cygnus/publish/static/cygnus-live{-analytics.js,-diagrams.js,.css}`, `tests/test_t3_weekly.py`, `docs/{T3_WEEKLY_PROMOTION,TIERS,T2_TRIAGE_V3,STATUS}.md`.
+Verify: `python -m pytest -q` (2,244 passed); `node --test tests/js/*.test.mjs` (279 passed).
+Blockers: none.
+
 ## Gaia DR4 Binarity and Astrometry Tests of the 60 T2 Dips
 
 From→To: claude.impl → claude.review

@@ -647,3 +647,12 @@ test('t2_archival_ceiling and t2_held_inconclusive render cleanly in live analyt
   assert.equal(mapped.t2_held_inconclusive[0], 'Held inconclusive');
   assert.equal(mapped.t2_held_inconclusive[1], 2);
 });
+
+test('promoted_t3_weekly keeps its own label beside strict promotions', () => {
+  const { dispositions } = buildBreakdownBars({ tierFlows: {
+    dispositions: { promoted_t3: 1, promoted_t3_weekly: 3 },
+  } });
+  const mapped = Object.fromEntries(dispositions.map(row => [row.id, [row.label, row.count]]));
+  assert.deepEqual(mapped.promoted_t3, ['Promoted to T3', 1]);
+  assert.deepEqual(mapped.promoted_t3_weekly, ['Promoted to T3 (weekly rank)', 3]);
+});
