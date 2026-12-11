@@ -58,6 +58,18 @@ def main(argv=None):
     parser.add_argument("--eb-max-half-phase-offset", type=float,
                         default=t2_triage.Options.eb_max_half_phase_offset,
                         help="Suspected eclipsing binary: dip within this phase of the TOI's phase 0.5")
+    parser.add_argument("--bkg-implied-fail-fraction", type=float,
+                        default=t2_triage.Options.bkg_implied_fail_fraction,
+                        help="Background guard fails when the background-implied flux shift is at least this "
+                             "fraction of the dip depth")
+    parser.add_argument("--bkg-implied-inconclusive-fraction", type=float,
+                        default=t2_triage.Options.bkg_implied_inconclusive_fraction,
+                        help="Background guard is inconclusive from this fraction of the dip depth")
+    parser.add_argument("--no-moving-object-lookup", action="store_true",
+                        help="Skip the SkyBoT known-moving-object lookup on discovery dips")
+    parser.add_argument("--moving-object-radius-arcsec", type=float,
+                        default=t2_triage.Options.moving_object_radius_arcsec,
+                        help="SkyBoT cone radius around the target at the dip time (arcsec)")
     args = parser.parse_args(argv)
     if args.relay_interval < 2:
         parser.error("--relay-interval must be at least 2 seconds")
@@ -125,6 +137,10 @@ def main(argv=None):
                 use_external_archives=not args.no_external_archives,
                 eb_max_period_days=args.eb_max_period_days, eb_min_depth_ppm=args.eb_min_depth_ppm,
                 eb_max_half_phase_offset=args.eb_max_half_phase_offset,
+                bkg_implied_fail_fraction=args.bkg_implied_fail_fraction,
+                bkg_implied_inconclusive_fraction=args.bkg_implied_inconclusive_fraction,
+                moving_object_lookup=not args.no_moving_object_lookup,
+                moving_object_radius_arcsec=args.moving_object_radius_arcsec,
             ),
             stop=stop, exofop_max_age_hours=args.exofop_max_age_hours, notify=lambda text: print(text, flush=True),
         )

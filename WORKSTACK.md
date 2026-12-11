@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Background Guard: Implied Flux Shift and SkyBoT Lookup
+
+From→To: builder → reviewer
+Done: `cygnus.triage_background` adds two background checks to `t2_triage._discovery_guard`: the dip depth against the flux shift implied by the in-dip SAP_BKG change (pixels × change per pixel ÷ aperture flux; fail at 0.5 of the depth, inconclusive at 0.2, configurable) and a SkyBoT `C57` lookup of known moving objects at each dip (outage reads `not_tested`); the SPOC/TESS-SPOC loader records aperture flux and `NPIXSAP`. Reference case: TOI-3713 sector 86 and (35) Leukothea.
+Next: User reviews the pull request; open choices are bumping the `gate_rederivation` capability to requeue held targets and letting screen-dip guards override a frozen background pass.
+Files: `src/cygnus/triage_background.py`, `src/cygnus/t2_triage.py`, `tools/run_t2_triage.py`, `tests/test_triage_background.py`, `tests/test_t2_triage.py`, `tests/test_triage_closure.py`, `tests/conftest.py`, `docs/T2_TRIAGE_V3.md`
+Verify: `python -m pytest -q tests/test_triage_background.py tests/test_t2_triage.py tests/test_triage_closure.py`; full offline suite in CI.
+Blockers: none.
+
 ## Suspected Eclipsing-Binary Secondaries in T2 Triage
 
 From→To: claude.impl → claude.review
