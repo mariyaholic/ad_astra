@@ -2,6 +2,15 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Suspected Eclipsing-Binary Secondaries in T2 Triage
+
+From→To: claude.impl → claude.review
+Done: `t2_triage` records each dip's `event_phase`, `phase_sigma`, reference TOI and per-TOI phase-only secondary model in the inventory; `SuspectedEBRule` (P < 4 d, depth ≥ 1,000 ppm, |phase − 0.5| ≤ 0.05, forecast bound ≤ 0.05; `Options` and CLI flags) fails the "Secondary eclipse" check and closes targets whose only open dips are flagged as `closed_suspected_eb_secondary`; capability `suspected_eb = 1` requeues only held targets it applies to. Audit in `reports/secondary-eb-audit-2026-12-11/`: 14 swarm-2 and 10 2026-11-27 hosts fire the rule (TOI-4650.01 among them); `campaign/vet.py` "In-sector known-TOI ephemeris drift" is not read by triage. One new SIM incident (archive hosts refused from the shell).
+Next: User decides on merging into main and on re-flagging the 24 hosts in the Drive ledger; wiring the vetting drift check into triage is open.
+Files: `src/cygnus/t2_triage.py`, `tools/run_t2_triage.py`, `src/cygnus/publish/static/cygnus-live{-analytics,-diagrams}.js`, `tests/test_{t2_triage,live_stream}.py`, `reports/t2-triage-swarm2-2026-12-08/build_report.py`, `reports/secondary-eb-audit-2026-12-11/`, `docs/{T2_TRIAGE_V3,STATUS}.md`, `LEARNINGS.md`.
+Verify: `python -m pytest -q tests/test_t2_triage.py tests/test_live_stream.py tests/test_skyrecord.py`; `python3 -I reports/secondary-eb-audit-2026-12-11/build_audit.py`; `node --test tests/js/*.test.mjs` (279 passed).
+Blockers: none; the live viewer labels are not mirrored to `mariyaholic.github.io`.
+
 ## Weekly Rank Promotion to T3 (Draft)
 
 From→To: claude.impl → claude.review

@@ -281,6 +281,7 @@ function dispositionKey(value) {
   const aliases = {
     closed_known_toi: 'known_toi', known_candidate: 'known_toi', closed_ephemeris_drift: 'ephemeris_drift',
     drifted_ephemeris: 'ephemeris_drift', secondary_eclipse: 'secondary_eb', closed_secondary_eb: 'secondary_eb',
+    closed_suspected_eb_secondary: 'secondary_eb',
     orbit_gap: 'gap_artifact', closed_gap_artifact: 'gap_artifact', closed_variability: 'variability',
     pulsation: 'variability', closed_scattered_light: 'scattered_light', closed_prf_blend: 'prf_blend',
     promoted: 'promoted_t3', t2_archival_ceiling: 'archival_ceiling',

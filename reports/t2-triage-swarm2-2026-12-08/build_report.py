@@ -28,11 +28,17 @@ def load(path):
     return json.loads((ROOT / path).read_text())
 
 
+PHASE_FIELDS = ("event_phase", "phase_sigma", "phase_reference_toi", "secondary_assessment",
+                "suspected_eb_tois")
+
+
 def main():
     sweep = load("state/sweep_progress_cloud.json")
     triage = load("state/t2_triage/t2_triage_progress.json")
     batches = [b for b in triage["batches"] if b["finished_utc"] >= TRIAGE_DAY]
-    triaged = {t["slug"]: dict(t, triage_batch=b["cycle"]) for b in batches for t in b["targets"]}
+    triaged = {t["slug"]: dict(t, triage_batch=b["cycle"],
+                           diagnostics=(b.get("diagnostics") or {}).get(f"tic:{t['tic']}") or {})
+               for b in batches for t in b["targets"]}
 
     rows = []
     for b in sweep["batches"]:
@@ -50,7 +56,9 @@ def main():
                            disposition=tr["disposition"], localization=tr["loc"],
                            depth_ppm=round(tr["depth_ppm"], 1) if tr.get("depth_ppm") is not None else None,
                            depth_err_ppm=round(tr["depth_err_ppm"], 1) if tr.get("depth_err_ppm") is not None else None,
-                           event_bjd_tdb=tr.get("event_bjd"), period_days=tr.get("period_days"))
+                           event_bjd_tdb=tr.get("event_bjd"), period_days=tr.get("period_days"),
+                           # Batches from before the phase review carry no phase fields.
+                           **{key: tr["diagnostics"].get(key) for key in PHASE_FIELDS})
             elif not local:
                 row.update(route="capsule_on_drive_only", tier="T2", disposition=None)
             else:
@@ -69,7 +77,7 @@ def main():
 
     (OUT / "inventory.json").write_text(json.dumps(rows, indent=1) + "\n")
     fields = ["slug", "name", "tic", "sweep_batch", "handback", "route", "triage_batch", "tier", "disposition",
-              "localization", "depth_ppm", "depth_err_ppm", "event_bjd_tdb", "period_days", "reason",
+              "localization", "depth_ppm", "depth_err_ppm", "event_bjd_tdb", "period_days", *PHASE_FIELDS, "reason",
               "ra_deg", "dec_deg", "frame", "epoch"]
     with open(OUT / "inventory.csv", "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")

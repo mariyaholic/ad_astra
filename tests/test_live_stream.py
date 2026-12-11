@@ -1562,6 +1562,7 @@ def test_sse_post_ingest_authenticates_merges_peer_workers_and_batches(tmp_path,
 @pytest.mark.parametrize("disposition", [
     "closed_no_defining_event", "closed_brightening_artifact", "closed_failed_localization",
     "closed_known_ephemeris", "closed_artifact_guard", "closed_nonpositive_depth", "closed_below_detection_floor",
+    "closed_suspected_eb_secondary",
 ])
 def test_v3_triage_closure_is_preserved_in_public_progress(disposition):
     target = dict(_target(), batch="t2-triage-v7-b21", tier="closed", disposition=disposition)

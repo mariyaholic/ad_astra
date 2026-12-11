@@ -342,6 +342,7 @@ const TRIAGE_OUTCOMES = new Map([
   ['closed_scattered_light', ['Scattered light', 'closed']],
   ['closed_nonpositive_depth', ['Nonpositive depth', 'closed']],
   ['closed_below_detection_floor', ['Below detection floor', 'closed']],
+  ['closed_suspected_eb_secondary', ['Suspected EB secondary', 'closed']],
   ['other_closed', ['Other closed', 'closed']],
   ['incomplete', ['Incomplete', 'incomplete']],
   ['other', ['Other disposition', 'T0']],

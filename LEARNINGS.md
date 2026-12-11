@@ -638,3 +638,12 @@ New entries follow the Structured Incident Memory schema (`arXiv:2611.18856v1`):
 - **Rationale:** TIC 8.2 cone searches on the CfA VizieR mirror (`IV/39/tic82`, ASU TSV) required a match on the Gaia DR2 identifier, and 213 of 214 sources matched. TESS sectors came from `tess-point` and the FFI products from HEAD requests to the HLSP paths, with no MAST portal query.
 - **Predicted vs observed:** The portal was expected to answer, as it did during earlier triage. It failed for about 15 minutes of retries.
 - **Provenance:** `reports/dr3-tess-new-object-search-2026-12-09/SEARCH_LOG.md`.
+
+### The archive hosts were refused from the shell, so TOI ephemerides came through a page fetch
+
+- **Area:** infrastructure
+- **Problem cluster:** On 2026-12-11, shell requests to `exofop.ipac.caltech.edu` and `exoplanetarchive.ipac.caltech.edu` were refused by the session proxy (HTTP 403, host not allowed). The page-fetch route reached the archive TAP service, but rejected URLs listing more than about ten TOI prefixes, and a query naming the error columns with `pl_trandurh` returned a client error.
+- **Root cause:** This session's network settings allow neither host from the shell. The URL limit belongs to the fetch route.
+- **Rationale:** `select * from toi where toipfx in (...)` with at most ten prefixes per request returned every needed row. The rows are saved in `reports/secondary-eb-audit-2026-12-11/archive_toi_ephemerides.csv`, and the phases they give agree with the triage receipts for 60 overlapping events.
+- **Predicted vs observed:** A single TAP request from the shell was expected to return all 129 rows. It was refused, and the rows came in batches of ten prefixes per fetch.
+- **Provenance:** `reports/secondary-eb-audit-2026-12-11/SEARCH_LOG.md`.

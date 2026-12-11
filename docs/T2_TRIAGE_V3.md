@@ -102,3 +102,11 @@ A replay on the 34 above-floor swarm-1 holds (`closure/hill/all/*.json`, cached 
 - TOI-3713.02: rule 2 turned 34 events from inconclusive to a known match.
 
 TOI-1139.01 inherited two duplicate closures and stays open. The other 29 targets did not change. `tests/test_triage_closure.py` covers each rule, including the refusal cases: fewer than three dips, scattered times, a duration mismatch (the TOI-1987 pattern), a fit that misses the catalogue epoch, and a partial-overlap sibling.
+
+## Suspected eclipsing-binary secondaries, 2026-12-11
+
+Every inventory event now carries `event_phase` and `phase_sigma` in its reference host TOI ephemeris (the target's own TOI, else the lowest-numbered sibling), `phase_reference_toi`, `secondary_assessment`, and `secondary_models`: the phase-only `triage_revet.evaluate_secondary_eclipse_model` result for each TOI on the TIC. `phase_sigma` is the epoch error plus the cycle count times the period error, over the period, and is null when the catalogue gives no errors.
+
+A dip flags its host TOI as a suspected eclipsing binary (`cygnus.t2_triage.SuspectedEBRule`) when the TOI period is under `eb_max_period_days` (4 d), the depth is at least `eb_min_depth_ppm` (1,000 ppm), the dip lies within `eb_max_half_phase_offset` (0.05) of phase 0.5, and `phase_sigma` is known and no wider than that offset. The defaults come from the swarm-2 inventory, where 14 of 42 such dips sat near phase 0.5 against 4.2 expected and the other 83 dips matched chance ([audit](../reports/secondary-eb-audit-2026-12-11/REPORT.md)); about a third of flags can still be chance. The `run_t2_triage` flags `--eb-max-period-days`, `--eb-min-depth-ppm` and `--eb-max-half-phase-offset` change them.
+
+A flagged dip fails the "Secondary eclipse" check and goes to `KNOWN_OR_SECONDARY`. When every open positive dip on a target is flagged, no other rule closed the target and nothing blocks closure, the target closes as `closed_suspected_eb_secondary`; an earlier closure such as failed localization stands. The receipt stores the review under `suspected_eb` and the TOIs under `diagnostics.suspected_eb_tois`. The capability stamp `suspected_eb = 1` requeues a held T2 target only when its recorded dip fires the rule (`suspected_eb_may_apply`); closed targets are not reopened.
