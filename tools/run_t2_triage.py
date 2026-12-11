@@ -51,6 +51,13 @@ def main(argv=None):
     parser.add_argument("--relay-token-file", type=Path)
     parser.add_argument("--relay-peer", default="colab-t2-triage")
     parser.add_argument("--relay-interval", type=int, default=5)
+    parser.add_argument("--eb-max-period-days", type=float, default=t2_triage.Options.eb_max_period_days,
+                        help="Suspected eclipsing binary: host TOI period below this (days)")
+    parser.add_argument("--eb-min-depth-ppm", type=float, default=t2_triage.Options.eb_min_depth_ppm,
+                        help="Suspected eclipsing binary: dip depth at least this (ppm)")
+    parser.add_argument("--eb-max-half-phase-offset", type=float,
+                        default=t2_triage.Options.eb_max_half_phase_offset,
+                        help="Suspected eclipsing binary: dip within this phase of the TOI's phase 0.5")
     args = parser.parse_args(argv)
     if args.relay_interval < 2:
         parser.error("--relay-interval must be at least 2 seconds")
@@ -116,6 +123,8 @@ def main(argv=None):
                 top_inconclusive=args.top_inconclusive, purge_scratch=not args.keep_scratch, use_hlsp=not args.no_hlsp,
                 revet_discovery=not args.no_revet_discovery, use_tesscut=not args.no_tesscut,
                 use_external_archives=not args.no_external_archives,
+                eb_max_period_days=args.eb_max_period_days, eb_min_depth_ppm=args.eb_min_depth_ppm,
+                eb_max_half_phase_offset=args.eb_max_half_phase_offset,
             ),
             stop=stop, exofop_max_age_hours=args.exofop_max_age_hours, notify=lambda text: print(text, flush=True),
         )

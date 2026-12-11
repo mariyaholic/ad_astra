@@ -72,6 +72,43 @@ class Options:
     use_external_archives: bool = True
     rederive_gates: bool = True
     use_gaia_dr4: bool = True
+    # Suspected eclipsing-binary rule (see SuspectedEBRule).
+    eb_max_period_days: float = 4.0
+    eb_min_depth_ppm: float = 1000.0
+    eb_max_half_phase_offset: float = 0.05
+
+    @property
+    def eb_rule(self) -> "SuspectedEBRule":
+        return SuspectedEBRule(self.eb_max_period_days, self.eb_min_depth_ppm, self.eb_max_half_phase_offset)
+
+
+@dataclass(frozen=True)
+class SuspectedEBRule:
+    """Flag a host TOI as a suspected eclipsing binary from a deep dip near its phase 0.5.
+
+    A dip fires the rule when the host TOI's period is below ``max_period_days``,
+    the dip depth is at least ``min_depth_ppm``, the dip lies within
+    ``max_half_phase_offset`` of the TOI's phase 0.5 and the one-sigma phase
+    forecast bound is known and no wider than that offset. The defaults come from
+    the 2026-12-08 swarm-2 inventory: on hosts with P < 4 d and dips of at least
+    1,000 ppm, 14 of 42 dips sat within 0.05 of phase 0.5 against 4.2 expected,
+    while the other 83 dips gave 8 against 8.3 expected. Roughly a third of the
+    flags can therefore be chance coincidences; the flag records a suspicion,
+    not an identification.
+    """
+    max_period_days: float = 4.0
+    min_depth_ppm: float = 1000.0
+    max_half_phase_offset: float = 0.05
+
+    def validate(self):
+        if not (math.isfinite(self.max_period_days) and self.max_period_days > 0
+                and math.isfinite(self.min_depth_ppm) and self.min_depth_ppm >= 0
+                and math.isfinite(self.max_half_phase_offset) and 0 < self.max_half_phase_offset <= 0.25):
+            raise ValueError("Invalid suspected eclipsing-binary thresholds")
+        return self
+
+
+DEFAULT_EB_RULE = SuspectedEBRule()
 
 
 class Interrupted(Exception):
@@ -531,6 +568,69 @@ def _phase_hit(mid, row, wanted, duration_h):
     return assessment.get("offset_days") if assessment["state"] == "match" else None
 
 
+def _event_phase(mid, row):
+    """Phase of a midpoint in one TOI ephemeris, with a one-sigma forecast bound in phase units.
+
+    The bound sums the epoch and cycle-scaled period errors because their
+    covariance is unavailable, as in ``_phase_assessment``. It is None when the
+    catalogue gives no usable errors.
+    """
+    period, epoch = _number(row.get("period_days")), _number(row.get("t0_bjd"))
+    mid = _number(mid)
+    if mid is None or period is None or period <= 0 or epoch is None:
+        return None
+    cycles = (mid - epoch) / period
+    cycle = round(cycles)
+    epoch_error, period_error = _number(row.get("epoch_err_days")), _number(row.get("period_err_days"))
+    sigma = (None if epoch_error is None or period_error is None or epoch_error < 0 or period_error < 0
+             else (epoch_error + abs(cycle) * period_error) / period)
+    return {"toi": row.get("toi"), "period_days": period, "event_phase": cycles % 1.0,
+            "phase_sigma": sigma, "cycle": cycle}
+
+
+def _own_toi(name, siblings):
+    match = re.fullmatch(r"TOI[- ](\d+(?:\.\d+)?)", str(name or ""), re.IGNORECASE)
+    return next((row for row in siblings if match and _number(row.get("toi")) == _number(match[1])), None)
+
+
+def secondary_review(mid, duration_h, depth_ppm, siblings, own=None, rule=DEFAULT_EB_RULE) -> dict:
+    """Phase one dip against every host TOI and apply the suspected eclipsing-binary rule.
+
+    The phase-only secondary model runs for each TOI with an ephemeris. The
+    reference phase is the target's own TOI, or the lowest-numbered sibling when
+    the target has none. Only a dip that fires ``rule`` sets ``suspected_eb``.
+    """
+    rows = sorted((row for row in siblings if _event_phase(mid, row) is not None),
+                  key=lambda row: (_number(row.get("toi")) is None, _number(row.get("toi")) or 0))
+    event = {"mid_bjd": mid, "duration_h": duration_h, "depth_ppm": depth_ppm}
+    models, flags = [], []
+    for row in rows:
+        phase = _event_phase(mid, row)
+        model = triage_revet.evaluate_secondary_eclipse_model(None, event, row)
+        models.append({**phase, "phase_assessment": model.get("phase_assessment"),
+                       "delta_from_half": model.get("delta_from_half"),
+                       "min_abs_e_cos_omega": model.get("min_abs_e_cos_omega")})
+        offset = abs(phase["event_phase"] - 0.5)
+        depth = _number(depth_ppm)
+        if (phase["period_days"] < rule.max_period_days and depth is not None and depth >= rule.min_depth_ppm
+                and offset <= rule.max_half_phase_offset and phase["phase_sigma"] is not None
+                and phase["phase_sigma"] <= rule.max_half_phase_offset):
+            flags.append({"toi": row.get("toi"), "disp": row.get("disp"), "period_days": phase["period_days"],
+                          "event_phase": phase["event_phase"], "phase_sigma": phase["phase_sigma"],
+                          "depth_ppm": depth, "half_phase_offset": offset})
+    reference = next((m for m in models if own is not None and m["toi"] == own.get("toi")), None)
+    reference = reference or (models[0] if models else None)
+    return {
+        "event_phase": reference["event_phase"] if reference else None,
+        "phase_sigma": reference["phase_sigma"] if reference else None,
+        "phase_reference_toi": reference["toi"] if reference else None,
+        "secondary_assessment": reference["phase_assessment"] if reference else None,
+        "secondary_models": models,
+        "suspected_eb": min(flags, key=lambda flag: flag["half_phase_offset"]) if flags else None,
+        "suspected_eb_rule": asdict(rule),
+    }
+
+
 def _match_null(product, mid, duration, nulls):
     matches = []
     for row in nulls:
@@ -548,7 +648,7 @@ def _match_null(product, mid, duration, nulls):
     return None, None, "not_tested"
 
 
-def _measure_gate(event, sky_checks, nulls, siblings, own):
+def _measure_gate(event, sky_checks, nulls, siblings, own, rule=DEFAULT_EB_RULE):
     fit = event.get("fit") or {}
     mid, duration, depth, error = (_number(fit.get(key)) for key in
                                   ("mid_bjd", "duration_h", "depth_ppm", "depth_err_ppm"))
@@ -582,6 +682,10 @@ def _measure_gate(event, sky_checks, nulls, siblings, own):
                                        "disp": row["disp"]})
             elif assessment["state"] == "uncertain":
                 uncertain.append({"toi": row["toi"], "kind": key, **assessment})
+    review = secondary_review(mid, duration, depth, siblings, own, rule)
+    if review["suspected_eb"]:
+        # A deep dip at a short-period host's phase 0.5 is the host's secondary eclipse until shown otherwise.
+        states["secondary"] = "failed"
     snr = depth / error if error and error > 0 else 0.0
     clean_null = k == 0 and n >= 20
     acceptable_null = n is not None and n >= 20 and k / n <= 0.05
@@ -616,7 +720,7 @@ def _measure_gate(event, sky_checks, nulls, siblings, own):
         "uncertain_ephemerides": uncertain,
         "null_exceed": k, "null_covered": n, "injection": injection, "clean_null": clean_null,
         "bucket": bucket, "closure": failed or known,
-        "exofop_disposition": own["disp"] if own else None,
+        "exofop_disposition": own["disp"] if own else None, **review,
     }
 
 
@@ -635,7 +739,7 @@ def _source_inputs(stage: Path) -> dict:
     return files
 
 
-def build_inventory(targets, catalog, *, spoc_db: Path) -> list[dict]:
+def build_inventory(targets, catalog, *, spoc_db: Path, eb_rule: SuspectedEBRule = DEFAULT_EB_RULE) -> list[dict]:
     """Rank every T2 by its strongest admissible defining event."""
     from . import triage_forensics
 
@@ -679,7 +783,7 @@ def build_inventory(targets, catalog, *, spoc_db: Path) -> list[dict]:
             ) for row in candidates):
                 exclusions["no_matching_product_and_epoch_in_alias_table"] += 1
                 continue
-            result = _measure_gate(ev, sky_checks, null.get("events", []), siblings, own)
+            result = _measure_gate(ev, sky_checks, null.get("events", []), siblings, own, eb_rule.validate())
             if result:
                 difference = ev.get("difference_image") or {}
                 result["displacement_arcsec"] = _number(difference.get("offset_from_oot_centroid_arcsec"))
@@ -2302,6 +2406,15 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
         timing["sg1_event_closures"] = sg1_event_closures
     if options.rederive_gates and target.get("events"):
         timing["closure_rules"] = _apply_closure_rules(target, options, _lc_loader)
+    eb_rule = options.eb_rule.validate()
+    own_toi = _own_toi(target.get("name"), target.get("catalog_tois") or [])
+    for ev in target["events"]:
+        # Events from an older inventory or added by the re-vet carry no phase review yet.
+        if "suspected_eb" not in ev:
+            ev.update(secondary_review(ev.get("mid_bjd"), ev.get("duration_h"), ev.get("depth_ppm"),
+                                       target.get("catalog_tois") or [], own_toi, eb_rule))
+            if ev["suspected_eb"] and isinstance(ev.get("checks"), dict):
+                ev["checks"]["secondary"] = "failed"
     event = target["best_event"]
     disposition = event["closure"] if event else evidence.get("target_disposition")
     if (not disposition and revet_receipt is not None and revet_receipt.get("all_events_closed")
@@ -2504,6 +2617,23 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
         other_events = False
     if disposition and (other_events or evidence.get("blocks_target_closure")):
         disposition = None
+    suspected = [ev for ev in target["events"] if ev.get("suspected_eb")]
+    open_dips = [ev for ev in target["events"] if not ev.get("closure") and (ev.get("depth_ppm") or 0) > 0]
+    eb_review = None
+    if suspected:
+        eb_review = {
+            "state": "flagged", "rule": asdict(eb_rule),
+            "tois": sorted({str(ev["suspected_eb"]["toi"]) for ev in suspected}),
+            "events": [{"label": ev.get("label"), "product": ev.get("product"), "mid_bjd": ev.get("mid_bjd"),
+                        **ev["suspected_eb"]} for ev in suspected],
+            "closes_target": False,
+        }
+        # Close only when every open positive dip is explained as a host secondary. The flag
+        # replaces the detection-floor, archival-ceiling and held outcomes; earlier closures stand.
+        if (not disposition and open_dips and all(ev.get("suspected_eb") for ev in open_dips)
+                and not evidence.get("blocks_target_closure") and len(target.get("identity_slugs") or ()) <= 1):
+            disposition = "closed_suspected_eb_secondary"
+            eb_review["closes_target"] = True
     floor_review = None
     if options.rederive_gates and not disposition and event is not None and (event.get("depth_ppm") or 0) > 0:
         known_keys = {(ev.get("label"), ev.get("product")) for ev in target["events"]}
@@ -2710,6 +2840,9 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
         "gate_conflicts": gate_conflicts,
         "rederived_bucket": bucket,
         "filled_checks": filled_checks,
+        # Phase of the best dip in its reference host TOI ephemeris; telemetry stays unchanged.
+        **{key: event.get(key) if event else None for key in
+           ("event_phase", "phase_sigma", "phase_reference_toi", "secondary_assessment")},
     }
     if archival_watermark is not None:
         diagnostics["archival_watermark"] = archival_watermark
@@ -2726,6 +2859,9 @@ def _triage_target(root, target, cycle, out, scratch, options, stop, emit, catal
         result_doc["discovery_revet"] = revet_receipt
     if nonpositive_review is not None:
         result_doc["nonpositive_closure"] = nonpositive_review
+    if eb_review is not None:
+        result_doc["suspected_eb"] = eb_review
+        diagnostics["suspected_eb_tois"] = eb_review["tois"]
     if floor_review is not None:
         result_doc["detection_floor"] = floor_review
         diagnostics["detection_floor_state"] = floor_review["state"]
@@ -3058,6 +3194,7 @@ def _triage_capabilities(target, options):
         "gaia_dr4": GAIA_DR4 if (dip_or_revet and options.use_gaia_dr4) else 0,
         "detection_floor": DETECTION_FLOOR if (dip_or_revet and options.rederive_gates) else 0,
         "closure_rules": CLOSURE_RULES if (dip_or_revet and options.rederive_gates) else 0,
+        "suspected_eb": SUSPECTED_EB if dip_or_revet else 0,
         "available_tess_sectors": available_sectors,
     }
 
@@ -3113,6 +3250,24 @@ DETECTION_FLOOR = 1
 CLOSURE_RULES = 1
 
 
+# Version 1 flags deep dips near phase 0.5 of short-period hosts as suspected eclipsing binaries.
+SUSPECTED_EB = 1
+
+
+def suspected_eb_may_apply(entry, rule=DEFAULT_EB_RULE):
+    """Return the host TOIs a recorded triage entry would flag under ``rule``.
+
+    Reads the entry's recorded dip (``target.event_bjd`` and ``depth_ppm``) and
+    the catalogue rows frozen in ``discovery.catalog_tois``; it makes no archive
+    request, so it can review closed entries and older ledgers offline.
+    """
+    target = entry.get("target") or {}
+    siblings = (entry.get("discovery") or {}).get("catalog_tois") or []
+    review = secondary_review(target.get("event_bjd"), None, target.get("depth_ppm"), siblings,
+                              _own_toi(target.get("name"), siblings), rule)
+    return [review["suspected_eb"]] if review["suspected_eb"] else []
+
+
 def _detection_floor_may_apply(entry):
     """The floor rule can close a held target only when its recorded best dip is below the floor.
 
@@ -3128,9 +3283,11 @@ def _detection_floor_may_apply(entry):
     return depth / error < triage_gates.BUCKET_MIN_SNR
 
 
-def _triage_needs_retry(entry, capabilities):
+def _triage_needs_retry(entry, capabilities, eb_rule=DEFAULT_EB_RULE):
     """Only a held target with newly available, applicable work is requeued."""
     stamps = [a.get("capabilities") for a in [*entry.get("history", []), entry]]
+    if capabilities.get("suspected_eb", 0) >= 1 and not suspected_eb_may_apply(entry, eb_rule):
+        capabilities = dict(capabilities, suspected_eb=0)
     if capabilities.get("detection_floor", 0) >= 1 and not _detection_floor_may_apply(entry):
         capabilities = dict(capabilities, detection_floor=0)
     if capabilities.get("sg1_ground", 0) >= 2 and not _sg1_rule_applies(entry):
@@ -3158,6 +3315,7 @@ def _triage_needs_retry(entry, capabilities):
             and s.get("sg1_ground", 0) >= capabilities.get("sg1_ground", 0)
             and s.get("detection_floor", 0) >= capabilities.get("detection_floor", 0)
             and s.get("closure_rules", 0) >= capabilities.get("closure_rules", 0)
+            and s.get("suspected_eb", 0) >= capabilities.get("suspected_eb", 0)
             and watermark.get("gaia_dr4") != "retryable"
             and (
                 (s.get("archival_ceiling", 0) >= capabilities.get("archival_ceiling", 0)
@@ -3222,6 +3380,7 @@ def run_batches(*, root: Path, handbacks_dirs, peer_plans_dir, spoc_db: Path, st
             or not 1 <= workers <= 16 or not 0 <= options.max_held_out_sectors <= 60
             or options.top_inconclusive < 0 or not math.isfinite(exofop_max_age_hours) or exofop_max_age_hours < 0):
         raise ValueError("Invalid triage run or worker, batch, sector or cache limits")
+    options.eb_rule.validate()
     stop = Event() if stop is None else stop
     ledger_file = state_dir / "t2_triage_ledger.json"
     status = WorkerStatus(workers_file)
@@ -3266,7 +3425,7 @@ def run_batches(*, root: Path, handbacks_dirs, peer_plans_dir, spoc_db: Path, st
                             break
                         catalog, receipt = fetch_exofop_tois(state_dir / "exofop_tois.csv",
                                                              max_age_hours=exofop_max_age_hours)
-                        inventory = build_inventory(discovered, catalog, spoc_db=spoc_db)
+                        inventory = build_inventory(discovered, catalog, spoc_db=spoc_db, eb_rule=options.eb_rule)
                         for rank, target in enumerate((r for r in inventory if r["bucket"] == "TOP_INCONCLUSIVE"), 1):
                             target["runner_up_rank"] = rank
                     pending, capabilities, previous_keys = [], {}, {}
@@ -3281,13 +3440,13 @@ def run_batches(*, root: Path, handbacks_dirs, peer_plans_dir, spoc_db: Path, st
                                                      or target.get("runner_up_rank", math.inf) <= options.top_inconclusive)
                         stamp = _triage_capabilities(target, options)
                         previous_key, previous = _prior_triage_entry(target, ledger["targets"])
-                        if previous is not None and not _triage_needs_retry(previous, stamp):
+                        if previous is not None and not _triage_needs_retry(previous, stamp, options.eb_rule):
                             live_sectors = _live_available_tess_sectors(target, previous, options, live_sector_cache)
                             if live_sectors:
                                 stamp["available_tess_sectors"] = sorted(
                                     set(stamp.get("available_tess_sectors") or []) | set(live_sectors)
                                 )
-                            if not _triage_needs_retry(previous, stamp):
+                            if not _triage_needs_retry(previous, stamp, options.eb_rule):
                                 continue
                         pending.append(target)
                         capabilities[key] = stamp

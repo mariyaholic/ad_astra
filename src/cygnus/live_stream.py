@@ -435,6 +435,9 @@ def _progress_target(item: dict, *, allow_slug: bool = False) -> dict:
     if (_is_t2_triage_cycle(clean["batch"]) and clean["disposition"] == "t2_archival_ceiling"
             and clean["tier"] != "T2"):
         raise ValueError("t2_archival_ceiling disposition requires a T2 target tier")
+    if (_is_t2_triage_cycle(clean["batch"]) and clean["disposition"] in ("promoted_t3", "promoted_t3_weekly")
+            and clean["tier"] != "T3"):
+        raise ValueError("T3 promotion disposition requires a T3 target tier")
     if item.get("prior_tier") in ("T1", "T2"):
         clean["prior_tier"] = item["prior_tier"]
     history = item.get("transitions")

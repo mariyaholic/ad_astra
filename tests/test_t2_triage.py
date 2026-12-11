@@ -2512,3 +2512,103 @@ def test_detection_floor_requeues_only_held_targets_with_a_sub_floor_best_dip():
     assert not triage._triage_needs_retry(entry(-500.0, 1000.0), now)
     assert not triage._triage_needs_retry(entry(2654.3, 1460.6, guarded_repeat=True), now)
     assert not triage._triage_needs_retry({**entry(2654.3, 1460.6), "capabilities": now}, now)
+
+
+SHORT = {'toi': '101.01', 'disp': 'PC', 'period_days': 2.0, 't0_bjd': MID - 1.0,
+         'duration_h': 2., 'period_err_days': 1e-6, 'epoch_err_days': 1e-3}
+
+
+@pytest.mark.parametrize('change, fires', [
+    ({}, True),
+    ({'period_days': 4.0, 't0_bjd': MID - 2.0}, False),
+    ({'epoch_err_days': None}, False),
+    ({'epoch_err_days': 0.2}, False),
+    ({'t0_bjd': MID - 1.15}, False),
+    ({'t0_bjd': MID - 1.09}, True),
+])
+def test_secondary_review_flags_deep_dip_near_short_host_half_phase(change, fires):
+    row = SHORT | change
+    review = triage.secondary_review(MID, 2.0, 1500.0, [row], row)
+    assert review['phase_reference_toi'] == '101.01'
+    assert review['event_phase'] == pytest.approx(((MID - row['t0_bjd']) / row['period_days']) % 1)
+    model, = review['secondary_models']
+    assert model['phase_assessment'] in {'circular_secondary_match', 'eccentric_secondary_candidate'}
+    assert (review['suspected_eb'] is not None) is fires
+    if fires:
+        assert review['suspected_eb']['toi'] == '101.01' and review['phase_sigma'] is not None
+    if change.get('epoch_err_days', 0) is None:
+        assert review['phase_sigma'] is None
+
+
+def test_secondary_review_depth_threshold_and_custom_rule():
+    assert triage.secondary_review(MID, 2.0, 999.0, [SHORT])['suspected_eb'] is None
+    loose = triage.SuspectedEBRule(max_period_days=3.0, min_depth_ppm=500.0, max_half_phase_offset=0.05)
+    review = triage.secondary_review(MID, 2.0, 999.0, [SHORT], None, loose)
+    assert review['suspected_eb']['toi'] == '101.01' and review['suspected_eb_rule']['min_depth_ppm'] == 500.0
+    assert triage.secondary_review(MID, 2.0, 1500.0, [])['event_phase'] is None
+    for bad in ({'max_period_days': 0}, {'min_depth_ppm': -1}, {'max_half_phase_offset': 0.3},
+                {'max_half_phase_offset': float('nan')}):
+        with pytest.raises(ValueError):
+            triage.SuspectedEBRule(**bad).validate()
+    assert triage.Options(eb_max_period_days=3.0).eb_rule.max_period_days == 3.0
+
+
+def test_measure_gate_records_phase_and_routes_suspected_eb(tmp_path):
+    _, stage = _stage(tmp_path, 101, depth_ppm=1500.0)
+    ev, = _read(stage / 'vetting/vetting.json')['events']
+    nulls = _read(stage / 'event_null.json')['events']
+    gate = triage._measure_gate(ev, {}, nulls, [SHORT], SHORT)
+    assert gate['event_phase'] == pytest.approx(0.5) and gate['phase_sigma'] is not None
+    assert gate['secondary_assessment'] == 'circular_secondary_match'
+    assert gate['suspected_eb']['toi'] == '101.01' and gate['checks']['secondary'] == 'failed'
+    assert gate['bucket'] == 'KNOWN_OR_SECONDARY'
+    off = SHORT | {'t0_bjd': MID - 0.5}
+    gate = triage._measure_gate(ev, {}, nulls, [off], off)
+    assert gate['suspected_eb'] is None and gate['event_phase'] == pytest.approx(0.25)
+    assert gate['checks']['secondary'] == 'passed'
+
+
+def test_suspected_eb_requeues_only_held_targets_it_applies_to():
+    capabilities = {'stage_a': 2, 'prf': False, 'hlsp': False, 'held_out_sectors': 0}
+    target = {'tier': 'T2', 'name': 'TOI-101.01', 'event_bjd': MID, 'depth_ppm': 1500.0}
+    entry = {'target': target, 'capabilities': capabilities, 'discovery': {'catalog_tois': [SHORT]}}
+    upgraded = {**capabilities, 'suspected_eb': triage.SUSPECTED_EB}
+    assert [flag['toi'] for flag in triage.suspected_eb_may_apply(entry)] == ['101.01']
+    assert triage._triage_needs_retry(entry, upgraded)
+    shallow = {**entry, 'target': {**target, 'depth_ppm': 500.0}}
+    assert not triage.suspected_eb_may_apply(shallow)
+    assert not triage._triage_needs_retry(shallow, upgraded)
+    strict = triage.SuspectedEBRule(min_depth_ppm=2000.0)
+    assert not triage._triage_needs_retry(entry, upgraded, strict)
+    assert not triage._triage_needs_retry({**entry, 'target': {**target, 'tier': 'closed'}}, upgraded)
+
+
+def test_run_t2_triage_cli_passes_eb_thresholds(archive, monkeypatch):
+    seen = []
+    monkeypatch.setattr(triage, 'run_batches', lambda **kw: seen.append(kw['options']) or 0)
+    flags = ['--once', '--eb-max-period-days', '3', '--eb-min-depth-ppm', '800', '--eb-max-half-phase-offset', '0.03']
+    assert run_t2_triage.main(_cli_args(archive) + flags) == 0
+    assert seen[0].eb_rule == triage.SuspectedEBRule(3.0, 800.0, 0.03)
+
+
+def test_run_batches_closes_target_whose_only_dip_is_a_suspected_eb_secondary(archive, monkeypatch):
+    csv = CSV + f'101,101.01,PC,{MID - 1},2,2,1500,0.001,0.000001,short-period host\n'
+    catalog = triage._parse_exofop(csv)
+    monkeypatch.setattr(triage, "fetch_exofop_tois", lambda *args, **kwargs: (catalog, {"n_rows": 4}))
+    monkeypatch.setattr(triage, "_fetch_product", lambda pid, path, cap: path.write_bytes(b"Mock FITS") and {
+        "product_id": pid, "archive": "MAST", "sha256": triage.sha256_file(path)})
+    monkeypatch.setattr(triage, "analyze_sector", lambda path, rec, *a: _held_out_result(rec, detected=False))
+    options = triage.Options(run_prf=False, max_held_out_sectors=0, use_hlsp=False, revet_discovery=False,
+                             use_tesscut=False, eb_min_depth_ppm=500.0)
+    triage.run_batches(**archive, options=options, workers=1, batch_size=4)
+    entry = _read(archive["state_dir"] / "t2_triage_ledger.json")["targets"]["tic:101"]
+    assert entry["target"]["disposition"] == "closed_suspected_eb_secondary"
+    assert entry["diagnostics"]["event_phase"] == pytest.approx(0.5)
+    assert entry["diagnostics"]["suspected_eb_tois"] == ["101.01"]
+    result = _read(archive["output_dir"] / entry["cycle"] / "tic-101" / "TRIAGE.json")
+    assert result["suspected_eb"]["closes_target"] is True
+    assert result["suspected_eb"]["rule"]["min_depth_ppm"] == 500.0
+    assert result["discovery"]["best_event"]["secondary_assessment"] == "circular_secondary_match"
+    others = _read(archive["state_dir"] / "t2_triage_ledger.json")["targets"]
+    assert all(row["target"]["disposition"] != "closed_suspected_eb_secondary"
+               for key, row in others.items() if key != "tic:101")

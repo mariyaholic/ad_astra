@@ -648,6 +648,8 @@ Last updated: 2026-10-25 (Asia/Manila; repository transfer and branch cleanup; 2
 
 ## Current state
 
+On December 11, the secondary-eclipse audit ([report](../reports/secondary-eb-audit-2026-12-11/REPORT.md)) phased every triaged T2 dip in its host TOI ephemeris. In swarm-2, 14 of 42 deep dips on hosts under 4 d sit within 0.05 of phase 0.5 against 4.2 expected; triage now flags such hosts as suspected eclipsing binaries and closes targets whose only open dips are flagged as `closed_suspected_eb_secondary`. Fourteen swarm-2 and ten 2026-11-27 host TOIs fire the rule, including TOI-4650.01 on the near-T3 list. No tier changed.
+
 On December 10, Gaia DR4 eclipsing-binary ephemerides, orbits, transit ephemerides and binarity indicators were compared with the 60 swarm-2 T2 dips ([report](../reports/dr4-t2-astrometry-2026-12-10/REPORT.md)). No dip is a DR4 eclipse or orbital conjunction. The two strongest long dips, TOI-6652.01 and TOI-5169.01, are minima of their hosts' brightness modulation and await closure in the next triage pass. DR4 SB1 or astrometric orbits at the TOI period (K1 32–41 km/s) put stellar-mass companions on TOI-2739.01, TOI-3050.01, TOI-1784.01 and TOI-6405.01. No tier changed.
 
 On December 9, the 37 swarm-2 T2 targets missing from triage were rerun in the cloud worktree and all 37 earned T2 again. They are not triaged yet. Four event-closure rules were approved and merged ([T2 triage notes](T2_TRIAGE_V3.md#event-closure-rules-2026-12-09)). A Gaia DR4 pass over the 11 twice-seen dip pairs in the swarm-2 receipts left none unexplained ([report](../reports/dr4-twice-seen-2026-12-09/REPORT.md)). A Gaia DR3 and TESS search for new objects found none: recovered transits are on hosts already reported, or are eclipsing binaries ([report](../reports/dr3-tess-new-object-search-2026-12-09/REPORT.md)). No target changed tier or evidence level.
@@ -878,6 +880,14 @@ indexed in `storage/locations.jsonl`.
      verified review set is now in `docs/handbacks/`. It is not deleted automatically.
   4. Whether the Codex hosted environment, created before the transfer, follows the
      repository transfer or must be recreated; also the first hosted cycle run itself.
+
+- Weekly rank promotion to T3 (2026-12-11, [T3_WEEKLY_PROMOTION.md](T3_WEEKLY_PROMOTION.md)). The code is
+  in review and opt-in. Open decisions: whether to run it, the weekly quota (default 3), and whether
+  `--apply` may write to the Drive ledger.
+
+- Suspected eclipsing-binary rule (2026-12-11, [audit](../reports/secondary-eb-audit-2026-12-11/REPORT.md)). In review on the
+  T3 proposal branch; open decisions: merging into main, and re-flagging the 14 swarm-2 and 10 2026-11-27 hosts in the
+  Drive ledger.
 
 - SG1 airmass cross-check threshold (2026-12-05). The mid-time cross-check uses statistic 2; at 3, the TOI-2648.01 refit loses one of its two times.
 

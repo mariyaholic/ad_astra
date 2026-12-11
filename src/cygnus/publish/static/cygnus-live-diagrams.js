@@ -335,12 +335,14 @@ const CARD_OUTCOMES = new Map([
 ]);
 const TRIAGE_OUTCOMES = new Map([
   ['promoted_t3', ['Promoted to T3', 'T3']],
+  ['promoted_t3_weekly', ['Promoted to T3 (weekly rank)', 'T3']],
   ['t2_archival_ceiling', ['Archival ceiling', 'T2']],
   ['t2_held_inconclusive', ['Held inconclusive', 'T1']],
   ['closed_gap_artifact', ['Gap artifact', 'closed']],
   ['closed_scattered_light', ['Scattered light', 'closed']],
   ['closed_nonpositive_depth', ['Nonpositive depth', 'closed']],
   ['closed_below_detection_floor', ['Below detection floor', 'closed']],
+  ['closed_suspected_eb_secondary', ['Suspected EB secondary', 'closed']],
   ['other_closed', ['Other closed', 'closed']],
   ['incomplete', ['Incomplete', 'incomplete']],
   ['other', ['Other disposition', 'T0']],

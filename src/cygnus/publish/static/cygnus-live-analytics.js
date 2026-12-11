@@ -272,7 +272,7 @@ const DISPOSITION_LABELS = {
   gap_artifact: 'Orbit-gap artifact', variability: 'Stellar variability', scattered_light: 'Scattered light',
   closed_no_defining_event: 'No defining event', closed_brightening_artifact: 'Measured brightening',
   closed_failed_localization: 'Off-target localization', closed_known_ephemeris: 'Known transit ephemeris',
-  closed_artifact_guard: 'Discovery artifact', closed_nonpositive_depth: 'Nonpositive depth', closed_below_detection_floor: 'Below detection floor', prf_blend: 'PRF blend', promoted_t3: 'Promoted to T3', archival_ceiling: 'Archival ceiling',
+  closed_artifact_guard: 'Discovery artifact', closed_nonpositive_depth: 'Nonpositive depth', closed_below_detection_floor: 'Below detection floor', prf_blend: 'PRF blend', promoted_t3: 'Promoted to T3', promoted_t3_weekly: 'Promoted to T3 (weekly rank)', archival_ceiling: 'Archival ceiling',
   t2_archival_ceiling: 'Archival ceiling', t2_held_inconclusive: 'Held inconclusive',
 };
 
@@ -281,6 +281,7 @@ function dispositionKey(value) {
   const aliases = {
     closed_known_toi: 'known_toi', known_candidate: 'known_toi', closed_ephemeris_drift: 'ephemeris_drift',
     drifted_ephemeris: 'ephemeris_drift', secondary_eclipse: 'secondary_eb', closed_secondary_eb: 'secondary_eb',
+    closed_suspected_eb_secondary: 'secondary_eb',
     orbit_gap: 'gap_artifact', closed_gap_artifact: 'gap_artifact', closed_variability: 'variability',
     pulsation: 'variability', closed_scattered_light: 'scattered_light', closed_prf_blend: 'prf_blend',
     promoted: 'promoted_t3', t2_archival_ceiling: 'archival_ceiling',

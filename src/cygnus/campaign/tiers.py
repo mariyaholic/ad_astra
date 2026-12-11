@@ -18,7 +18,8 @@ Gates (2026-09-30, reviewed by the Opus adviser; AGENTS.md lead-promotion gate):
           check failed; blend census passed; calibrated null passed; event-epoch null exceedance (k/N) passed; spec supplies budget + discriminating_question.
           A spec may scope inconclusive localization to PRF resolution at T3.
   T3->T4  T3 + passed localization and injection recovery + an independent-sky check passed
-          + evidence >= Vetted candidate.
+          + evidence >= Vetted candidate. A target that entered T3 by the weekly rank route
+          (cygnus.t3_weekly) also needs every strict T2->T3 triage gate passed and no failed note.
   closed  event identified as a known signal, VSX collision failed, every defining event rejected,
           every persistent screen event flagged in a complete pointing/quality census of an
           unverified lead, REJECTION.md exists, or abandoned.
@@ -149,6 +150,24 @@ def localization_state(roles, rejected):
     return "passed", defining
 
 
+def weekly_rank_t4_blockers(promotion: dict | None) -> list[str]:
+    """T4 blockers for a target promoted to T3 by the weekly rank route; empty for any other route.
+
+    The weekly route lets failed checks through as notes. T4 stays strict: every
+    strict triage gate must pass and no failed note may remain.
+    """
+    if not isinstance(promotion, dict) or promotion.get("route") != "weekly_rank":
+        return []
+    out = []
+    if promotion.get("strict_gates_passed") is not True:
+        unmet = ", ".join(promotion.get("unmet_gates") or []) or "unrecorded"
+        out.append(f"weekly-rank T3 entry: strict T2->T3 gates must all pass before T4 (unmet: {unmet})")
+    failed = [n.get("check") for n in promotion.get("notes") or [] if n.get("state") == "failed"]
+    if failed:
+        out.append("weekly-rank T3 entry: failed notes must be resolved before T4 (" + ", ".join(map(str, failed)) + ")")
+    return out
+
+
 def _has(roles, role, ok=("passed", "inconclusive")):
     return any(s in ok for _, s, _ in roles.get(role, []))
 
@@ -233,6 +252,7 @@ def decide(record: dict, *, spec: dict | None = None, rejection_note: bool = Fal
                 t4.append("no independent-sky check passed (same-pixel reductions do not count)")
             if evidence not in ("Vetted candidate", "Independently supported candidate", "Established object/phenomenon"):
                 t4.append("evidence level below Vetted candidate")
+            t4.extend(weekly_rank_t4_blockers(record.get("promotion")))
             if not t4:
                 tier = "T4"
             else:

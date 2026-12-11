@@ -2,6 +2,24 @@
 
 Active open threads and latest handoff. Full historical archive: [WORKSTACK-FULL.md](./WORKSTACK-FULL.md).
 
+## Suspected Eclipsing-Binary Secondaries in T2 Triage
+
+From→To: claude.impl → claude.review
+Done: `t2_triage` records each dip's `event_phase`, `phase_sigma`, reference TOI and per-TOI phase-only secondary model in the inventory; `SuspectedEBRule` (P < 4 d, depth ≥ 1,000 ppm, |phase − 0.5| ≤ 0.05, forecast bound ≤ 0.05; `Options` and CLI flags) fails the "Secondary eclipse" check and closes targets whose only open dips are flagged as `closed_suspected_eb_secondary`; capability `suspected_eb = 1` requeues only held targets it applies to. Audit in `reports/secondary-eb-audit-2026-12-11/`: 14 swarm-2 and 10 2026-11-27 hosts fire the rule (TOI-4650.01 among them); `campaign/vet.py` "In-sector known-TOI ephemeris drift" is not read by triage. One new SIM incident (archive hosts refused from the shell).
+Next: User decides on merging into main and on re-flagging the 24 hosts in the Drive ledger; wiring the vetting drift check into triage is open.
+Files: `src/cygnus/t2_triage.py`, `tools/run_t2_triage.py`, `src/cygnus/publish/static/cygnus-live{-analytics,-diagrams}.js`, `tests/test_{t2_triage,live_stream}.py`, `reports/t2-triage-swarm2-2026-12-08/build_report.py`, `reports/secondary-eb-audit-2026-12-11/`, `docs/{T2_TRIAGE_V3,STATUS}.md`, `LEARNINGS.md`.
+Verify: `python -m pytest -q tests/test_t2_triage.py tests/test_live_stream.py tests/test_skyrecord.py`; `python3 -I reports/secondary-eb-audit-2026-12-11/build_audit.py`; `node --test tests/js/*.test.mjs` (279 passed).
+Blockers: none; the live viewer labels are not mirrored to `mariyaholic.github.io`.
+
+## Weekly Rank Promotion to T3 (Draft)
+
+From→To: claude.impl → claude.review
+Done: `cygnus.t3_weekly` and `tools/run_t3_weekly.py` rank held T2 triage results each ISO week and promote the top 3 to T3 as `promoted_t3_weekly`; failed checks become notes; near misses get an inverse-variance multi-epoch stack; evidence stays Unverified lead; `tiers.decide` blocks T4 for weekly entries until every strict gate passes. Live viewer label mirrored to `mariyaholic.github.io`. No new SIM incident.
+Next: User decides whether to run it, the quota and whether `--apply` may write to the Drive ledger; then a dry run on the current triage results.
+Files: `src/cygnus/{t3_weekly,live_stream}.py`, `src/cygnus/campaign/tiers.py`, `tools/run_t3_weekly.py`, `src/cygnus/publish/static/cygnus-live{-analytics.js,-diagrams.js,.css}`, `tests/test_t3_weekly.py`, `docs/{T3_WEEKLY_PROMOTION,TIERS,T2_TRIAGE_V3,STATUS}.md`.
+Verify: `python -m pytest -q` (2,244 passed); `node --test tests/js/*.test.mjs` (279 passed).
+Blockers: none.
+
 ## Gaia DR4 Binarity and Astrometry Tests of the 60 T2 Dips
 
 From→To: claude.impl → claude.review
